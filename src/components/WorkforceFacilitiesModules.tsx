@@ -1,0 +1,241 @@
+import React from 'react';
+import { Camera, Lock, ShieldCheck, Zap } from 'lucide-react';
+import { useBusinessOS } from '../store/BusinessOSContext';
+import { formatINR } from '../utils/formatters';
+
+export const EmployeesAttendanceModule: React.FC = () => {
+  const { employees } = useBusinessOS();
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold">Employees, Attendance & FoSTaC Certifications</h1>
+        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Geofenced shift check-ins, registered devices & food-safety certificate expiry alerts
+        </p>
+      </div>
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
+              <th className="py-2">Employee</th>
+              <th className="py-2">Role & Device</th>
+              <th className="py-2">Attendance</th>
+              <th className="py-2">FoSTaC Expiry</th>
+              <th className="py-2 text-right">Monthly Salary</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+            {employees.map((e) => (
+              <tr key={e.id}>
+                <td className="py-2.5 text-xs font-semibold">{e.name}</td>
+                <td className="py-2.5 text-xs text-[#6B5D57]">
+                  {e.role} · {e.deviceId}
+                </td>
+                <td className="py-2.5 text-xs">
+                  {e.checkedIn ? 'Checked In (50m GPS OK)' : 'Off Shift'}
+                </td>
+                <td className="py-2.5 font-mono-tabular text-xs">{e.fostacExpiry || '—'}</td>
+                <td className="py-2.5 text-right font-mono-tabular text-xs">
+                  {e.monthlySalaryPaise > 0 ? formatINR(e.monthlySalaryPaise) : 'Owner Draw'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_intelligence' }> = ({
+  mode,
+}) => {
+  const { sales } = useBusinessOS();
+  if (mode === 'cctv_vision') {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-xl font-bold flex items-center gap-2">
+            <Camera className="w-5 h-5 text-[#6B1D2F]" />
+            Paanagam Vision AI & CCTV Local Gateway
+          </h1>
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+            Requires authenticated local NVR/ONVIF gateway · Facial recognition disabled by default · Restrooms & break areas excluded
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {[
+            { name: 'CAM-01 Cash Counter & Drawer', proto: 'RTSP / ONVIF (Local NVR)', state: 'Requires Local Gateway' },
+            { name: 'CAM-02 Brewing & KDS Line', proto: 'RTSP / ONVIF (Local NVR)', state: 'Requires Local Gateway' },
+            { name: 'CAM-03 Dining & Entry', proto: 'RTSP / ONVIF (Local NVR)', state: 'Requires Local Gateway' },
+          ].map((cam) => (
+            <div
+              key={cam.name}
+              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2"
+            >
+              <p className="font-semibold text-sm">{cam.name}</p>
+              <p className="text-xs text-[#6B5D57]">{cam.proto}</p>
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">{cam.state}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2 text-xs">
+          <h2 className="font-semibold text-sm">POS Transaction Video Bookmark Index</h2>
+          {sales.slice(0, 4).map((s) => (
+            <div key={s.id} className="flex justify-between py-1.5 border-b border-[#E6DDD0]/50">
+              <span>
+                {s.billNumber} · {s.paymentMethod} · {formatINR(s.totalPaise)}
+              </span>
+              <span className="text-[#6B5D57]">Bookmark timestamp synced to NVR</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold">Workforce Productivity Intelligence</h1>
+        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Anonymous workstation coverage & order preparation flow · No automated disciplinary penalties
+        </p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+          <p className="text-xs text-[#6B5D57]">Orders per Labour Hour</p>
+          <p className="text-2xl font-bold font-mono-tabular mt-1">14.2</p>
+        </div>
+        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+          <p className="text-xs text-[#6B5D57]">Avg Kitchen Prep Time</p>
+          <p className="text-2xl font-bold font-mono-tabular mt-1">4m 18s</p>
+        </div>
+        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+          <p className="text-xs text-[#6B5D57]">Workstation Staffing Suggestion</p>
+          <p className="text-sm font-semibold mt-1">Add 1 Beverage Prep during 5–7 PM Peak</p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const EnergyEquipmentModule: React.FC<{
+  mode: 'energy_management' | 'equipment_maintenance';
+}> = ({ mode }) => {
+  const { energyDevices } = useBusinessOS();
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold flex items-center gap-2">
+          <Zap className="w-5 h-5 text-[#D99B26]" />
+          {mode === 'energy_management'
+            ? 'Paanagam Energy AI & Tariff Monitor'
+            : 'Predictive Maintenance & Protected Equipment'}
+        </h1>
+        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Critical equipment (Freezers, Coffee Brewers, Fryers, POS, NVR, UPS) is locked against software-controlled automatic power cutoff
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {energyDevices.map((dev) => (
+          <div
+            key={dev.id}
+            className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-semibold text-sm">{dev.name}</h3>
+                <p className="text-xs text-[#6B5D57]">
+                  {dev.equipmentType} · {dev.voltage}V · PF {dev.powerFactor}
+                </p>
+              </div>
+              <span
+                className={`text-xs font-semibold ${
+                  dev.status === 'ANOMALY'
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-[#1E4D3B] dark:text-[#6EE7B7]'
+                }`}
+              >
+                {dev.status}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-xs font-mono-tabular">
+              <div className="p-2 rounded bg-[#FAF6F0] dark:bg-[#261E1D]">
+                Load: {dev.watts}W
+              </div>
+              <div className="p-2 rounded bg-[#FAF6F0] dark:bg-[#261E1D]">
+                Today: {dev.dailyKwh} kWh
+              </div>
+              <div className="p-2 rounded bg-[#FAF6F0] dark:bg-[#261E1D]">
+                Base: {dev.baselineKwh} kWh
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs pt-1 border-t border-[#E6DDD0]/60 dark:border-[#2E2422]">
+              {dev.isProtectedFromCutoff ? (
+                <span className="flex items-center gap-1.5 text-[#6B1D2F] dark:text-[#EAB344] font-semibold">
+                  <Lock className="w-3.5 h-3.5" /> Protected Cutoff Exemption Active
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-[#1E4D3B]">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Non-critical Schedule Eligible
+                </span>
+              )}
+              <span className="text-[#6B5D57]">
+                {dev.hardwareConnected ? 'Live IoT' : 'Requires Local IoT Gateway'}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+export const HousekeepingModule: React.FC = () => {
+  const { housekeepingTasks, updateHousekeepingStatus } = useBusinessOS();
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-xl font-bold">Paanagam Hygiene AI & Housekeeping</h1>
+        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Configurable SLA escalation (Immediate spill · 3m table · 10m QR restroom check, zero restroom cameras)
+        </p>
+      </div>
+      <div className="space-y-3">
+        {housekeepingTasks.map((t) => (
+          <div
+            key={t.id}
+            className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3"
+          >
+            <div>
+              <p className="font-semibold text-sm">
+                {t.zone} — {t.title}
+              </p>
+              <p className="text-xs text-[#6B5D57]">
+                Priority: {t.priority} · SLA {t.slaMinutes} min · Assigned: {t.assignedTo}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-mono-tabular font-semibold">{t.status}</span>
+              {t.status !== 'COMPLETED' && (
+                <button
+                  onClick={() => updateHousekeepingStatus(t.id, 'COMPLETED')}
+                  className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold"
+                >
+                  Mark Verified
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};

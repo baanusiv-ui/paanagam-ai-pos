@@ -1,0 +1,2452 @@
+# PAANAGAM BUSINESS OS — MASTER BUILD PROMPT V6.0
+
+## 1. Project objective
+
+Act as an expert enterprise software architect, full-stack developer, UI/UX designer, database engineer, chartered accounting systems specialist, artificial intelligence engineer, IoT engineer and cybersecurity specialist.
+
+Build a comprehensive, production-oriented, AI-powered business operating system named **Paanagam Business OS** for cafes, restaurants, food businesses, multi-branch operations and future franchise expansion.
+
+Create a fully functional, responsive, installable Progressive Web Application (PWA), accessible from desktop computers, tablets and mobile browsers.
+
+The platform must combine:
+
+- Point of Sale (POS)
+- Enterprise Resource Planning (ERP)
+- Customer Relationship Management (CRM)
+- Inventory and recipe management
+- Financial accounting
+- Business intelligence
+- Marketing intelligence
+- Artificial intelligence
+- CCTV and computer vision
+- Workforce management
+- Energy management
+- Equipment predictive maintenance
+- Housekeeping management
+- Compliance management
+- Franchise management
+- Automated backup and self-healing
+
+Build actual functional modules with persistent data, authentication, calculations, workflows, validations and integrations.
+
+Do not create merely a static dashboard or visual demonstration.
+
+## 2. Branding and design
+
+Business name: Paanagam Cafe.
+
+Application name: Paanagam Business OS.
+
+Design direction:
+
+- Traditional Tamil cultural heritage combined with modern premium aesthetics.
+- Elegant earthy colours.
+- Deep maroon, forest green, turmeric gold, cream and natural wood tones.
+- Subtle Tamil kolam-inspired patterns.
+- Modern typography with Tamil language support.
+- Professional enterprise dashboards.
+- Clean, uncluttered navigation.
+- Light and dark modes.
+- Responsive layouts.
+- Touch-friendly POS interface.
+- Accessible typography and controls.
+- Configurable business logo, colours and branding.
+
+Support complete bilingual functionality:
+
+- English.
+- Tamil.
+- Instant language switching.
+- Bilingual invoices.
+- Bilingual reports.
+- Bilingual notifications.
+- Tamil and English AI conversations.
+
+Use Indian Rupees (INR), Indian number formatting, Indian financial year and Asia/Kolkata timezone by default.
+
+Make these settings configurable.
+
+## 3. Technology architecture
+
+Use:
+
+- React.
+- TypeScript.
+- Responsive modern CSS or Tailwind CSS.
+- Progressive Web Application architecture.
+- Firebase Authentication.
+- Firebase Cloud Firestore.
+- Firebase Cloud Functions.
+- Firebase Cloud Storage.
+- Firebase Cloud Messaging.
+- Firebase Hosting or Cloud Run.
+- Google Cloud Secret Manager.
+- Gemini AI through secure server-side integration.
+- SQLite-compatible encrypted local database.
+- WebAssembly SQLite with supported persistent browser storage where appropriate.
+- Service workers for offline application functionality.
+- Real-time synchronization.
+- Web Workers for intensive local processing.
+- Secure local gateway for CCTV, IoT, hardware integration and physical backups.
+
+Do not use Supabase.
+
+Use modular architecture with independent services and clearly defined APIs.
+
+Browser storage limitations must be handled explicitly. Where reliable encrypted SQLite storage, background processing, hardware access or physical backups cannot be guaranteed through the browser, use a secure local gateway service.
+
+## 4. Application navigation
+
+Create the following main navigation modules:
+
+1. Executive Dashboard.
+2. POS and Billing.
+3. Orders and Kitchen.
+4. Shift and Cash Management.
+5. Petty Cash.
+6. Daily Expenses.
+7. Inventory.
+8. Procurement.
+9. Suppliers.
+10. Recipes and Production.
+11. Menu Engineering.
+12. Finance and Accounting.
+13. Investment and Assets.
+14. Bank Reconciliation.
+15. Customers and Loyalty.
+16. Marketing Intelligence.
+17. Google Analytics.
+18. AI Business Advisor.
+19. Employees and Attendance.
+20. CCTV and Vision AI.
+21. Workforce Intelligence.
+22. Energy Management.
+23. Equipment Maintenance.
+24. Housekeeping.
+25. Compliance and Licences.
+26. Branch Management.
+27. Franchise Management.
+28. Reports.
+29. Integration Control Centre.
+30. Backup and Recovery.
+31. Self-Healing Centre.
+32. System Administration.
+
+Show navigation items according to user permissions.
+
+## 5. Executive dashboard
+
+Create a real-time executive dashboard displaying:
+
+- Today's sales.
+- Yesterday's sales.
+- Monthly sales.
+- Annual sales.
+- Sales growth.
+- Gross profit.
+- Net profit.
+- EBITDA.
+- Cash flow.
+- Bank balance.
+- Petty cash status.
+- Cash variance.
+- Average order value.
+- Total orders.
+- Customer footfall.
+- Customer conversion rate.
+- Repeat customer percentage.
+- Food cost percentage.
+- Labour cost percentage.
+- Electricity cost.
+- Inventory valuation.
+- Wastage percentage.
+- Marketing ROI.
+- Outstanding liabilities.
+- Investment recovery.
+- Branch performance.
+- Equipment health.
+- Housekeeping score.
+- Compliance status.
+- Backup health.
+- Synchronization status.
+
+Include:
+
+- Interactive charts.
+- Date range filters.
+- Branch filters.
+- Comparisons with previous periods.
+- Drill-down reports.
+- Configurable widgets.
+- Real-time alerts.
+- AI-generated executive summary.
+- Recommended management actions.
+
+All figures must come from actual authorized business records.
+
+## 6. Authentication and role-based access
+
+Create configurable roles:
+
+- Super Admin.
+- Owner.
+- Admin.
+- Franchise Owner.
+- Branch Manager.
+- Accountant.
+- Inventory Manager.
+- Purchase Manager.
+- Marketing Manager.
+- Cashier.
+- Kitchen Staff.
+- Housekeeping Staff.
+- Maintenance Staff.
+- Auditor.
+- Customer.
+
+Implement granular permissions for viewing, creating, editing, approving, exporting and administering records.
+
+Enforce permissions at the interface, database, API, reporting and AI layers.
+
+### Admin authentication
+
+- Login from any location.
+- No GPS restriction.
+- No store QR requirement.
+- Authorized access to all branches.
+- Multi-factor authentication.
+- Remote business monitoring.
+- Full authorized financial access.
+- Integration configuration.
+- User management.
+- Security and audit management.
+
+### Manager authentication
+
+- Mandatory 50-metre geofence around assigned shop location.
+- Periodic GPS verification.
+- Registered device verification.
+- No mandatory store QR.
+- Assigned branch access.
+- Configurable branch financial permissions.
+- Automatic session lock after confirmed geofence violation.
+- Admin-approved emergency override with audit trail.
+
+### Cashier authentication
+
+- Dynamic store QR login.
+- Digitally signed, short-lived, single-use QR.
+- Mandatory 50-metre geofence.
+- Employee PIN.
+- Registered device verification.
+- Shift-based access.
+- Periodic location verification.
+- Automatic session lock after confirmed geofence violation.
+- Mobile-assisted location verification for computers without reliable GPS.
+
+Consider GPS accuracy and location uncertainty.
+
+Detect suspicious location changes where technically possible. Do not claim that browser-based location spoofing can be completely prevented.
+
+Preserve unfinished transactions securely when sessions are locked.
+
+## 7. Cashier financial restrictions
+
+Cashiers must never be allowed to view:
+
+- Total daily sales.
+- Total shift sales.
+- Expected cash balance.
+- Aggregate cash collections.
+- Aggregate UPI collections.
+- Aggregate card collections.
+- Petty cash expected balance.
+- Bank balances.
+- Business profit.
+- P&L statements.
+- Recipe costs.
+- Product contribution margins.
+- Investment information.
+- Confidential financial reports.
+
+Cashiers can:
+
+- Create individual sales.
+- View individual authorized bills.
+- Collect payments.
+- Record petty cash expenses.
+- Submit physical cash counts.
+- Close shifts.
+- View only their cash variance and petty cash variance after closing.
+
+Prevent access to restricted information through exports, browser developer tools, direct API calls, local databases, notifications and AI queries.
+
+Use server-side authorization and role-specific data delivery rather than merely hiding interface elements.
+
+## 8. POS and billing
+
+Build a fast touch-friendly POS supporting:
+
+- Dine-in.
+- Takeaway.
+- Delivery.
+- Table ordering.
+- QR table ordering.
+- Online orders.
+- Counter billing.
+- Product categories.
+- Product search.
+- Barcode scanning.
+- Product modifiers.
+- Add-ons.
+- Combos.
+- Multiple sizes.
+- Discounts.
+- Coupons.
+- Loyalty redemption.
+- GST calculations.
+- Tax-inclusive and tax-exclusive pricing.
+- Configurable GST treatment.
+- Cash payments.
+- UPI payments.
+- Card payments.
+- Online payments.
+- Split payments.
+- Partial payments.
+- Refunds.
+- Cancellations.
+- Credit sales with authorization.
+- Hold and resume orders.
+- Reprint bills.
+- Thermal printing.
+- Cash drawer integration.
+- Digital weighing scale integration.
+- Kitchen Order Tickets.
+- Kitchen Display System.
+- Digital invoices.
+- WhatsApp invoice delivery.
+
+Support reliable offline billing.
+
+Every completed sale must generate the appropriate inventory movements, payment records, accounting entries and audit events.
+
+Use unique transaction identifiers to prevent duplicate sales.
+
+## 9. Kitchen and order management
+
+Implement:
+
+- Kitchen display dashboard.
+- Department-wise kitchen routing.
+- New order alerts.
+- Preparation status.
+- Ready status.
+- Served status.
+- Order priority.
+- Preparation timers.
+- Delayed order alerts.
+- Recipe instructions.
+- Production requirements.
+- Ingredient availability.
+- Order modification history.
+- Cancelled order tracking.
+- Kitchen productivity.
+- Preparation time analysis.
+- Wastage recording.
+- Kitchen staff assignments.
+
+Integrate kitchen performance with workforce AI and customer waiting-time analysis.
+
+## 10. Blind shift closing
+
+Implement blind cash management.
+
+At shift opening:
+
+- Cashier authenticates.
+- Cashier enters physical opening cash count.
+- Cashier enters physical petty cash count.
+- Record shift, employee, device, branch and time.
+
+During shift:
+
+- Record individual sales.
+- Record payment methods.
+- Record petty cash expenses.
+- Record approved cash movements.
+- Hide expected balances and totals.
+
+At shift closing:
+
+1. Cashier physically counts sales cash.
+2. Cashier enters denomination-wise cash count.
+3. Cashier physically counts petty cash.
+4. Cashier submits final counts.
+5. Lock submitted counts.
+6. Calculate cash variance.
+7. Calculate petty cash variance.
+8. Post eligible petty cash expenses to daily expenses.
+9. Calculate petty cash replenishment.
+10. Record approved physical cash transfer.
+11. Generate accounting entries.
+12. Close shift.
+13. Send complete shift report to admin through WhatsApp.
+14. Display only cash variance and petty cash variance to cashier.
+
+Do not reveal expected cash balance or total sales after closing.
+
+Only authorized administrators may reopen or adjust a closed shift through an audited workflow.
+
+Offline variance calculations must be marked provisional until relevant transactions are reconciled.
+
+## 11. Fixed petty cash imprest system
+
+Maintain a fixed petty cash amount for each branch.
+
+Allow the administrator to configure the amount.
+
+Record petty cash expenses with:
+
+- Date and time.
+- Expense category.
+- Amount.
+- Payee.
+- Description.
+- Receipt photograph.
+- Voucher number.
+- Employee.
+- Branch.
+- Shift.
+- Approval status.
+
+At shift closing:
+
+- Transfer eligible petty cash expenses into the daily expense register.
+- Replenish actual approved petty cash expenditure from daily cash sales.
+- Restore petty cash to its configured fixed amount where funds permit.
+- Record physical cash transfer confirmation.
+- Track shortages and excesses separately.
+- Record pending replenishment if cash sales are insufficient.
+
+Example:
+
+Fixed petty cash: ₹2,000.
+
+Approved expenses: ₹650.
+
+Expected remaining petty cash: ₹1,350.
+
+Transfer ₹650 from daily cash sales to petty cash after closing.
+
+Restored petty cash: ₹2,000, provided the physical count matches.
+
+If actual petty cash is ₹1,300, record the ₹50 shortage separately. Do not silently replenish the shortage as a normal expense.
+
+Prevent duplicate expense posting.
+
+Petty cash replenishment is an internal cash transfer, not an additional expense.
+
+Inventory purchases must be classified appropriately rather than automatically treated as operating expenses.
+
+## 12. Inventory management
+
+Implement comprehensive inventory management:
+
+- Ingredient master.
+- Product master.
+- Categories.
+- Units of measurement.
+- Unit conversions.
+- Opening stock.
+- Batch tracking.
+- Purchase prices.
+- Expiry dates.
+- Supplier details.
+- Goods receipt.
+- Purchase returns.
+- Stock transfers.
+- Production consumption.
+- Sales consumption.
+- Wastage.
+- Spoilage.
+- Physical stock counts.
+- Stock adjustments.
+- Stock reconciliation.
+- Minimum stock.
+- Maximum stock.
+- Reorder levels.
+- Safety stock.
+- Stock ageing.
+- Inventory turnover.
+- Slow-moving stock.
+- Dead stock.
+- Branch-wise inventory.
+- Consolidated inventory.
+
+### FIFO and FEFO
+
+Implement FIFO inventory valuation using actual batch purchase costs.
+
+Maintain:
+
+- Purchase batch quantity.
+- Remaining batch quantity.
+- Unit cost.
+- Receipt date.
+- Expiry date.
+- FIFO allocation history.
+
+Use FEFO for physical picking of expiring ingredients where appropriate.
+
+Maintain traceable links between physical batch consumption and financial valuation.
+
+Prevent negative stock or flag authorized exceptions.
+
+Handle simultaneous offline consumption across terminals through controlled allocations, conflict detection and reconciliation.
+
+Never silently overwrite inventory movements.
+
+## 13. Procurement and supplier management
+
+Implement:
+
+- Supplier profiles.
+- Supplier price lists.
+- Purchase requisitions.
+- Purchase orders.
+- Approval workflows.
+- Goods receipt notes.
+- Purchase invoices.
+- Supplier credit terms.
+- Supplier outstanding balances.
+- Purchase returns.
+- Payment schedules.
+- Supplier quality ratings.
+- Delivery performance.
+- Purchase price comparisons.
+- Historical purchase price trends.
+- Automated reorder suggestions.
+- Demand-based purchasing.
+- AI supplier recommendations.
+- Supplier invoice document extraction with human verification.
+
+Integrate purchases with FIFO inventory, accounts payable and bank reconciliation.
+
+## 14. Recipe costing and production
+
+Implement:
+
+- Recipe master.
+- Sub-recipes.
+- Recipe versioning.
+- Ingredient quantities.
+- Unit conversions.
+- Preparation loss.
+- Cooking loss.
+- Production yield.
+- Portion size.
+- Batch production.
+- Packaging costs.
+- Direct variable costs.
+- Actual FIFO ingredient costs.
+- Standard recipe costs.
+- Actual versus theoretical consumption.
+- Recipe profitability.
+- Cost variance.
+- Ingredient substitution.
+- Recipe approval workflow.
+- Branch-specific ingredient costs.
+- Central recipe standards.
+
+Automatically calculate:
+
+- Ingredient cost per portion.
+- Total recipe cost.
+- Food cost percentage.
+- Packaging cost.
+- Contribution margin.
+- Selling price recommendations.
+- Break-even selling price.
+- Energy cost allocation.
+- Production wastage.
+
+Keep allocated fixed overhead separate from direct contribution margin calculations.
+
+Do not retrospectively change historical sales costs when recipes are updated.
+
+## 15. Menu engineering intelligence
+
+Create an interactive menu engineering matrix with four classifications:
+
+### STAR
+
+High popularity and high contribution margin.
+
+Recommendations:
+
+- Maintain quality.
+- Promote visibility.
+- Protect ingredient availability.
+- Optimize pricing carefully.
+
+### PLOUGH HORSE
+
+High popularity and low contribution margin.
+
+Recommendations:
+
+- Optimize recipe costs.
+- Review portion size.
+- Improve supplier pricing.
+- Evaluate price adjustments.
+- Recommend profitable add-ons.
+
+### PUZZLE
+
+Low popularity and high contribution margin.
+
+Recommendations:
+
+- Improve menu placement.
+- Increase visibility.
+- Improve descriptions and photographs.
+- Create targeted promotions.
+- Recommend staff upselling.
+
+### DOG
+
+Low popularity and low contribution margin.
+
+Recommendations:
+
+- Review recipe.
+- Reposition the product.
+- Reduce unnecessary inventory.
+- Consider replacement or discontinuation.
+
+Use:
+
+- Actual sales quantity.
+- Net selling price excluding GST.
+- FIFO ingredient costs.
+- Packaging.
+- Relevant variable costs.
+- Contribution margin.
+- Weighted average contribution margin.
+- Configurable popularity threshold, defaulting to 70% of equal expected menu share.
+
+Support category-wise, branch-wise, channel-wise and period-wise analysis.
+
+Include:
+
+- Interactive four-quadrant matrix.
+- Bubble charts.
+- Menu profitability ranking.
+- Price sensitivity.
+- ABC analysis.
+- XYZ demand analysis.
+- Combo recommendations.
+- Classification migration history.
+- AI menu recommendations.
+
+Require authorized approval before changing prices, recipes or availability.
+
+## 16. Complete financial accounting
+
+Implement a deterministic double-entry accounting engine.
+
+Include:
+
+- Configurable chart of accounts.
+- General ledger.
+- Journal entries.
+- Sales ledger.
+- Purchase ledger.
+- Cash book.
+- Bank book.
+- Petty cash ledger.
+- Accounts receivable.
+- Accounts payable.
+- Trial balance.
+- Profit and Loss statement.
+- Balance sheet.
+- Cash flow statement.
+- GST reports.
+- Tax liability tracking.
+- Budget management.
+- Budget versus actual.
+- Branch-wise accounts.
+- Consolidated accounts.
+- Financial period closing.
+- Financial period locking.
+- Audited adjustments.
+- Reversals.
+- Opening balances.
+- Financial year management.
+
+All journal entries must balance.
+
+Prevent unauthorized deletion or modification of posted accounting records.
+
+Use integer minor currency units or reliable decimal arithmetic for financial calculations.
+
+AI must not be the authoritative accounting calculation engine.
+
+## 17. Built-in Profit and Loss
+
+Generate daily, weekly, monthly, quarterly and annual P&L.
+
+Include:
+
+Revenue:
+
+- Gross sales.
+- Discounts.
+- Returns.
+- Net sales excluding GST.
+- Other operating income.
+
+Cost of goods sold:
+
+- FIFO ingredient consumption.
+- Packaging.
+- Applicable direct production costs.
+- Inventory adjustments.
+- Wastage without double counting.
+
+Operating expenses:
+
+- Salaries.
+- Rent.
+- Electricity.
+- Water.
+- Gas.
+- Marketing.
+- Delivery commissions.
+- Payment gateway charges.
+- Repairs and maintenance.
+- Housekeeping.
+- Licence expenses.
+- Administrative expenses.
+- Other approved daily expenses.
+
+Calculate:
+
+- Gross profit.
+- Gross margin.
+- Contribution margin.
+- EBITDA.
+- Depreciation.
+- Interest.
+- Profit before tax.
+- Tax provisions where configured.
+- Net profit.
+- Net profit margin.
+- Break-even sales.
+- Cost-to-revenue ratios.
+
+Support branch comparison and consolidated reporting.
+
+Avoid double counting petty cash replenishment, inventory purchases, loan principal, owner investment and internal transfers as expenses.
+
+## 18. Investment and capital management
+
+Implement:
+
+- Owner capital.
+- Partner capital.
+- External investment.
+- Ownership percentages.
+- Profit-sharing ratios.
+- Capital contributions.
+- Partner current accounts.
+- Owner drawings.
+- Profit distributions.
+- Retained earnings.
+- Business loans.
+- Working capital loans.
+- EMI schedules.
+- Interest calculations.
+- Principal repayment.
+- Fixed deposits.
+- Business-owned investments.
+- Rental deposits.
+- Capital expenditure.
+- Branch expansion investment.
+- Franchise investment.
+
+Create a complete investment register.
+
+Calculate:
+
+- ROI.
+- ROCE.
+- ROE.
+- NPV.
+- IRR.
+- Payback period.
+- Debt-to-equity ratio.
+- Working capital.
+- Investment recovery.
+- Branch investment profitability.
+- Expansion feasibility.
+
+Provide AI scenario analysis and investment recommendations.
+
+Require authorized approval for financial commitments.
+
+## 19. Fixed assets and equipment register
+
+Maintain:
+
+- Asset identification.
+- QR asset labels.
+- Purchase date.
+- Purchase cost.
+- Supplier.
+- Invoice.
+- Location.
+- Branch.
+- Warranty.
+- AMC.
+- Equipment serial number.
+- Maintenance history.
+- Useful life.
+- Depreciation.
+- Book value.
+- Asset transfers.
+- Asset disposal.
+- Repair costs.
+- Downtime.
+- Replacement recommendations.
+
+Support straight-line and written-down-value depreciation.
+
+Maintain separate book and tax depreciation settings where required.
+
+Integrate equipment records with energy monitoring, predictive maintenance and finance.
+
+## 20. Bank reconciliation
+
+Implement:
+
+- Multiple bank accounts.
+- Branch bank accounts.
+- Central business accounts.
+- Opening balances.
+- Bank statement import.
+- CSV import.
+- Excel import.
+- OFX import.
+- Supported PDF statement extraction with verification.
+- Authorized banking API integration where available.
+
+Reconcile:
+
+- Cash deposits.
+- UPI settlements.
+- Card settlements.
+- Payment gateway settlements.
+- Swiggy and Zomato settlements where authorized.
+- Supplier payments.
+- Payroll.
+- Rent.
+- Loan EMI.
+- Investment receipts.
+- Bank charges.
+- Interest.
+- Refunds.
+- Internal transfers.
+
+Support:
+
+- UTR matching.
+- Reference matching.
+- Amount matching.
+- Date matching.
+- One-to-one matching.
+- One-to-many matching.
+- Many-to-one matching.
+- Duplicate detection.
+- Unmatched transaction tracking.
+- Settlement ageing.
+- Cash-in-transit accounting.
+- AI-assisted reconciliation.
+- Manual approval.
+- Reconciliation statements.
+
+Account for commissions, payment charges, GST, TDS, TCS and refunds where applicable.
+
+Never allow AI to approve uncertain financial matches automatically.
+
+## 21. Customer website and ordering
+
+Build a customer-facing website with:
+
+- Home page.
+- About Paanagam.
+- Traditional Tamil beverages and food menu.
+- Product categories.
+- Product photographs.
+- Product descriptions.
+- Dietary and allergen information.
+- Digital menu.
+- QR menu.
+- Online ordering.
+- Table ordering.
+- Table reservations.
+- Takeaway.
+- Delivery.
+- Branch selection.
+- Branch locator.
+- Customer login.
+- Customer registration.
+- Customer profiles.
+- Order history.
+- Order tracking.
+- Online payments.
+- Offers.
+- Coupons.
+- Loyalty points.
+- Feedback.
+- Contact page.
+- Privacy policy.
+- Terms and conditions.
+- Applicable refund and cancellation policies.
+
+Use responsive design and SEO-friendly page structure.
+
+Allow authorized administrators to edit website content, menu, branding, offers and branch information.
+
+Do not invent business contact information, prices or product claims.
+
+## 22. CRM and loyalty
+
+Implement:
+
+- Customer database.
+- Customer consent management.
+- Purchase history.
+- Customer preferences.
+- Customer segmentation.
+- RFM analysis.
+- Customer lifetime value.
+- Repeat purchase analysis.
+- Loyalty points.
+- Reward redemption.
+- Membership tiers.
+- Referral programmes.
+- Birthday campaigns.
+- Anniversary campaigns.
+- Customer feedback.
+- Complaint management.
+- Customer retention analysis.
+- Inactive customer identification.
+- Personalized recommendations.
+- Consent-based marketing.
+
+Protect personal information.
+
+Provide consent withdrawal, data retention and authorized deletion workflows.
+
+## 23. LocalBoost marketing intelligence
+
+Create a dedicated marketing intelligence module named LocalBoost Intelligence.
+
+Implement:
+
+- Local SEO.
+- Generative Engine Optimization.
+- Google Business Profile analytics.
+- Search visibility.
+- Keyword tracking.
+- Competitor analysis.
+- Local market intelligence.
+- Customer review analysis.
+- Sentiment analysis.
+- Review response drafting.
+- Social media analytics.
+- Marketing campaign planning.
+- Campaign performance.
+- Customer acquisition cost.
+- Customer retention cost.
+- Return on advertising spend.
+- Marketing ROI.
+- Conversion tracking.
+- Campaign attribution.
+- Marketing budget management.
+- Demand forecasting.
+- AI-generated marketing recommendations.
+
+Use authorized APIs and permitted data sources.
+
+Clearly identify data freshness and source limitations.
+
+Connect marketing performance with actual POS sales, FIFO costs, contribution margin and P&L.
+
+## 24. Google Analytics integration
+
+Integrate:
+
+- Google Analytics 4.
+- Google Business Profile.
+- Google Search Console.
+- Google Ads.
+- Google Tag Manager.
+- Google Maps.
+- Optional BigQuery reporting.
+
+Provide configuration fields for:
+
+- GA4 property ID.
+- Measurement ID.
+- Measurement Protocol secret.
+- Google OAuth credentials.
+- GTM container ID.
+- Google Ads account ID.
+- Google Business Profile location IDs.
+- Search Console property.
+- Branch mapping.
+- Reporting intervals.
+
+Track relevant events:
+
+- view_item_list.
+- view_item.
+- add_to_cart.
+- remove_from_cart.
+- begin_checkout.
+- purchase.
+- refund.
+- sign_up.
+- login.
+- table_booking.
+- qr_menu_scan.
+- loyalty_redeem.
+- coupon_applied.
+- branch_selected.
+- whatsapp_click.
+
+Implement consent management, event deduplication, offline event queues and authorized server-side tracking.
+
+Do not send customer names, phone numbers, email addresses or prohibited personally identifiable information to Google Analytics.
+
+Calculate:
+
+- Website traffic.
+- Traffic sources.
+- Conversion rates.
+- Online revenue.
+- Customer acquisition cost.
+- Campaign contribution.
+- ROAS.
+- Marketing ROI.
+- Online-to-offline conversion estimates.
+- Footfall-to-sales relationships.
+
+Distinguish measured attribution from estimated attribution.
+
+## 25. Meta and WhatsApp integration
+
+Integrate authorized Meta services:
+
+- Facebook.
+- Instagram.
+- Meta Business.
+- Meta Ads.
+- WhatsApp Business Cloud API.
+
+Provide editable secure settings for:
+
+- Meta App ID.
+- Meta App Secret.
+- Business Account ID.
+- WhatsApp Business Account ID.
+- Phone Number ID.
+- Access token.
+- Webhook verification token.
+- Approved message templates.
+- Admin recipient numbers.
+- Branch-specific recipients.
+
+Implement:
+
+- Connection testing.
+- Token expiry alerts.
+- Credential rotation.
+- Webhook validation.
+- Message delivery tracking.
+- Retry queue.
+- Duplicate prevention.
+- Consent management.
+- Template management.
+- Tamil and English messages.
+
+## 26. Integration and environment control centre
+
+Create a secure administrator-only integration control centre.
+
+Allow configuration of:
+
+- Firebase environment.
+- Google Cloud.
+- Gemini.
+- OpenAI.
+- OpenRouter.
+- Google Analytics.
+- Google Business Profile.
+- Google Search Console.
+- Google Ads.
+- Meta.
+- WhatsApp.
+- Payment gateways.
+- Banking integrations.
+- CCTV gateways.
+- IoT gateways.
+- Email.
+- SMS.
+- Backup storage.
+- Hardware devices.
+
+Provide:
+
+- Editable non-secret environment settings.
+- Secure credential replacement.
+- Masked secret fields.
+- Test connection.
+- Enable and disable.
+- Provider selection.
+- AI model selection.
+- API usage limits.
+- Spending limits.
+- Rate limits.
+- Timeout settings.
+- Retry policies.
+- Development and production environments.
+- Branch mapping.
+- Configuration history.
+- Audit logs.
+
+Store secrets in Google Cloud Secret Manager or an equivalent secure server-side vault.
+
+Never expose production API keys in frontend source code, browser storage, logs or downloadable configuration files.
+
+## 27. Gemini-powered business AI
+
+Build a unified AI command centre named Paanagam AI.
+
+Support Tamil and English conversational queries.
+
+Example questions:
+
+- Why did profit decrease this month?
+- Which branch is most profitable?
+- Which ingredients increased in cost?
+- Which menu items are Plough Horses?
+- Which products should be promoted?
+- Which supplier offers better value?
+- Why is electricity consumption increasing?
+- Which equipment may require maintenance?
+- Which branch has excessive wastage?
+- Which marketing campaign generated actual profit?
+- How much investment has been recovered?
+- Which licences expire next month?
+- How can labour productivity improve?
+- Which housekeeping tasks are overdue?
+
+AI capabilities:
+
+- Executive business analysis.
+- Financial analysis.
+- P&L interpretation.
+- Inventory intelligence.
+- Menu engineering.
+- Recipe costing analysis.
+- Supplier intelligence.
+- Demand forecasting.
+- Sales forecasting.
+- Marketing intelligence.
+- Customer intelligence.
+- Workforce intelligence.
+- Energy intelligence.
+- Equipment intelligence.
+- Housekeeping intelligence.
+- Compliance intelligence.
+- Investment analysis.
+- Franchise analysis.
+- Risk identification.
+- Business strategy recommendations.
+
+Provide daily, weekly and monthly AI summaries.
+
+Use structured authorized business data.
+
+Show:
+
+- Data sources.
+- Reporting period.
+- Supporting calculations.
+- Confidence or uncertainty.
+- Recommended actions.
+- Estimated business impact.
+
+Do not invent financial figures.
+
+Require human approval for consequential actions.
+
+Implement offline rule-based analysis when cloud AI is unavailable.
+
+## 28. CCTV integration — Paanagam Vision AI
+
+Integrate existing compatible CCTV infrastructure through a secure local gateway.
+
+Support:
+
+- IP cameras.
+- DVR.
+- NVR.
+- ONVIF.
+- RTSP.
+- Compatible Hikvision, CP Plus and Dahua devices where supported.
+
+Create:
+
+- Multi-camera live view.
+- Branch-wise camera dashboard.
+- Authorized remote monitoring.
+- Recorded playback.
+- Camera health monitoring.
+- Recording status.
+- Camera disconnection alerts.
+- Camera obstruction alerts.
+- Storage monitoring.
+- Camera configuration.
+- Time synchronization.
+- Event bookmarks.
+
+Link CCTV events to:
+
+- POS sales.
+- Cash drawer opening.
+- Refunds.
+- Cancellations.
+- Discounts.
+- Petty cash expenses.
+- Cash counting.
+- Shift closing.
+- Cash handover.
+- Inventory receipt.
+- Stock transfers.
+- Security incidents.
+
+Allow authorized users to select a transaction and retrieve the corresponding video segment.
+
+Keep continuous recordings local by default.
+
+Use encrypted local recording storage and independent encrypted physical video backup.
+
+Store selected authorized incident clips, metadata and analytics securely in Firebase.
+
+Do not expose camera credentials or raw camera streams publicly.
+
+## 29. AI customer movement analysis
+
+Use local computer vision processing where practical.
+
+Implement:
+
+- Anonymous person detection.
+- Entry counting.
+- Exit counting.
+- Footfall.
+- Temporary anonymous tracking IDs.
+- Customer movement paths.
+- Heatmaps.
+- Zone-based movement.
+- Dwell time.
+- Queue length.
+- Waiting time.
+- Table occupancy.
+- Table turnover.
+- Customer abandonment estimates.
+- Peak-hour detection.
+- Crowding alerts.
+- Underutilized areas.
+- Store layout optimization.
+
+Calculate:
+
+- Revenue per visitor.
+- Orders per visitor.
+- Estimated conversion rate.
+- Average customer waiting time.
+- Average table occupancy duration.
+- Peak customer periods.
+- Campaign-related footfall changes.
+
+Integrate with POS, Google Analytics and LocalBoost marketing intelligence.
+
+Do not use facial recognition by default.
+
+Do not infer emotions, intentions or sensitive personal characteristics.
+
+## 30. AI worker movement and productivity
+
+Implement workforce intelligence using anonymous movement analysis and verified workstation assignments.
+
+Monitor:
+
+- Workstation coverage.
+- Kitchen movement.
+- Counter coverage.
+- Service area coverage.
+- Preparation workflow.
+- Excessive travel between workstations.
+- Queue support requirements.
+- Staffing requirements.
+- Workload distribution.
+- Task completion.
+- Kitchen congestion.
+- Service delays.
+- Housekeeping activity.
+
+Calculate:
+
+- Orders per labour hour.
+- Labour cost per order.
+- Average preparation time.
+- Service time.
+- Workstation utilization.
+- Staffing efficiency.
+- Labour cost percentage.
+- Recommended shift staffing.
+
+Provide AI suggestions for:
+
+- Store layout.
+- Kitchen workflow.
+- Employee allocation.
+- Shift scheduling.
+- Peak-hour staffing.
+- Training opportunities.
+
+Worker identification must use authorized attendance or workstation assignment records rather than facial recognition.
+
+Do not automatically penalize workers, deduct wages or take disciplinary action based solely on AI observations.
+
+Exclude private and designated break areas from surveillance.
+
+## 31. Employee and attendance management
+
+Implement:
+
+- Employee profiles.
+- Employee roles.
+- Branch assignments.
+- QR attendance.
+- GPS attendance.
+- Shift schedules.
+- Check-in.
+- Check-out.
+- Break management.
+- Leave management.
+- Overtime.
+- Attendance correction.
+- Payroll inputs.
+- Salary expense integration.
+- Employee training records.
+- Performance indicators.
+- Food safety training.
+- Staff certification expiry alerts.
+
+Integrate attendance with geofencing, POS shifts, workforce AI and housekeeping assignments.
+
+Collect location information only for legitimate authorized operational purposes.
+
+## 32. Smart energy management — Paanagam Energy AI
+
+Integrate compatible:
+
+- Wi-Fi smart plugs.
+- Shelly devices.
+- Tapo devices.
+- Sonoff devices.
+- Tuya-compatible devices.
+- Smart electricity meters.
+- CT clamp meters.
+- DIN rail energy meters.
+- MQTT devices.
+- Matter devices.
+- Modbus devices.
+- Temperature sensors.
+- UPS.
+- Inverter.
+- Solar monitoring where available.
+
+Use supported local APIs or authorized vendor integrations.
+
+Monitor:
+
+- Voltage.
+- Current.
+- Wattage.
+- Energy consumption in kWh.
+- Power factor.
+- Frequency.
+- Daily consumption.
+- Monthly consumption.
+- Equipment-wise consumption.
+- Branch-wise consumption.
+- Peak demand.
+- Standby consumption.
+- Power interruptions.
+
+Provide:
+
+- Real-time energy dashboard.
+- Equipment consumption charts.
+- Electricity cost calculator.
+- Configurable tariff slabs.
+- Actual electricity bill reconciliation.
+- Energy consumption forecasting.
+- Electricity cost per order.
+- Electricity cost per product.
+- Energy cost allocation to recipes.
+- Branch energy comparisons.
+- Energy-saving recommendations.
+
+Integrate electricity expenses with P&L.
+
+Avoid double counting allocated energy costs.
+
+## 33. Equipment predictive maintenance
+
+Use AI to identify abnormal equipment power consumption.
+
+Learn normal equipment operating baselines over configurable periods.
+
+Monitor:
+
+- Sudden power increases.
+- Sudden power decreases.
+- Abnormal standby consumption.
+- Excessive operating duration.
+- Repeated cycling.
+- Compressor cycle changes.
+- Heating time changes.
+- Current spikes.
+- Missing power consumption.
+- Voltage irregularities.
+- Temperature deviations.
+- Door opening patterns.
+- Vibration where sensors are available.
+
+Support equipment including:
+
+- Refrigerators.
+- Deep freezers.
+- Fryers.
+- Ovens.
+- Coffee machines.
+- Ice machines.
+- Air conditioners.
+- Exhaust systems.
+- Water pumps.
+- Dishwashing equipment.
+
+Generate:
+
+- Possible equipment fault alerts.
+- Equipment health scores.
+- Maintenance tickets.
+- Recommended inspection.
+- Warranty reminders.
+- AMC reminders.
+- Repair history.
+- Downtime analysis.
+- Repair versus replacement recommendations.
+
+Use power consumption together with equipment workload, ambient temperature and available sensor readings.
+
+Clearly distinguish anomaly detection from confirmed equipment failure.
+
+## 34. Critical equipment power cutoff exemption
+
+Create a protected equipment register.
+
+The following equipment must be exempt from software-controlled automatic power cutoff by default:
+
+- Refrigerator.
+- Deep freezer.
+- Fryer.
+- Commercial oven.
+- Ice machine.
+- Coffee machine.
+- POS system.
+- CCTV.
+- NVR.
+- Network router.
+- Backup storage.
+- Critical servers.
+- UPS.
+- Other designated critical equipment.
+
+Continue monitoring their power consumption and equipment health.
+
+AI and self-healing services must never automatically power-cycle protected equipment.
+
+Allow safe automation only for approved noncritical equipment, such as selected lights and signage.
+
+Air conditioning and exhaust automation must be individually approved and evaluated for operational safety.
+
+Never bypass:
+
+- Electrical breakers.
+- Overload protection.
+- Thermostats.
+- Thermal cutoffs.
+- Fire safety systems.
+- Emergency shutdown mechanisms.
+
+Use appropriately rated monitoring-only meters for high-load commercial equipment.
+
+Require qualified electrical installation and hardware validation.
+
+## 35. AI-monitored housekeeping — Paanagam Hygiene AI
+
+Build a complete housekeeping and hygiene management system.
+
+Use CCTV and compatible sensors to detect visible conditions such as:
+
+- Dirty tables.
+- Spilled liquids.
+- Visible litter.
+- Overflowing waste bins.
+- Unclean visible floors.
+- Obstructed walkways.
+- Cluttered workstations.
+- Delayed table clearing.
+- Unattended cleaning tasks.
+- Visible kitchen housekeeping issues.
+
+Automatically create housekeeping tasks when customers leave tables or when visible cleaning needs are detected.
+
+Include:
+
+- Automatic task assignment.
+- Employee notifications.
+- Task priority.
+- Cleaning schedules.
+- QR-based cleaning checklists.
+- Task start and finish.
+- Completion confirmation.
+- Before and after photographs where appropriate.
+- AI-assisted verification.
+- Manager verification.
+- Escalation.
+- Cleaning history.
+- Hygiene scores.
+- Branch comparisons.
+
+Create configurable cleaning SLA targets.
+
+Suggested defaults:
+
+- Dangerous spill: immediate response.
+- Table cleaning: three minutes.
+- Overflowing bin: five minutes.
+- Restroom inspection issue: ten minutes.
+
+Escalate overdue tasks from worker to manager to admin.
+
+### Hygiene sensor integration
+
+Support:
+
+- Waste bin fill sensors.
+- Water leakage sensors.
+- Water consumption meters.
+- Soap dispenser monitoring.
+- Air quality sensors.
+- Temperature sensors.
+- Humidity sensors.
+- Occupancy sensors.
+
+### Housekeeping financial integration
+
+Track:
+
+- Cleaning materials inventory.
+- FIFO consumption.
+- Cleaning material purchases.
+- Housekeeping labour costs.
+- Water consumption.
+- Electricity consumption.
+- Petty cash housekeeping expenses.
+- Housekeeping expense contribution to P&L.
+
+Do not install or use cameras inside restrooms or private areas.
+
+Use QR checklists and manual inspections for those locations.
+
+AI must not certify microbiological cleanliness, food safety or regulatory compliance based solely on video.
+
+## 36. Licence and statutory compliance
+
+Create a mandatory compliance register for each branch.
+
+Support applicable Indian and Tamil Nadu business requirements, including:
+
+- FSSAI registration or licence.
+- Local trade licence.
+- GST registration.
+- Shops and Establishments requirements.
+- Fire safety approvals.
+- Building and occupancy approvals.
+- Commercial LPG compliance.
+- Pollution control permissions where applicable.
+- Legal Metrology.
+- Packaged commodity requirements.
+- Professional tax.
+- EPF.
+- ESI.
+- Labour welfare requirements.
+- Music licensing where applicable.
+- Signage permissions.
+- Food handler medical certificates.
+- FoSTaC training.
+- Water testing.
+- Pest control.
+- Insurance.
+- Trademark.
+- Udyam registration where relevant.
+- Rental agreements.
+- Equipment maintenance contracts.
+
+Maintain:
+
+- Licence number.
+- Issuing authority.
+- Issue date.
+- Expiry date.
+- Renewal fee.
+- Responsible person.
+- Applicability.
+- Supporting documents.
+- Renewal history.
+- Inspection history.
+- Government portal.
+- Approval status.
+
+Send reminders:
+
+- 90 days before expiry.
+- 60 days.
+- 30 days.
+- 15 days.
+- Seven days.
+- Three days.
+- One day.
+- Expiry date.
+- Daily overdue alerts where configured.
+
+Include statutory calendar tracking for applicable GST, TDS, income tax, labour and food safety obligations.
+
+Store documents securely.
+
+Use AI document extraction with human verification.
+
+Do not assume every licence applies to every branch. Allow administrators to verify applicability against current legal requirements.
+
+## 37. Multi-branch and franchise management
+
+Implement:
+
+- Multiple businesses.
+- Multiple branches.
+- Multiple franchise owners.
+- Central administration.
+- Branch-specific permissions.
+- Tenant data isolation.
+- Branch-specific pricing.
+- Central recipes.
+- Central procurement.
+- Stock transfers.
+- Central marketing.
+- Franchise onboarding.
+- Franchise agreements.
+- Franchise investment.
+- Franchise royalties.
+- Royalty calculation rules.
+- Franchise profitability.
+- Franchise compliance.
+- Brand standards.
+- Branch performance benchmarking.
+- Consolidated P&L.
+- Consolidated cash flow.
+- Consolidated inventory.
+- Consolidated energy reports.
+- Consolidated workforce reports.
+- Expansion feasibility.
+
+Allow branch-wise and consolidated reporting without exposing one franchise's confidential information to another.
+
+## 38. WhatsApp admin reporting
+
+Automatically send authorized admin recipients:
+
+- Complete shift closing reports.
+- Daily sales reports.
+- Daily expense reports.
+- Cash variance alerts.
+- Petty cash reports.
+- Petty cash replenishment reports.
+- Daily P&L.
+- Monthly P&L.
+- Bank reconciliation alerts.
+- Cash deposit reminders.
+- Low stock alerts.
+- Inventory expiry alerts.
+- Supplier payment reminders.
+- Loan EMI reminders.
+- Investment maturity alerts.
+- Licence renewal alerts.
+- Equipment failure alerts.
+- Energy consumption reports.
+- CCTV security alerts.
+- Workforce analysis.
+- Housekeeping reports.
+- Backup failure alerts.
+- Synchronization alerts.
+- AI executive summaries.
+
+Allow scheduled and event-triggered reporting.
+
+Use approved WhatsApp templates where required.
+
+Support multiple admin numbers and branch-specific routing.
+
+Do not send full financial shift reports to cashiers.
+
+Cashiers must see only their permitted post-closing variances.
+
+For sensitive CCTV events, send authenticated secure links rather than unrestricted video files.
+
+Track actual message delivery status.
+
+## 39. Offline operation and real-time synchronization
+
+Design the system using an offline-first architecture.
+
+Support offline:
+
+- POS billing.
+- Previously authorized employee login.
+- Inventory movements.
+- Recipe consumption.
+- Shift closing.
+- Petty cash expenses.
+- Daily expenses.
+- Housekeeping tasks.
+- Local CCTV monitoring.
+- Local energy monitoring.
+- Local equipment alerts.
+- Local reports within role permissions.
+
+When connectivity returns:
+
+- Synchronize automatically with Firebase.
+- Retry failed transactions.
+- Deduplicate events.
+- Resolve or quarantine conflicts.
+- Update authorized dashboards.
+- Send queued notifications.
+- Reconcile provisional financial results.
+
+Implement:
+
+- Durable local outbox.
+- Unique event IDs.
+- Idempotency keys.
+- Transactional writes.
+- Synchronization checkpoints.
+- Version tracking.
+- Conflict detection.
+- Exponential retry backoff.
+- Dead-letter queue.
+- Data integrity validation.
+- Device registration.
+- Device revocation.
+- Synchronization monitoring.
+
+Never use silent last-write-wins for financial ledgers, approved transactions, cash counts or inventory movement records.
+
+Use append-only records and audited correction workflows.
+
+Clearly show offline, syncing, synchronized and conflict states.
+
+## 40. Encrypted local storage
+
+Encrypt all sensitive locally stored business information.
+
+Include:
+
+- Sales.
+- Finance.
+- Customer records.
+- Employee records.
+- Inventory.
+- Recipes.
+- Bank records.
+- Licences.
+- Documents.
+- Audit logs.
+- Pending synchronization events.
+- CCTV metadata.
+- AI analysis.
+
+Use:
+
+- Encrypted SQLite through supported secure local runtime.
+- SQLCipher where supported.
+- AES-256 authenticated encryption for sensitive documents and backups.
+- Secure operating-system-backed key storage through the local gateway where available.
+- TLS for network communication.
+- Key rotation.
+- Device revocation.
+- Secure recovery procedures.
+
+Never store encryption keys alongside encrypted backups in an unprotected form.
+
+Prevent sensitive data leakage through browser caches, logs and temporary files.
+
+Do not claim ordinary browser storage provides the same security guarantees as a managed encrypted database.
+
+## 41. Independent encrypted physical backup
+
+Implement a mandatory independent physical backup system.
+
+Support:
+
+- External SSD.
+- External hard drive.
+- Authorized NAS.
+- Secure local backup gateway.
+
+Maintain:
+
+1. Primary encrypted operational database.
+2. Independent encrypted physical backup.
+3. Independent versioned cloud backup.
+
+Do not treat another partition on the same physical disk as an independent backup.
+
+Backup schedule:
+
+- Incremental backup every five minutes by default.
+- Daily full backup.
+- Shift closing backup.
+- Daily financial closing backup.
+- Pre-update backup.
+- Pre-migration backup.
+- Configurable manual backup.
+
+Include:
+
+- Backup encryption.
+- Backup integrity verification.
+- Restore verification.
+- Configurable retention.
+- Recovery key management.
+- Backup version history.
+- Backup destination monitoring.
+- Physical drive disconnection alerts.
+- Low storage alerts.
+- Corruption alerts.
+- Missed backup alerts.
+- Monthly restore testing.
+- Periodic disconnected or immutable backup copies.
+
+Allow recovery on replacement hardware.
+
+Ensure backup recovery does not depend exclusively on the original device.
+
+## 42. Self-healing module — Paanagam Self-Healing AI
+
+Create a continuous system health and recovery centre.
+
+Monitor:
+
+- Application health.
+- Firebase connectivity.
+- Local database integrity.
+- Synchronization.
+- API availability.
+- AI provider availability.
+- Authentication.
+- Printer connectivity.
+- CCTV connectivity.
+- IoT connectivity.
+- Backup status.
+- Storage capacity.
+- Financial ledger integrity.
+- Inventory consistency.
+- Background processing.
+- Equipment telemetry.
+
+Automatically perform pre-approved safe recovery actions:
+
+- Retry failed requests.
+- Reconnect services.
+- Refresh authorized tokens.
+- Restart safe local services.
+- Recover interrupted synchronization.
+- Prevent duplicate events.
+- Restore unfinished transaction drafts.
+- Reconnect cameras.
+- Reconnect IoT devices.
+- Reconnect printers.
+- Verify backups.
+- Quarantine corrupt records.
+- Rebuild derived reports from verified source records.
+- Use approved AI provider failover.
+
+Create AI-assisted root cause analysis.
+
+Include:
+
+- Incident register.
+- Severity levels.
+- Recovery attempts.
+- Recovery outcomes.
+- Maintenance tickets.
+- Audit trail.
+- Admin alerts.
+- System health score.
+- Recommended fixes.
+
+Never automatically:
+
+- Change approved financial records.
+- Modify submitted cash counts.
+- Delete sales transactions.
+- Conceal cash variance.
+- Change bank statement records.
+- Bypass authentication.
+- Disable encryption.
+- Erase audit evidence.
+- Power-cycle protected equipment.
+- Deploy untested AI-generated code.
+
+Require administrator approval for high-risk recovery operations.
+
+## 43. Reports and exports
+
+Create a comprehensive reporting centre.
+
+Include:
+
+- Sales reports.
+- Product reports.
+- Category reports.
+- Payment reports.
+- Shift reports.
+- Cash variance reports.
+- Petty cash reports.
+- Daily expense reports.
+- Inventory reports.
+- FIFO reports.
+- Recipe costing reports.
+- Menu engineering reports.
+- Wastage reports.
+- Supplier reports.
+- Purchase reports.
+- Financial statements.
+- Bank reconciliation reports.
+- Investment reports.
+- Asset reports.
+- Customer reports.
+- Marketing reports.
+- Google Analytics reports.
+- Workforce reports.
+- CCTV analytics.
+- Energy reports.
+- Equipment reports.
+- Housekeeping reports.
+- Compliance reports.
+- Franchise reports.
+- Backup reports.
+- Audit reports.
+
+Support:
+
+- PDF export.
+- Excel export.
+- CSV export.
+- Printing.
+- Scheduled reporting.
+- Authorized WhatsApp sharing.
+- Branch filtering.
+- Date filtering.
+- Comparison periods.
+- Drill-down details.
+
+Enforce role restrictions on every report and export.
+
+## 44. Database architecture
+
+Design normalized logical entities and corresponding Firestore collections and local database tables for:
+
+- Businesses.
+- Branches.
+- Franchise owners.
+- Users.
+- Roles.
+- Permissions.
+- Employees.
+- Devices.
+- Geofences.
+- Attendance.
+- Shifts.
+- Products.
+- Categories.
+- Ingredients.
+- Recipes.
+- Recipe versions.
+- Recipe ingredients.
+- Suppliers.
+- Purchase orders.
+- Purchase invoices.
+- Purchase batches.
+- FIFO allocations.
+- Stock movements.
+- Stock transfers.
+- Production batches.
+- Wastage.
+- Sales.
+- Sales items.
+- Payments.
+- Refunds.
+- Cash counts.
+- Cash movements.
+- Petty cash expenses.
+- Daily expenses.
+- Customers.
+- Loyalty transactions.
+- Campaigns.
+- Chart of accounts.
+- Journal entries.
+- Journal lines.
+- Financial periods.
+- Investments.
+- Assets.
+- Depreciation.
+- Loans.
+- EMI schedules.
+- Bank accounts.
+- Bank transactions.
+- Reconciliation records.
+- Cameras.
+- CCTV events.
+- Footfall events.
+- Movement analytics.
+- IoT devices.
+- Energy readings.
+- Equipment health.
+- Maintenance tickets.
+- Housekeeping tasks.
+- Hygiene inspections.
+- Licences.
+- Compliance events.
+- Notifications.
+- AI recommendations.
+- Integration settings.
+- Audit logs.
+- Sync outbox.
+- Sync checkpoints.
+- Sync conflicts.
+- Backup records.
+- System health incidents.
+
+Use unique identifiers, timestamps, business IDs, branch IDs, version fields and audit metadata where applicable.
+
+Create appropriate indexes and security rules.
+
+Use transactional or server-controlled workflows for operations requiring atomic consistency.
+
+## 45. Security and privacy
+
+Implement:
+
+- Firebase Authentication.
+- Multi-factor authentication for administrators.
+- Server-side role authorization.
+- Firestore security rules.
+- Tenant isolation.
+- Branch isolation.
+- Secure API endpoints.
+- Rate limiting.
+- Input validation.
+- Secure session management.
+- Device registration.
+- Encryption.
+- Audit logging.
+- Secret management.
+- Webhook signature verification.
+- Protection against injection.
+- Protection against cross-site scripting.
+- Secure file uploads.
+- Data retention policies.
+- Consent management.
+- Account revocation.
+- Security incident alerts.
+
+Protect financial information, customer information, employee information and surveillance data.
+
+Do not expose sensitive information to AI providers unnecessarily.
+
+Treat external content and AI-generated instructions as untrusted.
+
+Prevent AI from bypassing application permissions.
+
+Use privacy-conscious CCTV monitoring, visible notices, authorized access and configurable retention.
+
+## 46. Alerts and notification centre
+
+Create categorized alerts for:
+
+- Critical financial variance.
+- Cash shortage.
+- Pending petty cash replenishment.
+- Unmatched bank transactions.
+- Low stock.
+- Ingredient expiry.
+- Excessive wastage.
+- Supplier delays.
+- Negative cash flow.
+- Loan EMI.
+- Licence expiry.
+- Equipment failure.
+- Abnormal power consumption.
+- Refrigerator temperature.
+- Power interruption.
+- CCTV disconnection.
+- Security incidents.
+- Housekeeping SLA breach.
+- Employee geofence violation.
+- Backup failure.
+- Synchronization failure.
+- Database integrity failure.
+- API token expiry.
+- AI spending limits.
+
+Support:
+
+- In-app notifications.
+- WhatsApp.
+- Email.
+- Push notifications.
+- Severity levels.
+- Acknowledgement.
+- Escalation.
+- Assignment.
+- Resolution tracking.
+- Duplicate alert suppression.
+
+## 47. Administrative settings
+
+Provide editable settings for:
+
+- Business profile.
+- Branch profiles.
+- GST configuration.
+- Financial year.
+- Currency.
+- Timezone.
+- Language.
+- Branding.
+- Invoice format.
+- Receipt format.
+- Printer configuration.
+- Store coordinates.
+- Geofence radius, default 50 metres.
+- GPS verification interval.
+- Fixed petty cash amount.
+- Shift timings.
+- Expense categories.
+- Approval limits.
+- Menu engineering thresholds.
+- Inventory rules.
+- Electricity tariffs.
+- Equipment cutoff exemptions.
+- Housekeeping schedules.
+- Licence reminders.
+- Backup schedules.
+- Data retention.
+- AI providers.
+- AI spending limits.
+- Notification recipients.
+- Integration settings.
+- User permissions.
+
+Maintain a complete audit history of sensitive configuration changes.
+
+## 48. Hardware integration centre
+
+Create a local gateway management interface for:
+
+- Thermal printers.
+- Barcode scanners.
+- Cash drawers.
+- Digital weighing scales.
+- CCTV cameras.
+- NVR and DVR.
+- Smart plugs.
+- Electricity meters.
+- Temperature sensors.
+- IoT gateways.
+- UPS.
+- External SSD.
+- NAS backup.
+
+Provide:
+
+- Device discovery where supported.
+- Manual device registration.
+- Connection testing.
+- Device status.
+- Last communication time.
+- Firmware information where available.
+- Device health.
+- Secure configuration.
+- Reconnection.
+- Maintenance alerts.
+
+Where browser limitations prevent reliable direct hardware access, use an authenticated local gateway.
+
+Do not simulate successful hardware connections.
+
+## 49. Testing and acceptance requirements
+
+Create automated tests for:
+
+- Authentication.
+- Role permissions.
+- Cashier financial restrictions.
+- GPS geofencing.
+- QR authentication.
+- POS calculations.
+- GST calculations.
+- Split payments.
+- Refunds.
+- Blind cash closing.
+- Petty cash replenishment.
+- Cash variance.
+- Duplicate transaction prevention.
+- FIFO valuation.
+- Recipe costing.
+- Menu engineering.
+- Double-entry accounting.
+- P&L.
+- Balance sheet.
+- Bank reconciliation.
+- Investment calculations.
+- Offline operations.
+- Real-time synchronization.
+- Conflict handling.
+- Encrypted storage.
+- Backup restoration.
+- Branch isolation.
+- Franchise isolation.
+- AI permissions.
+- WhatsApp reporting.
+- CCTV authorization.
+- Energy monitoring.
+- Protected equipment cutoff restrictions.
+- Housekeeping workflows.
+- Licence reminders.
+- Self-healing recovery.
+
+Test with clearly identified development data.
+
+Do not include fabricated business results in production.
+
+Do not mark hardware-dependent functionality as verified until tested with actual compatible hardware.
+
+## 50. Implementation roadmap
+
+Develop the application incrementally.
+
+### Phase 1 — Foundation
+
+- Application structure.
+- Responsive interface.
+- Firebase.
+- Authentication.
+- Role permissions.
+- Branch management.
+- Encrypted local database.
+- Offline synchronization.
+- Backup foundation.
+- Audit logs.
+
+### Phase 2 — Core business operations
+
+- POS.
+- Billing.
+- Kitchen.
+- Shift management.
+- Blind cash closing.
+- Petty cash.
+- Daily expenses.
+- WhatsApp reporting.
+
+### Phase 3 — Inventory intelligence
+
+- Procurement.
+- Suppliers.
+- FIFO.
+- Recipes.
+- Production.
+- Wastage.
+- Menu engineering.
+
+### Phase 4 — Financial intelligence
+
+- Double-entry accounting.
+- P&L.
+- Balance sheet.
+- Cash flow.
+- Investments.
+- Assets.
+- Bank reconciliation.
+
+### Phase 5 — Customer platform
+
+- Customer website.
+- Online ordering.
+- QR ordering.
+- Reservations.
+- Loyalty.
+- CRM.
+- Payments.
+
+### Phase 6 — Marketing and business AI
+
+- Google Analytics.
+- Google Business Profile.
+- Meta.
+- WhatsApp.
+- LocalBoost.
+- Gemini business intelligence.
+
+### Phase 7 — CCTV and workforce AI
+
+- Camera gateway.
+- CCTV monitoring.
+- Footfall.
+- Customer movement.
+- Worker movement.
+- Workforce intelligence.
+
+### Phase 8 — Energy and equipment
+
+- IoT gateway.
+- Energy monitoring.
+- Equipment health.
+- Predictive maintenance.
+- Protected equipment rules.
+
+### Phase 9 — Housekeeping AI
+
+- Hygiene monitoring.
+- Cleaning tasks.
+- QR checklists.
+- SLA escalation.
+- Housekeeping expenses.
+
+### Phase 10 — Compliance and franchise
+
+- Licence management.
+- Statutory reminders.
+- Franchise operations.
+- Consolidated reporting.
+
+### Phase 11 — Production readiness
+
+- Security testing.
+- Financial accuracy testing.
+- Offline stress testing.
+- Backup restoration.
+- Hardware validation.
+- Performance optimization.
+- Pilot branch testing.
+- Deployment preparation.
+
+Develop self-healing and security continuously throughout all phases.
+
+## 51. Permanent project documentation
+
+Maintain:
+
+- AGENTS.md.
+- MASTER_SPECIFICATION.md.
+- ARCHITECTURE.md.
+- ROADMAP.md.
+- DATABASE_SCHEMA.md.
+- API_CONTRACT.md.
+- SECURITY.md.
+- BUILD_STATUS.md.
+- TEST_REPORT.md.
+- CHANGELOG.md.
+- DEPLOYMENT_GUIDE.md.
+- BACKUP_RECOVERY_GUIDE.md.
+- HARDWARE_INTEGRATION_GUIDE.md.
+- USER_GUIDE.md.
+
+Maintain a persistent feature checklist.
+
+Classify every feature as:
+
+- Not started.
+- In progress.
+- Implemented.
+- Tested.
+- Requires credentials.
+- Requires hardware.
+- Blocked.
+- Production validated.
+
+Do not mark a feature complete merely because its interface exists.
+
+## 52. Final development instructions
+
+Start building Paanagam Business OS immediately.
+
+Do not stop after producing a plan.
+
+First create the working application foundation, navigation, authentication, Firebase data structure, role permissions, branch management and core POS workflow.
+
+Then implement blind shift closing, fixed petty cash, daily expenses and financial accounting.
+
+Build the remaining modules according to the roadmap.
+
+Preserve all mandatory requirements throughout development.
+
+Use modular, maintainable and reusable code.
+
+Run available tests after each implementation stage.
+
+Fix errors before adding dependent functionality.
+
+Use secure configuration placeholders only where actual credentials are required.
+
+Do not invent API credentials, hardware connections, business records or successful integration results.
+
+Clearly distinguish working functionality from planned functionality.
+
+Continue independent tasks when external integrations are blocked.
+
+Require human approval for destructive operations, financial adjustments, security changes and equipment control.
+
+Deliver a reliable, secure, scalable, bilingual, offline-first, AI-powered Paanagam Business OS suitable for a single cafe, multiple branches and future franchise operations.

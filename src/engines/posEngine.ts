@@ -1,0 +1,303 @@
+import { jsPDF } from 'jspdf';
+import {
+  PaymentMethod,
+  PaymentSplit,
+  Product,
+  ProductModifier,
+  ProductSizeVariant,
+  ReceiptLanguage,
+  Sale,
+  SaleItem,
+} from '../types/domain';
+import { formatISTDate, formatISTTime } from '../utils/formatters';
+
+export interface CartLineInput {
+  product: Product;
+  qty: number;
+  selectedModifiers: ProductModifier[];
+  sizeVariant?: ProductSizeVariant;
+  substitutionOverrides?: Record<string, string>;
+}
+
+export interface CalculatedTotals {
+  items: SaleItem[];
+  subtotalPaise: number;
+  discountPaise: number;
+  taxPaise: number;
+  totalPaise: number;
+}
+
+export function resolveUnitPriceForSize(
+  product: Product,
+  sizeVariant?: ProductSizeVariant
+): number {
+  if (!sizeVariant || !product.sizeOptions || product.sizeOptions.length === 0) {
+    return product.pricePaise;
+  }
+  const match = product.sizeOptions.find((s) => s.variant === sizeVariant);
+  return match ? match.pricePaise : product.pricePaise;
+}
+
+export function calculatePosTotals(
+  lines: CartLineInput[],
+  discountPercent = 0,
+  loyaltyRedeemPaise = 0
+): CalculatedTotals {
+  let rawSubtotalPaise = 0;
+  let totalTaxPaise = 0;
+
+  const computedItems: SaleItem[] = lines.map(
+    ({ product, qty, selectedModifiers, sizeVariant }) => {
+      const basePrice = resolveUnitPriceForSize(product, sizeVariant);
+      const modifierTotalPaise = selectedModifiers.reduce((acc, m) => acc + m.pricePaise, 0);
+      const grossUnitPaise = basePrice + modifierTotalPaise;
+      const grossLinePaise = grossUnitPaise * qty;
+
+      let netLinePaise = grossLinePaise;
+      let taxPaise = 0;
+      const rate = product.taxRatePercent;
+
+      if (rate > 0) {
+        if (product.taxInclusive) {
+          netLinePaise = Math.round((grossLinePaise * 100) / (100 + rate));
+          taxPaise = grossLinePaise - netLinePaise;
+        } else {
+          netLinePaise = grossLinePaise;
+          taxPaise = Math.round((grossLinePaise * rate) / 100);
+        }
+      }
+
+      rawSubtotalPaise += netLinePaise;
+      totalTaxPaise += taxPaise;
+
+      return {
+        productId: product.id,
+        name:
+          sizeVariant && sizeVariant !== 'REGULAR'
+            ? `${product.name} (${sizeVariant})`
+            : product.name,
+        tamilName: product.tamilName,
+        qty,
+        sizeVariant: sizeVariant || 'REGULAR',
+        unitPricePaise: basePrice,
+        modifierNames: selectedModifiers.map((m) => m.name),
+        modifierIds: selectedModifiers.map((m) => m.id),
+        modifierTotalPaise,
+        taxRatePercent: rate,
+        taxPaise,
+        lineTotalPaise: netLinePaise + taxPaise,
+        fifoCostPaise: 0,
+        department: product.department,
+      };
+    }
+  );
+
+  const clampedPct = Math.max(0, Math.min(100, discountPercent));
+  const pctDiscountPaise = Math.round((rawSubtotalPaise * clampedPct) / 100);
+  const discountPaise = Math.min(rawSubtotalPaise, pctDiscountPaise + Math.max(0, loyaltyRedeemPaise));
+
+  const discountRatio =
+    rawSubtotalPaise > 0 ? (rawSubtotalPaise - discountPaise) / rawSubtotalPaise : 1;
+  const adjustedTaxPaise = Math.round(totalTaxPaise * discountRatio);
+  const totalPaise = Math.max(0, rawSubtotalPaise - discountPaise + adjustedTaxPaise);
+
+  return {
+    items: computedItems,
+    subtotalPaise: rawSubtotalPaise,
+    discountPaise,
+    taxPaise: adjustedTaxPaise,
+    totalPaise,
+  };
+}
+
+export function validateSplitPayments(
+  totalPaise: number,
+  splits: PaymentSplit[],
+  allowCredit = false
+): { valid: boolean; paidPaise: number; paymentMethod: PaymentMethod; error?: string } {
+  const paidPaise = splits.reduce((sum, s) => sum + Math.max(0, s.amountPaise), 0);
+  if (splits.length === 0 && !allowCredit) {
+    return {
+      valid: false,
+      paidPaise: 0,
+      paymentMethod: 'CASH',
+      error: 'At least one payment split is required.',
+    };
+  }
+  if (!allowCredit && paidPaise < totalPaise) {
+    return {
+      valid: false,
+      paidPaise,
+      paymentMethod: 'SPLIT',
+      error: `Payment short by ₹${((totalPaise - paidPaise) / 100).toFixed(2)}.`,
+    };
+  }
+  const paymentMethod: PaymentMethod =
+    splits.length === 0 ? 'CREDIT' : splits.length === 1 ? (splits[0].method === 'LOYALTY' ? 'SPLIT' : splits[0].method) : 'SPLIT';
+
+  return { valid: true, paidPaise, paymentMethod };
+}
+
+export function isDuplicateSaleTx(existingSales: Sale[], txId: string): boolean {
+  return existingSales.some((s) => s.txId === txId);
+}
+
+function rupeesStr(paise: number): string {
+  return (paise / 100).toFixed(2);
+}
+
+export function formatWhatsAppReceiptText(
+  sale: Sale,
+  language: ReceiptLanguage = 'bilingual'
+): string {
+  const dateStr = formatISTDate(sale.createdAt);
+  const timeStr = formatISTTime(sale.createdAt);
+
+  const itemized = sale.items
+    .map((item) => {
+      const label =
+        language === 'ta'
+          ? item.tamilName
+          : language === 'en'
+          ? item.name
+          : `${item.name} / ${item.tamilName}`;
+      return `• ${label} × ${item.qty}  —  ₹${rupeesStr(item.lineTotalPaise)}`;
+    })
+    .join('\n');
+
+  if (language === 'ta') {
+    return [
+      'பானகம் | PAANAGAM CAFÉ',
+      'காபியும் கதையும்',
+      'Valayapatty, Namakkal',
+      '',
+      `பில் எண்: ${sale.billNumber}`,
+      `தேதி: ${dateStr}`,
+      `நேரம்: ${timeStr}`,
+      '',
+      itemized,
+      '',
+      `கூட்டுத்தொகை: ₹${rupeesStr(sale.subtotalPaise)}`,
+      `தள்ளுபடி: ₹${rupeesStr(sale.discountPaise)}`,
+      `வரி (GST): ₹${rupeesStr(sale.taxPaise)}`,
+      `மொத்தம்: ₹${rupeesStr(sale.totalPaise)}`,
+      '',
+      `கட்டண முறை: ${sale.paymentMethod}`,
+      `கட்டண நிலை: ${sale.paymentStatus}`,
+      '',
+      'நன்றி! மீண்டும் வருக ☕',
+    ].join('\n');
+  }
+
+  if (language === 'en') {
+    return [
+      'PAANAGAM CAFÉ',
+      'Valayapatty, Namakkal',
+      '',
+      `Bill No: ${sale.billNumber}`,
+      `Date: ${dateStr}`,
+      `Time: ${timeStr}`,
+      '',
+      itemized,
+      '',
+      `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
+      `Discount: ₹${rupeesStr(sale.discountPaise)}`,
+      `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+      `Total: ₹${rupeesStr(sale.totalPaise)}`,
+      '',
+      `Payment Mode: ${sale.paymentMethod}`,
+      `Payment Status: ${sale.paymentStatus}`,
+      '',
+      'Thank you for visiting Paanagam Café.',
+    ].join('\n');
+  }
+
+  return [
+    'பானகம் | PAANAGAM CAFÉ',
+    'காபியும் கதையும்',
+    'Valayapatty, Namakkal',
+    '',
+    `Bill No: ${sale.billNumber}`,
+    `Date: ${dateStr}`,
+    `Time: ${timeStr}`,
+    '',
+    itemized,
+    '',
+    `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
+    `Discount: ₹${rupeesStr(sale.discountPaise)}`,
+    `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+    `Total: ₹${rupeesStr(sale.totalPaise)}`,
+    '',
+    `Payment Mode: ${sale.paymentMethod}`,
+    `Payment Status: ${sale.paymentStatus}`,
+    '',
+    'நன்றி! மீண்டும் வருக ☕',
+    'Thank you for visiting Paanagam Café.',
+  ].join('\n');
+}
+
+export function buildReceiptPdfDocument(
+  sale: Sale,
+  logoDataUrl?: string
+): jsPDF {
+  const doc = new jsPDF({ unit: 'mm', format: [80, 175] });
+  let y = 10;
+
+  if (logoDataUrl) {
+    try {
+      doc.addImage(logoDataUrl, 'JPEG', 30, y, 20, 20);
+      y += 23;
+    } catch {
+      // Fallback cleanly to text header if logo image cannot decode
+    }
+  }
+
+  doc.setFontSize(11);
+  doc.text('PAANAGAM CAFE', 40, y, { align: 'center' });
+  y += 5;
+  doc.setFontSize(8);
+  doc.text('Kaapiyum Kadhaiyum · Valayapatty, Namakkal', 40, y, { align: 'center' });
+  y += 6;
+  doc.line(5, y, 75, y);
+  y += 5;
+
+  doc.text(`Bill No: ${sale.billNumber}`, 6, y);
+  y += 4;
+  doc.text(`Date: ${formatISTDate(sale.createdAt)}  ${formatISTTime(sale.createdAt)}`, 6, y);
+  y += 4;
+  doc.text(`Order: ${sale.orderType}`, 6, y);
+  y += 5;
+  doc.line(5, y, 75, y);
+  y += 5;
+
+  for (const item of sale.items) {
+    doc.text(`${item.name} x${item.qty}`, 6, y);
+    doc.text(`Rs.${rupeesStr(item.lineTotalPaise)}`, 74, y, { align: 'right' });
+    y += 4.5;
+  }
+
+  y += 2;
+  doc.line(5, y, 75, y);
+  y += 5;
+  doc.text('Subtotal:', 6, y);
+  doc.text(`Rs.${rupeesStr(sale.subtotalPaise)}`, 74, y, { align: 'right' });
+  y += 4;
+  doc.text('Discount:', 6, y);
+  doc.text(`-Rs.${rupeesStr(sale.discountPaise)}`, 74, y, { align: 'right' });
+  y += 4;
+  doc.text('GST:', 6, y);
+  doc.text(`Rs.${rupeesStr(sale.taxPaise)}`, 74, y, { align: 'right' });
+  y += 5;
+
+  doc.setFontSize(10);
+  doc.text('TOTAL:', 6, y);
+  doc.text(`Rs.${rupeesStr(sale.totalPaise)}`, 74, y, { align: 'right' });
+  y += 6;
+
+  doc.setFontSize(8);
+  doc.text(`Payment: ${sale.paymentMethod} (${sale.paymentStatus})`, 6, y);
+  y += 7;
+  doc.text('Thank you for visiting Paanagam Cafe!', 40, y, { align: 'center' });
+
+  return doc;
+}

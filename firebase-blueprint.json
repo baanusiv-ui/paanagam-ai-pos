@@ -1,0 +1,348 @@
+{
+  "entities": {
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical cafe or franchise branch with geofence coordinates and fixed petty cash float",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "tamilName": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "geofenceRadiusMeters": { "type": "number" },
+        "pettyCashFloatPaise": { "type": "integer" },
+        "isFranchise": { "type": "boolean" },
+        "royaltyPercent": { "type": "number" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "city", "pettyCashFloatPaise", "ownerUid", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public role and branch assignment record isolated from private PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "OWNER", "ADMIN", "FRANCHISE_OWNER", "BRANCH_MANAGER", "ACCOUNTANT", "INVENTORY_MANAGER", "PURCHASE_MANAGER", "MARKETING_MANAGER", "CASHIER", "KITCHEN_STAFF", "HOUSEKEEPING_STAFF", "MAINTENANCE_STAFF", "AUDITOR", "CUSTOMER"] },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "branchId", "active", "createdAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII subcollection for user email, phone, and emergency details",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "Sale": {
+      "title": "Sale",
+      "description": "Immutable completed POS sale transaction with idempotent transaction key and GST breakdown",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "billNumber": { "type": "string", "maxLength": 48 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "shiftId": { "type": "string", "maxLength": 64 },
+        "cashierUid": { "type": "string", "maxLength": 128 },
+        "orderType": { "type": "string", "enum": ["DINE_IN", "TAKEAWAY", "DELIVERY", "QR_TABLE", "ONLINE"] },
+        "subtotalPaise": { "type": "integer" },
+        "discountPaise": { "type": "integer" },
+        "taxPaise": { "type": "integer" },
+        "totalPaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PARTIAL", "CREDIT", "REFUNDED"] },
+        "kdsStatus": { "type": "string", "enum": ["NEW", "PREPARING", "READY", "SERVED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "billNumber", "branchId", "shiftId", "cashierUid", "orderType", "subtotalPaise", "discountPaise", "taxPaise", "totalPaise", "paymentMethod", "paymentStatus", "kdsStatus", "createdAt"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Blind shift closing record tracking opening float, locked closing counts, and computed variances",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "cashierUid": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED", "REOPENED"] },
+        "openingCashPaise": { "type": "integer" },
+        "openingPettyCashPaise": { "type": "integer" },
+        "countedSalesCashPaise": { "type": "integer" },
+        "countedPettyCashPaise": { "type": "integer" },
+        "cashVariancePaise": { "type": "integer" },
+        "pettyCashVariancePaise": { "type": "integer" },
+        "replenishmentPaise": { "type": "integer" },
+        "openedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "cashierUid", "status", "openingCashPaise", "openingPettyCashPaise", "openedAt"]
+    },
+    "PettyCashExpense": {
+      "title": "PettyCashExpense",
+      "description": "Fixed petty cash imprest voucher record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "shiftId": { "type": "string", "maxLength": 64 },
+        "voucherNumber": { "type": "string", "maxLength": 48 },
+        "category": { "type": "string", "maxLength": 64 },
+        "payee": { "type": "string", "maxLength": 120 },
+        "amountPaise": { "type": "integer" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "postedToDailyExpense": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "shiftId", "voucherNumber", "category", "payee", "amountPaise", "approvalStatus", "postedToDailyExpense", "createdByUid", "createdAt"]
+    },
+    "JournalEntry": {
+      "title": "JournalEntry",
+      "description": "Balanced double-entry general ledger posting (restricted from Cashiers)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "narration": { "type": "string", "maxLength": 240 },
+        "totalDebitPaise": { "type": "integer" },
+        "totalCreditPaise": { "type": "integer" },
+        "postedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "referenceId", "narration", "totalDebitPaise", "totalCreditPaise", "postedByUid", "createdAt"]
+    },
+    "WhatsAppConfig": {
+      "title": "WhatsAppConfig",
+      "description": "Non-secret WhatsApp Business integration settings and automation switches (Admin only; API keys and secrets remain strictly server-side)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "mockMode": { "type": "boolean" },
+        "backendUrl": { "type": "string", "maxLength": 256 },
+        "mcpEndpoint": { "type": "string", "maxLength": 256 },
+        "phoneNumberId": { "type": "string", "maxLength": 64 },
+        "wabaId": { "type": "string", "maxLength": 64 },
+        "metaBusinessId": { "type": "string", "maxLength": 64 },
+        "displayNumber": { "type": "string", "maxLength": 32 },
+        "apiVersion": { "type": "string", "maxLength": 16 },
+        "auth0Issuer": { "type": "string", "maxLength": 256 },
+        "oauthResource": { "type": "string", "maxLength": 256 },
+        "selectedTemplate": { "type": "string", "maxLength": 120 },
+        "defaultReceiptFormat": { "type": "string", "enum": ["TEXT", "PDF", "LINK", "TEMPLATE"] },
+        "defaultLanguage": { "type": "string", "enum": ["en", "ta", "bilingual"] },
+        "enabledAutomations": { "type": "array", "description": "Bounded list of enabled WhatsApp automation switch keys (max 17; empty by default)" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "enabled", "mockMode", "backendUrl", "phoneNumberId", "wabaId", "metaBusinessId", "updatedByUid", "updatedAt"]
+    },
+    "WhatsAppOutboxItem": {
+      "title": "WhatsAppOutboxItem",
+      "description": "Durable WhatsApp message outbox with idempotency key and delivery lifecycle",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idempotencyKey": { "type": "string", "maxLength": 180 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "billId": { "type": "string", "maxLength": 128 },
+        "purpose": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["DISABLED", "PENDING", "QUEUED", "SENDING", "SENT", "DELIVERED", "READ", "FAILED", "UNKNOWN", "CANCELLED"] },
+        "language": { "type": "string", "enum": ["en", "ta", "bilingual"] },
+        "consentVerified": { "type": "boolean" },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "idempotencyKey", "branchId", "purpose", "status", "language", "consentVerified", "createdByUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only immutable audit log for security, financial, and WhatsApp operations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "maxLength": 48 },
+        "action": { "type": "string", "maxLength": 120 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorRole", "action", "branchId", "createdAt"]
+    },
+    "Ingredient": {
+      "title": "Ingredient",
+      "description": "Ingredient master item with multi-level classification and unit controls",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "defaultClassification": { "type": "string", "enum": ["PRIMARY", "SECONDARY", "RAW_MATERIAL", "SEMI_FINISHED", "FINISHED_PRODUCT", "OPTIONAL", "CONSUMABLE", "PACKAGING"] },
+        "unit": { "type": "string", "enum": ["kg", "g", "l", "ml", "nos", "pkt", "box", "pcs"] },
+        "reorderLevel": { "type": "integer" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "code", "name", "defaultClassification", "unit", "reorderLevel", "updatedByUid", "updatedAt"]
+    },
+    "BomRecipe": {
+      "title": "BomRecipe",
+      "description": "Multi-level BOM recipe header with version and cycle-validated approval",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "enum": ["FINISHED_PRODUCT", "SEMI_FINISHED"] },
+        "version": { "type": "integer" },
+        "yieldPortions": { "type": "integer" },
+        "approved": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "name", "targetType", "version", "yieldPortions", "approved", "updatedByUid", "updatedAt"]
+    },
+    "ProductionBatch": {
+      "title": "ProductionBatch",
+      "description": "Semi-finished batch production output and actual batch cost record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "batchNumber": { "type": "string", "maxLength": 48 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "semiFinishedIngredientId": { "type": "string", "maxLength": 64 },
+        "actualYieldQtyBase": { "type": "number" },
+        "actualTotalCostPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PLANNED", "COMPLETED", "DISCARDED"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "batchNumber", "branchId", "semiFinishedIngredientId", "actualYieldQtyBase", "actualTotalCostPaise", "status", "createdByUid", "createdAt"]
+    },
+    "WastageRecord": {
+      "title": "WastageRecord",
+      "description": "Append-only categorized inventory wastage record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "ingredientId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["PREPARATION", "PRODUCTION", "SPOILAGE", "EXPIRED", "CUSTOMER_RETURNS", "EXCESS_SERVING", "SPILLAGE", "MISSING_STOCK"] },
+        "qtyBase": { "type": "number" },
+        "estimatedLossPaise": { "type": "integer" },
+        "recordedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "ingredientId", "category", "qtyBase", "estimatedLossPaise", "recordedByUid", "createdAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Append-only idempotent inventory movement ledger",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idempotencyKey": { "type": "string", "maxLength": 180 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "ingredientId": { "type": "string", "maxLength": 64 },
+        "movementType": { "type": "string", "enum": ["GRN_RECEIVE", "POS_CONSUME", "POS_REVERSAL", "PRODUCTION_CONSUME", "PRODUCTION_OUTPUT", "WASTAGE", "ADJUSTMENT"] },
+        "qtyDeltaBase": { "type": "number" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "idempotencyKey", "branchId", "ingredientId", "movementType", "qtyDeltaBase", "actorUid", "createdAt"]
+    },
+    "BomAiRecommendation": {
+      "title": "BomAiRecommendation",
+      "description": "Admin-approval-gated AI BOM and cost optimization recommendation",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "APPROVED", "REJECTED"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "category", "title", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Cafe and franchise branch configuration documents"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public role and branch assignment profiles"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII subcollection restricted to owner or admin"
+    },
+    "/sales/{saleId}": {
+      "schema": { "$ref": "#/entities/Sale" },
+      "description": "Immutable completed POS sales"
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/Shift" },
+      "description": "Blind shift opening and closing records"
+    },
+    "/pettyCashExpenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/PettyCashExpense" },
+      "description": "Petty cash imprest vouchers"
+    },
+    "/journalEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/JournalEntry" },
+      "description": "Balanced double-entry ledger records"
+    },
+    "/whatsappConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/WhatsAppConfig" },
+      "description": "Admin-only WhatsApp Business configuration and automation switches"
+    },
+    "/whatsappOutbox/{outboxId}": {
+      "schema": { "$ref": "#/entities/WhatsAppOutboxItem" },
+      "description": "Durable WhatsApp message outbox records"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security and operational audit trail"
+    },
+    "/ingredients/{ingId}": {
+      "schema": { "$ref": "#/entities/Ingredient" },
+      "description": "Multi-classification ingredient master definitions"
+    },
+    "/bomRecipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/BomRecipe" },
+      "description": "Multi-level BOM recipe specifications (restricted from Cashiers)"
+    },
+    "/productionBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/ProductionBatch" },
+      "description": "Semi-finished kitchen batch production records"
+    },
+    "/wastageRecords/{wastageId}": {
+      "schema": { "$ref": "#/entities/WastageRecord" },
+      "description": "Append-only categorized inventory wastage ledger"
+    },
+    "/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Append-only idempotent inventory movement ledger"
+    },
+    "/bomAiRecommendations/{recId}": {
+      "schema": { "$ref": "#/entities/BomAiRecommendation" },
+      "description": "Admin-approval-gated AI BOM & profitability recommendations"
+    }
+  }
+}

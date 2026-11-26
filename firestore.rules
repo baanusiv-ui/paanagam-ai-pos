@@ -1,0 +1,445 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'jothifintech@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasRole(roleList) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in roleList;
+    }
+
+    function isValidBranch(data) {
+      return data.keys().hasAll(['id', 'name', 'city', 'pettyCashFloatPaise', 'ownerUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'tamilName', 'city', 'lat', 'lng', 'geofenceRadiusMeters', 'pettyCashFloatPaise', 'isFranchise', 'royaltyPercent', 'ownerUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.city is string && data.city.size() > 0 && data.city.size() <= 80 &&
+        data.pettyCashFloatPaise is int && data.pettyCashFloatPaise >= 0 &&
+        data.ownerUid is string && data.ownerUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'branchId', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'branchId', 'active', 'createdAt']) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120 &&
+        data.role in ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER', 'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR', 'CUSTOMER'] &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.active is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'updatedAt']) &&
+        data.uid is string && data.uid.size() <= 128 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 180)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidSale(data) {
+      return data.keys().hasAll(['id', 'billNumber', 'branchId', 'shiftId', 'cashierUid', 'orderType', 'subtotalPaise', 'discountPaise', 'taxPaise', 'totalPaise', 'paymentMethod', 'paymentStatus', 'kdsStatus', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'billNumber', 'branchId', 'shiftId', 'cashierUid', 'orderType', 'subtotalPaise', 'discountPaise', 'taxPaise', 'totalPaise', 'paymentMethod', 'paymentStatus', 'kdsStatus', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.billNumber is string && data.billNumber.size() <= 48 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.shiftId is string && data.shiftId.size() <= 64 &&
+        data.cashierUid is string && data.cashierUid.size() <= 128 &&
+        data.orderType in ['DINE_IN', 'TAKEAWAY', 'DELIVERY', 'QR_TABLE', 'ONLINE'] &&
+        data.subtotalPaise is int && data.subtotalPaise >= 0 &&
+        data.discountPaise is int && data.discountPaise >= 0 &&
+        data.taxPaise is int && data.taxPaise >= 0 &&
+        data.totalPaise is int && data.totalPaise >= 0 &&
+        data.paymentMethod is string && data.paymentMethod.size() <= 40 &&
+        data.paymentStatus in ['PAID', 'PARTIAL', 'CREDIT', 'REFUNDED'] &&
+        data.kdsStatus in ['NEW', 'PREPARING', 'READY', 'SERVED', 'CANCELLED'] &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidShift(data) {
+      return data.keys().hasAll(['id', 'branchId', 'cashierUid', 'status', 'openingCashPaise', 'openingPettyCashPaise', 'openedAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'cashierUid', 'status', 'openingCashPaise', 'openingPettyCashPaise', 'countedSalesCashPaise', 'countedPettyCashPaise', 'cashVariancePaise', 'pettyCashVariancePaise', 'replenishmentPaise', 'openedAt', 'closedAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.cashierUid is string && data.cashierUid.size() <= 128 &&
+        data.status in ['OPEN', 'CLOSED', 'REOPENED'] &&
+        data.openingCashPaise is int && data.openingCashPaise >= 0 &&
+        data.openingPettyCashPaise is int && data.openingPettyCashPaise >= 0 &&
+        data.openedAt is string && data.openedAt.size() <= 64;
+    }
+
+    function isValidPettyCashExpense(data) {
+      return data.keys().hasAll(['id', 'branchId', 'shiftId', 'voucherNumber', 'category', 'payee', 'amountPaise', 'approvalStatus', 'postedToDailyExpense', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'shiftId', 'voucherNumber', 'category', 'payee', 'amountPaise', 'approvalStatus', 'postedToDailyExpense', 'createdByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.shiftId is string && data.shiftId.size() <= 64 &&
+        data.voucherNumber is string && data.voucherNumber.size() <= 48 &&
+        data.category is string && data.category.size() <= 64 &&
+        data.payee is string && data.payee.size() <= 120 &&
+        data.amountPaise is int && data.amountPaise > 0 &&
+        data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        data.postedToDailyExpense is bool &&
+        data.createdByUid is string && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidJournalEntry(data) {
+      return data.keys().hasAll(['id', 'branchId', 'referenceId', 'narration', 'totalDebitPaise', 'totalCreditPaise', 'postedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'referenceId', 'narration', 'totalDebitPaise', 'totalCreditPaise', 'postedByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.referenceId is string && data.referenceId.size() <= 128 &&
+        data.narration is string && data.narration.size() <= 240 &&
+        data.totalDebitPaise is int && data.totalDebitPaise > 0 &&
+        data.totalCreditPaise is int && data.totalCreditPaise == data.totalDebitPaise &&
+        data.postedByUid is string && data.postedByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidWhatsAppConfig(data) {
+      return data.keys().hasAll(['id', 'enabled', 'mockMode', 'backendUrl', 'phoneNumberId', 'wabaId', 'metaBusinessId', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'mockMode', 'backendUrl', 'mcpEndpoint', 'phoneNumberId', 'wabaId', 'metaBusinessId', 'displayNumber', 'apiVersion', 'auth0Issuer', 'oauthResource', 'selectedTemplate', 'defaultReceiptFormat', 'defaultLanguage', 'enabledAutomations', 'updatedByUid', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
+        data.enabled is bool &&
+        data.mockMode is bool &&
+        data.backendUrl is string && data.backendUrl.size() <= 256 &&
+        (!('mcpEndpoint' in data) || (data.mcpEndpoint is string && data.mcpEndpoint.size() <= 256)) &&
+        data.phoneNumberId is string && data.phoneNumberId.size() <= 64 &&
+        data.wabaId is string && data.wabaId.size() <= 64 &&
+        data.metaBusinessId is string && data.metaBusinessId.size() <= 64 &&
+        (!('displayNumber' in data) || (data.displayNumber is string && data.displayNumber.size() <= 32)) &&
+        (!('apiVersion' in data) || (data.apiVersion is string && data.apiVersion.size() <= 16)) &&
+        (!('auth0Issuer' in data) || (data.auth0Issuer is string && data.auth0Issuer.size() <= 256)) &&
+        (!('oauthResource' in data) || (data.oauthResource is string && data.oauthResource.size() <= 256)) &&
+        (!('selectedTemplate' in data) || (data.selectedTemplate is string && data.selectedTemplate.size() <= 120)) &&
+        (!('defaultReceiptFormat' in data) || data.defaultReceiptFormat in ['TEXT', 'PDF', 'LINK', 'TEMPLATE']) &&
+        (!('defaultLanguage' in data) || data.defaultLanguage in ['en', 'ta', 'bilingual']) &&
+        (!('enabledAutomations' in data) || (data.enabledAutomations is list && data.enabledAutomations.size() <= 17 && (data.enabledAutomations.size() == 0 || data.enabledAutomations[0] is string))) &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidWhatsAppOutbox(data) {
+      return data.keys().hasAll(['id', 'idempotencyKey', 'branchId', 'purpose', 'status', 'language', 'consentVerified', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'idempotencyKey', 'branchId', 'billId', 'purpose', 'status', 'language', 'consentVerified', 'createdByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() <= 180 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.purpose is string && data.purpose.size() <= 64 &&
+        data.status in ['DISABLED', 'PENDING', 'QUEUED', 'SENDING', 'SENT', 'DELIVERED', 'READ', 'FAILED', 'UNKNOWN', 'CANCELLED'] &&
+        data.language in ['en', 'ta', 'bilingual'] &&
+        data.consentVerified is bool &&
+        data.createdByUid is string && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'actorRole', 'action', 'branchId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'actorRole', 'action', 'branchId', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.actorUid is string && data.actorUid.size() <= 128 &&
+        data.actorRole is string && data.actorRole.size() <= 48 &&
+        data.action is string && data.action.size() <= 120 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidIngredient(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'defaultClassification', 'unit', 'reorderLevel', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'code', 'name', 'defaultClassification', 'unit', 'reorderLevel', 'updatedByUid', 'updatedAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.code is string && data.code.size() <= 32 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.defaultClassification in ['PRIMARY', 'SECONDARY', 'RAW_MATERIAL', 'SEMI_FINISHED', 'FINISHED_PRODUCT', 'OPTIONAL', 'CONSUMABLE', 'PACKAGING'] &&
+        data.unit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs'] &&
+        data.reorderLevel is int && data.reorderLevel >= 0 &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidBomRecipe(data) {
+      return data.keys().hasAll(['id', 'productId', 'name', 'targetType', 'version', 'yieldPortions', 'approved', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'productId', 'name', 'targetType', 'version', 'yieldPortions', 'approved', 'updatedByUid', 'updatedAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.productId is string && data.productId.size() <= 64 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.targetType in ['FINISHED_PRODUCT', 'SEMI_FINISHED'] &&
+        data.version is int && data.version >= 1 &&
+        data.yieldPortions is int && data.yieldPortions >= 1 &&
+        data.approved is bool &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidProductionBatch(data) {
+      return data.keys().hasAll(['id', 'batchNumber', 'branchId', 'semiFinishedIngredientId', 'actualYieldQtyBase', 'actualTotalCostPaise', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'batchNumber', 'branchId', 'semiFinishedIngredientId', 'actualYieldQtyBase', 'actualTotalCostPaise', 'status', 'createdByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.batchNumber is string && data.batchNumber.size() <= 48 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.semiFinishedIngredientId is string && data.semiFinishedIngredientId.size() <= 64 &&
+        data.actualYieldQtyBase is number && data.actualYieldQtyBase > 0 &&
+        data.actualTotalCostPaise is int && data.actualTotalCostPaise >= 0 &&
+        data.status in ['PLANNED', 'COMPLETED', 'DISCARDED'] &&
+        data.createdByUid is string && data.createdByUid == request.auth.uid && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidWastageRecord(data) {
+      return data.keys().hasAll(['id', 'branchId', 'ingredientId', 'category', 'qtyBase', 'estimatedLossPaise', 'recordedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'ingredientId', 'category', 'qtyBase', 'estimatedLossPaise', 'recordedByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.ingredientId is string && data.ingredientId.size() <= 64 &&
+        data.category in ['PREPARATION', 'PRODUCTION', 'SPOILAGE', 'EXPIRED', 'CUSTOMER_RETURNS', 'EXCESS_SERVING', 'SPILLAGE', 'MISSING_STOCK'] &&
+        data.qtyBase is number && data.qtyBase > 0 &&
+        data.estimatedLossPaise is int && data.estimatedLossPaise >= 0 &&
+        data.recordedByUid is string && data.recordedByUid == request.auth.uid && data.recordedByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidStockMovement(data) {
+      return data.keys().hasAll(['id', 'idempotencyKey', 'branchId', 'ingredientId', 'movementType', 'qtyDeltaBase', 'actorUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'idempotencyKey', 'branchId', 'ingredientId', 'movementType', 'qtyDeltaBase', 'actorUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() <= 180 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.ingredientId is string && data.ingredientId.size() <= 64 &&
+        data.movementType in ['GRN_RECEIVE', 'POS_CONSUME', 'POS_REVERSAL', 'PRODUCTION_CONSUME', 'PRODUCTION_OUTPUT', 'WASTAGE', 'ADJUSTMENT'] &&
+        data.qtyDeltaBase is number &&
+        data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidBomAiRecommendation(data) {
+      return data.keys().hasAll(['id', 'category', 'title', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'category', 'title', 'status', 'reviewedByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.category is string && data.category.size() <= 64 &&
+        data.title is string && data.title.size() <= 160 &&
+        data.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isVerified() && (request.auth.uid == adminUid || isAdmin());
+      allow list, write: if false;
+    }
+
+    match /test/connection {
+      allow get: if true;
+    }
+
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId) && isVerified();
+      allow list: if isVerified();
+      allow create, update: if isValidId(branchId) && isAdmin() && isValidBranch(incoming());
+      allow delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
+        isAdmin() || (request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'CUSTOMER')
+      );
+      allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == userId &&
+          incoming().uid == existing().uid &&
+          incoming().role == existing().role &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
+        )
+      );
+      allow delete: if false;
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && isVerified() && (request.auth.uid == userId || isAdmin());
+        allow list: if false;
+        allow create, update: if isValidId(userId) && isValidId(docId) && isVerified() && isValidUserPrivate(incoming()) && (request.auth.uid == userId && incoming().uid == request.auth.uid || isAdmin());
+        allow delete: if false;
+      }
+    }
+
+    match /sales/{saleId} {
+      allow get: if isValidId(saleId) && isVerified() && (
+        isAdmin() ||
+        hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR', 'KITCHEN_STAFF']) ||
+        existing().cashierUid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        resource.data.cashierUid == request.auth.uid
+      );
+      allow create: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
+        incoming().cashierUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
+        incoming().cashierUid == existing().cashierUid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (hasRole(['KITCHEN_STAFF', 'BRANCH_MANAGER']) && incoming().diff(existing()).affectedKeys().hasOnly(['kdsStatus']))
+        );
+      allow delete: if false;
+    }
+
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId) && isVerified() && (
+        isAdmin() ||
+        existing().cashierUid == request.auth.uid ||
+        hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT'])
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        resource.data.cashierUid == request.auth.uid
+      );
+      allow create: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+        incoming().cashierUid == request.auth.uid &&
+        incoming().status == 'OPEN';
+      allow update: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+        incoming().cashierUid == existing().cashierUid &&
+        incoming().openedAt == existing().openedAt && (
+          isAdmin() ||
+          (existing().status == 'OPEN' && existing().cashierUid == request.auth.uid &&
+           incoming().status == 'CLOSED' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'countedSalesCashPaise', 'countedPettyCashPaise', 'cashVariancePaise', 'pettyCashVariancePaise', 'replenishmentPaise', 'closedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /pettyCashExpenses/{expenseId} {
+      allow get: if isValidId(expenseId) && isVerified() && (
+        isAdmin() || existing().createdByUid == request.auth.uid || hasRole(['BRANCH_MANAGER', 'ACCOUNTANT'])
+      );
+      allow list: if isVerified() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
+      allow create: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().approvalStatus == 'PENDING';
+      allow update: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) && (
+        isAdmin() ||
+        (hasRole(['BRANCH_MANAGER', 'ACCOUNTANT']) && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'postedToDailyExpense']))
+      );
+      allow delete: if false;
+    }
+
+    match /journalEntries/{entryId} {
+      allow get: if isValidId(entryId) && isVerified() && (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow list: if isVerified() && (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow create: if isValidId(entryId) && isVerified() && isValidJournalEntry(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT']) || incoming().postedByUid == request.auth.uid);
+      allow update, delete: if false;
+    }
+
+    match /whatsappConfigs/{configId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isValidId(configId) && isAdmin() && isValidWhatsAppConfig(incoming());
+      allow delete: if false;
+    }
+
+    match /whatsappOutbox/{outboxId} {
+      allow get: if isValidId(outboxId) && isVerified() && (
+        isAdmin() ||
+        existing().createdByUid == request.auth.uid ||
+        hasRole(['BRANCH_MANAGER'])
+      );
+      allow list: if isVerified() && (
+        isAdmin() ||
+        resource.data.createdByUid == request.auth.uid
+      );
+      allow create: if isValidId(outboxId) && isVerified() && isValidWhatsAppOutbox(incoming()) &&
+        incoming().createdByUid == request.auth.uid;
+      allow update: if isValidId(outboxId) && isVerified() && isValidWhatsAppOutbox(incoming()) && (
+        isAdmin() ||
+        (existing().createdByUid == request.auth.uid &&
+         existing().status == 'FAILED' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status']))
+      );
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'AUDITOR']);
+      allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /ingredients/{ingId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'KITCHEN_STAFF', 'ACCOUNTANT', 'AUDITOR']);
+      allow create, update: if isValidId(ingId) && isVerified() && isValidIngredient(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'INVENTORY_MANAGER']));
+      allow delete: if false;
+    }
+
+    match /bomRecipes/{recipeId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create, update: if isValidId(recipeId) && isVerified() && isValidBomRecipe(incoming()) &&
+        (isAdmin() || hasRole(['OWNER']));
+      allow delete: if false;
+    }
+
+    match /productionBatches/{batchId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'ACCOUNTANT', 'AUDITOR']);
+      allow create, update: if isValidId(batchId) && isVerified() && isValidProductionBatch(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
+      allow delete: if false;
+    }
+
+    match /wastageRecords/{wastageId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if isValidId(wastageId) && isVerified() && isValidWastageRecord(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
+      allow update, delete: if false;
+    }
+
+    match /stockMovements/{movementId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if isValidId(movementId) && isVerified() && isValidStockMovement(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'CASHIER']));
+      allow update, delete: if false;
+    }
+
+    match /bomAiRecommendations/{recId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER']);
+      allow create, update: if isValidId(recId) && isVerified() && isValidBomAiRecommendation(incoming()) &&
+        (isAdmin() || hasRole(['OWNER']));
+      allow delete: if false;
+    }
+  }
+}

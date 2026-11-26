@@ -1,0 +1,6 @@
+{
+  "name": "Paanagam Business OS",
+  "description": "Bilingual offline-first POS, ERP, Double-Entry Accounting, FIFO Inventory, WhatsApp Business Receipt Integration, and Gemini AI Business Operating System for Paanagam Cafe.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
