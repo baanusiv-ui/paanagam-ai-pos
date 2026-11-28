@@ -3,6 +3,7 @@ import { ShoppingBag, Sparkles, Store } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { formatINR } from '../utils/formatters';
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
+import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
 
 export const CustomerStorefrontModule: React.FC = () => {
   const { products, branches, completePosSale } = useBusinessOS();
@@ -191,20 +192,62 @@ export const CustomerStorefrontModule: React.FC = () => {
 export const CustomersMarketingGAModule: React.FC<{
   mode: 'customers_loyalty' | 'marketing_intelligence' | 'google_analytics';
 }> = ({ mode }) => {
-  const { customers } = useBusinessOS();
+  const {
+    customers,
+    customerFeedback,
+    replyToFeedback,
+    addOrSyncFeedback,
+    receiveIncomingOnlineOrder,
+    products,
+    selectedBranchId,
+    sessionUser,
+  } = useBusinessOS();
   const [ga4MeasurementId, setGa4MeasurementId] = useState('G-PAANAGAM01');
   const [ga4PropertyId, setGa4PropertyId] = useState('482910331');
+  const [loyaltyView, setLoyaltyView] = useState<'ENGINE' | 'ROSTER'>('ENGINE');
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [inboundText, setInboundText] = useState('2 filter coffee parcel order');
+  const [inboundPhone, setInboundPhone] = useState('+919842211001');
+  const [inboundFeedback, setInboundFeedback] = useState<string | null>(null);
 
   if (mode === 'customers_loyalty') {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-xl font-bold">Customers, CRM & Loyalty Consent</h1>
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            RFM segmentation, loyalty tiers, WhatsApp consent & opt-out compliance
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold">Customers, CRM & Loyalty Consent</h1>
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+              Multilingual greetings, promo footers, loyalty rules engine & customer ledger
+            </p>
+          </div>
+          <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+            <button
+              onClick={() => setLoyaltyView('ENGINE')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+                loyaltyView === 'ENGINE'
+                  ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                  : 'text-[#6B5D57] dark:text-[#B6A9A2]'
+              }`}
+            >
+              Brand & Loyalty Engine
+            </button>
+            <button
+              onClick={() => setLoyaltyView('ROSTER')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+                loyaltyView === 'ROSTER'
+                  ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                  : 'text-[#6B5D57] dark:text-[#B6A9A2]'
+              }`}
+            >
+              CRM Roster ({customers.length})
+            </button>
+          </div>
         </div>
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
+
+        {loyaltyView === 'ENGINE' ? (
+          <BrandLoyaltyConfigModule />
+        ) : (
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
@@ -239,6 +282,7 @@ export const CustomersMarketingGAModule: React.FC<{
             </tbody>
           </table>
         </div>
+        )}
       </div>
     );
   }
@@ -280,20 +324,84 @@ export const CustomersMarketingGAModule: React.FC<{
     );
   }
 
+  const handleSimulateInbound = async () => {
+    setInboundFeedback(null);
+    try {
+      const resp = await fetch('/api/intelligence/whatsapp-inbound', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser?.role || 'ADMIN',
+        },
+        body: JSON.stringify({
+          senderPhone: inboundPhone,
+          fromPhone: inboundPhone,
+          messageText: inboundText,
+          customerName: 'WhatsApp Guest',
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setInboundFeedback(data.error || 'Could not classify inbound WhatsApp payload.');
+        return;
+      }
+      if (data.intent === 'FAST_ORDER' && products[0]) {
+        const prod = products[0];
+        receiveIncomingOnlineOrder({
+          externalOrderId: `WA-${Date.now().toString().slice(-5)}`,
+          sourceProjectId: 'paanagam-intelligence',
+          channel: 'WHATSAPP',
+          branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+          customerName: 'WhatsApp Guest',
+          customerPhone: inboundPhone,
+          orderType: 'TAKEAWAY',
+          items: [
+            {
+              productId: prod.id,
+              sku: prod.sku,
+              name: prod.name,
+              qty: 1,
+              pricePaise: prod.pricePaise,
+            },
+          ],
+          totalPaise: prod.pricePaise,
+          notes: `Routed via Paanagam Intelligence (${inboundText})`,
+        });
+      }
+      addOrSyncFeedback({
+        sourceProjectId: 'paanagam-intelligence',
+        channel: 'WHATSAPP',
+        customerName: 'WhatsApp Guest',
+        customerPhone: inboundPhone,
+        rating: data.sentiment === 'NEGATIVE' ? 2 : 5,
+        sentiment: data.sentiment || 'NEUTRAL',
+        comment: `[${data.intent}] ${inboundText}`,
+        status: 'NEW',
+      });
+      setInboundFeedback(
+        `Intent: ${data.intent} (${data.sentiment}) · Suggested reply: ${data.suggestedReply}`
+      );
+    } catch {
+      setInboundFeedback('Network error contacting Paanagam Intelligence gateway.');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold">LocalBoost Marketing Intelligence</h1>
+        <h1 className="text-xl font-bold">Paanagam Intelligence — Official Meta WhatsApp, Reviews & Campaigns</h1>
         <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Local SEO, Google Business Profile insights & campaign attribution linked to FIFO margins
+          Unified LocalBoost, Google Business Profile & Meta WhatsApp Cloud API routing (Standalone CRM excluded)
         </p>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57]">Google Business Profile</p>
-          <p className="text-lg font-bold mt-1">Requires OAuth Connection</p>
+          <p className="text-xs text-[#6B5D57]">WhatsApp Gateway Route</p>
+          <p className="text-sm font-bold mt-1 text-[#1E4D3B] dark:text-[#6EE7B7]">
+            Paanagam Intelligence Cloud API
+          </p>
           <p className="text-xs text-[#6B5D57] mt-1">
-            Connect Google Business Profile in Integration Centre to pull live search & direction clicks.
+            Official Meta Cloud API · Tamil, Tanglish & English intent classification.
           </p>
         </div>
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
@@ -306,6 +414,88 @@ export const CustomersMarketingGAModule: React.FC<{
           <p className="text-lg font-bold font-mono-tabular mt-1">
             {customers.filter((c) => c.whatsappConsent && !c.optedOut).length} Verified Contacts
           </p>
+        </div>
+      </div>
+
+      {/* Inbound Intent Classifier via Paanagam Intelligence Gateway */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
+        <h2 className="text-sm font-bold">Paanagam Intelligence Inbound WhatsApp Intent Router</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+          <input
+            value={inboundPhone}
+            onChange={(e) => setInboundPhone(e.target.value)}
+            placeholder="+91..."
+            className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+          />
+          <input
+            value={inboundText}
+            onChange={(e) => setInboundText(e.target.value)}
+            placeholder="Customer WhatsApp message (EN / தமிழ் / Tanglish)..."
+            className="sm:col-span-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+          />
+          <button
+            type="button"
+            onClick={handleSimulateInbound}
+            className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold"
+          >
+            Route via Intelligence
+          </button>
+        </div>
+        {inboundFeedback && (
+          <p className="text-xs p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422]">
+            {inboundFeedback}
+          </p>
+        )}
+      </div>
+
+      {/* Customer Feedback & Review Sentiment Inbox */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold">Customer Reviews & Sentiment Inbox ({customerFeedback.length})</h2>
+        </div>
+        <div className="space-y-2.5 text-xs">
+          {customerFeedback.map((fb) => (
+            <div
+              key={fb.id}
+              className="p-3.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">
+                  {fb.customerName} · <span className="font-mono">{fb.channel}</span> · Rating {fb.rating}/5
+                </div>
+                <span className="font-mono text-[11px]">
+                  {fb.sentiment} · {fb.status}
+                </span>
+              </div>
+              <p>{fb.comment}</p>
+              {fb.replyText ? (
+                <p className="text-[#1E4D3B] dark:text-[#6EE7B7] font-medium">
+                  Reply sent: {fb.replyText}
+                </p>
+              ) : (
+                <div className="flex gap-2">
+                  <input
+                    value={replyDrafts[fb.id] || ''}
+                    onChange={(e) =>
+                      setReplyDrafts((prev) => ({ ...prev, [fb.id]: e.target.value }))
+                    }
+                    placeholder="Write response to customer..."
+                    className="flex-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-1.5"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const txt = (replyDrafts[fb.id] || '').trim() || 'Thank you for visiting Paanagam Cafe!';
+                      replyToFeedback(fb.id, txt);
+                    }}
+                    className="px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+                  >
+                    Mark Responded
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
       </div>
     </div>

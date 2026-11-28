@@ -1,16 +1,28 @@
-import React from 'react';
-import { Camera, Lock, ShieldCheck, Zap } from 'lucide-react';
+import React, { useState } from 'react';
+import { Camera, CheckCircle2, Lock, ShieldCheck, Wrench, Zap } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { formatINR } from '../utils/formatters';
 
 export const EmployeesAttendanceModule: React.FC = () => {
-  const { employees } = useBusinessOS();
+  const {
+    employees,
+    recipes,
+    staffSopAcknowledgements,
+    acknowledgeSopTraining,
+    payrollRuns,
+    generateMonthlyPayroll,
+    approveAndPayPayroll,
+  } = useBusinessOS();
+  const [selectedTrainingRecipeId, setSelectedTrainingRecipeId] = useState(recipes[0]?.id || '');
+  const [monthLabel, setMonthLabel] = useState('2026-11');
+  const [payrollMsg, setPayrollMsg] = useState<string | null>(null);
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold">Employees, Attendance & FoSTaC Certifications</h1>
+        <h1 className="text-xl font-bold">Employees, Attendance, SOP Training & Payroll</h1>
         <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Geofenced shift check-ins, registered devices & food-safety certificate expiry alerts
+          Geofenced shift check-ins, FoSTaC alerts, bilingual SOP training sign-offs & GL payroll disbursement
         </p>
       </div>
       <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
@@ -42,6 +54,119 @@ export const EmployeesAttendanceModule: React.FC = () => {
             ))}
           </tbody>
         </table>
+      </div>
+
+      {/* SOP Training & Staff Sign-Offs */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">SOP Training Sign-Offs & Readiness ({staffSopAcknowledgements.length})</h2>
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedTrainingRecipeId}
+              onChange={(e) => setSelectedTrainingRecipeId(e.target.value)}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5"
+            >
+              {recipes.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name || r.productId} (v{r.version})
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => {
+                const rec = recipes.find((r) => r.id === selectedTrainingRecipeId);
+                if (!rec) return;
+                acknowledgeSopTraining({
+                  recipeId: rec.id,
+                  recipeName: rec.name || rec.productId,
+                  sopVersion: rec.version,
+                  quizScorePercent: 100,
+                });
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold"
+            >
+              Acknowledge SOP Training
+            </button>
+          </div>
+        </div>
+        <div className="space-y-1.5 max-h-40 overflow-y-auto">
+          {staffSopAcknowledgements.map((ack) => (
+            <div
+              key={ack.id}
+              className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex justify-between gap-3"
+            >
+              <span>
+                <strong>{ack.employeeName}</strong> · {ack.recipeName} v{ack.sopVersion}
+              </span>
+              <span className="font-mono text-[#1E4D3B] dark:text-[#6EE7B7]">
+                Quiz {ack.quizScorePercent}% ({ack.passed ? 'PASSED' : 'REVIEW'})
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Monthly Payroll Run & Double-Entry GL Posting */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">Monthly Payroll & Double-Entry GL Disbursement</h2>
+          <div className="flex items-center gap-2">
+            <input
+              value={monthLabel}
+              onChange={(e) => setMonthLabel(e.target.value)}
+              className="w-28 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 font-mono-tabular"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const runs = generateMonthlyPayroll(monthLabel);
+                setPayrollMsg(`Generated ${runs.length} payroll draft(s) for ${monthLabel}.`);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-[#6B1D2F] text-white font-semibold"
+            >
+              Generate Payroll Draft
+            </button>
+          </div>
+        </div>
+        {payrollMsg && <p className="text-[#1E4D3B] dark:text-[#6EE7B7] font-medium">{payrollMsg}</p>}
+        {payrollRuns.length === 0 ? (
+          <p className="text-[#6B5D57]">Click "Generate Payroll Draft" to stage salary & PF/ESI disbursements.</p>
+        ) : (
+          <div className="space-y-2">
+            {payrollRuns.map((run) => (
+              <div
+                key={run.id}
+                className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex flex-wrap items-center justify-between gap-2"
+              >
+                <div>
+                  <p className="font-semibold">
+                    {run.employeeName} ({run.role}) · {run.monthLabel}
+                  </p>
+                  <p className="font-mono-tabular text-[#6B5D57]">
+                    Gross {formatINR(run.grossPayPaise)} · PF {formatINR(run.pfDeductionPaise)} · ESI {formatINR(run.esiDeductionPaise)} · Net {formatINR(run.netPayPaise)}
+                  </p>
+                </div>
+                {run.status === 'PAID' ? (
+                  <span className="font-mono text-[#1E4D3B] font-semibold">
+                    PAID ({run.journalEntryId})
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const res = approveAndPayPayroll(run.id);
+                      setPayrollMsg(res.ok ? `Disbursed ${run.employeeName} & posted GL entry.` : res.error || 'Failed');
+                    }}
+                    className="px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+                  >
+                    Approve & Post GL
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -125,7 +250,11 @@ export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_in
 export const EnergyEquipmentModule: React.FC<{
   mode: 'energy_management' | 'equipment_maintenance';
 }> = ({ mode }) => {
-  const { energyDevices } = useBusinessOS();
+  const {
+    energyDevices,
+    equipmentMaintenance,
+    completeMaintenanceTask,
+  } = useBusinessOS();
 
   return (
     <div className="space-y-6">
@@ -194,18 +323,57 @@ export const EnergyEquipmentModule: React.FC<{
           </div>
         ))}
       </div>
+
+      {/* Preventive Maintenance Schedule */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs">
+        <h2 className="text-sm font-bold flex items-center gap-2">
+          <Wrench className="w-4 h-4 text-[#6B1D2F]" />
+          Preventive Equipment Maintenance Schedule ({equipmentMaintenance.length})
+        </h2>
+        <div className="space-y-2">
+          {equipmentMaintenance.map((m) => (
+            <div
+              key={m.id}
+              className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex flex-wrap items-center justify-between gap-2"
+            >
+              <div>
+                <p className="font-semibold">
+                  {m.equipmentName} · {m.taskType}
+                </p>
+                <p className="text-[#6B5D57]">
+                  Due: {m.nextDueAt} · Every {m.frequencyDays}d · Tech: {m.technician} ·{' '}
+                  {m.isProtectedEquipment ? 'Protected Asset (No Auto-Cutoff)' : 'Standard'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-semibold">{m.status}</span>
+                {m.status !== 'COMPLETED' && (
+                  <button
+                    type="button"
+                    onClick={() => completeMaintenanceTask(m.id, 'Verified during scheduled check')}
+                    className="px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+                  >
+                    Complete Task
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 };
 
 export const HousekeepingModule: React.FC = () => {
-  const { housekeepingTasks, updateHousekeepingStatus } = useBusinessOS();
+  const { housekeepingTasks, updateHousekeepingStatus, dailyChecklists, toggleChecklistItem } =
+    useBusinessOS();
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-bold">Paanagam Hygiene AI & Housekeeping</h1>
+        <h1 className="text-xl font-bold">Paanagam Hygiene AI, Housekeeping & Daily Checklists</h1>
         <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Configurable SLA escalation (Immediate spill · 3m table · 10m QR restroom check, zero restroom cameras)
+          Configurable SLA escalation (Immediate spill · 3m table · 10m QR restroom check, zero restroom cameras) & Opening/Closing checklists
         </p>
       </div>
       <div className="space-y-3">
@@ -232,6 +400,42 @@ export const HousekeepingModule: React.FC = () => {
                   Mark Verified
                 </button>
               )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Opening & Closing Operational Checklists */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {dailyChecklists.map((chk) => (
+          <div
+            key={chk.id}
+            className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between font-bold">
+              <span>
+                {chk.checklistType} CHECKLIST ({chk.date})
+              </span>
+              <span className="font-mono">
+                {chk.items.filter((i) => i.done).length}/{chk.items.length} Done
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {chk.items.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => toggleChecklistItem(chk.id, it.id)}
+                  className="w-full p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex items-center justify-between gap-2 text-left"
+                >
+                  <span className={it.done ? 'line-through text-[#6B5D57]' : ''}>{it.label}</span>
+                  <CheckCircle2
+                    className={`w-4 h-4 shrink-0 ${
+                      it.done ? 'text-[#1E4D3B]' : 'text-[#6B5D57]/40'
+                    }`}
+                  />
+                </button>
+              ))}
             </div>
           </div>
         ))}

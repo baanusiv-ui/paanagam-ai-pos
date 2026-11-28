@@ -1,17 +1,43 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Clock, Lock, Plus, RotateCcw, ShieldAlert } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Globe, Lock, Plus, RotateCcw, ShieldAlert, Thermometer, XCircle } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngine';
-import { DailyExpense, DenominationCount, KdsStatus } from '../types/domain';
-import { formatINR, formatISTTime } from '../utils/formatters';
+import { DailyExpense, DenominationCount, FoodSafetyChecklistItem, KdsStatus } from '../types/domain';
+import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
 import { canViewFinancialSecrets } from '../utils/rbac';
 
 export const OrdersKitchenModule: React.FC = () => {
-  const { sales, updateKdsStatus, cancelOrRefundSale } = useBusinessOS();
+  const {
+    sales,
+    products,
+    activeShift,
+    selectedBranchId,
+    updateKdsStatus,
+    cancelOrRefundSale,
+    onlineOrderRequests,
+    receiveIncomingOnlineOrder,
+    acceptOnlineOrderRequest,
+    rejectOnlineOrderRequest,
+    returnRefunds,
+    foodSafetyChecklists,
+    submitFoodSafetyChecklist,
+  } = useBusinessOS();
+
+  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+
+  const [subTab, setSubTab] = useState<'kds' | 'online' | 'refunds' | 'safety'>('kds');
   const [dept, setDept] = useState<'ALL' | 'BEVERAGE' | 'KITCHEN' | 'BAKERY'>('ALL');
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelFeedback, setCancelFeedback] = useState<string | null>(null);
+  const [onlineMsg, setOnlineMsg] = useState('');
+
+  // Food Safety Form State
+  const [chillerTemp, setChillerTemp] = useState('3.6°C');
+  const [freezerTemp, setFreezerTemp] = useState('-18.2°C');
+  const [milkBoilTemp, setMilkBoilTemp] = useState('82.0°C');
+  const [allergenVerified, setAllergenVerified] = useState(true);
+  const [safetyMsg, setSafetyMsg] = useState('');
 
   const activeTickets = useMemo(() => {
     return sales.filter((s) => {
@@ -19,6 +45,8 @@ export const OrdersKitchenModule: React.FC = () => {
       return s.items.some((i) => i.department === dept);
     });
   }, [sales, dept]);
+
+  const pendingOnlineCount = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
 
   const nextStatus = (curr: KdsStatus): KdsStatus | null => {
     if (curr === 'NEW') return 'PREPARING';
@@ -43,156 +71,467 @@ export const OrdersKitchenModule: React.FC = () => {
     setCancelReason('');
   };
 
+  const handleSimulateWebsiteOrder = () => {
+    const firstProd = products[0];
+    if (!firstProd) return;
+    const res = receiveIncomingOnlineOrder({
+      externalOrderId: `WEB-${Math.floor(1000 + Math.random() * 9000)}`,
+      sourceProjectId: 'paanagam-intelligence',
+      channel: 'WEBSITE',
+      branchId,
+      customerName: 'Karthik Subramanian',
+      customerPhone: '+919842211009',
+      orderType: 'TAKEAWAY',
+      items: [
+        {
+          productId: firstProd.id,
+          sku: firstProd.sku,
+          name: firstProd.name,
+          qty: 2,
+          pricePaise: firstProd.pricePaise,
+        },
+      ],
+      totalPaise: firstProd.pricePaise * 2,
+      notes: 'Website pickup staging test',
+    });
+    if (res.ok) {
+      setOnlineMsg(`Received ${res.order.externalOrderId} into review inbox.`);
+    }
+  };
+
+  const handleSubmitSafety = (e: React.FormEvent) => {
+    e.preventDefault();
+    const items: FoodSafetyChecklistItem[] = [
+      {
+        id: 'chk_chiller',
+        label: 'Dairy & Milk Chiller Core Temp (0–4°C)',
+        category: 'CCP_TEMP',
+        checked: true,
+        readingValue: chillerTemp,
+      },
+      {
+        id: 'chk_freezer',
+        label: 'Deep Freezer Core Temp (-18°C or below)',
+        category: 'CCP_TEMP',
+        checked: true,
+        readingValue: freezerTemp,
+      },
+      {
+        id: 'chk_milk_boil',
+        label: 'Aavin Milk Pasteurization Hold (>75°C)',
+        category: 'CCP_TEMP',
+        checked: true,
+        readingValue: milkBoilTemp,
+      },
+      {
+        id: 'chk_allergen',
+        label: 'Nut / Dairy / Gluten Allergen Cross-Contact Check',
+        category: 'ALLERGEN',
+        checked: allergenVerified,
+        readingValue: allergenVerified ? 'VERIFIED' : 'ATTENTION',
+      },
+    ];
+    submitFoodSafetyChecklist({
+      branchId,
+      date: formatISTDate(new Date().toISOString()),
+      shiftId: activeShift?.id || 'shift_current',
+      items,
+    });
+    setSafetyMsg('FSSAI Critical Control Point (CCP) food safety log recorded.');
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold">Orders & Kitchen Display System (KDS)</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Department-routed preparation tickets · Prep-state-aware BOM stock reversal on cancellation
+            Department KDS tickets · Website/WhatsApp Online Orders Inbox · Returns & Refunds · FSSAI CCP Checklists
           </p>
         </div>
-        <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
-          {(['ALL', 'BEVERAGE', 'KITCHEN', 'BAKERY'] as const).map((d) => (
+        <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+          {(
+            [
+              { id: 'kds', label: 'Live KDS' },
+              { id: 'online', label: `Online Orders (${pendingOnlineCount})` },
+              { id: 'refunds', label: `Refunds Ledger (${returnRefunds.length})` },
+              { id: 'safety', label: `Food Safety (${foodSafetyChecklists.length})` },
+            ] as const
+          ).map((t) => (
             <button
-              key={d}
-              onClick={() => setDept(d)}
+              key={t.id}
+              onClick={() => setSubTab(t.id)}
               className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                dept === d ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm' : ''
+                subTab === t.id
+                  ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                  : ''
               }`}
             >
-              {d}
+              {t.label}
             </button>
           ))}
         </div>
       </div>
 
-      {cancelFeedback && (
-        <div className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#D99B26]/50 text-xs flex items-center justify-between gap-2">
-          <span>{cancelFeedback}</span>
-          <button
-            type="button"
-            onClick={() => setCancelFeedback(null)}
-            className="text-[11px] underline text-[#6B1D2F] dark:text-[#EAB344]"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {subTab === 'kds' && (
+        <>
+          <div className="flex justify-end">
+            <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+              {(['ALL', 'BEVERAGE', 'KITCHEN', 'BAKERY'] as const).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDept(d)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+                    dept === d ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm' : ''
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {activeTickets.map((ticket) => {
-          const nxt = nextStatus(ticket.kdsStatus);
-          const isCancelled =
-            ticket.kdsStatus === 'CANCELLED' || ticket.paymentStatus === 'REFUNDED';
-          const isCancellingThis = cancellingId === ticket.id;
-          return (
-            <div
-              key={ticket.id}
-              className={`p-4 rounded-xl bg-white dark:bg-[#1D1716] border flex flex-col justify-between space-y-3 ${
-                isCancelled
-                  ? 'border-red-300 dark:border-red-900/60 opacity-80'
-                  : 'border-[#E6DDD0] dark:border-[#2E2422]'
-              }`}
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                    {ticket.billNumber}
-                  </span>
-                  <span className="flex items-center gap-1 text-[#6B5D57]">
-                    <Clock className="w-3.5 h-3.5" />
-                    {formatISTTime(ticket.createdAt)}
-                  </span>
-                </div>
-                <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                  {ticket.orderType} {ticket.tableNumber ? `· Table ${ticket.tableNumber}` : ''} ·{' '}
-                  <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
-                    {ticket.kdsStatus}
-                  </span>
-                </div>
-                {ticket.stockReversalApplied && (
-                  <div className="text-[11px] font-medium text-[#6B1D2F] dark:text-[#EAB344] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 rounded-lg">
-                    {ticket.stockReversalApplied === 'STOCK_RESTORED'
-                      ? 'Cancelled before prep: Stock restored'
-                      : 'Cancelled after prep: CUSTOMER_RETURNS wastage logged'}
-                    {ticket.cancellationReason ? ` (${ticket.cancellationReason})` : ''}
-                  </div>
-                )}
-                <ul className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422] text-sm pt-1">
-                  {ticket.items.map((item, idx) => (
-                    <li key={idx} className="py-1.5 flex justify-between">
-                      <span>
-                        {item.qty}× {item.name}
+          {cancelFeedback && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#D99B26]/50 text-xs flex items-center justify-between gap-2">
+              <span>{cancelFeedback}</span>
+              <button
+                type="button"
+                onClick={() => setCancelFeedback(null)}
+                className="text-[11px] underline text-[#6B1D2F] dark:text-[#EAB344]"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {activeTickets.map((ticket) => {
+              const nxt = nextStatus(ticket.kdsStatus);
+              const isCancelled =
+                ticket.kdsStatus === 'CANCELLED' || ticket.paymentStatus === 'REFUNDED';
+              const isCancellingThis = cancellingId === ticket.id;
+              return (
+                <div
+                  key={ticket.id}
+                  className={`p-4 rounded-xl bg-white dark:bg-[#1D1716] border flex flex-col justify-between space-y-3 ${
+                    isCancelled
+                      ? 'border-red-300 dark:border-red-900/60 opacity-80'
+                      : 'border-[#E6DDD0] dark:border-[#2E2422]'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                        {ticket.billNumber}
                       </span>
-                      <span className="text-xs text-[#6B5D57]">{item.department}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
+                      <span className="flex items-center gap-1 text-[#6B5D57]">
+                        <Clock className="w-3.5 h-3.5" />
+                        {formatISTTime(ticket.createdAt)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                      {ticket.orderType} {ticket.tableNumber ? `· Table ${ticket.tableNumber}` : ''} ·{' '}
+                      <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
+                        {ticket.kdsStatus}
+                      </span>
+                    </div>
+                    {ticket.stockReversalApplied && (
+                      <div className="text-[11px] font-medium text-[#6B1D2F] dark:text-[#EAB344] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 rounded-lg">
+                        {ticket.stockReversalApplied === 'STOCK_RESTORED'
+                          ? 'Cancelled before prep: Stock restored'
+                          : 'Cancelled after prep: CUSTOMER_RETURNS wastage logged'}
+                        {ticket.cancellationReason ? ` (${ticket.cancellationReason})` : ''}
+                      </div>
+                    )}
+                    <ul className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422] text-sm pt-1">
+                      {ticket.items.map((item, idx) => (
+                        <li key={idx} className="py-1.5 flex justify-between">
+                          <span>
+                            {item.qty}× {item.name}
+                          </span>
+                          <span className="text-xs text-[#6B5D57]">{item.department}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
 
-              {!isCancelled && (
-                <div className="space-y-2 pt-1">
-                  {nxt && (
-                    <button
-                      onClick={() => updateKdsStatus(ticket.id, nxt)}
-                      className="w-full py-2 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold hover:opacity-90"
-                    >
-                      Mark as {nxt}
-                    </button>
-                  )}
-
-                  {isCancellingThis ? (
-                    <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2 text-xs">
-                      <p className="text-[11px] text-[#6B5D57]">
-                        {ticket.kdsStatus === 'NEW'
-                          ? 'Pre-prep state (NEW): BOM ingredients will be restored to stock.'
-                          : `Prep state (${ticket.kdsStatus}): Perishables will log as CUSTOMER_RETURNS wastage.`}
-                      </p>
-                      <input
-                        value={cancelReason}
-                        onChange={(e) => setCancelReason(e.target.value)}
-                        placeholder="Cancellation reason..."
-                        className="w-full rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1.5 text-xs"
-                      />
-                      <div className="flex gap-1.5">
+                  {!isCancelled && (
+                    <div className="space-y-2 pt-1">
+                      {nxt && (
                         <button
-                          type="button"
-                          onClick={() => handleConfirmCancel(ticket.id)}
-                          className="flex-1 py-1.5 rounded bg-red-700 text-white font-semibold text-[11px]"
+                          onClick={() => updateKdsStatus(ticket.id, nxt)}
+                          className="w-full py-2 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold hover:opacity-90"
                         >
-                          Confirm Cancel
+                          Mark as {nxt}
                         </button>
+                      )}
+
+                      {isCancellingThis ? (
+                        <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2 text-xs">
+                          <p className="text-[11px] text-[#6B5D57]">
+                            {ticket.kdsStatus === 'NEW'
+                              ? 'Pre-prep state (NEW): BOM ingredients will be restored to stock.'
+                              : `Prep state (${ticket.kdsStatus}): Perishables will log as CUSTOMER_RETURNS wastage.`}
+                          </p>
+                          <input
+                            value={cancelReason}
+                            onChange={(e) => setCancelReason(e.target.value)}
+                            placeholder="Cancellation reason..."
+                            className="w-full rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1.5 text-xs"
+                          />
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmCancel(ticket.id)}
+                              className="flex-1 py-1.5 rounded bg-red-700 text-white font-semibold text-[11px]"
+                            >
+                              Confirm Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancellingId(null);
+                                setCancelReason('');
+                              }}
+                              className="px-2.5 py-1.5 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[11px]"
+                            >
+                              Back
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
                         <button
                           type="button"
                           onClick={() => {
-                            setCancellingId(null);
+                            setCancellingId(ticket.id);
                             setCancelReason('');
                           }}
-                          className="px-2.5 py-1.5 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[11px]"
+                          className="w-full py-1.5 rounded-lg border border-red-300 dark:border-red-900/60 text-red-700 dark:text-red-400 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/20"
                         >
-                          Back
+                          <RotateCcw className="w-3.5 h-3.5" /> Cancel / Reverse Stock
                         </button>
-                      </div>
+                      )}
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCancellingId(ticket.id);
-                        setCancelReason('');
-                      }}
-                      className="w-full py-1.5 rounded-lg border border-red-300 dark:border-red-900/60 text-red-700 dark:text-red-400 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/20"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" /> Cancel / Reverse Stock
-                    </button>
                   )}
                 </div>
-              )}
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {subTab === 'online' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+              Orders staged via <strong>Paanagam Intelligence Central Hub</strong> (Website & WhatsApp Bot). Accepting posts POS sale, FIFO consumption, and KDS ticket.
+            </p>
+            <button
+              type="button"
+              onClick={handleSimulateWebsiteOrder}
+              className="px-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#6B1D2F] dark:text-[#EAB344]" /> Stage Sample Website Order
+            </button>
+          </div>
+          {onlineMsg && (
+            <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
+              {onlineMsg}
             </div>
-          );
-        })}
-      </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {onlineOrderRequests.map((ord) => (
+              <div
+                key={ord.id}
+                className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                    {ord.externalOrderId} · {ord.channel}
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
+                      ord.status === 'PENDING_REVIEW'
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        : ord.status === 'ACCEPTED'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-red-500/15 text-red-600'
+                    }`}
+                  >
+                    {ord.status}
+                  </span>
+                </div>
+                <p className="font-semibold">
+                  {ord.customerName} ({ord.customerPhone}) · {ord.orderType}
+                </p>
+                <ul className="space-y-1 text-[#6B5D57] dark:text-[#B6A9A2]">
+                  {ord.items.map((it, idx) => (
+                    <li key={idx} className="flex justify-between font-mono-tabular">
+                      <span>
+                        {it.qty}× {it.name}
+                      </span>
+                      <span>{formatINR(it.pricePaise * it.qty)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex items-center justify-between pt-2 border-t border-[#E6DDD0]/60 dark:border-[#2E2422]">
+                  <span className="font-mono-tabular font-bold">Total: {formatINR(ord.totalPaise)}</span>
+                  {ord.status === 'PENDING_REVIEW' && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = rejectOnlineOrderRequest(ord.id, 'Kitchen busy / item unavailable');
+                          setOnlineMsg(res.ok ? `Rejected ${ord.externalOrderId}.` : res.error || 'Error');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-red-300 text-red-600 flex items-center gap-1 font-semibold"
+                      >
+                        <XCircle className="w-3.5 h-3.5" /> Reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await acceptOnlineOrderRequest(ord.id);
+                          setOnlineMsg(
+                            res.ok
+                              ? `Accepted ${ord.externalOrderId} -> POS Bill ${res.sale?.billNumber}`
+                              : res.error || 'Could not accept order.'
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white flex items-center gap-1 font-semibold"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Accept & Send to KDS
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'refunds' && (
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
+          <h3 className="text-sm font-bold">Returns & Refunds Ledger</h3>
+          {returnRefunds.length === 0 ? (
+            <p className="text-xs text-[#6B5D57]">No refunds recorded yet. Process returns from POS Billing or cancel a ticket from Live KDS.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
+                    <th className="py-2">Bill #</th>
+                    <th className="py-2">Refund Method</th>
+                    <th className="py-2 text-right">Amount</th>
+                    <th className="py-2">Stock Action</th>
+                    <th className="py-2">Reason</th>
+                    <th className="py-2">Processed By</th>
+                    <th className="py-2">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+                  {returnRefunds.map((rr) => (
+                    <tr key={rr.id}>
+                      <td className="py-2 font-mono-tabular font-semibold">{rr.billNumber}</td>
+                      <td className="py-2">{rr.refundMethod}</td>
+                      <td className="py-2 text-right font-mono-tabular">{formatINR(rr.amountPaise)}</td>
+                      <td className="py-2 font-mono-tabular">{rr.stockAction}</td>
+                      <td className="py-2">{rr.reason}</td>
+                      <td className="py-2">{rr.processedByName}</td>
+                      <td className="py-2 font-mono-tabular">{formatISTTime(rr.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {subTab === 'safety' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleSubmitSafety}
+            className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs"
+          >
+            <h3 className="text-sm font-bold flex items-center gap-1.5">
+              <Thermometer className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+              Record FSSAI Food Safety CCP Log
+            </h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Milk Chiller Temp</label>
+                <input
+                  value={chillerTemp}
+                  onChange={(e) => setChillerTemp(e.target.value)}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Freezer Temp</label>
+                <input
+                  value={freezerTemp}
+                  onChange={(e) => setFreezerTemp(e.target.value)}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[#6B5D57] mb-1">Aavin Milk Boil Hold Temp</label>
+              <input
+                value={milkBoilTemp}
+                onChange={(e) => setMilkBoilTemp(e.target.value)}
+                className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
+              />
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allergenVerified}
+                onChange={(e) => setAllergenVerified(e.target.checked)}
+              />
+              <span>Allergen separation & nut/dairy sanitization verified</span>
+            </label>
+            {safetyMsg && <p className="text-emerald-700 dark:text-emerald-400 font-semibold">{safetyMsg}</p>}
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-[#1E4D3B] text-white font-semibold"
+            >
+              Submit Food Safety Log
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs">
+            <h3 className="text-sm font-bold">Recorded Food Safety Checklists</h3>
+            <div className="space-y-3 max-h-96 overflow-y-auto">
+              {foodSafetyChecklists.map((fs) => (
+                <div
+                  key={fs.id}
+                  className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1.5"
+                >
+                  <div className="flex justify-between font-semibold">
+                    <span>
+                      {fs.date} · By {fs.completedBy}
+                    </span>
+                    <span className="font-mono-tabular text-[#6B5D57]">
+                      {formatISTTime(fs.completedAt)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+                    {fs.items.map((it) => (
+                      <div key={it.id} className="flex justify-between">
+                        <span>{it.label}</span>
+                        <span className="font-mono-tabular font-semibold">{it.readingValue}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

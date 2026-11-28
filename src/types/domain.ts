@@ -156,6 +156,8 @@ export interface Ingredient {
   category: string;
   perishable: boolean;
   semiFinishedRecipeId?: string;
+  locallyModified?: boolean;
+  syncedFromSopKey?: string;
 }
 
 export interface IngredientCostSnapshot {
@@ -267,6 +269,58 @@ export interface RecipeVersionSnapshot {
   orderTypePackaging?: Partial<Record<OrderType, RecipeIngredientLine[]>>;
 }
 
+export interface RemoteSopIngredient {
+  nameEn: string;
+  nameTa: string;
+  qty: number;
+  unit: string;
+  ratePerUnit: number;
+}
+
+export interface RemoteSopRecipe {
+  id: string;
+  sku?: string;
+  category?: string;
+  titleEn: string;
+  titleTa?: string;
+  imageUrl?: string;
+  createdAt?: string;
+  sellingPrice?: number;
+  yieldValue?: number;
+  yieldUnit?: string;
+  wastagePercent?: number;
+  packagingCost?: number;
+  targetFoodCostPercent?: number;
+  ingredients?: RemoteSopIngredient[];
+  prepStepsEn?: string[] | string;
+  prepStepsTa?: string[] | string;
+  cookingStepsEn?: string[] | string;
+  cookingStepsTa?: string[] | string;
+  ccpNotesEn?: string[] | string;
+  ccpNotesTa?: string[] | string;
+  missingRequiredFields?: string[];
+  contentHash?: string;
+  locallyModified?: boolean;
+}
+
+export interface RecipeSopDetails {
+  sourceId?: string;
+  sku?: string;
+  titleTa?: string;
+  category?: string;
+  imageUrl?: string;
+  sellingPrice?: number;
+  wastagePercent?: number;
+  prepStepsEn?: string[];
+  prepStepsTa?: string[];
+  cookingStepsEn?: string[];
+  cookingStepsTa?: string[];
+  ccpNotesEn?: string[];
+  ccpNotesTa?: string[];
+  missingFields?: string[];
+  createdAt?: string;
+}
+
 export interface Recipe {
   id: string;
   productId: string; // Product ID or Semi-Finished Reference ID
@@ -293,6 +347,9 @@ export interface Recipe {
   versionNotes?: string;
   versionHistory?: RecipeVersionSnapshot[];
   updatedAt?: string;
+  locallyModified?: boolean;
+  syncedFromSopKey?: string;
+  sopDetails?: RecipeSopDetails;
 }
 
 export interface ProductionBatch {
@@ -582,11 +639,22 @@ export interface PurchaseOrder {
   createdAt: string;
 }
 
+export type CustomerTier = 'BRONZE' | 'SILVER' | 'GOLD' | 'VIP';
+
+export interface LoyaltyLedgerActivity {
+  id: string;
+  date: string;
+  type: 'EARN_VISIT' | 'EARN_SPEND' | 'REDEEM' | 'MANUAL_ADJUST';
+  points: number;
+  balanceAfter: number;
+  note: string;
+}
+
 export interface Customer {
   id: string;
   name: string;
   phone: string;
-  tier: 'BRONZE' | 'SILVER' | 'GOLD';
+  tier: CustomerTier;
   loyaltyPoints: number;
   totalSpentPaise: number;
   visits: number;
@@ -594,6 +662,43 @@ export interface Customer {
   whatsappConsent: boolean;
   optedOut: boolean;
   lastInboundAt?: string;
+  loyaltyHistory?: LoyaltyLedgerActivity[];
+}
+
+export interface GreetingHeaderConfig {
+  enabled: boolean;
+  language: 'ta' | 'tanglish' | 'en';
+  template: string;
+}
+
+export interface PromotionalFooterConfig {
+  enabled: boolean;
+  title: string;
+  promoCode: string;
+  discountPercent: number;
+  expiryDate: string;
+  termsAndConditions: string;
+}
+
+export interface LoyaltyPointsRuleConfig {
+  enabled: boolean;
+  pointsPerVisit: number;
+  pointsPerRupeeSpent: number;
+  rewardThresholdPoints: number;
+  rewardDescription: string;
+  silverMinPoints: number;
+  goldMinPoints: number;
+  vipMinPoints: number;
+  redemptionRatePaisePerPoint: number;
+  injectInWhatsAppReceipt: boolean;
+  injectInRecipeMessages: boolean;
+}
+
+export interface BrandLoyaltyConfig {
+  greetingHeader: GreetingHeaderConfig;
+  promotionalFooter: PromotionalFooterConfig;
+  loyaltyRule: LoyaltyPointsRuleConfig;
+  updatedAt?: string;
 }
 
 export interface FixedAsset {
@@ -778,17 +883,10 @@ export interface WhatsAppTemplate {
 export interface WhatsAppConfig {
   enabled: boolean; // Disabled by default
   mockMode: boolean;
-  backendUrl: string;
-  mcpEndpoint: string;
-  githubRepo: string;
-  backendBranch: string;
-  phoneNumberId: string;
-  wabaId: string;
-  metaBusinessId: string;
+  gatewayProjectId: 'paanagam-intelligence';
+  gatewayBaseUrl: string;
+  routingChannel: 'PAANAGAM_INTELLIGENCE_META_CLOUD';
   displayNumber: string;
-  apiVersion: string;
-  auth0Issuer: string;
-  oauthResource: string;
   readScope: string;
   sendScope: string;
   selectedReceiptTemplate: string;
@@ -845,4 +943,390 @@ export interface GeminiChatTurn {
   dispatchedPhone?: string;
   dispatchedStatus?: WhatsAppOutboxStatus;
 }
+
+// =====================================================================
+// PAANAGAM CENTRAL INTELLIGENCE HUB CONNECTION CONTRACTS
+// =====================================================================
+
+export type KnownEcosystemProjectId =
+  | 'paanagam-pos'
+  | 'paanagam-intelligence';
+
+export type EcosystemProjectId = KnownEcosystemProjectId;
+
+export type IntelligenceHubStatus =
+  | 'DISCONNECTED'
+  | 'PENDING_VERIFICATION'
+  | 'CONNECTED'
+  | 'ERROR';
+
+export type IntelligenceSyncDataset =
+  | 'MENU_CATALOG'
+  | 'ONLINE_ORDERS'
+  | 'SOP_RECIPES'
+  | 'RECIPE_IMAGES'
+  | 'WHATSAPP_RECEIPTS'
+  | 'POS_DAILY_SALES_SUMMARIES'
+  | 'POS_MENU_ITEM_SALES_MIX'
+  | 'POS_CASH_UPI_RECONCILIATION'
+  | 'POS_FIFO_PURCHASE_LOTS'
+  | 'POS_STOCK_MOVEMENTS_WASTAGE'
+  | 'POS_OPERATING_LABOUR_LPG_EXPENSES'
+  | 'POS_PUBLIC_MENU_STOCK'
+  | 'SOP_APPROVED_RECIPES'
+  | 'WEBSITE_ORDERS'
+  | 'WHATSAPP_OUTBOX';
+
+export interface IntelligenceConnectionRecord {
+  id: 'default';
+  hubProjectId: 'paanagam-intelligence';
+  hubAiStudioAppId: string;
+  hubName: string;
+  endpointUrl: string;
+  knownEndpoints: string[];
+  posOriginUri: string;
+  posAppId: string;
+  posInstanceId: string;
+  firebaseProjectId: string;
+  firestoreDatabaseId: string;
+  connectionCodeUsed?: string;
+  connectionMethod: 'CODE' | 'QR' | 'MANUAL_URL' | 'CONFIG_JSON';
+  status: IntelligenceHubStatus;
+  autoReconnect: boolean;
+  lastVerifiedAt?: string;
+  lastSyncedAt?: string;
+  lastError?: string;
+  tokenTail?: string;
+  protocolVersion: '2.0-central';
+  updatedAt: string;
+  updatedByUid: string;
+}
+
+export interface IntelligenceSyncQueueItem {
+  id: string;
+  idempotencyKey: string;
+  actionType:
+    | 'MENU_CATALOG_PUSH'
+    | 'ORDER_STATUS_PUSH'
+    | 'ORDER_PULL'
+    | 'SOP_PULL'
+    | 'SOP_IMAGE_PROPOSAL_PUSH'
+    | 'WHATSAPP_RECEIPT_DISPATCH';
+  dataset: IntelligenceSyncDataset;
+  status: 'QUEUED' | 'SYNCED' | 'FAILED';
+  attempts: number;
+  maxAttempts: number;
+  nextRetryAt?: string;
+  requiresManualAction: boolean;
+  lastError?: string;
+  payloadSummary: string;
+  payload?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntelligenceSyncLogEntry {
+  id: string;
+  action: string;
+  dataset?: IntelligenceSyncDataset;
+  outcome: 'SUCCESS' | 'FAILED' | 'QUEUED' | 'BLOCKED';
+  details: string;
+  createdByUid: string;
+  createdAt: string;
+}
+
+export interface OwnFirebaseConfigRecord {
+  projectId: string;
+  apiKey: string;
+  authDomain: string;
+  storageBucket: string;
+  messagingSenderId: string;
+  appId: string;
+  measurementId?: string;
+  firestoreDatabaseId: string;
+  authorizedBackendUrl: string;
+  isDefaultManaged: boolean;
+  updatedAt: string;
+  updatedByUid: string;
+}
+
+export interface OwnFirebaseConnectionStatus {
+  connected: boolean;
+  verified: boolean;
+  projectId: string;
+  firestoreDatabaseId: string;
+  authorizedBackendUrl: string;
+  lastVerifiedAt?: string;
+  diagnosticSummary: string;
+  isDefaultManaged: boolean;
+  checks: {
+    name: string;
+    ok: boolean;
+    detail: string;
+  }[];
+}
+
+// =====================================================================
+// SOP APPROVAL WORKFLOW, RECIPE IMAGES, ALLERGENS & FOOD SAFETY
+// =====================================================================
+
+export interface SopVersionProposal {
+  id: string;
+  sourceProjectId: 'paanagam-intelligence';
+  sourceRecipeId: string;
+  sourceSopId: string;
+  sourceVersion: number;
+  localRecipeId: string;
+  localSku: string;
+  contentHash: string;
+  lastSyncedAt: string;
+  approvalStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  diffSummary: string[];
+  localEditsDetected: boolean;
+  affectsProductionPrice: boolean;
+  affectsStockLevels: boolean;
+  proposedSop: RemoteSopRecipe;
+  reviewedByUid?: string;
+  reviewedAt?: string;
+}
+
+export interface StaffSopAcknowledgement {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  recipeId: string;
+  recipeName: string;
+  sopVersion: number;
+  quizScorePercent: number;
+  passed: boolean;
+  acknowledgedAt: string;
+}
+
+export type RecipeImageTier = 1 | 2 | 3 | 4 | 5;
+
+export interface RecipeImageAsset {
+  id: string;
+  recipeId: string;
+  productId?: string;
+  sku: string;
+  recipeName: string;
+  category: string;
+  tier: RecipeImageTier;
+  url: string;
+  format: 'webp' | 'jpeg' | 'png' | 'svg';
+  contentHash: string;
+  promptHash?: string;
+  sourceProjectId: EcosystemProjectId;
+  status: 'APPROVED' | 'PENDING_APPROVAL' | 'FAILED' | 'MISSING';
+  errorMessage?: string;
+  updatedAt: string;
+}
+
+export interface RecipeImageProposal {
+  id: string;
+  recipeId: string;
+  sku: string;
+  recipeName: string;
+  sourceProjectId: EcosystemProjectId;
+  proposedUrl: string;
+  contentHash: string;
+  caption: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
+  reviewedByUid?: string;
+  reviewedAt?: string;
+}
+
+export interface FoodSafetyChecklistItem {
+  id: string;
+  label: string;
+  category: 'CCP_TEMP' | 'HYGIENE' | 'ALLERGEN' | 'STORAGE';
+  checked: boolean;
+  readingValue?: string;
+  notes?: string;
+}
+
+export interface FoodSafetyChecklist {
+  id: string;
+  branchId: string;
+  date: string;
+  shiftId: string;
+  items: FoodSafetyChecklistItem[];
+  completedBy: string;
+  approvedBy?: string;
+  completedAt: string;
+}
+
+// =====================================================================
+// POS EXTENSIONS, ONLINE ORDERS, PRINTER, WORKFORCE, MAINTENANCE, BACKUP
+// =====================================================================
+
+export interface HeldBillCartLine {
+  productId: string;
+  qty: number;
+  sizeVariant?: ProductSizeVariant;
+  modifierIds: string[];
+  substitutionOverrides?: Record<string, string>;
+}
+
+export interface HeldBill {
+  id: string;
+  label: string;
+  orderType: OrderType;
+  tableNumber: string;
+  customerPhone?: string;
+  discountPercent: number;
+  lines: HeldBillCartLine[];
+  createdByUid: string;
+  createdAt: string;
+}
+
+export interface ReturnRefundRecord {
+  id: string;
+  saleId: string;
+  billNumber: string;
+  branchId: string;
+  reason: string;
+  refundMethod: 'CASH' | 'UPI' | 'CARD' | 'ONLINE';
+  amountPaise: number;
+  stockAction: 'STOCK_RESTORED' | 'WASTAGE_LOGGED';
+  journalEntryId?: string;
+  processedByUid: string;
+  processedByName: string;
+  createdAt: string;
+}
+
+export interface OnlineOrderRequest {
+  id: string;
+  externalOrderId: string;
+  websiteOrderId?: string;
+  sourceProjectId: 'paanagam-intelligence';
+  channel: 'WEBSITE' | 'WHATSAPP';
+  branchId: string;
+  customerName: string;
+  customerPhone: string;
+  orderType: OrderType;
+  tableNumber?: string;
+  items: {
+    productId: string;
+    sku: string;
+    name: string;
+    qty: number;
+    pricePaise: number;
+  }[];
+  totalPaise: number;
+  notes?: string;
+  status: 'PENDING_REVIEW' | 'ACCEPTED' | 'REJECTED';
+  rejectionReason?: string;
+  linkedSaleId?: string;
+  createdAt: string;
+}
+
+export interface ReceiptPrinterConfig {
+  printerName: string;
+  paperWidthMm: 80 | 58;
+  connectionType: 'BROWSER_PRINT' | 'USB_ESC_POS' | 'NETWORK_IP';
+  networkIp: string;
+  headerEnglish: string;
+  headerTamil: string;
+  gstin: string;
+  footerNote: string;
+  autoPrintOnSale: boolean;
+  kickCashDrawer: boolean;
+  gatewayConnected: boolean;
+}
+
+export interface AlertTaskItem {
+  id: string;
+  category: 'INVENTORY' | 'LICENCE' | 'ENERGY' | 'SOP_APPROVAL' | 'ONLINE_ORDER' | 'DEAD_LETTER' | 'MAINTENANCE';
+  severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  title: string;
+  detail: string;
+  targetModule: ModuleId;
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  createdAt: string;
+}
+
+export interface CustomerFeedbackItem {
+  id: string;
+  sourceProjectId: EcosystemProjectId;
+  channel: 'WHATSAPP' | 'GOOGLE' | 'WEBSITE' | 'IN_STORE';
+  customerName: string;
+  customerPhone?: string;
+  rating: number;
+  sentiment: 'POSITIVE' | 'NEUTRAL' | 'NEGATIVE';
+  comment: string;
+  billNumber?: string;
+  status: 'NEW' | 'RESPONDED' | 'ESCALATED';
+  replyText?: string;
+  createdAt: string;
+}
+
+export interface EquipmentMaintenanceRecord {
+  id: string;
+  branchId: string;
+  assetId: string;
+  equipmentName: string;
+  taskType: 'CALIBRATION' | 'DESCALING' | 'FILTER_CLEAN' | 'COLD_CHAIN_CHECK' | 'SAFETY_INSPECTION';
+  frequencyDays: number;
+  lastCompletedAt: string;
+  nextDueAt: string;
+  status: 'SCHEDULED' | 'DUE_SOON' | 'OVERDUE' | 'COMPLETED';
+  technician: string;
+  notes?: string;
+  isProtectedEquipment: boolean;
+}
+
+export interface PayrollRun {
+  id: string;
+  branchId: string;
+  monthLabel: string;
+  employeeId: string;
+  employeeName: string;
+  role: UserRole;
+  baseSalaryPaise: number;
+  daysWorked: number;
+  totalDays: number;
+  grossPayPaise: number;
+  pfDeductionPaise: number;
+  esiDeductionPaise: number;
+  advanceDeductionPaise: number;
+  netPayPaise: number;
+  status: 'DRAFT' | 'APPROVED' | 'PAID';
+  journalEntryId?: string;
+  createdAt: string;
+}
+
+export interface DailyOperationalChecklist {
+  id: string;
+  branchId: string;
+  date: string;
+  checklistType: 'OPENING' | 'CLOSING' | 'CLEANING';
+  items: { id: string; label: string; done: boolean; doneBy?: string }[];
+  completedAt?: string;
+}
+
+export interface WorkspaceBackupSnapshot {
+  backupId: string;
+  version: string;
+  createdAt: string;
+  createdByUid: string;
+  label: string;
+  encrypted: boolean;
+  checksum: string;
+  recordCounts: {
+    branches: number;
+    products: number;
+    ingredients: number;
+    recipes: number;
+    batches: number;
+    sales: number;
+    journalEntries: number;
+    customers: number;
+    employees: number;
+    ecosystemProjects: number;
+  };
+  payloadJson: string;
+}
+
 

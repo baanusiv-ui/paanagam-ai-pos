@@ -953,7 +953,24 @@ export const RecipesProductionModule: React.FC = () => {
     runBomAiAnalysis,
     resolveBomAiRecommendation,
     restoreRecipeVersion,
+    syncedSopRecipes,
+    lastSyncedSopAt,
+    sopSyncStatus,
+    isSyncingSops,
+    syncRemoteSops,
+    sopVersionProposals,
+    approveSopVersionProposal,
+    rejectSopVersionProposal,
+    recipeImageAssets,
+    recipeImageProposals,
+    approveRecipeImageProposal,
+    rejectRecipeImageProposal,
+    setRecipeManualImage,
+    generateMissingRecipeImages,
+    resolveRecipeImage,
   } = useBusinessOS();
+
+  const [forceReapplySop, setForceReapplySop] = useState(false);
 
   const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
@@ -963,8 +980,14 @@ export const RecipesProductionModule: React.FC = () => {
   const canApproveAi = sessionUser ? canApproveAiBomChanges(sessionUser.role) : false;
 
   const [subTab, setSubTab] = useState<
-    'bom' | 'production' | 'planning' | 'wastage' | 'ai' | 'unit_audit'
+    'bom' | 'production' | 'planning' | 'wastage' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
   >('bom');
+  const [sopApprovalMsg, setSopApprovalMsg] = useState('');
+  const [imageFilter, setImageFilter] = useState<'ALL' | 'MISSING'>('ALL');
+  const [manualImageInputs, setManualImageInputs] = useState<Record<string, string>>({});
+  const [imageActionMsg, setImageActionMsg] = useState('');
+  const [generatingAiImages, setGeneratingAiImages] = useState(false);
+  const [historyError, setHistoryError] = useState('');
 
   const unitAuditRows = useMemo(() => {
     return ingredients.map((ing) => {
@@ -1045,12 +1068,17 @@ export const RecipesProductionModule: React.FC = () => {
     if (!activeRecipe) return null;
     const prod = products.find((p) => p.id === activeRecipe.productId);
     const sizeOption = prod?.sizeOptions?.find((s) => s.variant === previewSize);
-    const grossPrice = sizeOption?.pricePaise ?? prod?.pricePaise ?? 0;
+    const grossPrice =
+      sizeOption?.pricePaise ??
+      prod?.pricePaise ??
+      (activeRecipe.sopDetails?.sellingPrice
+        ? Math.round(activeRecipe.sopDetails.sellingPrice * 100)
+        : 0);
     const netPrice = prod
       ? prod.taxInclusive
         ? Math.round((grossPrice * 100) / (100 + prod.taxRatePercent))
         : grossPrice
-      : 0;
+      : grossPrice;
     return calculateMultiLevelRecipeCosting({
       recipe: activeRecipe,
       recipes,
@@ -1259,6 +1287,11 @@ export const RecipesProductionModule: React.FC = () => {
               { id: 'wastage', label: '4. Wastage & Variance' },
               { id: 'ai', label: '5. AI BOM Approvals' },
               { id: 'unit_audit', label: '6. Unit Audit' },
+              {
+                id: 'sop_diff',
+                label: `7. SOP Diff Approvals (${sopVersionProposals.filter((p) => p.approvalStatus === 'PENDING').length})`,
+              },
+              { id: 'images_allergens', label: '8. Recipe Images & Allergens' },
             ] as const
           ).map((t) => (
             <button
@@ -1278,54 +1311,179 @@ export const RecipesProductionModule: React.FC = () => {
 
       {/* TAB 1: MULTI-LEVEL RECIPE & BOM EDITOR */}
       {subTab === 'bom' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Recipe Selector */}
-          <div className="lg:col-span-4 space-y-2.5">
-            {recipes.map((rec) => {
-              const isSelected = activeRecipe?.id === rec.id;
-              return (
+        <div className="space-y-5">
+          {/* ChefCost & SOP Cloud Sync Bar (Auto-applies to Recipe & BOM + Ingredient Master) */}
+          <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
+            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-bold">
+                    ChefCost & SOP Cloud Sync (Read-Only · Auto-Applies to BOM & Ingredient Master)
+                  </h3>
+                  <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                    {syncedSopRecipes.length} Synced SOPs
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5 font-mono">
+                  Source: Paanagam Intelligence Central Hub · Mediated Read-Only Sync · Last Synced:{' '}
+                  {lastSyncedSopAt ? new Date(lastSyncedSopAt).toLocaleString() : 'Never synced'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <label className="flex items-center gap-1.5 text-xs text-[#6B5D57] dark:text-[#B6A9A2] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={forceReapplySop}
+                    onChange={(e) => setForceReapplySop(e.target.checked)}
+                    className="rounded border-[#E6DDD0]"
+                  />
+                  <span>Force Re-Apply</span>
+                </label>
                 <button
-                  key={rec.id}
-                  onClick={() => setSelectedRecipeId(rec.id)}
-                  className={`w-full text-left p-3.5 rounded-xl border transition ${
-                    isSelected
-                      ? 'bg-white dark:bg-[#1D1716] border-[#6B1D2F]'
-                      : 'bg-white/70 dark:bg-[#1D1716]/70 border-[#E6DDD0] dark:border-[#2E2422]'
-                  }`}
+                  type="button"
+                  onClick={async () => {
+                    await syncRemoteSops({ forceReapply: forceReapplySop });
+                  }}
+                  disabled={isSyncingSops}
+                  className="px-4 py-2 rounded-lg bg-[#6B1D2F] hover:bg-[#521523] text-white text-xs font-semibold shadow-sm transition disabled:opacity-50"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-xs">
-                      {rec.name || products.find((p) => p.id === rec.productId)?.name || rec.productId}
-                    </span>
-                    <span className="font-mono-tabular text-[11px] text-[#6B5D57]">
-                      v{rec.version}
+                  {isSyncingSops ? 'Fetching from server...' : 'Sync Remote SOPs Now'}
+                </button>
+              </div>
+            </div>
+
+            {sopSyncStatus && (
+              <div
+                className={`p-2.5 rounded-lg border text-xs font-mono ${
+                  sopSyncStatus.startsWith('Error:')
+                    ? 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
+                    : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                }`}
+              >
+                {sopSyncStatus}
+              </div>
+            )}
+
+            {(() => {
+              const incompleteSops = syncedSopRecipes.filter(
+                (s) => s.missingRequiredFields && s.missingRequiredFields.length > 0
+              );
+              if (incompleteSops.length === 0) return null;
+              return (
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      Missing Details Highlighted From Source ({incompleteSops.length} of{' '}
+                      {syncedSopRecipes.length} SOP records need source completion):
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#6B5D57] mt-1">
-                    {rec.targetType === 'SEMI_FINISHED' ? 'Semi-Finished Sub-BOM' : 'Finished Product'} ·{' '}
-                    {rec.yieldPortions} servings · {rec.ingredients.length} BOM lines
-                  </p>
-                </button>
+                  <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
+                    {incompleteSops.map((s) => (
+                      <div key={s.id} className="text-[11px] leading-snug">
+                        <span className="font-semibold">
+                          [{s.sku || s.id}] {s.titleEn}:
+                        </span>{' '}
+                        <span className="font-mono">{s.missingRequiredFields!.join(', ')}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               );
-            })}
+            })()}
           </div>
 
-          {/* Right BOM Detail & Multi-Level Cost Inspector */}
-          {activeRecipe && activeCosting && (
-            <div className="lg:col-span-8 p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold">
-                    {activeRecipe.name || activeRecipe.productId}
-                  </h2>
-                  <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    Version v{activeRecipe.version} · Serving {activeRecipe.servingSizeLabel || '1 Portion'} ·
-                    Batch {activeRecipe.batchSizeQty || activeRecipe.yieldPortions}{' '}
-                    {activeRecipe.batchSizeUnit || 'nos'} (Exp. Yield{' '}
-                    {activeRecipe.expectedYieldQty || activeRecipe.yieldPortions} / Avg Actual{' '}
-                    {activeRecipe.actualYieldAvgQty || activeRecipe.yieldPortions})
-                  </p>
-                </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left Recipe Selector */}
+            <div className="lg:col-span-4 space-y-2.5 max-h-[780px] overflow-y-auto pr-1">
+              {recipes.map((rec) => {
+                const isSelected = activeRecipe?.id === rec.id;
+                const missingCount = rec.sopDetails?.missingFields?.length ?? 0;
+                return (
+                  <button
+                    key={rec.id}
+                    onClick={() => setSelectedRecipeId(rec.id)}
+                    className={`w-full text-left p-3.5 rounded-xl border transition ${
+                      isSelected
+                        ? 'bg-white dark:bg-[#1D1716] border-[#6B1D2F]'
+                        : 'bg-white/70 dark:bg-[#1D1716]/70 border-[#E6DDD0] dark:border-[#2E2422]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-xs">
+                        {rec.name || products.find((p) => p.id === rec.productId)?.name || rec.productId}
+                      </span>
+                      <span className="font-mono-tabular text-[11px] text-[#6B5D57] shrink-0">
+                        v{rec.version}
+                      </span>
+                    </div>
+                    {rec.sopDetails?.titleTa && (
+                      <p className="text-[11px] font-serif text-[#6B1D2F] dark:text-[#EAB344] mt-0.5">
+                        {rec.sopDetails.titleTa}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#6B5D57] mt-1">
+                      <span>
+                        {rec.targetType === 'SEMI_FINISHED' ? 'Semi-Finished Sub-BOM' : 'Finished Product'} ·{' '}
+                        {rec.yieldPortions} servings · {rec.ingredients.length} BOM lines
+                      </span>
+                      {missingCount > 0 && (
+                        <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400 font-semibold">
+                          {missingCount} missing
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right BOM Detail & Multi-Level Cost Inspector */}
+            {activeRecipe && activeCosting && (
+              <div className="lg:col-span-8 p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    {activeRecipe.sopDetails?.imageUrl && (
+                      <img
+                        src={activeRecipe.sopDetails.imageUrl}
+                        alt={activeRecipe.name || 'Recipe'}
+                        onError={(e) => {
+                          (e.currentTarget as HTMLImageElement).style.display = 'none';
+                        }}
+                        className="w-14 h-14 rounded-lg object-cover border border-[#E6DDD0] dark:border-[#2E2422] shrink-0"
+                      />
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-lg font-bold">
+                          {activeRecipe.name || activeRecipe.productId}
+                        </h2>
+                        {activeRecipe.sopDetails?.sku && (
+                          <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#FAF6F0] dark:bg-[#261E1D] text-[#6B5D57]">
+                            {activeRecipe.sopDetails.sku}
+                          </span>
+                        )}
+                        {activeRecipe.locallyModified && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-700 dark:text-blue-300">
+                            Locally Edited
+                          </span>
+                        )}
+                      </div>
+                      {activeRecipe.sopDetails?.titleTa && (
+                        <p className="text-xs font-serif text-[#6B1D2F] dark:text-[#EAB344]">
+                          {activeRecipe.sopDetails.titleTa}
+                        </p>
+                      )}
+                      <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                        Version v{activeRecipe.version} · Serving {activeRecipe.servingSizeLabel || '1 Portion'} ·
+                        Batch {activeRecipe.batchSizeQty || activeRecipe.yieldPortions}{' '}
+                        {activeRecipe.batchSizeUnit || 'nos'} (Exp. Yield{' '}
+                        {activeRecipe.expectedYieldQty || activeRecipe.yieldPortions} / Avg Actual{' '}
+                        {activeRecipe.actualYieldAvgQty || activeRecipe.yieldPortions})
+                        {activeRecipe.sopDetails?.category ? ` · ${activeRecipe.sopDetails.category}` : ''}
+                      </p>
+                    </div>
+                  </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     onClick={() => setShowHistoryId(activeRecipe.id)}
@@ -1533,16 +1691,128 @@ export const RecipesProductionModule: React.FC = () => {
                 </p>
               )}
 
-              {activeRecipe.prepInstructions && (
-                <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] border-t border-[#E6DDD0] dark:border-[#2E2422] pt-3">
-                  <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
-                    Preparation SOP:{' '}
-                  </span>
-                  {activeRecipe.prepInstructions}
+              {activeRecipe.sopDetails?.missingFields &&
+                activeRecipe.sopDetails.missingFields.length > 0 && (
+                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                    <div className="font-semibold">
+                      Missing Source Fields Highlighted for This Recipe:
+                    </div>
+                    <div className="font-mono">
+                      {activeRecipe.sopDetails.missingFields.join(', ')}
+                    </div>
+                  </div>
+                )}
+
+              {activeRecipe.sopDetails ? (
+                <div className="space-y-4 border-t border-[#E6DDD0] dark:border-[#2E2422] pt-4 text-xs">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="p-3.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-2">
+                      <h6 className="font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                        Preparation Steps (English / தமிழ்)
+                      </h6>
+                      <div className="space-y-1.5 text-[#6B5D57] dark:text-[#B6A9A2]">
+                        <div>
+                          <strong className="text-stone-900 dark:text-stone-100">En:</strong>{' '}
+                          {activeRecipe.sopDetails.prepStepsEn?.length ? (
+                            <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                              {activeRecipe.sopDetails.prepStepsEn.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            'Missing'
+                          )}
+                        </div>
+                        <div className="font-serif">
+                          <strong className="text-stone-900 dark:text-stone-100">Ta:</strong>{' '}
+                          {activeRecipe.sopDetails.prepStepsTa?.length ? (
+                            <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                              {activeRecipe.sopDetails.prepStepsTa.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            'Missing'
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-2">
+                      <h6 className="font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                        Cooking / Execution Steps (English / தமிழ்)
+                      </h6>
+                      <div className="space-y-1.5 text-[#6B5D57] dark:text-[#B6A9A2]">
+                        <div>
+                          <strong className="text-stone-900 dark:text-stone-100">En:</strong>{' '}
+                          {activeRecipe.sopDetails.cookingStepsEn?.length ? (
+                            <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                              {activeRecipe.sopDetails.cookingStepsEn.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            'Missing'
+                          )}
+                        </div>
+                        <div className="font-serif">
+                          <strong className="text-stone-900 dark:text-stone-100">Ta:</strong>{' '}
+                          {activeRecipe.sopDetails.cookingStepsTa?.length ? (
+                            <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                              {activeRecipe.sopDetails.cookingStepsTa.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ol>
+                          ) : (
+                            'Missing'
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {(activeRecipe.sopDetails.ccpNotesEn?.length ||
+                    activeRecipe.sopDetails.ccpNotesTa?.length) ? (
+                    <div className="p-3.5 rounded-lg bg-amber-500/10 border border-amber-500/30 space-y-1">
+                      <h6 className="font-bold text-amber-800 dark:text-amber-400">
+                        Critical Control Points (CCP) & Quality Notes
+                      </h6>
+                      {activeRecipe.sopDetails.ccpNotesEn?.length ? (
+                        <div className="text-stone-800 dark:text-stone-200">
+                          <strong>En:</strong>
+                          <ul className="list-disc pl-4 mt-0.5 space-y-0.5">
+                            {activeRecipe.sopDetails.ccpNotesEn.map((c, i) => (
+                              <li key={i}>{c}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                      {activeRecipe.sopDetails.ccpNotesTa?.length ? (
+                        <div className="font-serif text-stone-800 dark:text-stone-200">
+                          <strong>Ta:</strong>
+                          <ul className="list-disc pl-4 mt-0.5 space-y-0.5">
+                            {activeRecipe.sopDetails.ccpNotesTa.map((c, i) => (
+                              <li key={i}>{c}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
+              ) : (
+                activeRecipe.prepInstructions && (
+                  <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] border-t border-[#E6DDD0] dark:border-[#2E2422] pt-3">
+                    <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
+                      Preparation SOP:{' '}
+                    </span>
+                    {activeRecipe.prepInstructions}
+                  </div>
+                )
               )}
             </div>
           )}
+          </div>
 
           {/* Top 10 Product Cost Breakdown Stacked Bar Chart */}
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
@@ -2097,6 +2367,335 @@ export const RecipesProductionModule: React.FC = () => {
         </div>
       )}
 
+      {/* TAB 7: NON-DESTRUCTIVE SOP DIFF APPROVALS */}
+      {subTab === 'sop_diff' && (
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold">Paanagam SOP Diff Proposals (Admin Approval Queue)</h3>
+              <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                Protects locally customized POS pricing, live inventory balances, and edited recipes from silent overwrites.
+              </p>
+            </div>
+            <span className="text-xs font-mono-tabular px-2.5 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422]">
+              {sopVersionProposals.filter((p) => p.approvalStatus === 'PENDING').length} Pending
+            </span>
+          </div>
+
+          {sopApprovalMsg && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#D99B26]/50 text-xs">
+              {sopApprovalMsg}
+            </div>
+          )}
+
+          {sopVersionProposals.length === 0 ? (
+            <div className="p-6 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs text-[#6B5D57]">
+              No pending SOP version conflicts. Run "Sync Remote SOPs Now" on Tab 1 whenever Paanagam Intelligence Central Hub publishes updates.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {sopVersionProposals.map((prop) => (
+                <div
+                  key={prop.id}
+                  className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono-tabular text-[11px] text-[#6B5D57]">
+                        [{prop.localSku}] · Source v{prop.sourceVersion}
+                      </span>
+                      <h4 className="font-bold text-sm">{prop.proposedSop.titleEn}</h4>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
+                        prop.approvalStatus === 'PENDING'
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                          : prop.approvalStatus === 'APPROVED'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                          : 'bg-red-500/15 text-red-600'
+                      }`}
+                    >
+                      {prop.approvalStatus}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {prop.localEditsDetected && (
+                      <span className="px-2 py-0.5 rounded bg-blue-500/10 text-blue-700 dark:text-blue-300 font-semibold text-[10px]">
+                        Local Edits Protected
+                      </span>
+                    )}
+                    {prop.diffSummary.map((diff, i) => (
+                      <span
+                        key={i}
+                        className="px-2 py-0.5 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-[11px]"
+                      >
+                        {diff}
+                      </span>
+                    ))}
+                  </div>
+                  {prop.approvalStatus === 'PENDING' && canEditBom && (
+                    <div className="flex justify-end gap-2 pt-2 border-t border-[#E6DDD0]/60 dark:border-[#2E2422]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = rejectSopVersionProposal(prop.id, 'Retained local Paanagam BOM edits');
+                          setSopApprovalMsg(res.ok ? `Rejected SOP diff for ${prop.localSku}.` : res.error || 'Error');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] font-semibold"
+                      >
+                        Keep Local
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = approveSopVersionProposal(prop.id);
+                          setSopApprovalMsg(res.ok ? `Approved & merged SOP diff for ${prop.localSku}.` : res.error || 'Error');
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Approve & Apply SOP
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 8: 5-TIER RECIPE IMAGES & ALLERGEN MATRIX */}
+      {subTab === 'images_allergens' && (
+        <div className="space-y-5">
+          <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold">5-Tier Recipe Image Manager (Offline-Safe Priority Chain)</h3>
+              <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                Priority: 1 Manual Override → 2 Approved Paanagam SOP Media → 3 Approved Gemini AI → 4 Bundled Asset → 5 Branded SVG
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D] text-xs">
+                <button
+                  type="button"
+                  onClick={() => setImageFilter('ALL')}
+                  className={`px-2.5 py-1 rounded ${imageFilter === 'ALL' ? 'bg-white dark:bg-[#1D1716] font-semibold' : ''}`}
+                >
+                  All ({recipes.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setImageFilter('MISSING')}
+                  className={`px-2.5 py-1 rounded ${imageFilter === 'MISSING' ? 'bg-white dark:bg-[#1D1716] font-semibold' : ''}`}
+                >
+                  Missing / Placeholder
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={generatingAiImages}
+                onClick={async () => {
+                  setGeneratingAiImages(true);
+                  setImageActionMsg('');
+                  const res = await generateMissingRecipeImages();
+                  setGeneratingAiImages(false);
+                  setImageActionMsg(
+                    res.ok
+                      ? `Generated ${res.generated} recipe image proposal(s) staged as Pending Approval for SOP review.`
+                      : res.error || 'Gemini image route unavailable.'
+                  );
+                }}
+                className="px-3 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {generatingAiImages ? 'Generating...' : 'Generate Missing via Gemini AI'}
+              </button>
+            </div>
+          </div>
+
+          {imageActionMsg && (
+            <div className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#D99B26]/50 text-xs">
+              {imageActionMsg}
+            </div>
+          )}
+
+          {recipeImageProposals.filter((p) => p.status === 'PENDING').length > 0 && (
+            <div className="p-4 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 space-y-3">
+              <h4 className="text-xs font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                Pending Recipe Image Proposals ({recipeImageProposals.filter((p) => p.status === 'PENDING').length})
+              </h4>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {recipeImageProposals
+                  .filter((p) => p.status === 'PENDING')
+                  .map((prop) => (
+                    <div
+                      key={prop.id}
+                      className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2 text-xs"
+                    >
+                      <img
+                        src={prop.proposedUrl}
+                        alt={prop.recipeName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-24 object-cover rounded-lg"
+                      />
+                      <p className="font-semibold">{prop.recipeName}</p>
+                      <p className="text-[11px] text-[#6B5D57]">{prop.caption}</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => approveRecipeImageProposal(prop.id)}
+                          className="flex-1 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => rejectRecipeImageProposal(prop.id)}
+                          className="px-2.5 py-1.5 rounded border border-[#E6DDD0] dark:border-[#2E2422]"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {recipes
+              .filter((r) => {
+                if (imageFilter === 'ALL') return true;
+                const resolved = resolveRecipeImage({
+                  recipeId: r.id,
+                  productId: r.productId,
+                  sku: r.sopDetails?.sku || r.id,
+                  category: r.sopDetails?.category,
+                  title: r.name,
+                });
+                return resolved.isPlaceholder;
+              })
+              .map((rec) => {
+                const sku = rec.sopDetails?.sku || rec.id;
+                const resolved = resolveRecipeImage({
+                  recipeId: rec.id,
+                  productId: rec.productId,
+                  sku,
+                  category: rec.sopDetails?.category,
+                  title: rec.name,
+                });
+                const asset = recipeImageAssets.find((a) => a.recipeId === rec.id);
+                const draftUrl = manualImageInputs[rec.id] ?? '';
+                return (
+                  <div
+                    key={rec.id}
+                    className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5 text-xs"
+                  >
+                    <img
+                      src={resolved.url}
+                      alt={rec.name || rec.id}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-28 object-cover rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]"
+                    />
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-bold">{rec.name || rec.productId}</p>
+                        <p className="text-[11px] font-mono text-[#6B5D57]">
+                          {sku} · Tier {resolved.tier}: {resolved.tierLabel}
+                        </p>
+                      </div>
+                      {asset && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#FAF6F0] dark:bg-[#261E1D] text-[10px] font-mono">
+                          {asset.format}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex gap-1.5">
+                      <input
+                        value={draftUrl}
+                        onChange={(e) =>
+                          setManualImageInputs((prev) => ({ ...prev, [rec.id]: e.target.value }))
+                        }
+                        placeholder="Override HTTPS / data:image URL..."
+                        className="flex-1 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-1.5 text-[11px]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!draftUrl.trim()) return;
+                          const res = setRecipeManualImage({
+                            recipeId: rec.id,
+                            sku,
+                            imageUrl: draftUrl.trim(),
+                            title: rec.name || rec.id,
+                          });
+                          setImageActionMsg(
+                            res.ok ? `Saved Tier-1 manual image override for ${rec.name || sku}.` : res.error || 'Error'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold text-[11px]"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+          </div>
+
+          {/* Allergen Matrix & Demand Forecast */}
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
+            <h3 className="text-sm font-bold">Menu Allergen Matrix & Demand Forecast</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
+                    <th className="py-2">Menu Item / Recipe</th>
+                    <th className="py-2">Dietary & Allergen Flags</th>
+                    <th className="py-2 text-right">7-Day Avg Portions</th>
+                    <th className="py-2 text-right">Forecast Stock Cover</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+                  {products.slice(0, 12).map((prod) => {
+                    const rec = recipes.find((r) => r.id === prod.recipeId);
+                    const ingNames = (rec?.ingredients || [])
+                      .map((l) => ingredients.find((i) => i.id === l.ingredientId)?.name.toLowerCase() || '')
+                      .join(' ');
+                    const flags: string[] = [];
+                    if (ingNames.includes('milk') || ingNames.includes('butter') || ingNames.includes('ghee') || ingNames.includes('paneer')) {
+                      flags.push('Dairy');
+                    }
+                    if (ingNames.includes('cashew') || ingNames.includes('badam') || ingNames.includes('peanut') || ingNames.includes('almond')) {
+                      flags.push('Tree Nuts');
+                    }
+                    if (ingNames.includes('wheat') || ingNames.includes('maida') || ingNames.includes('bread') || ingNames.includes('bun')) {
+                      flags.push('Gluten');
+                    }
+                    if (flags.length === 0) flags.push('Allergen-Light / Vegan-Check');
+                    const primaryPlan = planning.ingredientPlans.find((p) =>
+                      rec?.ingredients.some((l) => l.ingredientId === p.ingredientId)
+                    );
+                    return (
+                      <tr key={prod.id}>
+                        <td className="py-2 font-medium">{prod.name}</td>
+                        <td className="py-2 text-[#6B5D57] dark:text-[#B6A9A2]">{flags.join(', ')}</td>
+                        <td className="py-2 text-right font-mono-tabular">
+                          {primaryPlan ? Math.max(8, Math.round(primaryPlan.dailyRequirementBase / 10)) : 12}
+                        </td>
+                        <td className="py-2 text-right font-mono-tabular">
+                          {primaryPlan ? `${primaryPlan.daysOfStockCover} days` : 'Adequate'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Recipe Editor Modal (with Circular BOM Protection & Versioning) */}
       {editingRecipe && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
@@ -2325,8 +2924,20 @@ export const RecipesProductionModule: React.FC = () => {
             <div className="max-w-xl w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-4 my-8">
               <div className="flex items-center justify-between">
                 <h3 className="text-base font-bold">Recipe Version History & Rollback — {targetRec?.name}</h3>
-                <button onClick={() => setShowHistoryId(null)}><X className="w-4 h-4" /></button>
+                <button
+                  onClick={() => {
+                    setHistoryError('');
+                    setShowHistoryId(null);
+                  }}
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
+              {historyError && (
+                <div className="p-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-600">
+                  {historyError}
+                </div>
+              )}
               {historyList.length === 0 ? (
                 <p className="text-xs text-[#6B5D57]">No prior version snapshots recorded yet. Current version is v{targetRec?.version ?? 1}.</p>
               ) : (
@@ -2359,11 +2970,12 @@ export const RecipesProductionModule: React.FC = () => {
                         <div className="flex justify-end pt-2">
                           <button
                             onClick={() => {
+                              setHistoryError('');
                               const res = restoreRecipeVersion(targetRec!.id, vh.version);
                               if (res.ok) {
                                 setShowHistoryId(null);
                               } else {
-                                alert(res.error || 'Failed to rollback version.');
+                                setHistoryError(res.error || 'Failed to rollback version.');
                               }
                             }}
                             className="px-3 py-1.5 rounded-lg bg-[#6B1D2F] text-white font-semibold text-xs"

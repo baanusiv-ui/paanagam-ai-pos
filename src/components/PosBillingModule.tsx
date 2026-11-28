@@ -1,15 +1,22 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Banknote,
   CheckCircle2,
   CreditCard,
   Download,
+  History,
   MessageSquare,
   Minus,
   PauseCircle,
   Plus,
   Printer,
+  RotateCcw,
   Search,
+  Settings2,
+  ShoppingBag,
+  Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import {
@@ -20,24 +27,18 @@ import {
   resolveUnitPriceForSize,
 } from '../engines/posEngine';
 import {
+  HeldBill,
   OrderType,
   PaymentSplit,
   Product,
   ProductModifier,
   ProductSizeVariant,
   ReceiptLanguage,
+  ReturnRefundRecord,
   Sale,
   WhatsAppOutboxItem,
 } from '../types/domain';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
-
-interface HeldCart {
-  id: string;
-  label: string;
-  lines: CartLineInput[];
-  orderType: OrderType;
-  tableNumber: string;
-}
 
 export const PosBillingModule: React.FC = () => {
   const {
@@ -45,14 +46,41 @@ export const PosBillingModule: React.FC = () => {
     products,
     recipes,
     ingredients,
+    batches,
+    sales,
+    selectedBranchId,
     whatsappConfig,
     completePosSale,
     sendWhatsAppReceipt,
     customers,
+    heldBills,
+    holdPosCart,
+    resumeHeldBill,
+    deleteHeldBill,
+    returnRefunds,
+    processReturnRefund,
+    resolveRecipeImage,
+    receiptPrinterConfig,
+    updateReceiptPrinterConfig,
   } = useBusinessOS();
+
+  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
+  const [catalogMode, setCatalogMode] = useState<'ALL' | 'FAVORITES' | 'RECENT'>('ALL');
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('paanagam_pos_favorites_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return products.slice(0, 4).map((p) => p.id);
+  });
   const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
   const [tableNumber, setTableNumber] = useState('T-04');
   const [lines, setLines] = useState<CartLineInput[]>([]);
@@ -60,13 +88,24 @@ export const PosBillingModule: React.FC = () => {
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI' | 'CARD' | 'SPLIT'>('UPI');
   const [cashSplitRupees, setCashSplitRupees] = useState('');
   const [upiSplitRupees, setUpiSplitRupees] = useState('');
-  const [heldCarts, setHeldCarts] = useState<HeldCart[]>([]);
   const [modifierProduct, setModifierProduct] = useState<Product | null>(null);
   const [selectedMods, setSelectedMods] = useState<ProductModifier[]>([]);
   const [selectedSize, setSelectedSize] = useState<ProductSizeVariant>('REGULAR');
   const [selectedSubs, setSelectedSubs] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Returns & Refunds Modal
+  const [showRefundModal, setShowRefundModal] = useState(false);
+  const [refundSaleId, setRefundSaleId] = useState('');
+  const [refundMethod, setRefundMethod] = useState<ReturnRefundRecord['refundMethod']>('UPI');
+  const [refundReason, setRefundReason] = useState('');
+  const [refundStatusMsg, setRefundStatusMsg] = useState('');
+
+  // Thermal Printer Settings Modal
+  const [showPrinterModal, setShowPrinterModal] = useState(false);
+  const [printerSavedMsg, setPrinterSavedMsg] = useState('');
+  const [printerForm, setPrinterForm] = useState(receiptPrinterConfig);
 
   // Completed Sale & Receipt Completion State
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
@@ -80,14 +119,76 @@ export const PosBillingModule: React.FC = () => {
     item?: WhatsAppOutboxItem;
   } | null>(null);
 
+  const toggleFavorite = (e: React.MouseEvent, productId: string) => {
+    e.stopPropagation();
+    setFavoriteIds((prev) => {
+      const next = prev.includes(productId)
+        ? prev.filter((id) => id !== productId)
+        : [...prev, productId];
+      try {
+        localStorage.setItem('paanagam_pos_favorites_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const recentProductIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const sale of sales) {
+      if (sale.paymentStatus === 'REFUNDED') continue;
+      for (const item of sale.items) {
+        if (!ids.includes(item.productId)) {
+          ids.push(item.productId);
+        }
+        if (ids.length >= 12) break;
+      }
+      if (ids.length >= 12) break;
+    }
+    return ids;
+  }, [sales]);
+
   const categories = useMemo(
     () => ['ALL', ...Array.from(new Set(products.map((p) => p.category)))],
     [products]
   );
 
+  const productStockStatus = useMemo(() => {
+    const map = new Map<string, { ok: boolean; label: string }>();
+    const branchStockByIng = new Map<string, number>();
+    for (const b of batches) {
+      if (b.branchId === branchId && b.remainingQty > 0) {
+        branchStockByIng.set(
+          b.ingredientId,
+          (branchStockByIng.get(b.ingredientId) || 0) + b.remainingQty
+        );
+      }
+    }
+    for (const p of products) {
+      const rec = recipes.find((r) => r.id === p.recipeId);
+      if (!rec || rec.ingredients.length === 0) {
+        map.set(p.id, { ok: true, label: 'Ready' });
+        continue;
+      }
+      const primaryLines = rec.ingredients.filter(
+        (l) => !l.roleInRecipe || l.roleInRecipe === 'PRIMARY' || l.roleInRecipe === 'SEMI_FINISHED'
+      );
+      const checkLines = primaryLines.length > 0 ? primaryLines : rec.ingredients;
+      const missingPrimary = checkLines.some(
+        (l) => (branchStockByIng.get(l.ingredientId) || 0) <= 0
+      );
+      map.set(p.id, missingPrimary ? { ok: false, label: 'Low FIFO' } : { ok: true, label: 'In Stock' });
+    }
+    return map;
+  }, [products, recipes, batches, branchId]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
+      if (!p.available) return false;
+      if (catalogMode === 'FAVORITES' && !favoriteIds.includes(p.id)) return false;
+      if (catalogMode === 'RECENT' && !recentProductIds.includes(p.id)) return false;
       const catMatch = selectedCategory === 'ALL' || p.category === selectedCategory;
       const qMatch =
         !q ||
@@ -95,9 +196,9 @@ export const PosBillingModule: React.FC = () => {
         p.tamilName.toLowerCase().includes(q) ||
         p.barcode.includes(q) ||
         p.sku.toLowerCase().includes(q);
-      return catMatch && qMatch && p.available;
+      return catMatch && qMatch;
     });
-  }, [products, selectedCategory, search]);
+  }, [products, selectedCategory, search, catalogMode, favoriteIds, recentProductIds]);
 
   const totals = useMemo(
     () => calculatePosTotals(lines, discountPercent, 0),
@@ -173,27 +274,40 @@ export const PosBillingModule: React.FC = () => {
 
   const handleHoldCart = () => {
     if (lines.length === 0) return;
-    setHeldCarts((prev) => [
-      ...prev,
-      {
-        id: `hold_${Date.now()}`,
-        label: orderType === 'DINE_IN' ? `Table ${tableNumber}` : orderType,
-        lines,
-        orderType,
-        tableNumber,
-      },
-    ]);
+    holdPosCart({
+      label: orderType === 'DINE_IN' ? `Table ${tableNumber}` : orderType,
+      orderType,
+      tableNumber: orderType === 'DINE_IN' ? tableNumber : undefined,
+      discountPercent,
+      lines,
+    });
     setLines([]);
+    setDiscountPercent(0);
   };
 
-  const handleResumeCart = (held: HeldCart) => {
-    setLines(held.lines);
-    setOrderType(held.orderType);
-    setTableNumber(held.tableNumber);
-    setHeldCarts((prev) => prev.filter((h) => h.id !== held.id));
+  const handleResumeCart = (held: HeldBill) => {
+    const restored = resumeHeldBill(held.id);
+    const target = restored || held;
+    const restoredLines: CartLineInput[] = [];
+    for (const hl of target.lines) {
+      const product = products.find((p) => p.id === hl.productId);
+      if (!product) continue;
+      const selectedModifiers = product.modifiers.filter((m) => hl.modifierIds.includes(m.id));
+      restoredLines.push({
+        product,
+        qty: hl.qty,
+        selectedModifiers,
+        sizeVariant: hl.sizeVariant || 'REGULAR',
+        substitutionOverrides: hl.substitutionOverrides || {},
+      });
+    }
+    setLines(restoredLines);
+    setOrderType(target.orderType);
+    setTableNumber(target.tableNumber || 'T-04');
+    setDiscountPercent(target.discountPercent || 0);
   };
 
-  const handleCompleteSale = async () => {
+  const handleCompleteSale = async (opts?: { forceCash?: boolean; autoPrint?: boolean }) => {
     if (lines.length === 0) {
       setError('Add at least one menu item before billing.');
       return;
@@ -201,8 +315,15 @@ export const PosBillingModule: React.FC = () => {
     setError('');
     setSubmitting(true);
 
+    const isQuickCash = Boolean(opts?.forceCash);
+    if (isQuickCash) {
+      setPaymentMode('CASH');
+    }
+
     let splits: PaymentSplit[] = [];
-    if (paymentMode === 'SPLIT') {
+    if (isQuickCash) {
+      splits = [{ method: 'CASH', amountPaise: totals.totalPaise }];
+    } else if (paymentMode === 'SPLIT') {
       const cashP = Math.round((Number(cashSplitRupees) || 0) * 100);
       const upiP = Math.round((Number(upiSplitRupees) || 0) * 100);
       if (cashP > 0) splits.push({ method: 'CASH', amountPaise: cashP });
@@ -233,6 +354,9 @@ export const PosBillingModule: React.FC = () => {
     setConsentChecked(false);
     setLines([]);
     setDiscountPercent(0);
+    if (opts?.autoPrint || receiptPrinterConfig.autoPrintOnSale) {
+      handlePrintReceipt(res.sale);
+    }
   };
 
   const getLogoDataUrl = (): Promise<string | undefined> =>
@@ -257,7 +381,24 @@ export const PosBillingModule: React.FC = () => {
     });
 
   const handlePrintReceipt = (sale: Sale) => {
-    const text = formatWhatsAppReceiptText(sale, receiptLang);
+    const rawBody = formatWhatsAppReceiptText(sale, receiptLang);
+    const headerLines = [
+      receiptPrinterConfig.headerEnglish,
+      receiptPrinterConfig.headerTamil,
+      receiptPrinterConfig.gstin ? `GSTIN: ${receiptPrinterConfig.gstin}` : '',
+      '--------------------------------',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const footerLines = [
+      '--------------------------------',
+      receiptPrinterConfig.footerNote,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const fullText = `${headerLines}\n${rawBody}\n${footerLines}`;
+    const widthCss = receiptPrinterConfig.paperWidthMm === 58 ? '58mm' : '80mm';
+
     const iframe = document.createElement('iframe');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -266,7 +407,7 @@ export const PosBillingModule: React.FC = () => {
     iframe.style.height = '0';
     iframe.style.border = '0';
     iframe.setAttribute('aria-hidden', 'true');
-    iframe.srcdoc = `<!doctype html><html><body style="font-family:monospace;white-space:pre-wrap;padding:16px;font-size:12px;">${text
+    iframe.srcdoc = `<!doctype html><html><body style="font-family:monospace;white-space:pre-wrap;padding:8px;font-size:11px;width:${widthCss};margin:0;">${fullText
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')}</body></html>`;
@@ -327,12 +468,40 @@ export const PosBillingModule: React.FC = () => {
     });
   };
 
+  const refundableSales = useMemo(
+    () => sales.filter((s) => s.paymentStatus !== 'REFUNDED' && s.kdsStatus !== 'CANCELLED'),
+    [sales]
+  );
+
+  const handleProcessRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRefundStatusMsg('');
+    const targetId = refundSaleId || refundableSales[0]?.id;
+    if (!targetId) {
+      setRefundStatusMsg('No eligible paid bill available to refund.');
+      return;
+    }
+    const res = await processReturnRefund({
+      saleId: targetId,
+      reason: refundReason.trim() || 'Guest return at POS counter',
+      refundMethod,
+    });
+    if (!res.ok) {
+      setRefundStatusMsg(res.error || 'Refund failed.');
+      return;
+    }
+    setRefundStatusMsg(
+      `Refund ${res.record?.billNumber} posted (${formatINR(res.record?.amountPaise || 0)} · ${res.record?.stockAction}).`
+    );
+    setRefundReason('');
+  };
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-20 lg:pb-0">
       {/* Left: Touch Catalog */}
       <div className="lg:col-span-7 space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative flex-1 min-w-[220px]">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6B5D57]" />
             <input
               value={search}
@@ -345,19 +514,90 @@ export const PosBillingModule: React.FC = () => {
               className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-sm"
             />
           </div>
-          {heldCarts.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              {heldCarts.map((h) => (
+          <button
+            type="button"
+            onClick={() => {
+              setRefundStatusMsg('');
+              setRefundSaleId(refundableSales[0]?.id || '');
+              setShowRefundModal(true);
+            }}
+            className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5 hover:border-[#6B1D2F]"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-[#6B1D2F] dark:text-[#EAB344]" />
+            Returns ({returnRefunds.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPrinterSavedMsg('');
+              setPrinterForm(receiptPrinterConfig);
+              setShowPrinterModal(true);
+            }}
+            className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5 hover:border-[#6B1D2F]"
+          >
+            <Settings2 className="w-3.5 h-3.5 text-[#1E4D3B] dark:text-[#6EE7B7]" />
+            Printer ({receiptPrinterConfig.paperWidthMm}mm)
+          </button>
+        </div>
+
+        {heldBills.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#D99B26]/10 border border-[#D99B26]/30">
+            <span className="text-[11px] font-semibold text-[#6B1D2F] dark:text-[#EAB344]">
+              Held Bills ({heldBills.length}):
+            </span>
+            {heldBills.map((h) => (
+              <div
+                key={h.id}
+                className="flex items-center gap-1 rounded-lg bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] px-2.5 py-1 text-xs"
+              >
                 <button
-                  key={h.id}
+                  type="button"
                   onClick={() => handleResumeCart(h)}
-                  className="px-3 py-2 rounded-lg bg-[#D99B26]/20 text-[#6B1D2F] dark:text-[#EAB344] text-xs font-semibold"
+                  className="font-semibold text-[#6B1D2F] dark:text-[#EAB344] hover:underline"
                 >
-                  Resume {h.label}
+                  Resume {h.label} ({h.lines.reduce((s, l) => s + l.qty, 0)})
                 </button>
-              ))}
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => deleteHeldBill(h.id)}
+                  title="Discard held bill"
+                  className="text-[#6B5D57] hover:text-red-600 ml-1"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Catalog View Switch + Categories */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+            {(
+              [
+                { id: 'ALL', label: 'All Menu', icon: null },
+                { id: 'FAVORITES', label: `Favorites (${favoriteIds.length})`, icon: Star },
+                { id: 'RECENT', label: `Recent (${recentProductIds.length})`, icon: History },
+              ] as const
+            ).map((mode) => {
+              const Icon = mode.icon;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setCatalogMode(mode.id)}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold flex items-center gap-1 ${
+                    catalogMode === mode.id
+                      ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                      : 'text-[#6B5D57]'
+                  }`}
+                >
+                  {Icon && <Icon className="w-3 h-3" />}
+                  {mode.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -365,7 +605,7 @@ export const PosBillingModule: React.FC = () => {
             <button
               key={cat}
               onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
+              className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                 selectedCategory === cat
                   ? 'bg-[#6B1D2F] text-white'
                   : 'bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]'
@@ -377,49 +617,87 @@ export const PosBillingModule: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {filteredProducts.map((product) => (
-            <button
-              key={product.id}
-              onClick={() => handleProductTap(product)}
-              className="text-left rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-hidden hover:border-[#6B1D2F] transition flex flex-col justify-between min-h-[140px]"
-            >
-              {product.imageUrl ? (
-                <img
-                  src={product.imageUrl}
-                  alt={product.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-24 object-cover"
-                />
-              ) : (
-                <div className="w-full h-16 bg-[#F3ECE1] dark:bg-[#261E1D] flex items-center justify-center text-xs font-semibold text-[#6B1D2F] dark:text-[#EAB344]">
-                  {product.sku}
-                </div>
-              )}
-              <div className="p-3 space-y-1">
-                <p className="font-semibold text-sm leading-snug line-clamp-2">
-                  {language === 'ta' ? product.tamilName : product.name}
-                </p>
-                <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">
-                  {language === 'ta' ? product.name : product.tamilName}
-                </p>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="font-mono-tabular font-bold text-sm text-[#6B1D2F] dark:text-[#EAB344]">
-                    {formatINR(product.pricePaise)}
+          {filteredProducts.map((product) => {
+            const resolvedImg = resolveRecipeImage({
+              productId: product.id,
+              recipeId: product.recipeId,
+              sku: product.sku,
+              category: product.category,
+              title: product.name,
+            });
+            const stockInfo = productStockStatus.get(product.id);
+            const isFav = favoriteIds.includes(product.id);
+            return (
+              <button
+                key={product.id}
+                onClick={() => handleProductTap(product)}
+                className="relative text-left rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-hidden hover:border-[#6B1D2F] transition flex flex-col justify-between min-h-[164px]"
+              >
+                <div className="relative w-full h-24 bg-[#F3ECE1] dark:bg-[#261E1D]">
+                  <img
+                    src={resolvedImg.url}
+                    alt={product.name}
+                    title={`${resolvedImg.tierLabel}`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-24 object-cover"
+                  />
+                  <span
+                    onClick={(e) => toggleFavorite(e, product.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') toggleFavorite(e as unknown as React.MouseEvent, product.id);
+                    }}
+                    title={isFav ? 'Remove from Favorites' : 'Pin to Favorites'}
+                    className={`absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-sm ${
+                      isFav
+                        ? 'bg-[#D99B26] text-white'
+                        : 'bg-black/40 text-white/80 hover:bg-black/60'
+                    }`}
+                  >
+                    <Star className="w-3.5 h-3.5" />
                   </span>
-                  <span className="text-[11px] text-[#6B5D57]">
-                    {product.sizeOptions?.length || product.modifiers.length > 0
-                      ? '+ Sizes / Add-ons'
-                      : 'Tap +'}
-                  </span>
+                  {stockInfo && (
+                    <span
+                      className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                        stockInfo.ok
+                          ? 'bg-[#1E4D3B]/90 text-white'
+                          : 'bg-amber-600/90 text-white'
+                      }`}
+                    >
+                      {stockInfo.label}
+                    </span>
+                  )}
                 </div>
-              </div>
-            </button>
-          ))}
+                <div className="p-3 space-y-1 w-full">
+                  <p className="font-semibold text-sm leading-snug line-clamp-2">
+                    {language === 'ta' ? product.tamilName : product.name}
+                  </p>
+                  <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2] truncate">
+                    {language === 'ta' ? product.name : product.tamilName}
+                  </p>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="font-mono-tabular font-bold text-sm text-[#6B1D2F] dark:text-[#EAB344]">
+                      {formatINR(product.pricePaise)}
+                    </span>
+                    <span className="text-[11px] text-[#6B5D57]">
+                      {product.sizeOptions?.length || product.modifiers.length > 0
+                        ? '+ Sizes / Add-ons'
+                        : 'Tap +'}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {/* Right: Bill Builder */}
-      <div className="lg:col-span-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-5 flex flex-col justify-between space-y-4">
+      <div
+        id="pos-bill-builder"
+        className="lg:col-span-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-5 flex flex-col justify-between space-y-4"
+      >
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-bold">Current Order</h2>
@@ -592,28 +870,46 @@ export const PosBillingModule: React.FC = () => {
 
           {error && <p className="text-xs text-red-600">{error}</p>}
 
-          <div className="flex gap-2">
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={handleHoldCart}
+                disabled={lines.length === 0}
+                className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
+              >
+                <PauseCircle className="w-4 h-4" /> Hold
+              </button>
+              <button
+                type="button"
+                onClick={() => setLines([])}
+                disabled={lines.length === 0}
+                aria-label="Clear bill"
+                className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold disabled:opacity-40"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCompleteSale()}
+                disabled={submitting || lines.length === 0}
+                className="min-h-[44px] flex-1 py-2.5 rounded-xl bg-[#1E4D3B] text-white font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                <CreditCard className="w-4 h-4" />
+                {submitting ? 'Posting...' : `Collect ${formatINR(totals.totalPaise)}`}
+              </button>
+            </div>
             <button
-              onClick={handleHoldCart}
-              disabled={lines.length === 0}
-              className="px-3 py-3 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1 disabled:opacity-40"
-            >
-              <PauseCircle className="w-4 h-4" /> Hold
-            </button>
-            <button
-              onClick={() => setLines([])}
-              disabled={lines.length === 0}
-              className="px-3 py-3 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold disabled:opacity-40"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
-            <button
-              onClick={handleCompleteSale}
+              type="button"
+              onClick={() => handleCompleteSale({ forceCash: true, autoPrint: true })}
               disabled={submitting || lines.length === 0}
-              className="flex-1 py-3 rounded-xl bg-[#1E4D3B] text-white font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+              className="min-h-[44px] w-full py-2.5 px-3 rounded-xl bg-[#6B1D2F] text-white font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              <CreditCard className="w-4 h-4" />
-              {submitting ? 'Posting...' : `Collect ${formatINR(totals.totalPaise)}`}
+              <Banknote className="w-4 h-4" />
+              <span>
+                {submitting ? 'Processing Cash...' : `Quick Pay · Cash & Print ${formatINR(totals.totalPaise)}`}
+              </span>
+              <Printer className="w-3.5 h-3.5 opacity-85" />
             </button>
           </div>
         </div>
@@ -892,6 +1188,246 @@ export const PosBillingModule: React.FC = () => {
                 Skip / Done
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Returns & Refunds Modal */}
+      {showRefundModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <div className="max-w-lg w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">POS Returns & Refunds (Stock + GL Reversal)</h3>
+              <button type="button" onClick={() => setShowRefundModal(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleProcessRefund} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Select Paid Bill</label>
+                <select
+                  value={refundSaleId}
+                  onChange={(e) => setRefundSaleId(e.target.value)}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+                >
+                  {refundableSales.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.billNumber} · {formatINR(s.totalPaise)} · {s.kdsStatus}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Refund Mode</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {(['UPI', 'CASH', 'CARD', 'ONLINE'] as const).map((rm) => (
+                    <button
+                      key={rm}
+                      type="button"
+                      onClick={() => setRefundMethod(rm)}
+                      className={`py-2 rounded-lg border font-semibold ${
+                        refundMethod === rm
+                          ? 'bg-[#6B1D2F] text-white border-[#6B1D2F]'
+                          : 'border-[#E6DDD0] dark:border-[#2E2422]'
+                      }`}
+                    >
+                      {rm}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Reason for Return / Refund</label>
+                <input
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="e.g. Guest changed order / beverage temperature"
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+                />
+              </div>
+              {refundStatusMsg && (
+                <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
+                  {refundStatusMsg}
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRefundModal(false)}
+                  className="px-4 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422]"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold"
+                >
+                  Process Refund & Post Reversal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Thermal Printer Config Modal */}
+      {showPrinterModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateReceiptPrinterConfig(printerForm);
+              setPrinterSavedMsg('Thermal printer profile saved locally.');
+            }}
+            className="max-w-lg w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-3 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold">Thermal Printer & Receipt Layout</h3>
+              <button type="button" onClick={() => setShowPrinterModal(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Printer Name</label>
+                <input
+                  value={printerForm.printerName}
+                  onChange={(e) => setPrinterForm({ ...printerForm, printerName: e.target.value })}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Paper Width</label>
+                <select
+                  value={printerForm.paperWidthMm}
+                  onChange={(e) =>
+                    setPrinterForm({
+                      ...printerForm,
+                      paperWidthMm: (Number(e.target.value) === 58 ? 58 : 80) as 80 | 58,
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                >
+                  <option value={80}>80mm Standard Thermal</option>
+                  <option value={58}>58mm Compact Thermal</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">English Header</label>
+                <input
+                  value={printerForm.headerEnglish}
+                  onChange={(e) => setPrinterForm({ ...printerForm, headerEnglish: e.target.value })}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#6B5D57] mb-1">Tamil Header</label>
+                <input
+                  value={printerForm.headerTamil}
+                  onChange={(e) => setPrinterForm({ ...printerForm, headerTamil: e.target.value })}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold text-[#6B5D57] mb-1">GSTIN & Footer Note</label>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={printerForm.gstin}
+                  onChange={(e) => setPrinterForm({ ...printerForm, gstin: e.target.value })}
+                  placeholder="GSTIN"
+                  className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
+                />
+                <input
+                  value={printerForm.footerNote}
+                  onChange={(e) => setPrinterForm({ ...printerForm, footerNote: e.target.value })}
+                  placeholder="Footer note"
+                  className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printerForm.autoPrintOnSale}
+                  onChange={(e) =>
+                    setPrinterForm({ ...printerForm, autoPrintOnSale: e.target.checked })
+                  }
+                />
+                <span>Auto-print on sale completion</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={printerForm.kickCashDrawer}
+                  onChange={(e) =>
+                    setPrinterForm({ ...printerForm, kickCashDrawer: e.target.checked })
+                  }
+                />
+                <span>Kick Cash Drawer on CASH</span>
+              </label>
+            </div>
+            {printerSavedMsg && (
+              <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                {printerSavedMsg}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPrinterModal(false)}
+                className="px-4 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422]"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#1E4D3B] text-white font-semibold"
+              >
+                Save Printer Config
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Mobile Sticky Cart Summary Bar */}
+      {lines.length > 0 && (
+        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#1D1716] text-white border-t border-[#D99B26]/40 px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <ShoppingBag className="w-5 h-5 text-[#EAB344]" />
+            <div>
+              <p className="text-xs font-semibold">
+                {lines.reduce((s, l) => s + l.qty, 0)} items ·{' '}
+                <span className="font-mono-tabular text-[#EAB344]">
+                  {formatINR(totals.totalPaise)}
+                </span>
+              </p>
+              <p className="text-[11px] text-white/70">{orderType.replace('_', ' ')}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCompleteSale({ forceCash: true, autoPrint: true })}
+              disabled={submitting || lines.length === 0}
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-[#6B1D2F] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <Banknote className="w-4 h-4" />
+              Quick Pay
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document.getElementById('pos-bill-builder')?.scrollIntoView({ behavior: 'smooth' })
+              }
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#1E4D3B] text-white text-xs font-bold"
+            >
+              Review
+            </button>
           </div>
         </div>
       )}

@@ -1,30 +1,46 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import {
+  AlertTaskItem,
   AuditLog,
   BankAccount,
   BankTransaction,
   BomAiRecommendation,
   Branch,
+  BrandLoyaltyConfig,
   ComplianceLicence,
   Customer,
+  CustomerFeedbackItem,
+  CustomerTier,
   DailyExpense,
+  DailyOperationalChecklist,
   DenominationCount,
   Employee,
   EnergyDevice,
+  EquipmentMaintenanceRecord,
   FinishedGoodsBatch,
   FixedAsset,
+  FoodSafetyChecklist,
   HealthIncident,
+  HeldBill,
   HousekeepingTask,
   Ingredient,
   IngredientCostSnapshot,
+  IntelligenceConnectionRecord,
+  IntelligenceSyncDataset,
+  IntelligenceSyncLogEntry,
+  IntelligenceSyncQueueItem,
   InvestmentRecord,
   JournalEntry,
   KdsStatus,
   Language,
+  LoyaltyLedgerActivity,
   ModuleId,
+  OnlineOrderRequest,
+  OwnFirebaseConnectionStatus,
   PaymentSplit,
+  PayrollRun,
   PettyCashExpense,
   PhysicalStockCount,
   Product,
@@ -32,9 +48,18 @@ import {
   PurchaseBatch,
   PurchaseOrder,
   ReceiptLanguage,
+  ReceiptPrinterConfig,
   Recipe,
+  RecipeImageAsset,
+  RecipeImageProposal,
+  RecipeIngredientLine,
+  LegacyUnitOfMeasure,
+  RemoteSopRecipe,
+  ReturnRefundRecord,
   Sale,
   Shift,
+  SopVersionProposal,
+  StaffSopAcknowledgement,
   StockMovement,
   Supplier,
   UnitOfMeasure,
@@ -44,6 +69,7 @@ import {
   WhatsAppAutomationKey,
   WhatsAppConfig,
   WhatsAppOutboxItem,
+  WorkspaceBackupSnapshot,
 } from '../types/domain';
 import {
   SEED_AI_BOM_RECOMMENDATIONS,
@@ -105,11 +131,30 @@ import {
   validateWhatsAppDispatchCompliance,
 } from '../engines/whatsappEngine';
 import {
+  calculatePointsEarned,
+  createDefaultBrandLoyaltyConfig,
+  resolveCustomerTier,
+} from '../engines/loyaltyEngine';
+import {
+  buildPosDailySalesSummaries,
+  buildPosMenuItemSalesMix,
+  buildPosCashUpiReconciliation,
+  buildPosFifoPurchaseLots,
+  buildPosStockMovementsWastage,
+  buildPosOperatingExpensesSummary,
+  buildPosPublicMenuStock,
+} from '../engines/intelligenceTelemetryEngine';
+import {
   auth,
   db,
+  getOwnFirebaseConfigSnapshot,
   googleProvider,
   handleFirestoreError,
   OperationType,
+  OwnFirebaseConfigInput,
+  resetOwnFirebaseConfigOverride,
+  runOwnFirebaseDiagnostics,
+  saveOwnFirebaseConfigOverride,
   testFirestoreConnection,
 } from '../services/firebase';
 import {
@@ -117,6 +162,44 @@ import {
   OfflineSyncEvent,
   saveEncryptedOutbox,
 } from '../services/offlineStorage';
+import {
+  buildSopVersionProposals,
+  syncRemoteSopRecipes,
+  getCachedSopRecipes,
+  getLastSyncedAt,
+  markCachedSopLocallyModified,
+  upsertSyncedSopsIntoLocalState,
+  SyncSopResult,
+} from '../services/sopSyncService';
+import {
+  applyRestoreSnapshotNonDestructive,
+  BackupRestorePreview,
+  buildRestorePreview,
+  createWorkspaceBackupSnapshot,
+  loadSavedBackupSnapshots,
+  persistBackupSnapshot,
+  savePreUpgradeBackupIfMissing,
+} from '../services/backupRecoveryService';
+import {
+  appendIntelligenceLogToFirestore,
+  computeBackoffMs,
+  createDefaultIntelligenceConnection,
+  detectPosOriginUri,
+  enqueueIntelligenceSyncToFirestore,
+  generateIdempotencyKey,
+  generateSecureId,
+  isDisallowedExternalTarget,
+  parseIntelligenceConnectionPayload,
+  persistIntelligenceConnectionCache,
+  saveIntelligenceConnectionToFirestore,
+} from '../lib/intelligenceConnection';
+import {
+  buildInitialRecipeImageAssets,
+  buildSopImageProposalsFromRemote,
+  computeImageHashKey,
+  ResolvedRecipeImage,
+  resolveRecipeImagePriority,
+} from '../services/recipeImageService';
 import {
   canAccessModule,
   canApproveAiBomChanges,
@@ -209,6 +292,38 @@ interface BusinessOSContextValue {
   }) => Promise<{ ok: boolean; item?: WhatsAppOutboxItem; error?: string }>;
   retryWhatsAppMessage: (id: string) => Promise<{ ok: boolean; error?: string }>;
   reconcileUnknownWhatsApp: (id: string, resolvedStatus: 'DELIVERED' | 'FAILED') => void;
+
+  // Brand & Loyalty Engine
+  brandLoyaltyConfig: BrandLoyaltyConfig;
+  updateBrandLoyaltyConfig: (patch: Partial<BrandLoyaltyConfig>) => Promise<void>;
+  addCustomerLoyaltyPoints: (
+    customerIdOrPhone: string,
+    points: number,
+    type: LoyaltyLedgerActivity['type'],
+    note?: string
+  ) => { ok: boolean; newPoints?: number; error?: string };
+  redeemLoyaltyReward: (
+    customerIdOrPhone: string,
+    pointsToRedeem: number,
+    rewardNote?: string
+  ) => { ok: boolean; remainingPoints?: number; error?: string };
+  registerLoyaltyCustomer: (data: {
+    name: string;
+    phone: string;
+    whatsappConsent?: boolean;
+    initialPoints?: number;
+  }) => { ok: boolean; customer?: Customer; error?: string };
+  updateLoyaltyCustomer: (
+    id: string,
+    patch: Partial<Customer>
+  ) => { ok: boolean; customer?: Customer; error?: string };
+
+  // Remote SOP Sync
+  syncedSopRecipes: RemoteSopRecipe[];
+  lastSyncedSopAt: string;
+  sopSyncStatus: string;
+  isSyncingSops: boolean;
+  syncRemoteSops: (options?: { forceReapply?: boolean }) => Promise<SyncSopResult>;
 
   // Ingredient Master, Multi-Level BOM & Production Actions
   saveIngredient: (ing: Ingredient) => { ok: boolean; error?: string };
@@ -312,7 +427,129 @@ interface BusinessOSContextValue {
   syncOfflineOutboxNow: () => Promise<number>;
   runSelfHealingCheck: () => void;
   recordAudit: (action: string, details: string) => void;
+
+  // Central Paanagam Intelligence Hub Connection (Single Hub-and-Spoke)
+  intelligenceConnection: IntelligenceConnectionRecord;
+  intelligenceSyncQueue: IntelligenceSyncQueueItem[];
+  intelligenceLogs: IntelligenceSyncLogEntry[];
+  ownFirebaseStatus: OwnFirebaseConnectionStatus;
+  testOwnFirebaseConnection: () => Promise<OwnFirebaseConnectionStatus>;
+  saveOwnFirebaseConfig: (input: OwnFirebaseConfigInput) => { ok: boolean; error?: string };
+  resetOwnFirebaseConfig: () => OwnFirebaseConnectionStatus;
+  runFirebaseDiagnostics: () => Promise<OwnFirebaseConnectionStatus>;
+  connectToIntelligence: (params: {
+    rawInput: string;
+    fallbackUrl?: string;
+    connectionSecret?: string;
+    verifyRemote?: boolean;
+  }) => Promise<{ ok: boolean; verified?: boolean; message?: string; error?: string }>;
+  testIntelligenceConnection: () => Promise<{
+    ok: boolean;
+    verified: boolean;
+    status: string;
+    message: string;
+  }>;
+  reconnectIntelligenceOnStartup: (
+    overrideEndpointUrl?: string
+  ) => Promise<{ ok: boolean; status: string; message: string }>;
+  disconnectIntelligence: () => Promise<{ ok: boolean; error?: string }>;
+  syncWithIntelligence: (params?: {
+    actionType?: IntelligenceSyncQueueItem['actionType'] | 'FULL';
+    dataset?: IntelligenceSyncDataset;
+  }) => Promise<{ ok: boolean; queued?: boolean; message?: string; error?: string }>;
+  retryFailedIntelligenceSync: (
+    queueId?: string
+  ) => Promise<{ ok: boolean; retriedCount: number; error?: string }>;
+  refreshPosOrigin: () => { currentOrigin: string };
+
+  // Non-Destructive SOP Diff Proposals & Staff Training
+  sopVersionProposals: SopVersionProposal[];
+  approveSopVersionProposal: (proposalId: string) => { ok: boolean; error?: string };
+  rejectSopVersionProposal: (proposalId: string, reason?: string) => { ok: boolean; error?: string };
+  staffSopAcknowledgements: StaffSopAcknowledgement[];
+  acknowledgeSopTraining: (params: {
+    recipeId: string;
+    recipeName: string;
+    sopVersion: number;
+    quizScorePercent?: number;
+  }) => void;
+
+  // 5-Tier Recipe Image Manager
+  recipeImageAssets: RecipeImageAsset[];
+  recipeImageProposals: RecipeImageProposal[];
+  resolveRecipeImage: (params: {
+    recipeId?: string;
+    sku?: string;
+    productId?: string;
+    category?: string;
+    title?: string;
+  }) => ResolvedRecipeImage;
+  approveRecipeImageProposal: (proposalId: string) => { ok: boolean; error?: string };
+  rejectRecipeImageProposal: (proposalId: string) => void;
+  setRecipeManualImage: (params: {
+    recipeId: string;
+    sku: string;
+    imageUrl: string;
+    title: string;
+  }) => { ok: boolean; error?: string };
+  generateMissingRecipeImages: () => Promise<{ ok: boolean; generated: number; error?: string }>;
+
+  // Persistent Held Bills, Returns/Refunds, Online Orders & Printer Config
+  heldBills: HeldBill[];
+  holdPosCart: (params: {
+    label: string;
+    orderType: Sale['orderType'];
+    tableNumber?: string;
+    customerPhone?: string;
+    discountPercent?: number;
+    lines: CartLineInput[];
+  }) => HeldBill;
+  resumeHeldBill: (heldBillId: string) => HeldBill | undefined;
+  deleteHeldBill: (heldBillId: string) => void;
+
+  returnRefunds: ReturnRefundRecord[];
+  processReturnRefund: (params: {
+    saleId: string;
+    reason: string;
+    refundMethod: ReturnRefundRecord['refundMethod'];
+  }) => Promise<{ ok: boolean; record?: ReturnRefundRecord; error?: string }>;
+
+  onlineOrderRequests: OnlineOrderRequest[];
+  receiveIncomingOnlineOrder: (
+    order: Omit<OnlineOrderRequest, 'id' | 'status' | 'createdAt'>
+  ) => { ok: boolean; order: OnlineOrderRequest };
+  acceptOnlineOrderRequest: (orderId: string) => Promise<{ ok: boolean; sale?: Sale; error?: string }>;
+  rejectOnlineOrderRequest: (orderId: string, reason: string) => { ok: boolean; error?: string };
+
+  receiptPrinterConfig: ReceiptPrinterConfig;
+  updateReceiptPrinterConfig: (patch: Partial<ReceiptPrinterConfig>) => void;
+
+  // Food Safety, Maintenance, Payroll, Checklists, Feedback, Alerts & Backup
+  foodSafetyChecklists: FoodSafetyChecklist[];
+  submitFoodSafetyChecklist: (
+    checklist: Omit<FoodSafetyChecklist, 'id' | 'completedAt' | 'completedBy'>
+  ) => void;
+  alertTasks: AlertTaskItem[];
+  acknowledgeAlertTask: (id: string) => void;
+  resolveAlertTask: (id: string) => void;
+  customerFeedback: CustomerFeedbackItem[];
+  addOrSyncFeedback: (item: Omit<CustomerFeedbackItem, 'id' | 'createdAt'>) => void;
+  replyToFeedback: (id: string, replyText: string) => void;
+  equipmentMaintenance: EquipmentMaintenanceRecord[];
+  scheduleMaintenanceTask: (task: Omit<EquipmentMaintenanceRecord, 'id' | 'status'>) => void;
+  completeMaintenanceTask: (id: string, notes?: string) => void;
+  payrollRuns: PayrollRun[];
+  generateMonthlyPayroll: (monthLabel: string) => PayrollRun[];
+  approveAndPayPayroll: (runId: string) => { ok: boolean; error?: string };
+  dailyChecklists: DailyOperationalChecklist[];
+  toggleChecklistItem: (checklistId: string, itemId: string) => void;
+  backupSnapshots: WorkspaceBackupSnapshot[];
+  createBackupSnapshotNow: (notes?: string) => WorkspaceBackupSnapshot;
+  previewRestoreFromSnapshot: (snapshotId: string) => BackupRestorePreview | null;
+  applyApprovedBackupRestore: (snapshotId: string) => { ok: boolean; error?: string };
 }
+
+export const applySyncedSopsToState = upsertSyncedSopsIntoLocalState;
 
 const BusinessOSContext = createContext<BusinessOSContextValue | null>(null);
 
@@ -333,10 +570,112 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   // Datasets
   const [branches] = useState<Branch[]>(SEED_BRANCHES);
   const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
-  const [ingredients, setIngredients] = useState<Ingredient[]>(SEED_INGREDIENTS);
+  const [syncedSopRecipes, setSyncedSopRecipes] = useState<RemoteSopRecipe[]>(() => getCachedSopRecipes());
+  const [initialSyncedBootstrap] = useState(() => {
+    const cached = getCachedSopRecipes();
+    if (cached.length === 0) {
+      return { nextIngredients: SEED_INGREDIENTS, nextRecipes: SEED_RECIPES };
+    }
+    return upsertSyncedSopsIntoLocalState({
+      sops: cached,
+      currentIngredients: SEED_INGREDIENTS,
+      currentRecipes: SEED_RECIPES,
+      products: SEED_PRODUCTS,
+      forceReapply: false,
+    });
+  });
+  const [ingredients, setIngredients] = useState<Ingredient[]>(
+    () => initialSyncedBootstrap.nextIngredients
+  );
   const [costSnapshots, setCostSnapshots] = useState<IngredientCostSnapshot[]>(SEED_COST_SNAPSHOTS);
   const [batches, setBatches] = useState<PurchaseBatch[]>(SEED_BATCHES);
-  const [recipes, setRecipes] = useState<Recipe[]>(SEED_RECIPES);
+  const [recipes, setRecipes] = useState<Recipe[]>(() => initialSyncedBootstrap.nextRecipes);
+  const ingredientsRef = useRef<Ingredient[]>(ingredients);
+  const recipesRef = useRef<Recipe[]>(recipes);
+  ingredientsRef.current = ingredients;
+  recipesRef.current = recipes;
+
+  const [lastSyncedSopAt, setLastSyncedSopAt] = useState<string>(() => getLastSyncedAt());
+  const [sopSyncStatus, setSopSyncStatus] = useState<string>('');
+  const [isSyncingSops, setIsSyncingSops] = useState<boolean>(false);
+
+  const syncRemoteSops = async (options?: { forceReapply?: boolean }): Promise<SyncSopResult> => {
+    setIsSyncingSops(true);
+    setSopSyncStatus('Fetching from server...');
+    try {
+      const res = await syncRemoteSopRecipes(options);
+      setSyncedSopRecipes(res.recipes);
+      if (res.lastSyncedAt) {
+        setLastSyncedSopAt(res.lastSyncedAt);
+      }
+
+      let finalStatus = res.statusMessage;
+
+      if (res.ok && res.recipes.length > 0) {
+        // 1. Always stage non-destructive SOP version proposals for diffs / locally modified records
+        let queuedCount = 0;
+        setSopVersionProposals((prev) => {
+          const fresh = buildSopVersionProposals({
+            sops: res.recipes,
+            currentRecipes: recipesRef.current,
+            existingProposals: prev,
+            syncedAt: res.lastSyncedAt || new Date().toISOString(),
+          });
+          queuedCount = fresh.length;
+          if (fresh.length === 0) return prev;
+          return [...fresh, ...prev].slice(0, 60);
+        });
+
+        // 2. Stage SOP image proposals for admin approval (never silently overwriting approved POS photos)
+        setRecipeImageProposals((prev) => {
+          const additions = buildSopImageProposalsFromRemote({
+            sops: res.recipes,
+            recipes: recipesRef.current,
+            existingProposals: prev,
+          });
+          if (additions.length === 0) return prev;
+          return [...additions, ...prev].slice(0, 60);
+        });
+
+        // 3. Idempotent auto-apply strictly protects locallyModified edits, POS selling prices, and stock
+        const applied = upsertSyncedSopsIntoLocalState({
+          sops: res.recipes,
+          currentIngredients: ingredientsRef.current,
+          currentRecipes: recipesRef.current,
+          products,
+          forceReapply: Boolean(options?.forceReapply),
+        });
+
+        ingredientsRef.current = applied.nextIngredients;
+        recipesRef.current = applied.nextRecipes;
+        setIngredients(applied.nextIngredients);
+        setRecipes(applied.nextRecipes);
+
+        finalStatus = `${res.statusMessage} · Applied ${applied.recipesAppliedCount} recipes & ${applied.ingredientsUpsertedCount} ingredients${
+          queuedCount > 0 ? ` · ${queuedCount} SOP diff proposal(s) queued` : ''
+        }${
+          applied.skippedLocallyModifiedCount > 0
+            ? ` (${applied.skippedLocallyModifiedCount} local edits protected)`
+            : ''
+        }`;
+
+        recordAudit(
+          'REMOTE_SOP_SYNCED',
+          `Fetched ${res.fetchedCount} recipes (${res.syncedCount} updated, ${res.skippedUnchangedCount} unchanged); proposals=${queuedCount}`
+        );
+      } else if (res.ok) {
+        recordAudit(
+          'REMOTE_SOP_SYNCED',
+          `Fetched ${res.fetchedCount} recipes from Paanagam SOP project`
+        );
+      }
+
+      setSopSyncStatus(finalStatus);
+      return { ...res, statusMessage: finalStatus };
+    } finally {
+      setIsSyncingSops(false);
+    }
+  };
   const [productionBatches, setProductionBatches] = useState<ProductionBatch[]>(SEED_PRODUCTION_BATCHES);
   const [finishedGoodsBatches, setFinishedGoodsBatches] = useState<FinishedGoodsBatch[]>([
     {
@@ -372,7 +711,31 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<JournalEntry[]>(SEED_JOURNAL_ENTRIES);
   const [suppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(SEED_PURCHASE_ORDERS);
-  const [customers, setCustomers] = useState<Customer[]>(SEED_CUSTOMERS);
+  const [customers, setCustomers] = useState<Customer[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_loyalty_ledger');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Storage fallback
+    }
+    return SEED_CUSTOMERS.map((c) => ({
+      ...c,
+      tier: c.tier as CustomerTier,
+      loyaltyHistory: [
+        {
+          id: `act_${c.id}_init`,
+          date: c.lastVisitAt || new Date().toISOString(),
+          type: 'EARN_VISIT',
+          points: c.loyaltyPoints,
+          balanceAfter: c.loyaltyPoints,
+          note: `Initial loyalty membership balance (${c.visits} visits)`,
+        },
+      ],
+    }));
+  });
   const [assets] = useState<FixedAsset[]>(SEED_ASSETS);
   const [investments] = useState<InvestmentRecord[]>(SEED_INVESTMENTS);
   const [bankAccounts] = useState<BankAccount[]>(SEED_BANK_ACCOUNTS);
@@ -389,11 +752,285 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<HealthIncident[]>(SEED_HEALTH_INCIDENTS);
   const [offlineOutbox, setOfflineOutbox] = useState<OfflineSyncEvent[]>([]);
 
+  // Brand & Loyalty Engine Configuration
+  const [brandLoyaltyConfig, setBrandLoyaltyConfig] = useState<BrandLoyaltyConfig>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_brand_loyalty_config');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // fallback
+    }
+    return createDefaultBrandLoyaltyConfig();
+  });
+
   // WhatsApp Business State (DISABLED BY DEFAULT)
   const [whatsappConfig, setWhatsappConfig] = useState<WhatsAppConfig>(() =>
     createDefaultWhatsAppConfig()
   );
   const [whatsappOutbox, setWhatsappOutbox] = useState<WhatsAppOutboxItem[]>([]);
+
+  // =====================================================================
+  // CENTRAL PAANAGAM INTELLIGENCE HUB, SOP DIFF, IMAGES, ORDERS & BACKUP
+  // =====================================================================
+  const [intelligenceConnection, setIntelligenceConnection] =
+    useState<IntelligenceConnectionRecord>(() => createDefaultIntelligenceConnection());
+  const [intelligenceSyncQueue, setIntelligenceSyncQueue] = useState<IntelligenceSyncQueueItem[]>(
+    () => {
+      try {
+        const saved = localStorage.getItem('paanagam_intelligence_sync_queue_v2');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch {
+        // Ignore storage error
+      }
+      return [];
+    }
+  );
+  const [intelligenceLogs, setIntelligenceLogs] = useState<IntelligenceSyncLogEntry[]>([
+    {
+      id: 'log_init_hub',
+      action: 'CENTRAL_HUB_READY',
+      outcome: 'SUCCESS',
+      details:
+        'POS configured for single-hub communication exclusively via Paanagam Intelligence (standalone WhatsApp CRM excluded).',
+      createdByUid: 'system',
+      createdAt: new Date().toISOString(),
+    },
+  ]);
+
+  const [ownFirebaseStatus, setOwnFirebaseStatus] = useState<OwnFirebaseConnectionStatus>(() => {
+    const cfg = getOwnFirebaseConfigSnapshot();
+    const ok = Boolean(cfg.projectId && cfg.apiKey && cfg.authDomain && cfg.appId);
+    return {
+      connected: ok,
+      verified: ok,
+      projectId: cfg.projectId,
+      firestoreDatabaseId: cfg.firestoreDatabaseId,
+      authorizedBackendUrl: cfg.authorizedBackendUrl,
+      lastVerifiedAt: new Date().toISOString(),
+      diagnosticSummary: ok
+        ? 'Independent Firebase backend configured and connected.'
+        : 'Firebase configuration incomplete.',
+      isDefaultManaged: cfg.isDefaultManaged,
+      checks: [
+        {
+          name: 'Firebase Web Config Integrity',
+          ok,
+          detail: ok ? `Project ${cfg.projectId} · DB ${cfg.firestoreDatabaseId}` : 'Missing Firebase fields',
+        },
+      ],
+    };
+  });
+
+  const [sopVersionProposals, setSopVersionProposals] = useState<SopVersionProposal[]>([]);
+  const [staffSopAcknowledgements, setStaffSopAcknowledgements] = useState<
+    StaffSopAcknowledgement[]
+  >([
+    {
+      id: 'ack_seed_1',
+      employeeId: 'emp_4',
+      employeeName: 'Velmurugan S',
+      recipeId: 'rec_filter_coffee',
+      recipeName: 'Authentic Brass Filter Coffee',
+      sopVersion: 1,
+      quizScorePercent: 100,
+      passed: true,
+      acknowledgedAt: '2026-11-25T07:10:00+05:30',
+    },
+  ]);
+
+  const [recipeImageAssets, setRecipeImageAssets] = useState<RecipeImageAsset[]>(() =>
+    buildInitialRecipeImageAssets({ recipes: recipesRef.current, products: SEED_PRODUCTS })
+  );
+  const [recipeImageProposals, setRecipeImageProposals] = useState<RecipeImageProposal[]>([]);
+
+  const [heldBills, setHeldBills] = useState<HeldBill[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_held_bills');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [returnRefunds, setReturnRefunds] = useState<ReturnRefundRecord[]>([]);
+  const [onlineOrderRequests, setOnlineOrderRequests] = useState<OnlineOrderRequest[]>([
+    {
+      id: 'onl_seed_1',
+      externalOrderId: 'WEB-2611-104',
+      websiteOrderId: 'WEB-2611-104',
+      sourceProjectId: 'paanagam-intelligence',
+      channel: 'WEBSITE',
+      branchId: 'branch_valayapatty',
+      customerName: 'Aravindh Krishnan',
+      customerPhone: '+919843012210',
+      orderType: 'TAKEAWAY',
+      items: [
+        { productId: 'prod_filter_coffee', sku: 'PAA-COF-01', name: 'Authentic Filter Coffee', qty: 2, pricePaise: 3500 },
+        { productId: 'prod_palkova_bun', sku: 'PAA-BUN-01', name: 'Madurai Palkova Bun', qty: 1, pricePaise: 4500 },
+      ],
+      totalPaise: 12075,
+      notes: 'Less sugar in 1 filter coffee',
+      status: 'PENDING_REVIEW',
+      createdAt: '2026-11-26T10:15:00+05:30',
+    },
+  ]);
+
+  const [receiptPrinterConfig, setReceiptPrinterConfig] = useState<ReceiptPrinterConfig>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_printer_config');
+      if (saved) return JSON.parse(saved);
+    } catch {
+      // ignore
+    }
+    return {
+      printerName: 'POS-80 Thermal Receipt Printer',
+      paperWidthMm: 80,
+      connectionType: 'BROWSER_PRINT',
+      networkIp: '',
+      headerEnglish: 'PAANAGAM CAFÉ · VALAYAPATTY',
+      headerTamil: 'பானகம் கஃபே · வலையப்பட்டி',
+      gstin: '33AABCP9182D1Z4',
+      footerNote: 'Thank you for visiting Paanagam Café! · மீண்டும் வருக!',
+      autoPrintOnSale: false,
+      kickCashDrawer: true,
+      gatewayConnected: false,
+    };
+  });
+
+  const [foodSafetyChecklists, setFoodSafetyChecklists] = useState<FoodSafetyChecklist[]>([
+    {
+      id: 'fs_seed_1',
+      branchId: 'branch_valayapatty',
+      date: '2026-11-26',
+      shiftId: SEED_SHIFT.id,
+      items: [
+        { id: 'fsi_1', label: 'Chiller temperature <= 4°C', category: 'CCP_TEMP', checked: true, readingValue: '3.8°C' },
+        { id: 'fsi_2', label: 'Freezer temperature <= -18°C', category: 'CCP_TEMP', checked: true, readingValue: '-18.2°C' },
+        { id: 'fsi_3', label: 'Allergen segregation & utensil sanitization verified', category: 'ALLERGEN', checked: true },
+      ],
+      completedBy: 'Velmurugan S',
+      approvedBy: 'Kavitha Murugan',
+      completedAt: '2026-11-26T07:15:00+05:30',
+    },
+  ]);
+
+  const [acknowledgedAlertIds, setAcknowledgedAlertIds] = useState<Set<string>>(new Set());
+  const [resolvedAlertIds, setResolvedAlertIds] = useState<Set<string>>(new Set());
+
+  const [customerFeedback, setCustomerFeedback] = useState<CustomerFeedbackItem[]>([
+    {
+      id: 'fb_1',
+      sourceProjectId: 'paanagam-intelligence',
+      channel: 'WHATSAPP',
+      customerName: 'Senthil Kumar R',
+      customerPhone: '+919842211001',
+      rating: 5,
+      sentiment: 'POSITIVE',
+      comment: 'Filter coffee brass davara froth and palkova bun were awesome this morning!',
+      status: 'NEW',
+      createdAt: '2026-11-26T09:10:00+05:30',
+    },
+    {
+      id: 'fb_2',
+      sourceProjectId: 'paanagam-intelligence',
+      channel: 'GOOGLE',
+      customerName: 'Deepa R',
+      rating: 3,
+      sentiment: 'NEUTRAL',
+      comment: 'Do you have parcel packing for Elaneer Payasam on Sunday morning?',
+      status: 'NEW',
+      createdAt: '2026-11-26T08:40:00+05:30',
+    },
+  ]);
+
+  const [equipmentMaintenance, setEquipmentMaintenance] = useState<EquipmentMaintenanceRecord[]>([
+    {
+      id: 'mnt_1',
+      branchId: 'branch_valayapatty',
+      assetId: 'ast_2',
+      equipmentName: 'BlueStar Deep Freezer 400L',
+      taskType: 'COLD_CHAIN_CHECK',
+      frequencyDays: 30,
+      lastCompletedAt: '2026-10-28',
+      nextDueAt: '2026-11-28',
+      status: 'DUE_SOON',
+      technician: 'Suresh Refrigeration',
+      isProtectedEquipment: true,
+    },
+    {
+      id: 'mnt_2',
+      branchId: 'branch_valayapatty',
+      assetId: 'ast_1',
+      equipmentName: 'Commercial Brass Coffee Brewer (Dual)',
+      taskType: 'DESCALING',
+      frequencyDays: 7,
+      lastCompletedAt: '2026-11-22',
+      nextDueAt: '2026-11-29',
+      status: 'SCHEDULED',
+      technician: 'Karthik Maintenance',
+      isProtectedEquipment: true,
+    },
+  ]);
+
+  const [payrollRuns, setPayrollRuns] = useState<PayrollRun[]>([]);
+  const [dailyChecklists, setDailyChecklists] = useState<DailyOperationalChecklist[]>([
+    {
+      id: 'chk_open_vlp',
+      branchId: 'branch_valayapatty',
+      date: '2026-11-26',
+      checklistType: 'OPENING',
+      items: [
+        { id: 'c1', label: 'Verify POS cash drawer float & UPI QR display', done: true, doneBy: 'Kavitha Murugan' },
+        { id: 'c2', label: 'Flush brass coffee filter & check boiler temperature', done: true, doneBy: 'Velmurugan S' },
+        { id: 'c3', label: 'Check chiller & deep freezer temperature log', done: false },
+      ],
+    },
+    {
+      id: 'chk_close_vlp',
+      branchId: 'branch_valayapatty',
+      date: '2026-11-26',
+      checklistType: 'CLOSING',
+      items: [
+        { id: 'c4', label: 'Complete blind shift cash denomination count', done: false },
+        { id: 'c5', label: 'Sanitize beverage counter & seal leftover perishables', done: false },
+      ],
+    },
+  ]);
+
+  const [backupSnapshots, setBackupSnapshots] = useState<WorkspaceBackupSnapshot[]>(() =>
+    loadSavedBackupSnapshots()
+  );
+
+  // Create automatic pre-upgrade recovery snapshot once on first mount
+  useEffect(() => {
+    const preSnap = savePreUpgradeBackupIfMissing(
+      {
+        branches,
+        products,
+        ingredients,
+        recipes,
+        batches,
+        sales,
+        journalEntries,
+        customers,
+        employees,
+        ecosystemProjects: [intelligenceConnection],
+      },
+      'system'
+    );
+    setBackupSnapshots(loadSavedBackupSnapshots());
+    if (preSnap) {
+      recordAudit(
+        'PRE_UPGRADE_BACKUP_CREATED',
+        `Pre-upgrade recovery snapshot ${preSnap.backupId} (${preSnap.checksum})`
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -489,15 +1126,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           const data = snap.data() as {
             enabled?: boolean;
             mockMode?: boolean;
-            backendUrl?: string;
-            mcpEndpoint?: string;
+            gatewayBaseUrl?: string;
             phoneNumberId?: string;
             wabaId?: string;
             metaBusinessId?: string;
             displayNumber?: string;
             apiVersion?: string;
-            auth0Issuer?: string;
-            oauthResource?: string;
             selectedTemplate?: string;
             defaultReceiptFormat?: WhatsAppConfig['defaultReceiptFormat'];
             defaultLanguage?: ReceiptLanguage;
@@ -516,15 +1150,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
               ...prev,
               enabled: typeof data.enabled === 'boolean' ? data.enabled : prev.enabled,
               mockMode: typeof data.mockMode === 'boolean' ? data.mockMode : prev.mockMode,
-              backendUrl: data.backendUrl || prev.backendUrl,
-              mcpEndpoint: data.mcpEndpoint || prev.mcpEndpoint,
-              phoneNumberId: data.phoneNumberId || prev.phoneNumberId,
-              wabaId: data.wabaId || prev.wabaId,
-              metaBusinessId: data.metaBusinessId || prev.metaBusinessId,
+              gatewayBaseUrl: data.gatewayBaseUrl || prev.gatewayBaseUrl,
               displayNumber: data.displayNumber || prev.displayNumber,
-              apiVersion: data.apiVersion || prev.apiVersion,
-              auth0Issuer: data.auth0Issuer || prev.auth0Issuer,
-              oauthResource: data.oauthResource || prev.oauthResource,
               selectedReceiptTemplate: data.selectedTemplate || prev.selectedReceiptTemplate,
               defaultReceiptFormat: data.defaultReceiptFormat || prev.defaultReceiptFormat,
               defaultLanguage: data.defaultLanguage || prev.defaultLanguage,
@@ -679,10 +1306,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: 'Ingredient name is required.' };
     }
 
-    const exists = ingredients.some((i) => i.id === ing.id);
+    const savedIng: Ingredient = {
+      ...ing,
+      locallyModified: true,
+    };
+    const exists = ingredients.some((i) => i.id === savedIng.id);
     const nextList = exists
-      ? ingredients.map((i) => (i.id === ing.id ? ing : i))
-      : [ing, ...ingredients];
+      ? ingredients.map((i) => (i.id === savedIng.id ? savedIng : i))
+      : [savedIng, ...ingredients];
     setIngredients(nextList);
 
     if (ing.purchasePricePaise && ing.purchasePricePaise > 0) {
@@ -784,6 +1415,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       versionNotes: notes,
       versionHistory: updatedHistory,
       updatedAt: new Date().toISOString(),
+      locallyModified: true,
     };
 
     setRecipes((prev) => {
@@ -791,6 +1423,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       if (idx >= 0) return prev.map((r) => (r.id === finalRecipe.id ? finalRecipe : r));
       return [finalRecipe, ...prev];
     });
+    const cacheKey = finalRecipe.syncedFromSopKey || finalRecipe.sopDetails?.sku || finalRecipe.id;
+    if (cacheKey) {
+      setSyncedSopRecipes(markCachedSopLocallyModified(cacheKey, true));
+    }
 
     if (firebaseUser?.emailVerified && isOnline) {
       setDoc(doc(db, 'bomRecipes', finalRecipe.id), {
@@ -1722,20 +2358,39 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     setJournalEntries((prev) => [...entries, ...prev]);
 
     if (params.customerPhone) {
-      const earnedPts = Math.floor(newSale.totalPaise / 10000) * 5;
-      setCustomers((prev) =>
-        prev.map((c) =>
-          c.phone === params.customerPhone
-            ? {
-                ...c,
-                loyaltyPoints: c.loyaltyPoints + earnedPts,
-                totalSpentPaise: c.totalSpentPaise + newSale.totalPaise,
-                visits: c.visits + 1,
-                lastVisitAt: newSale.createdAt,
-              }
-            : c
-        )
-      );
+      const earned = calculatePointsEarned(newSale.totalPaise, brandLoyaltyConfig.loyaltyRule, true);
+      setCustomers((prev) => {
+        const next = prev.map((c) => {
+          if (c.phone === params.customerPhone) {
+            const newBal = c.loyaltyPoints + earned.totalEarned;
+            const newTier = resolveCustomerTier(newBal, brandLoyaltyConfig.loyaltyRule);
+            const act: LoyaltyLedgerActivity = {
+              id: `act_${Date.now()}`,
+              date: newSale.createdAt,
+              type: 'EARN_SPEND',
+              points: earned.totalEarned,
+              balanceAfter: newBal,
+              note: `POS Bill ${billNumber}: +${earned.visitPoints} visit pts, +${earned.spendPoints} spend pts`,
+            };
+            return {
+              ...c,
+              loyaltyPoints: newBal,
+              tier: newTier,
+              totalSpentPaise: c.totalSpentPaise + newSale.totalPaise,
+              visits: c.visits + 1,
+              lastVisitAt: newSale.createdAt,
+              loyaltyHistory: [act, ...(c.loyaltyHistory || [])],
+            };
+          }
+          return c;
+        });
+        try {
+          localStorage.setItem('paanagam_loyalty_ledger', JSON.stringify(next));
+        } catch {
+          // localStorage quota
+        }
+        return next;
+      });
     }
 
     if (!isOnline) {
@@ -2099,6 +2754,197 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
   };
 
+  // Brand & Loyalty Engine Actions
+  const updateBrandLoyaltyConfig = async (patch: Partial<BrandLoyaltyConfig>) => {
+    setBrandLoyaltyConfig((prev) => {
+      const next = {
+        ...prev,
+        ...patch,
+        greetingHeader: patch.greetingHeader ? { ...prev.greetingHeader, ...patch.greetingHeader } : prev.greetingHeader,
+        promotionalFooter: patch.promotionalFooter ? { ...prev.promotionalFooter, ...patch.promotionalFooter } : prev.promotionalFooter,
+        loyaltyRule: patch.loyaltyRule ? { ...prev.loyaltyRule, ...patch.loyaltyRule } : prev.loyaltyRule,
+        updatedAt: new Date().toISOString(),
+      };
+      try {
+        localStorage.setItem('paanagam_brand_loyalty_config', JSON.stringify(next));
+      } catch (err) {
+        console.warn('Could not save brand loyalty config locally:', err);
+      }
+      return next;
+    });
+    recordAudit('BRAND_LOYALTY_CONFIG_UPDATED', 'Updated brand greeting, promo footer, or loyalty rules');
+  };
+
+  const addCustomerLoyaltyPoints = (
+    customerIdOrPhone: string,
+    points: number,
+    type: LoyaltyLedgerActivity['type'],
+    note?: string
+  ): { ok: boolean; newPoints?: number; error?: string } => {
+    const cleanLookup = customerIdOrPhone.trim().replace(/\D/g, '');
+    const idx = customers.findIndex(
+      (c) => c.id === customerIdOrPhone || c.phone.replace(/\D/g, '') === cleanLookup
+    );
+    if (idx === -1) {
+      return { ok: false, error: 'Customer not found in loyalty ledger' };
+    }
+    const customer = customers[idx];
+    const newPoints = Math.max(0, customer.loyaltyPoints + points);
+    const newTier = resolveCustomerTier(newPoints, brandLoyaltyConfig.loyaltyRule);
+    const newActivity: LoyaltyLedgerActivity = {
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      date: new Date().toISOString(),
+      type,
+      points,
+      balanceAfter: newPoints,
+      note: note || `Loyalty adjustment (${points > 0 ? '+' : ''}${points} pts)`,
+    };
+    const updatedCustomer: Customer = {
+      ...customer,
+      loyaltyPoints: newPoints,
+      tier: newTier,
+      loyaltyHistory: [newActivity, ...(customer.loyaltyHistory || [])],
+    };
+    const nextCustomers = [...customers];
+    nextCustomers[idx] = updatedCustomer;
+    setCustomers(nextCustomers);
+    try {
+      localStorage.setItem('paanagam_loyalty_ledger', JSON.stringify(nextCustomers));
+    } catch {
+      // Storage fallback
+    }
+    recordAudit('LOYALTY_POINTS_ADJUSTED', `${customer.name}: ${points > 0 ? '+' : ''}${points} pts -> ${newPoints} pts`);
+    return { ok: true, newPoints };
+  };
+
+  const redeemLoyaltyReward = (
+    customerIdOrPhone: string,
+    pointsToRedeem: number,
+    rewardNote?: string
+  ): { ok: boolean; remainingPoints?: number; error?: string } => {
+    const cleanLookup = customerIdOrPhone.trim().replace(/\D/g, '');
+    const idx = customers.findIndex(
+      (c) => c.id === customerIdOrPhone || c.phone.replace(/\D/g, '') === cleanLookup
+    );
+    if (idx === -1) {
+      return { ok: false, error: 'Customer not found in loyalty ledger' };
+    }
+    const customer = customers[idx];
+    if (customer.loyaltyPoints < pointsToRedeem) {
+      return {
+        ok: false,
+        error: `Insufficient loyalty balance. Required: ${pointsToRedeem} pts, Available: ${customer.loyaltyPoints} pts`,
+      };
+    }
+    const remainingPoints = customer.loyaltyPoints - pointsToRedeem;
+    const newTier = resolveCustomerTier(remainingPoints, brandLoyaltyConfig.loyaltyRule);
+    const newActivity: LoyaltyLedgerActivity = {
+      id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      date: new Date().toISOString(),
+      type: 'REDEEM',
+      points: -pointsToRedeem,
+      balanceAfter: remainingPoints,
+      note: rewardNote || `Redeemed reward (${pointsToRedeem} pts)`,
+    };
+    const updatedCustomer: Customer = {
+      ...customer,
+      loyaltyPoints: remainingPoints,
+      tier: newTier,
+      loyaltyHistory: [newActivity, ...(customer.loyaltyHistory || [])],
+    };
+    const nextCustomers = [...customers];
+    nextCustomers[idx] = updatedCustomer;
+    setCustomers(nextCustomers);
+    try {
+      localStorage.setItem('paanagam_loyalty_ledger', JSON.stringify(nextCustomers));
+    } catch {
+      // Storage fallback
+    }
+    recordAudit('LOYALTY_REWARD_REDEEMED', `${customer.name}: Redeemed ${pointsToRedeem} pts -> ${remainingPoints} pts`);
+    return { ok: true, remainingPoints };
+  };
+
+  const registerLoyaltyCustomer = (data: {
+    name: string;
+    phone: string;
+    whatsappConsent?: boolean;
+    initialPoints?: number;
+  }): { ok: boolean; customer?: Customer; error?: string } => {
+    const cleanPhone = data.phone.trim().replace(/\D/g, '');
+    if (!cleanPhone || cleanPhone.length < 10) {
+      return { ok: false, error: 'A valid 10-digit mobile number is required' };
+    }
+    if (!data.name.trim()) {
+      return { ok: false, error: 'Customer name is required' };
+    }
+    const exists = customers.some(
+      (c) => c.phone.replace(/\D/g, '') === cleanPhone
+    );
+    if (exists) {
+      return { ok: false, error: `Customer with mobile ${data.phone} already exists in the ledger` };
+    }
+    const initPoints = Math.max(0, data.initialPoints ?? brandLoyaltyConfig.loyaltyRule.pointsPerVisit);
+    const tier = resolveCustomerTier(initPoints, brandLoyaltyConfig.loyaltyRule);
+    const newCustomer: Customer = {
+      id: `c_${Date.now()}`,
+      name: data.name.trim(),
+      phone: data.phone.trim(),
+      visits: 1,
+      totalSpentPaise: 0,
+      loyaltyPoints: initPoints,
+      tier,
+      whatsappConsent: data.whatsappConsent ?? true,
+      optedOut: false,
+      lastVisitAt: new Date().toISOString(),
+      loyaltyHistory: [
+        {
+          id: `act_${Date.now()}_init`,
+          date: new Date().toISOString(),
+          type: 'MANUAL_ADJUST',
+          points: initPoints,
+          balanceAfter: initPoints,
+          note: 'Welcome loyalty enrollment bonus',
+        },
+      ],
+    };
+    const nextCustomers = [newCustomer, ...customers];
+    setCustomers(nextCustomers);
+    try {
+      localStorage.setItem('paanagam_loyalty_ledger', JSON.stringify(nextCustomers));
+    } catch {
+      // Storage fallback
+    }
+    recordAudit('LOYALTY_CUSTOMER_REGISTERED', `Enrolled ${newCustomer.name} (${newCustomer.phone}) with ${initPoints} pts`);
+    return { ok: true, customer: newCustomer };
+  };
+
+  const updateLoyaltyCustomer = (
+    id: string,
+    patch: Partial<Customer>
+  ): { ok: boolean; customer?: Customer; error?: string } => {
+    const idx = customers.findIndex((c) => c.id === id);
+    if (idx === -1) {
+      return { ok: false, error: 'Customer not found' };
+    }
+    const current = customers[idx];
+    const updated: Customer = {
+      ...current,
+      ...patch,
+      tier: patch.loyaltyPoints !== undefined
+        ? resolveCustomerTier(patch.loyaltyPoints, brandLoyaltyConfig.loyaltyRule)
+        : current.tier,
+    };
+    const nextCustomers = [...customers];
+    nextCustomers[idx] = updated;
+    setCustomers(nextCustomers);
+    try {
+      localStorage.setItem('paanagam_loyalty_ledger', JSON.stringify(nextCustomers));
+    } catch {
+      // Storage fallback
+    }
+    return { ok: true, customer: updated };
+  };
+
   const updateWhatsAppConfig = async (patch: Partial<WhatsAppConfig>) => {
     const next = { ...whatsappConfig, ...patch };
     setWhatsappConfig(next);
@@ -2124,15 +2970,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         id: 'default',
         enabled: next.enabled,
         mockMode: next.mockMode,
-        backendUrl: next.backendUrl.slice(0, 256),
-        mcpEndpoint: next.mcpEndpoint.slice(0, 256),
-        phoneNumberId: next.phoneNumberId.slice(0, 64),
-        wabaId: next.wabaId.slice(0, 64),
-        metaBusinessId: next.metaBusinessId.slice(0, 64),
+        gatewayProjectId: next.gatewayProjectId,
+        gatewayBaseUrl: next.gatewayBaseUrl.slice(0, 256),
+        routingChannel: next.routingChannel,
         displayNumber: next.displayNumber.slice(0, 32),
-        apiVersion: next.apiVersion.slice(0, 16),
-        auth0Issuer: next.auth0Issuer.slice(0, 256),
-        oauthResource: next.oauthResource.slice(0, 256),
         selectedTemplate: next.selectedReceiptTemplate.slice(0, 120),
         defaultReceiptFormat: next.defaultReceiptFormat,
         defaultLanguage: next.defaultLanguage,
@@ -2144,7 +2985,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     }
 
-    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode}`);
+    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode} via Paanagam Intelligence`);
   };
 
   const toggleWhatsAppAutomation = async (
@@ -2286,12 +3127,16 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           billId: sale.id,
           billNumber: sale.billNumber,
           recipientPhone: compliance.normalizedPhone,
+          customerName: customer?.name || 'Valued Customer',
           purpose: 'pos_receipt',
           category: 'TRANSACTIONAL',
           format,
           language,
           templateName: whatsappConfig.selectedReceiptTemplate,
           messageBody,
+          lineItems: sale.items.map((i) => ({ name: i.name, qty: i.qty, pricePaise: i.unitPricePaise })),
+          grandTotal: Number((sale.totalPaise / 100).toFixed(2)),
+          paymentMode: sale.paymentMethod,
           consentVerified: true,
           within24hWindow: compliance.within24h,
           idempotencyKey: finalIdempotency,
@@ -2406,6 +3251,1452 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     recordAudit('SELF_HEALING_SCAN', incident.message);
   };
 
+  // =====================================================================
+  // CENTRAL PAANAGAM INTELLIGENCE CONNECTION & MEDIATED SYNC ACTIONS
+  // =====================================================================
+  const appendHubLog = (
+    action: string,
+    outcome: IntelligenceSyncLogEntry['outcome'],
+    details: string,
+    dataset?: IntelligenceSyncDataset
+  ) => {
+    const entry: IntelligenceSyncLogEntry = {
+      id: generateSecureId('log'),
+      action,
+      dataset,
+      outcome,
+      details,
+      createdByUid: sessionUser?.uid || 'system',
+      createdAt: new Date().toISOString(),
+    };
+    setIntelligenceLogs((prev) => [entry, ...prev].slice(0, 100));
+    if (firebaseUser?.emailVerified && ['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser?.role || '')) {
+      appendIntelligenceLogToFirestore(entry).catch(() => {
+        // Non-blocking audit log write
+      });
+    }
+  };
+
+  const persistSyncQueue = (next: IntelligenceSyncQueueItem[]) => {
+    try {
+      localStorage.setItem('paanagam_intelligence_sync_queue_v2', JSON.stringify(next.slice(0, 100)));
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const updateConnectionState = (
+    patch: Partial<IntelligenceConnectionRecord>
+  ): IntelligenceConnectionRecord => {
+    const updated: IntelligenceConnectionRecord = {
+      ...intelligenceConnection,
+      ...patch,
+      id: 'default',
+      hubProjectId: 'paanagam-intelligence',
+      posOriginUri: detectPosOriginUri(),
+      updatedAt: new Date().toISOString(),
+      updatedByUid: sessionUser?.uid || intelligenceConnection.updatedByUid || 'system',
+    };
+    setIntelligenceConnection(updated);
+    persistIntelligenceConnectionCache(updated);
+    if (firebaseUser?.emailVerified && ['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser?.role || '')) {
+      saveIntelligenceConnectionToFirestore(updated).catch(() => {
+        // Non-blocking connection state persistence
+      });
+    }
+    return updated;
+  };
+
+  const enqueueIntelligenceAction = async (params: {
+    actionType: IntelligenceSyncQueueItem['actionType'];
+    dataset: IntelligenceSyncDataset;
+    payloadSummary: string;
+    payload?: Record<string, unknown>;
+    idempotencySeed: string;
+  }): Promise<{ ok: boolean; queued: boolean; error?: string }> => {
+    const idempotencyKey = generateIdempotencyKey([params.actionType, params.idempotencySeed]);
+    const now = new Date().toISOString();
+    const itemId = generateSecureId('q');
+
+    const baseItem: IntelligenceSyncQueueItem = {
+      id: itemId,
+      idempotencyKey,
+      actionType: params.actionType,
+      dataset: params.dataset,
+      status: 'QUEUED',
+      attempts: 1,
+      maxAttempts: 3,
+      requiresManualAction: false,
+      payloadSummary: params.payloadSummary,
+      payload: params.payload,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (!isOnline || !intelligenceConnection.endpointUrl) {
+      const offlineMsg = !isOnline
+        ? 'Offline — queued safely without interrupting POS.'
+        : 'Paanagam Intelligence not connected yet — queued safely for sync.';
+      const queuedItem: IntelligenceSyncQueueItem = {
+        ...baseItem,
+        status: 'QUEUED',
+        lastError: offlineMsg,
+        nextRetryAt: new Date(Date.now() + computeBackoffMs(1)).toISOString(),
+      };
+      setIntelligenceSyncQueue((prev) => {
+        if (prev.some((q) => q.idempotencyKey === idempotencyKey)) return prev;
+        const next = [queuedItem, ...prev].slice(0, 100);
+        persistSyncQueue(next);
+        return next;
+      });
+      if (firebaseUser?.emailVerified && ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'BRANCH_MANAGER'].includes(sessionUser?.role || '')) {
+        enqueueIntelligenceSyncToFirestore(queuedItem).catch(() => {
+          // Non-blocking
+        });
+      }
+      appendHubLog(params.actionType, 'QUEUED', offlineMsg, params.dataset);
+      return { ok: false, queued: true, error: offlineMsg };
+    }
+
+    try {
+      const resp = await fetch('/api/intelligence/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser?.role || 'ADMIN',
+        },
+        body: JSON.stringify({
+          actionType: params.actionType,
+          idempotencyKey,
+          payload: params.payload || {},
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        const syncedItem: IntelligenceSyncQueueItem = {
+          ...baseItem,
+          status: 'SYNCED',
+          updatedAt: new Date().toISOString(),
+        };
+        setIntelligenceSyncQueue((prev) => {
+          const next = [syncedItem, ...prev.filter((q) => q.idempotencyKey !== idempotencyKey)].slice(0, 100);
+          persistSyncQueue(next);
+          return next;
+        });
+        updateConnectionState({
+          lastSyncedAt: data.lastSyncedAt || new Date().toISOString(),
+          status: 'CONNECTED',
+        });
+        appendHubLog(params.actionType, 'SUCCESS', params.payloadSummary, params.dataset);
+        return { ok: true, queued: false };
+      }
+      const errMsg = data.error || `HTTP ${resp.status} from Intelligence hub`;
+      const failedItem: IntelligenceSyncQueueItem = {
+        ...baseItem,
+        status: 'FAILED',
+        lastError: errMsg,
+        nextRetryAt: new Date(Date.now() + computeBackoffMs(1)).toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setIntelligenceSyncQueue((prev) => {
+        const next = [failedItem, ...prev.filter((q) => q.idempotencyKey !== idempotencyKey)].slice(0, 100);
+        persistSyncQueue(next);
+        return next;
+      });
+      appendHubLog(params.actionType, 'FAILED', errMsg, params.dataset);
+      return { ok: false, queued: true, error: errMsg };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Network error communicating with Intelligence';
+      const failedItem: IntelligenceSyncQueueItem = {
+        ...baseItem,
+        status: 'FAILED',
+        lastError: errMsg,
+        nextRetryAt: new Date(Date.now() + computeBackoffMs(1)).toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      setIntelligenceSyncQueue((prev) => {
+        const next = [failedItem, ...prev.filter((q) => q.idempotencyKey !== idempotencyKey)].slice(0, 100);
+        persistSyncQueue(next);
+        return next;
+      });
+      appendHubLog(params.actionType, 'FAILED', errMsg, params.dataset);
+      return { ok: false, queued: true, error: errMsg };
+    }
+  };
+
+  const connectToIntelligence: BusinessOSContextValue['connectToIntelligence'] = async ({
+    rawInput,
+    fallbackUrl,
+    connectionSecret,
+    verifyRemote = true,
+  }) => {
+    if (!sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may connect POS to Paanagam Intelligence.' };
+    }
+    if (isDisallowedExternalTarget(rawInput) || isDisallowedExternalTarget(fallbackUrl || '')) {
+      appendHubLog('HUB_CONNECT_BLOCKED', 'BLOCKED', 'Rejected standalone WhatsApp CRM / Auth0 payload.');
+      return {
+        ok: false,
+        error: 'Standalone WhatsApp CRM is permanently excluded. Connect exclusively to Paanagam Intelligence.',
+      };
+    }
+
+    const parsed = parseIntelligenceConnectionPayload(rawInput, fallbackUrl);
+    if (!parsed.ok || !parsed.endpointUrl) {
+      return { ok: false, error: parsed.error || 'Invalid Paanagam Intelligence connection payload.' };
+    }
+
+    try {
+      const resp = await fetch('/api/intelligence/connect', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser.role,
+          'x-paanagam-uid': sessionUser.uid,
+        },
+        body: JSON.stringify({
+          targetProjectId: 'paanagam-intelligence',
+          endpointUrl: parsed.endpointUrl,
+          connectionMethod: parsed.method || 'MANUAL_URL',
+          connectionCode: parsed.connectionCode,
+          connectionSecret: connectionSecret?.trim() || undefined,
+          posOriginUri: detectPosOriginUri(),
+          verifyRemote,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        appendHubLog('HUB_CONNECT_FAILED', 'FAILED', data.error || 'Server rejected connection.');
+        return { ok: false, error: data.error || 'Could not establish connection.' };
+      }
+
+      const nextKnown = Array.from(
+        new Set([parsed.endpointUrl, ...(intelligenceConnection.knownEndpoints || [])])
+      );
+      updateConnectionState({
+        endpointUrl: parsed.endpointUrl,
+        knownEndpoints: nextKnown,
+        connectionMethod: parsed.method || 'MANUAL_URL',
+        connectionCodeUsed: parsed.connectionCode,
+        status: data.status || (data.verified ? 'CONNECTED' : 'PENDING_VERIFICATION'),
+        autoReconnect: true,
+        lastVerifiedAt: data.lastVerifiedAt || undefined,
+        lastError: data.verified ? undefined : data.message,
+      });
+
+      await updateWhatsAppConfig({ gatewayBaseUrl: parsed.endpointUrl });
+      appendHubLog(
+        'HUB_CONNECT',
+        data.verified ? 'SUCCESS' : 'QUEUED',
+        data.message || `Target ${parsed.endpointUrl} (${data.status})`
+      );
+      return {
+        ok: true,
+        verified: Boolean(data.verified),
+        message: data.message,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Connection failed.';
+      appendHubLog('HUB_CONNECT_ERROR', 'FAILED', msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const testIntelligenceConnection: BusinessOSContextValue['testIntelligenceConnection'] = async () => {
+    try {
+      const resp = await fetch('/api/intelligence/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser?.role || 'ADMIN',
+        },
+      });
+      const data = await resp.json();
+      const status = String(data.status || (data.verified ? 'CONNECTED' : 'PENDING_VERIFICATION')) as IntelligenceConnectionRecord['status'];
+      updateConnectionState({
+        status,
+        lastVerifiedAt: data.lastVerifiedAt || intelligenceConnection.lastVerifiedAt,
+        lastError: data.verified ? undefined : data.message,
+      });
+      appendHubLog('HUB_TEST_CONNECTION', data.verified ? 'SUCCESS' : 'FAILED', String(data.message || status));
+      return {
+        ok: Boolean(data.ok),
+        verified: Boolean(data.verified),
+        status,
+        message: String(data.message || ''),
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach POS backend for Intelligence test.';
+      updateConnectionState({ status: 'ERROR', lastError: msg });
+      return { ok: false, verified: false, status: 'ERROR', message: msg };
+    }
+  };
+
+  const reconnectIntelligenceOnStartup: BusinessOSContextValue['reconnectIntelligenceOnStartup'] = async (
+    overrideEndpointUrl
+  ) => {
+    try {
+      const resp = await fetch('/api/intelligence/reconnect', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser?.role || 'ADMIN',
+        },
+        body: JSON.stringify({
+          endpointUrl: overrideEndpointUrl?.trim() || intelligenceConnection.endpointUrl || undefined,
+          posOriginUri: detectPosOriginUri(),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        return { ok: false, status: 'ERROR', message: data.error || 'Reconnect rejected.' };
+      }
+      const nextStatus = (data.status || (data.ok ? 'CONNECTED' : 'PENDING_VERIFICATION')) as IntelligenceConnectionRecord['status'];
+      updateConnectionState({
+        endpointUrl: data.endpointUrl || intelligenceConnection.endpointUrl,
+        posOriginUri: data.posOriginUri || detectPosOriginUri(),
+        status: nextStatus,
+        lastVerifiedAt: data.lastVerifiedAt || intelligenceConnection.lastVerifiedAt,
+        lastError: data.ok ? undefined : data.message,
+      });
+      return {
+        ok: Boolean(data.ok),
+        status: nextStatus,
+        message: String(data.message || ''),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'PENDING_VERIFICATION',
+        message: err instanceof Error ? err.message : 'Auto-reconnect deferred until network available.',
+      };
+    }
+  };
+
+  const disconnectIntelligence: BusinessOSContextValue['disconnectIntelligence'] = async () => {
+    if (!sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may disconnect Paanagam Intelligence.' };
+    }
+    try {
+      await fetch('/api/intelligence/disconnect', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser.role,
+        },
+      });
+    } catch {
+      // Clear local cached state cleanly even if offline
+    }
+    updateConnectionState({
+      endpointUrl: '',
+      status: 'DISCONNECTED',
+      autoReconnect: false,
+      lastVerifiedAt: undefined,
+      lastError: undefined,
+      connectionCodeUsed: undefined,
+    });
+    appendHubLog('HUB_DISCONNECTED', 'SUCCESS', 'Disconnected from Paanagam Intelligence safely; all POS data preserved.');
+    return { ok: true };
+  };
+
+  const syncWithIntelligence: BusinessOSContextValue['syncWithIntelligence'] = async (params) => {
+    const actionType = params?.actionType || 'FULL';
+    if (actionType === 'SOP_PULL') {
+      const sopRes = await syncRemoteSops();
+      appendHubLog('SOP_PULL', sopRes.ok ? 'SUCCESS' : 'FAILED', sopRes.statusMessage, 'SOP_RECIPES');
+      return { ok: sopRes.ok, message: sopRes.statusMessage, error: sopRes.error };
+    }
+    if (actionType === 'MENU_CATALOG_PUSH' || actionType === 'FULL') {
+      const menuPayload = {
+        posOriginUri: detectPosOriginUri(),
+        products: products.map((p) => ({
+          id: p.id,
+          sku: p.sku,
+          name: p.name,
+          tamilName: p.tamilName,
+          category: p.category,
+          pricePaise: p.pricePaise,
+          taxRatePercent: p.taxRatePercent,
+          available: p.available,
+        })),
+      };
+      const res = await enqueueIntelligenceAction({
+        actionType: 'MENU_CATALOG_PUSH',
+        dataset: params?.dataset || 'MENU_CATALOG',
+        payloadSummary: `Published ${products.length} POS menu items to Paanagam Intelligence`,
+        payload: menuPayload,
+        idempotencySeed: `${products.length}:${Date.now()}`,
+      });
+      if (actionType === 'FULL') {
+        await syncRemoteSops();
+        try {
+          await fetch('/api/intelligence/telemetry/push', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-paanagam-role': sessionUser?.role || 'CASHIER',
+            },
+            body: JSON.stringify({
+              pos_daily_sales_summaries: buildPosDailySalesSummaries(sales, 'ALL'),
+              pos_menu_item_sales_mix: buildPosMenuItemSalesMix(sales, products, 'ALL'),
+              pos_cash_upi_reconciliation: buildPosCashUpiReconciliation(sales, shifts, 'ALL'),
+              pos_fifo_purchase_lots: buildPosFifoPurchaseLots(batches, 'ALL'),
+              pos_stock_movements_wastage: buildPosStockMovementsWastage(stockMovements, wastageRecords, 'ALL'),
+              pos_operating_labour_lpg_expenses: buildPosOperatingExpensesSummary(dailyExpenses, 'ALL'),
+              pos_public_menu_stock: buildPosPublicMenuStock(products, recipes),
+            }),
+          });
+        } catch {
+          // Non-blocking telemetry sync
+        }
+      }
+      return {
+        ok: res.ok,
+        queued: res.queued,
+        message: res.ok
+          ? `Synchronized ${products.length} menu items with Paanagam Intelligence.`
+          : res.error,
+        error: res.error,
+      };
+    }
+    return enqueueIntelligenceAction({
+      actionType,
+      dataset: params?.dataset || 'ONLINE_ORDERS',
+      payloadSummary: `Triggered ${actionType} exchange with Paanagam Intelligence`,
+      idempotencySeed: `${Date.now()}`,
+    });
+  };
+
+  const retryFailedIntelligenceSync: BusinessOSContextValue['retryFailedIntelligenceSync'] = async (
+    queueId
+  ) => {
+    const candidates = intelligenceSyncQueue.filter((q) =>
+      queueId ? q.id === queueId : q.status !== 'SYNCED'
+    );
+    if (candidates.length === 0) {
+      return { ok: true, retriedCount: 0 };
+    }
+    let retriedCount = 0;
+    const updatedMap = new Map<string, IntelligenceSyncQueueItem>();
+
+    for (const item of candidates) {
+      const nextAttempts = item.attempts + 1;
+      try {
+        const resp = await fetch('/api/intelligence/retry', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-paanagam-role': sessionUser?.role || 'ADMIN',
+          },
+          body: JSON.stringify({
+            idempotencyKey: item.idempotencyKey,
+            actionType: item.actionType,
+            payload: item.payload || {},
+          }),
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          retriedCount += 1;
+          updatedMap.set(item.id, {
+            ...item,
+            status: 'SYNCED',
+            attempts: nextAttempts,
+            requiresManualAction: false,
+            lastError: undefined,
+            updatedAt: new Date().toISOString(),
+          });
+        } else {
+          const exceeded = nextAttempts >= item.maxAttempts;
+          updatedMap.set(item.id, {
+            ...item,
+            status: 'FAILED',
+            attempts: nextAttempts,
+            requiresManualAction: exceeded,
+            nextRetryAt: new Date(Date.now() + computeBackoffMs(nextAttempts)).toISOString(),
+            lastError: data.error || `Retry HTTP ${resp.status}`,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      } catch (err) {
+        const exceeded = nextAttempts >= item.maxAttempts;
+        updatedMap.set(item.id, {
+          ...item,
+          status: 'FAILED',
+          attempts: nextAttempts,
+          requiresManualAction: exceeded,
+          nextRetryAt: new Date(Date.now() + computeBackoffMs(nextAttempts)).toISOString(),
+          lastError: err instanceof Error ? err.message : 'Retry failed.',
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
+
+    setIntelligenceSyncQueue((prev) => {
+      const next = prev.map((q) => updatedMap.get(q.id) || q);
+      persistSyncQueue(next);
+      return next;
+    });
+    appendHubLog(
+      'QUEUE_RETRY',
+      retriedCount === candidates.length ? 'SUCCESS' : 'FAILED',
+      `Retried ${candidates.length} queued sync item(s): ${retriedCount} succeeded.`
+    );
+    return {
+      ok: retriedCount > 0,
+      retriedCount,
+      error: retriedCount === 0 ? 'Intelligence hub still unreachable; flagged items need manual attention.' : undefined,
+    };
+  };
+
+  const refreshPosOrigin = () => {
+    const currentOrigin = detectPosOriginUri();
+    updateConnectionState({ posOriginUri: currentOrigin });
+    appendHubLog('POS_ORIGIN_REFRESHED', 'SUCCESS', `Detected active POS address ${currentOrigin}`);
+    return { currentOrigin };
+  };
+
+  // Automatic startup & hosting-change reconnect to remembered Paanagam Intelligence
+  useEffect(() => {
+    if (!intelligenceConnection.endpointUrl || !intelligenceConnection.autoReconnect || !isOnline) {
+      return;
+    }
+    reconnectIntelligenceOnStartup().catch(() => {
+      // Non-blocking startup probe
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline]);
+
+  // Own Firebase Configuration Diagnostics & Storage
+  const testOwnFirebaseConnection = async (): Promise<OwnFirebaseConnectionStatus> => {
+    const diag = await runOwnFirebaseDiagnostics();
+    setOwnFirebaseStatus(diag);
+    appendHubLog('OWN_FIREBASE_TEST', diag.connected ? 'SUCCESS' : 'FAILED', diag.diagnosticSummary);
+    return diag;
+  };
+
+  const saveOwnFirebaseConfig: BusinessOSContextValue['saveOwnFirebaseConfig'] = (input) => {
+    if (!sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may update Own Firebase configuration.' };
+    }
+    const res = saveOwnFirebaseConfigOverride(input);
+    if (!res.ok) return res;
+    const cfg = getOwnFirebaseConfigSnapshot();
+    setOwnFirebaseStatus((prev) => ({
+      ...prev,
+      projectId: cfg.projectId,
+      firestoreDatabaseId: cfg.firestoreDatabaseId,
+      authorizedBackendUrl: cfg.authorizedBackendUrl,
+      isDefaultManaged: cfg.isDefaultManaged,
+      lastVerifiedAt: new Date().toISOString(),
+      diagnosticSummary: 'Updated Own Firebase override configuration. Click Test Connection to verify.',
+    }));
+    appendHubLog('OWN_FIREBASE_SAVED', 'SUCCESS', `Project=${cfg.projectId} · DB=${cfg.firestoreDatabaseId}`);
+    return { ok: true };
+  };
+
+  const resetOwnFirebaseConfig = (): OwnFirebaseConnectionStatus => {
+    resetOwnFirebaseConfigOverride();
+    const cfg = getOwnFirebaseConfigSnapshot();
+    const next: OwnFirebaseConnectionStatus = {
+      connected: Boolean(cfg.projectId && cfg.apiKey),
+      verified: true,
+      projectId: cfg.projectId,
+      firestoreDatabaseId: cfg.firestoreDatabaseId,
+      authorizedBackendUrl: cfg.authorizedBackendUrl,
+      lastVerifiedAt: new Date().toISOString(),
+      diagnosticSummary: 'Restored default independent Firebase backend configuration.',
+      isDefaultManaged: true,
+      checks: [
+        {
+          name: 'Default Independent Firebase Config',
+          ok: true,
+          detail: `Project ${cfg.projectId} · DB ${cfg.firestoreDatabaseId}`,
+        },
+      ],
+    };
+    setOwnFirebaseStatus(next);
+    return next;
+  };
+
+  const runFirebaseDiagnostics = async () => testOwnFirebaseConnection();
+
+  // Keep non-PII POS datasets ready for mediated Intelligence download & view
+  useEffect(() => {
+    if (!sessionUser) return;
+    const syncTimer = setTimeout(() => {
+      fetch('/api/intelligence/data/snapshot', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-paanagam-role': sessionUser.role,
+        },
+        body: JSON.stringify({
+          MENU_CATALOG: products.map((p) => ({
+            id: p.id,
+            sku: p.sku,
+            name: p.name,
+            tamilName: p.tamilName,
+            category: p.category,
+            priceInr: Number((p.pricePaise / 100).toFixed(2)),
+            taxRatePercent: p.taxRatePercent,
+            available: p.available,
+          })),
+          ONLINE_ORDERS: onlineOrderRequests.slice(0, 100).map((o) => ({
+            id: o.id,
+            externalOrderId: o.externalOrderId,
+            channel: o.channel,
+            branchId: o.branchId,
+            orderType: o.orderType,
+            totalInr: Number((o.totalPaise / 100).toFixed(2)),
+            status: o.status,
+            createdAt: o.createdAt,
+          })),
+          SOP_RECIPES: syncedSopRecipes.slice(0, 100).map((r) => ({
+            id: r.id,
+            sku: r.sku,
+            titleEn: r.titleEn,
+            titleTa: r.titleTa,
+            category: r.category,
+            yieldValue: r.yieldValue,
+            yieldUnit: r.yieldUnit,
+          })),
+          pos_daily_sales_summaries: buildPosDailySalesSummaries(sales, 'ALL'),
+          pos_menu_item_sales_mix: buildPosMenuItemSalesMix(sales, products, 'ALL'),
+          pos_cash_upi_reconciliation: buildPosCashUpiReconciliation(sales, shifts, 'ALL'),
+          pos_fifo_purchase_lots: buildPosFifoPurchaseLots(batches, 'ALL'),
+          pos_stock_movements_wastage: buildPosStockMovementsWastage(stockMovements, wastageRecords, 'ALL'),
+          pos_operating_labour_lpg_expenses: buildPosOperatingExpensesSummary(dailyExpenses, 'ALL'),
+          pos_public_menu_stock: buildPosPublicMenuStock(products, recipes),
+        }),
+      }).catch(() => {
+        // non-blocking snapshot sync
+      });
+    }, 600);
+    return () => clearTimeout(syncTimer);
+  }, [
+    sessionUser,
+    products,
+    recipes,
+    sales,
+    shifts,
+    batches,
+    stockMovements,
+    wastageRecords,
+    dailyExpenses,
+    onlineOrderRequests,
+    syncedSopRecipes,
+  ]);
+
+  // Poll inbound orders routed via Paanagam Intelligence
+  useEffect(() => {
+    if (!sessionUser) return;
+    const fetchInbound = async () => {
+      try {
+        const resp = await fetch('/api/intelligence/orders/inbound');
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data.orders) && data.orders.length > 0) {
+            setOnlineOrderRequests((prev) => {
+              const prevIds = new Set(prev.map((o) => o.websiteOrderId || o.externalOrderId || o.id));
+              const incoming = data.orders.filter(
+                (o: OnlineOrderRequest) => !prevIds.has(o.websiteOrderId || o.externalOrderId || o.id)
+              );
+              if (incoming.length === 0) return prev;
+              return [...incoming, ...prev];
+            });
+          }
+        }
+      } catch {
+        // offline
+      }
+    };
+    fetchInbound();
+    const interval = setInterval(fetchInbound, 20_000);
+    return () => clearInterval(interval);
+  }, [sessionUser]);
+
+  // Non-Destructive SOP Version Proposals & Staff Training
+  const approveSopVersionProposal: BusinessOSContextValue['approveSopVersionProposal'] = (
+    proposalId
+  ) => {
+    if (!sessionUser || !canManageBomAndCosting(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may approve SOP changes.' };
+    }
+    const proposal = sopVersionProposals.find((p) => p.id === proposalId);
+    if (!proposal) return { ok: false, error: 'SOP proposal not found.' };
+
+    const matchingRemote =
+      syncedSopRecipes.find(
+        (r) => r.sku === proposal.localSku || r.id === proposal.sourceRecipeId
+      ) || proposal.proposedSop;
+
+    if (matchingRemote) {
+      const applied = upsertSyncedSopsIntoLocalState({
+        sops: [matchingRemote],
+        currentIngredients: ingredients,
+        currentRecipes: recipes,
+        products,
+        forceReapply: true,
+      });
+      setIngredients(applied.nextIngredients);
+      setRecipes(applied.nextRecipes);
+    }
+
+    const now = new Date().toISOString();
+    setSopVersionProposals((prev) =>
+      prev.map((p) =>
+        p.id === proposalId
+          ? { ...p, approvalStatus: 'APPROVED', reviewedByUid: sessionUser.uid, reviewedAt: now }
+          : p
+      )
+    );
+    recordAudit('SOP_PROPOSAL_APPROVED', `Approved SOP ${proposal.localSku} while preserving POS selling prices & stock`);
+    return { ok: true };
+  };
+
+  const rejectSopVersionProposal: BusinessOSContextValue['rejectSopVersionProposal'] = (
+    proposalId
+  ) => {
+    if (!sessionUser || !canManageBomAndCosting(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may reject SOP proposals.' };
+    }
+    const now = new Date().toISOString();
+    setSopVersionProposals((prev) =>
+      prev.map((p) =>
+        p.id === proposalId
+          ? { ...p, approvalStatus: 'REJECTED', reviewedByUid: sessionUser.uid, reviewedAt: now }
+          : p
+      )
+    );
+    return { ok: true };
+  };
+
+  const acknowledgeSopTraining: BusinessOSContextValue['acknowledgeSopTraining'] = (params) => {
+    if (!sessionUser) return;
+    const score = params.quizScorePercent ?? 100;
+    const ack: StaffSopAcknowledgement = {
+      id: `ack_${Date.now()}`,
+      employeeId: sessionUser.uid,
+      employeeName: sessionUser.name,
+      recipeId: params.recipeId,
+      recipeName: params.recipeName,
+      sopVersion: params.sopVersion,
+      quizScorePercent: score,
+      passed: score >= 70,
+      acknowledgedAt: new Date().toISOString(),
+    };
+    setStaffSopAcknowledgements((prev) => [ack, ...prev]);
+    recordAudit('SOP_TRAINING_ACKNOWLEDGED', `${sessionUser.name} acknowledged ${params.recipeName} v${params.sopVersion}`);
+  };
+
+  // 5-Tier Recipe Image Manager
+  const resolveRecipeImage: BusinessOSContextValue['resolveRecipeImage'] = (params) => {
+    const prod = params.productId ? products.find((p) => p.id === params.productId) : undefined;
+    const rec =
+      (params.recipeId ? recipes.find((r) => r.id === params.recipeId) : undefined) ||
+      (params.productId ? recipes.find((r) => r.productId === params.productId) : undefined);
+
+    return resolveRecipeImagePriority({
+      recipe: rec,
+      product: prod,
+      approvedAssets: recipeImageAssets,
+    });
+  };
+
+  const approveRecipeImageProposal: BusinessOSContextValue['approveRecipeImageProposal'] = (
+    proposalId
+  ) => {
+    if (!sessionUser || !canManageBomAndCosting(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may approve recipe images.' };
+    }
+    const prop = recipeImageProposals.find((p) => p.id === proposalId);
+    if (!prop) return { ok: false, error: 'Image proposal not found.' };
+
+    const now = new Date().toISOString();
+    const asset: RecipeImageAsset = {
+      id: `img_sop_${prop.recipeId}`,
+      recipeId: prop.recipeId,
+      sku: prop.sku,
+      recipeName: prop.recipeName,
+      category: 'SOP Proposal',
+      tier: 2,
+      url: prop.proposedUrl,
+      format: prop.proposedUrl.endsWith('.webp') ? 'webp' : 'jpeg',
+      contentHash: prop.contentHash,
+      sourceProjectId: 'paanagam-intelligence',
+      status: 'APPROVED',
+      updatedAt: now,
+    };
+    setRecipeImageAssets((prev) => [
+      asset,
+      ...prev.filter((a) => !(a.recipeId === prop.recipeId && a.tier === 2)),
+    ]);
+    setRecipeImageProposals((prev) =>
+      prev.map((p) =>
+        p.id === proposalId
+          ? { ...p, status: 'APPROVED', reviewedByUid: sessionUser.uid, reviewedAt: now }
+          : p
+      )
+    );
+    return { ok: true };
+  };
+
+  const rejectRecipeImageProposal = (proposalId: string) => {
+    setRecipeImageProposals((prev) =>
+      prev.map((p) =>
+        p.id === proposalId
+          ? { ...p, status: 'REJECTED', reviewedByUid: sessionUser?.uid, reviewedAt: new Date().toISOString() }
+          : p
+      )
+    );
+  };
+
+  const setRecipeManualImage: BusinessOSContextValue['setRecipeManualImage'] = (params) => {
+    if (!params.imageUrl.trim()) {
+      return { ok: false, error: 'Image URL or data URI is required.' };
+    }
+    const now = new Date().toISOString();
+    const cleanUrl = params.imageUrl.trim();
+    const asset: RecipeImageAsset = {
+      id: `img_pos_${params.recipeId}`,
+      recipeId: params.recipeId,
+      sku: params.sku,
+      recipeName: params.title,
+      category: 'POS Manual Override',
+      tier: 1,
+      url: cleanUrl,
+      format: cleanUrl.endsWith('.webp') ? 'webp' : 'jpeg',
+      contentHash: computeImageHashKey(cleanUrl),
+      sourceProjectId: 'paanagam-pos',
+      status: 'APPROVED',
+      updatedAt: now,
+    };
+    setRecipeImageAssets((prev) => [
+      asset,
+      ...prev.filter((a) => !(a.recipeId === params.recipeId && a.tier === 1)),
+    ]);
+    setRecipes((prev) =>
+      prev.map((r) =>
+        r.id === params.recipeId
+          ? { ...r, sopDetails: { ...r.sopDetails, imageUrl: cleanUrl }, locallyModified: true }
+          : r
+      )
+    );
+    return { ok: true };
+  };
+
+  const generateMissingRecipeImages: BusinessOSContextValue['generateMissingRecipeImages'] = async () => {
+    if (!sessionUser || !canManageBomAndCosting(sessionUser.role)) {
+      return { ok: false, generated: 0, error: 'Only Administrators may run AI image generation.' };
+    }
+    const missing = recipes.filter(
+      (r) => !recipeImageAssets.some((a) => a.recipeId === r.id && a.status === 'APPROVED' && a.url)
+    );
+    if (missing.length === 0) {
+      return { ok: true, generated: 0 };
+    }
+    let generated = 0;
+    let lastErr: string | undefined;
+    for (const r of missing.slice(0, 3)) {
+      try {
+        const resp = await fetch('/api/intelligence/images/generate', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-paanagam-role': sessionUser.role,
+          },
+          body: JSON.stringify({
+            recipeTitle: r.name || r.productId,
+            category: r.sopDetails?.category || 'South Indian Cafe',
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.imageUrl) {
+          lastErr = data.error || `HTTP ${resp.status}`;
+          continue;
+        }
+        generated += 1;
+        const hash = computeImageHashKey(data.imageUrl);
+        const nowIso = new Date().toISOString();
+        setRecipeImageAssets((prev) => [
+          {
+            id: `img_gen_${r.id}`,
+            recipeId: r.id,
+            sku: r.sopDetails?.sku || r.productId,
+            recipeName: r.name || r.productId,
+            category: r.sopDetails?.category || 'South Indian Cafe',
+            tier: 3,
+            url: data.imageUrl,
+            format: 'png',
+            contentHash: hash,
+            sourceProjectId: 'paanagam-pos',
+            status: 'PENDING_APPROVAL',
+            updatedAt: nowIso,
+          },
+          ...prev.filter((a) => !(a.recipeId === r.id && a.tier === 3)),
+        ]);
+        setRecipeImageProposals((prev) => [
+          {
+            id: `prop_ai_${r.id}_${Date.now().toString(36)}`,
+            recipeId: r.id,
+            sku: r.sopDetails?.sku || r.productId,
+            recipeName: r.name || r.productId,
+            sourceProjectId: 'paanagam-pos',
+            proposedUrl: data.imageUrl,
+            contentHash: hash,
+            caption: 'AI-generated recipe image staged for Paanagam SOP review & approval via Intelligence',
+            status: 'PENDING',
+            createdAt: nowIso,
+          },
+          ...prev,
+        ]);
+        await enqueueIntelligenceAction({
+          actionType: 'SOP_IMAGE_PROPOSAL_PUSH',
+          dataset: 'RECIPE_IMAGES',
+          payloadSummary: `Submitted AI image proposal for ${r.name || r.id} to SOP via Paanagam Intelligence`,
+          payload: {
+            recipeId: r.id,
+            sku: r.sopDetails?.sku || r.productId,
+            recipeName: r.name || r.productId,
+            contentHash: hash,
+            approvalStatus: 'PENDING_APPROVAL',
+          },
+          idempotencySeed: `img:${r.id}:${hash}`,
+        });
+      } catch (err) {
+        lastErr = err instanceof Error ? err.message : 'Generation request failed';
+      }
+    }
+    return {
+      ok: generated > 0,
+      generated,
+      error: generated === 0 ? lastErr || 'Gemini image generation requires GEMINI_API_KEY in Settings > Secrets.' : undefined,
+    };
+  };
+
+  // Persistent Held Bills
+  const persistHeldBills = (list: HeldBill[]) => {
+    try {
+      localStorage.setItem('paanagam_held_bills', JSON.stringify(list));
+    } catch {
+      // ignore
+    }
+  };
+
+  const holdPosCart: BusinessOSContextValue['holdPosCart'] = (params) => {
+    const item: HeldBill = {
+      id: `hold_${Date.now()}`,
+      label: params.label.trim() || `${params.orderType} ${params.tableNumber || 'Counter'}`,
+      orderType: params.orderType,
+      tableNumber: params.tableNumber || '',
+      customerPhone: params.customerPhone,
+      discountPercent: params.discountPercent ?? 0,
+      lines: params.lines.map((l) => ({
+        productId: l.product.id,
+        qty: l.qty,
+        sizeVariant: l.sizeVariant,
+        modifierIds: l.selectedModifiers.map((m) => m.id),
+        substitutionOverrides: l.substitutionOverrides,
+      })),
+      createdByUid: sessionUser?.uid || 'cashier',
+      createdAt: new Date().toISOString(),
+    };
+    setHeldBills((prev) => {
+      const next = [item, ...prev];
+      persistHeldBills(next);
+      return next;
+    });
+    return item;
+  };
+
+  const resumeHeldBill = (heldBillId: string) => {
+    const found = heldBills.find((h) => h.id === heldBillId);
+    if (found) {
+      setHeldBills((prev) => {
+        const next = prev.filter((h) => h.id !== heldBillId);
+        persistHeldBills(next);
+        return next;
+      });
+    }
+    return found;
+  };
+
+  const deleteHeldBill = (heldBillId: string) => {
+    setHeldBills((prev) => {
+      const next = prev.filter((h) => h.id !== heldBillId);
+      persistHeldBills(next);
+      return next;
+    });
+  };
+
+  // Returns & Refunds Ledger
+  const processReturnRefund: BusinessOSContextValue['processReturnRefund'] = async ({
+    saleId,
+    reason,
+    refundMethod,
+  }) => {
+    const sale = sales.find((s) => s.id === saleId);
+    if (!sale) return { ok: false, error: 'Sale bill not found.' };
+    const cancelRes = await cancelOrRefundSale({ saleId, reason });
+    if (!cancelRes.ok) return { ok: false, error: cancelRes.error };
+
+    const rec: ReturnRefundRecord = {
+      id: `ref_${Date.now()}`,
+      saleId: sale.id,
+      billNumber: sale.billNumber,
+      branchId: sale.branchId,
+      reason,
+      refundMethod,
+      amountPaise: sale.totalPaise,
+      stockAction: cancelRes.actionTaken || 'STOCK_RESTORED',
+      processedByUid: sessionUser?.uid || 'manager',
+      processedByName: sessionUser?.name || 'Manager',
+      createdAt: new Date().toISOString(),
+    };
+    setReturnRefunds((prev) => [rec, ...prev]);
+    return { ok: true, record: rec };
+  };
+
+  // Online Orders Inbox (Website & Paanagam Intelligence WhatsApp Bot)
+  const receiveIncomingOnlineOrder: BusinessOSContextValue['receiveIncomingOnlineOrder'] = (
+    order
+  ) => {
+    const created: OnlineOrderRequest = {
+      ...order,
+      id: `onl_${Date.now()}`,
+      status: 'PENDING_REVIEW',
+      createdAt: new Date().toISOString(),
+    };
+    setOnlineOrderRequests((prev) => [created, ...prev]);
+    return { ok: true, order: created };
+  };
+
+  const acceptOnlineOrderRequest: BusinessOSContextValue['acceptOnlineOrderRequest'] = async (
+    orderId
+  ) => {
+    const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
+    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    if (reqOrder.status !== 'PENDING_REVIEW') {
+      return { ok: false, error: `Order already processed (${reqOrder.status}).` };
+    }
+    const cartLines: CartLineInput[] = [];
+    for (const item of reqOrder.items) {
+      const prod = products.find((p) => p.id === item.productId || p.sku === item.sku);
+      if (!prod) {
+        return { ok: false, error: `Menu SKU ${item.name} is not active on POS.` };
+      }
+      cartLines.push({ product: prod, qty: item.qty, selectedModifiers: [] });
+    }
+    const calc = calculatePosTotals(cartLines, 0, 0);
+    const saleRes = await completePosSale({
+      lines: cartLines,
+      orderType: reqOrder.orderType,
+      tableNumber: reqOrder.tableNumber,
+      customerPhone: reqOrder.customerPhone,
+      splits: [{ method: 'ONLINE', amountPaise: calc.totalPaise }],
+      txId: `ONLINE:${reqOrder.externalOrderId}`,
+    });
+    if (!saleRes.ok) {
+      return { ok: false, error: saleRes.error };
+    }
+    setOnlineOrderRequests((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, status: 'ACCEPTED', linkedSaleId: saleRes.sale?.id } : o
+      )
+    );
+    await enqueueIntelligenceAction({
+      actionType: 'ORDER_STATUS_PUSH',
+      dataset: 'ONLINE_ORDERS',
+      payloadSummary: `Accepted ${reqOrder.channel} order ${reqOrder.externalOrderId} -> Bill ${saleRes.sale?.billNumber || ''}`,
+      payload: {
+        externalOrderId: reqOrder.externalOrderId,
+        channel: reqOrder.channel,
+        status: 'ACCEPTED',
+        posBillNumber: saleRes.sale?.billNumber,
+      },
+      idempotencySeed: `order_acc:${reqOrder.externalOrderId}`,
+    });
+    return { ok: true, sale: saleRes.sale };
+  };
+
+  const rejectOnlineOrderRequest: BusinessOSContextValue['rejectOnlineOrderRequest'] = (
+    orderId,
+    reason
+  ) => {
+    const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
+    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    setOnlineOrderRequests((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, status: 'REJECTED', rejectionReason: reason } : o
+      )
+    );
+    void enqueueIntelligenceAction({
+      actionType: 'ORDER_STATUS_PUSH',
+      dataset: 'ONLINE_ORDERS',
+      payloadSummary: `Rejected ${reqOrder.channel} order ${reqOrder.externalOrderId}`,
+      payload: {
+        externalOrderId: reqOrder.externalOrderId,
+        channel: reqOrder.channel,
+        status: 'REJECTED',
+        reason,
+      },
+      idempotencySeed: `order_rej:${reqOrder.externalOrderId}`,
+    });
+    return { ok: true };
+  };
+
+  const updateReceiptPrinterConfig = (patch: Partial<ReceiptPrinterConfig>) => {
+    setReceiptPrinterConfig((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem('paanagam_printer_config', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const submitFoodSafetyChecklist: BusinessOSContextValue['submitFoodSafetyChecklist'] = (
+    checklist
+  ) => {
+    const entry: FoodSafetyChecklist = {
+      ...checklist,
+      id: `fs_${Date.now()}`,
+      completedBy: sessionUser?.name || 'Kitchen Staff',
+      completedAt: new Date().toISOString(),
+    };
+    setFoodSafetyChecklists((prev) => [entry, ...prev]);
+    recordAudit('FOOD_SAFETY_LOGGED', `Logged ${entry.items.length} food safety CCP checks for ${entry.date}`);
+  };
+
+  // Dynamic Real Operational Alerts (Never hardcoded/random)
+  const alertTasks = useMemo<AlertTaskItem[]>(() => {
+    const list: AlertTaskItem[] = [];
+    const branchFilter = (b: string) => selectedBranchId === 'ALL' || b === selectedBranchId;
+
+    ingredients.forEach((ing) => {
+      const stock = batches
+        .filter((b) => branchFilter(b.branchId) && b.ingredientId === ing.id)
+        .reduce((s, b) => s + b.remainingQty, 0);
+      if (stock <= ing.reorderLevel) {
+        const id = `alt_stock_${ing.id}`;
+        list.push({
+          id,
+          category: 'INVENTORY',
+          severity: stock <= ing.reorderLevel * 0.5 ? 'CRITICAL' : 'WARNING',
+          title: `Low Stock: ${ing.name}`,
+          detail: `${stock.toFixed(1)} ${ing.unit} remaining (Reorder: ${ing.reorderLevel} ${ing.unit})`,
+          targetModule: 'inventory',
+          status: resolvedAlertIds.has(id)
+            ? 'RESOLVED'
+            : acknowledgedAlertIds.has(id)
+            ? 'ACKNOWLEDGED'
+            : 'OPEN',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    });
+
+    licences
+      .filter((l) => l.status !== 'ACTIVE' && branchFilter(l.branchId))
+      .forEach((l) => {
+        const id = `alt_lic_${l.id}`;
+        list.push({
+          id,
+          category: 'LICENCE',
+          severity: 'WARNING',
+          title: `Licence Expiring: ${l.name}`,
+          detail: `Expires ${l.expiryDate} · ${l.licenceNumber}`,
+          targetModule: 'compliance_licences',
+          status: resolvedAlertIds.has(id)
+            ? 'RESOLVED'
+            : acknowledgedAlertIds.has(id)
+            ? 'ACKNOWLEDGED'
+            : 'OPEN',
+          createdAt: new Date().toISOString(),
+        });
+      });
+
+    energyDevices
+      .filter((d) => d.status === 'ANOMALY' && branchFilter(d.branchId))
+      .forEach((d) => {
+        const id = `alt_eng_${d.id}`;
+        list.push({
+          id,
+          category: 'ENERGY',
+          severity: 'WARNING',
+          title: `Energy Anomaly: ${d.name}`,
+          detail: `${d.dailyKwh} kWh/day vs ${d.baselineKwh} kWh baseline (Protected cutoff blocked)`,
+          targetModule: 'energy_management',
+          status: resolvedAlertIds.has(id)
+            ? 'RESOLVED'
+            : acknowledgedAlertIds.has(id)
+            ? 'ACKNOWLEDGED'
+            : 'OPEN',
+          createdAt: new Date().toISOString(),
+        });
+      });
+
+    const pendingSop = sopVersionProposals.filter((p) => p.approvalStatus === 'PENDING').length;
+    if (pendingSop > 0) {
+      list.push({
+        id: 'alt_sop_proposals',
+        category: 'SOP_APPROVAL',
+        severity: 'INFO',
+        title: `${pendingSop} SOP Diff Proposal(s) Awaiting Approval`,
+        detail: 'Review remote recipe changes safely before applying.',
+        targetModule: 'recipes_production',
+        status: resolvedAlertIds.has('alt_sop_proposals')
+          ? 'RESOLVED'
+          : acknowledgedAlertIds.has('alt_sop_proposals')
+          ? 'ACKNOWLEDGED'
+          : 'OPEN',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    const pendingOnline = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
+    if (pendingOnline > 0) {
+      list.push({
+        id: 'alt_online_orders',
+        category: 'ONLINE_ORDER',
+        severity: 'INFO',
+        title: `${pendingOnline} Online Order(s) Awaiting POS Acceptance`,
+        detail: 'Incoming storefront / WhatsApp orders ready for kitchen dispatch.',
+        targetModule: 'orders_kitchen',
+        status: resolvedAlertIds.has('alt_online_orders')
+          ? 'RESOLVED'
+          : acknowledgedAlertIds.has('alt_online_orders')
+          ? 'ACKNOWLEDGED'
+          : 'OPEN',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    const failedHubItems = intelligenceSyncQueue.filter(
+      (q) => q.status === 'FAILED' || q.requiresManualAction
+    );
+    if (failedHubItems.length > 0) {
+      list.push({
+        id: 'alt_intelligence_queue',
+        category: 'DEAD_LETTER',
+        severity: failedHubItems.some((q) => q.requiresManualAction) ? 'CRITICAL' : 'WARNING',
+        title: `${failedHubItems.length} Intelligence Sync Item(s) Need Retry`,
+        detail: 'Inspect failed sync queue in Integration Hub without impacting live POS billing.',
+        targetModule: 'integration_control',
+        status: resolvedAlertIds.has('alt_intelligence_queue') ? 'RESOLVED' : 'OPEN',
+        createdAt: new Date().toISOString(),
+      });
+    }
+
+    return list.filter((a) => a.status !== 'RESOLVED');
+  }, [
+    ingredients,
+    batches,
+    licences,
+    energyDevices,
+    sopVersionProposals,
+    onlineOrderRequests,
+    intelligenceSyncQueue,
+    selectedBranchId,
+    acknowledgedAlertIds,
+    resolvedAlertIds,
+  ]);
+
+  const acknowledgeAlertTask = (id: string) => {
+    setAcknowledgedAlertIds((prev) => new Set(prev).add(id));
+  };
+
+  const resolveAlertTask = (id: string) => {
+    setResolvedAlertIds((prev) => new Set(prev).add(id));
+  };
+
+  const addOrSyncFeedback: BusinessOSContextValue['addOrSyncFeedback'] = (item) => {
+    setCustomerFeedback((prev) => [
+      { ...item, id: `fb_${Date.now()}`, createdAt: new Date().toISOString() },
+      ...prev,
+    ]);
+  };
+
+  const replyToFeedback = (id: string, replyText: string) => {
+    setCustomerFeedback((prev) =>
+      prev.map((f) =>
+        f.id === id
+          ? { ...f, status: 'RESPONDED', replyText }
+          : f
+      )
+    );
+  };
+
+  const scheduleMaintenanceTask: BusinessOSContextValue['scheduleMaintenanceTask'] = (task) => {
+    setEquipmentMaintenance((prev) => [
+      { ...task, id: `mnt_${Date.now()}`, status: 'SCHEDULED' },
+      ...prev,
+    ]);
+  };
+
+  const completeMaintenanceTask = (id: string, notes?: string) => {
+    const now = new Date().toISOString().slice(0, 10);
+    setEquipmentMaintenance((prev) =>
+      prev.map((m) =>
+        m.id === id
+          ? { ...m, status: 'COMPLETED', lastCompletedAt: now, notes }
+          : m
+      )
+    );
+    recordAudit('EQUIPMENT_MAINTENANCE_COMPLETED', `Task ${id} completed${notes ? `: ${notes}` : ''}`);
+  };
+
+  const generateMonthlyPayroll = (monthLabel: string): PayrollRun[] => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const now = new Date().toISOString();
+    const createdRuns: PayrollRun[] = employees
+      .filter((e) => e.monthlySalaryPaise > 0 && (selectedBranchId === 'ALL' || e.branchId === branchId))
+      .map((e) => {
+        const gross = e.monthlySalaryPaise;
+        const pf = Math.round(gross * 0.06);
+        const esi = Math.round(gross * 0.0175);
+        return {
+          id: `pay_${monthLabel}_${e.id}`,
+          branchId: e.branchId,
+          monthLabel,
+          employeeId: e.id,
+          employeeName: e.name,
+          role: e.role,
+          baseSalaryPaise: gross,
+          daysWorked: 30,
+          totalDays: 30,
+          grossPayPaise: gross,
+          pfDeductionPaise: pf,
+          esiDeductionPaise: esi,
+          advanceDeductionPaise: 0,
+          netPayPaise: gross - pf - esi,
+          status: 'DRAFT' as const,
+          createdAt: now,
+        };
+      });
+    setPayrollRuns((prev) => [
+      ...createdRuns,
+      ...prev.filter((r) => r.monthLabel !== monthLabel),
+    ]);
+    return createdRuns;
+  };
+
+  const approveAndPayPayroll: BusinessOSContextValue['approveAndPayPayroll'] = (runId) => {
+    const run = payrollRuns.find((r) => r.id === runId);
+    if (!run) return { ok: false, error: 'Payroll run not found.' };
+    if (run.status === 'PAID') return { ok: false, error: 'Payroll already paid & posted.' };
+
+    const je = createBalancedJournalEntry({
+      id: `je_pay_${run.id}`,
+      branchId: run.branchId,
+      referenceId: run.id,
+      narration: `Staff Payroll Disbursement — ${run.employeeName} (${run.monthLabel})`,
+      lines: [
+        { accountCode: '6100', accountName: 'Staff Salaries & Wages', debitPaise: run.netPayPaise, creditPaise: 0 },
+        { accountCode: '1030', accountName: 'HDFC Business Bank Account', debitPaise: 0, creditPaise: run.netPayPaise },
+      ],
+      postedBy: sessionUser?.name || 'Accountant',
+    });
+    setJournalEntries((prev) => [je, ...prev]);
+    setPayrollRuns((prev) =>
+      prev.map((r) => (r.id === runId ? { ...r, status: 'PAID', journalEntryId: je.id } : r))
+    );
+    recordAudit('PAYROLL_PAID', `${run.employeeName} (${run.monthLabel}): ₹${(run.netPayPaise / 100).toFixed(2)} posted to GL`);
+    return { ok: true };
+  };
+
+  const toggleChecklistItem = (checklistId: string, itemId: string) => {
+    setDailyChecklists((prev) =>
+      prev.map((chk) =>
+        chk.id === checklistId
+          ? {
+              ...chk,
+              items: chk.items.map((it) =>
+                it.id === itemId
+                  ? {
+                      ...it,
+                      done: !it.done,
+                      doneBy: !it.done ? sessionUser?.name || 'Staff' : undefined,
+                    }
+                  : it
+              ),
+            }
+          : chk
+      )
+    );
+  };
+
+  const createBackupSnapshotNow = (notes?: string): WorkspaceBackupSnapshot => {
+    const snap = createWorkspaceBackupSnapshot({
+      label: notes || 'Manual Enterprise Backup Snapshot',
+      createdByUid: sessionUser?.uid || 'admin',
+      payload: {
+        branches,
+        products,
+        ingredients,
+        recipes,
+        batches,
+        sales,
+        journalEntries,
+        customers,
+        employees,
+        ecosystemProjects: [intelligenceConnection],
+      },
+      encrypted: false,
+    });
+    persistBackupSnapshot(snap);
+    setBackupSnapshots(loadSavedBackupSnapshots());
+    recordAudit('BACKUP_SNAPSHOT_CREATED', `Created ${snap.backupId} (${snap.checksum})`);
+    return snap;
+  };
+
+  const previewRestoreFromSnapshot = (snapshotId: string): BackupRestorePreview | null => {
+    const snap = backupSnapshots.find((s) => s.backupId === snapshotId);
+    if (!snap) return null;
+    return buildRestorePreview({
+      snapshot: snap,
+      currentPayload: {
+        branches,
+        products,
+        ingredients,
+        recipes,
+        batches,
+        sales,
+        journalEntries,
+        customers,
+        employees,
+        ecosystemProjects: [intelligenceConnection],
+      },
+    });
+  };
+
+  const applyApprovedBackupRestore: BusinessOSContextValue['applyApprovedBackupRestore'] = (
+    snapshotId
+  ) => {
+    if (!sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
+      return { ok: false, error: 'Only Administrators may restore workspace backups.' };
+    }
+    const snap = backupSnapshots.find((s) => s.backupId === snapshotId);
+    if (!snap) return { ok: false, error: 'Backup snapshot not found.' };
+    const result = applyRestoreSnapshotNonDestructive({ snapshot: snap });
+    if (!result.ok || !result.restored) {
+      return { ok: false, error: result.error };
+    }
+    setProducts(result.restored.products as Product[]);
+    if (result.restored.ingredients.length > 0) {
+      setIngredients(result.restored.ingredients as Ingredient[]);
+    }
+    setRecipes(result.restored.recipes as Recipe[]);
+    if (result.restored.customers.length > 0) {
+      setCustomers(result.restored.customers as Customer[]);
+    }
+    recordAudit('BACKUP_RESTORED', `Restored snapshot ${snap.backupId} (${snap.checksum}) non-destructively`);
+    return { ok: true };
+  };
+
   return (
     <BusinessOSContext.Provider
       value={{
@@ -2464,6 +4755,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         sendWhatsAppReceipt,
         retryWhatsAppMessage,
         reconcileUnknownWhatsApp,
+        brandLoyaltyConfig,
+        updateBrandLoyaltyConfig,
+        addCustomerLoyaltyPoints,
+        redeemLoyaltyReward,
+        registerLoyaltyCustomer,
+        updateLoyaltyCustomer,
+        syncedSopRecipes,
+        lastSyncedSopAt,
+        sopSyncStatus,
+        isSyncingSops,
+        syncRemoteSops,
         saveIngredient,
         saveRecipeWithBomCheck,
         restoreRecipeVersion,
@@ -2490,6 +4792,65 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         syncOfflineOutboxNow,
         runSelfHealingCheck,
         recordAudit,
+        intelligenceConnection,
+        intelligenceSyncQueue,
+        intelligenceLogs,
+        ownFirebaseStatus,
+        testOwnFirebaseConnection,
+        saveOwnFirebaseConfig,
+        resetOwnFirebaseConfig,
+        runFirebaseDiagnostics,
+        connectToIntelligence,
+        testIntelligenceConnection,
+        reconnectIntelligenceOnStartup,
+        disconnectIntelligence,
+        syncWithIntelligence,
+        retryFailedIntelligenceSync,
+        refreshPosOrigin,
+        sopVersionProposals,
+        approveSopVersionProposal,
+        rejectSopVersionProposal,
+        staffSopAcknowledgements,
+        acknowledgeSopTraining,
+        recipeImageAssets,
+        recipeImageProposals,
+        resolveRecipeImage,
+        approveRecipeImageProposal,
+        rejectRecipeImageProposal,
+        setRecipeManualImage,
+        generateMissingRecipeImages,
+        heldBills,
+        holdPosCart,
+        resumeHeldBill,
+        deleteHeldBill,
+        returnRefunds,
+        processReturnRefund,
+        onlineOrderRequests,
+        receiveIncomingOnlineOrder,
+        acceptOnlineOrderRequest,
+        rejectOnlineOrderRequest,
+        receiptPrinterConfig,
+        updateReceiptPrinterConfig,
+        foodSafetyChecklists,
+        submitFoodSafetyChecklist,
+        alertTasks,
+        acknowledgeAlertTask,
+        resolveAlertTask,
+        customerFeedback,
+        addOrSyncFeedback,
+        replyToFeedback,
+        equipmentMaintenance,
+        scheduleMaintenanceTask,
+        completeMaintenanceTask,
+        payrollRuns,
+        generateMonthlyPayroll,
+        approveAndPayPayroll,
+        dailyChecklists,
+        toggleChecklistItem,
+        backupSnapshots,
+        createBackupSnapshotNow,
+        previewRestoreFromSnapshot,
+        applyApprovedBackupRestore,
       }}
     >
       {children}

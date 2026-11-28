@@ -5,10 +5,27 @@ import {
   Building2,
   ShieldCheck,
   Sparkles,
+  TrendingUp,
   Wallet,
 } from 'lucide-react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useBusinessOS } from '../store/BusinessOSContext';
-import { buildProfitAndLoss, calculateInvestmentMetrics } from '../engines/accountingEngine';
+import {
+  buildProfitAndLoss,
+  buildYearOverYearRevenueSeries,
+  calculateInvestmentMetrics,
+  YoyRevenuePoint,
+} from '../engines/accountingEngine';
 import { computeInventoryPlanningMetrics } from '../engines/bomEngine';
 import { formatINR, formatINRCompact } from '../utils/formatters';
 import { canViewFinancialSecrets } from '../utils/rbac';
@@ -35,6 +52,9 @@ export const ExecutiveDashboard: React.FC = () => {
     licences,
     healthIncidents,
     offlineOutbox,
+    alertTasks,
+    acknowledgeAlertTask,
+    resolveAlertTask,
     setActiveModule,
   } = useBusinessOS();
 
@@ -81,6 +101,16 @@ export const ExecutiveDashboard: React.FC = () => {
   const invMetrics = useMemo(
     () => calculateInvestmentMetrics(investments, pnl.netProfitPaise * 12),
     [investments, pnl.netProfitPaise]
+  );
+
+  const yoySummary = useMemo(
+    () =>
+      buildYearOverYearRevenueSeries({
+        sales,
+        branchIds: branches.map((b) => b.id),
+        selectedBranchId,
+      }),
+    [sales, branches, selectedBranchId]
   );
 
   const todaySalesPaise = scopedSales.reduce((s, x) => s + x.totalPaise, 0);
@@ -279,11 +309,16 @@ export const ExecutiveDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* Primary KPI Grid */}
+      {/* Primary KPI Grid (Clickable Deep-Links) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            {period === 'TODAY' ? "Today's Gross Sales" : period === 'MONTH' ? 'Monthly Run-Rate' : 'Annualized Sales'}
+        <button
+          type="button"
+          onClick={() => setActiveModule('pos_billing')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] hover:border-[#6B1D2F] transition"
+        >
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] flex items-center justify-between">
+            <span>{period === 'TODAY' ? "Today's Gross Sales" : period === 'MONTH' ? 'Monthly Run-Rate' : 'Annualized Sales'}</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#6B1D2F]" />
           </p>
           <p className="text-2xl font-bold font-mono-tabular mt-1">
             {formatINR(
@@ -297,36 +332,213 @@ export const ExecutiveDashboard: React.FC = () => {
           <p className="text-xs text-[#1E4D3B] dark:text-[#6EE7B7] mt-1">
             {totalOrders} orders · AOV {formatINR(avgOrderValuePaise)}
           </p>
-        </div>
+        </button>
 
-        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Gross Profit & Food Cost</p>
+        <button
+          type="button"
+          onClick={() => setActiveModule('recipes_production')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] hover:border-[#6B1D2F] transition"
+        >
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] flex items-center justify-between">
+            <span>Gross Profit & Food Cost</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#6B1D2F]" />
+          </p>
           <p className="text-2xl font-bold font-mono-tabular mt-1">
             {formatINR(pnl.grossProfitPaise)}
           </p>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-1 font-mono-tabular">
             Margin {pnl.grossMarginPct}% · Food Cost {foodCostPct}%
           </p>
-        </div>
+        </button>
 
-        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Bank Balance & Petty Cash</p>
+        <button
+          type="button"
+          onClick={() => setActiveModule('finance_accounting')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] hover:border-[#6B1D2F] transition"
+        >
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] flex items-center justify-between">
+            <span>Bank Balance & Petty Cash</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#6B1D2F]" />
+          </p>
           <p className="text-2xl font-bold font-mono-tabular mt-1">
             {formatINRCompact(bankBalancePaise)}
           </p>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-1 font-mono-tabular">
             Petty Float: {formatINR(pettyRemainingPaise)} / {formatINR(activeBranch.pettyCashFloatPaise)}
           </p>
-        </div>
+        </button>
 
-        <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">FIFO Inventory & Recovery</p>
+        <button
+          type="button"
+          onClick={() => setActiveModule('inventory')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] hover:border-[#6B1D2F] transition"
+        >
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] flex items-center justify-between">
+            <span>FIFO Inventory & Recovery</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[#6B1D2F]" />
+          </p>
           <p className="text-2xl font-bold font-mono-tabular mt-1">
             {formatINR(inventoryValuationPaise)}
           </p>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-1 font-mono-tabular">
             Capital Recovered: {formatINRCompact(invMetrics.totalRecoveredPaise)}
           </p>
+        </button>
+      </div>
+
+      {/* Year-over-Year Revenue Growth Trend */}
+      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="text-base font-semibold flex items-center gap-2 text-[#231917] dark:text-[#F7F1E8]">
+              <TrendingUp className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+              {language === 'ta'
+                ? 'ஆண்டுக்கு ஆண்டு வருவாய் வளர்ச்சி (FY 2025-26 vs FY 2026-27)'
+                : 'Year-over-Year Revenue Growth (FY 2025-26 vs FY 2026-27)'}
+            </h3>
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5">
+              Net revenue excl. GST · {selectedBranchId === 'ALL' ? 'All Branches Consolidated' : activeBranch.name} · Live POS linked
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6">
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57] dark:text-[#B6A9A2]">
+                FY 2026-27 YTD
+              </p>
+              <p className="text-lg font-bold font-mono-tabular text-[#231917] dark:text-[#F7F1E8]">
+                {formatINRCompact(yoySummary.currentYtdPaise)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57] dark:text-[#B6A9A2]">
+                Prior YTD
+              </p>
+              <p className="text-lg font-bold font-mono-tabular text-[#6B5D57] dark:text-[#B6A9A2]">
+                {formatINRCompact(yoySummary.priorYtdPaise)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57] dark:text-[#B6A9A2]">
+                YoY Growth
+              </p>
+              <p
+                className={`text-lg font-bold font-mono-tabular ${
+                  yoySummary.overallYoYGrowthPct >= 0
+                    ? 'text-[#1E4D3B] dark:text-[#6EE7B7]'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {yoySummary.overallYoYGrowthPct >= 0 ? '+' : ''}
+                {yoySummary.overallYoYGrowthPct}%
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57] dark:text-[#B6A9A2]">
+                Peak Month
+              </p>
+              <p className="text-lg font-bold font-mono-tabular text-[#6B1D2F] dark:text-[#EAB344]">
+                {yoySummary.bestMonthLabel} (+{yoySummary.bestMonthGrowthPct}%)
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="h-72 w-full pt-2">
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={yoySummary.series}
+              margin={{ top: 10, right: 12, left: 4, bottom: 0 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" stroke="#E6DDD0" vertical={false} opacity={0.45} />
+              <XAxis
+                dataKey="month"
+                tick={{ fontSize: 11, fill: '#6B5D57' }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                yAxisId="rev"
+                tickFormatter={(val: number) =>
+                  val >= 100000 ? `₹${(val / 100000).toFixed(1)}L` : `₹${Math.round(val / 1000)}k`
+                }
+                tick={{ fontSize: 11, fill: '#6B5D57' }}
+                axisLine={false}
+                tickLine={false}
+                width={54}
+              />
+              <YAxis
+                yAxisId="growth"
+                orientation="right"
+                tickFormatter={(val: number) => `${val}%`}
+                tick={{ fontSize: 11, fill: '#D99B26' }}
+                axisLine={false}
+                tickLine={false}
+                width={42}
+              />
+              <Tooltip
+                content={({ active, payload, label }) => {
+                  if (!active || !payload || payload.length === 0) return null;
+                  const point = payload[0]?.payload as YoyRevenuePoint | undefined;
+                  if (!point) return null;
+                  return (
+                    <div className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#1D1716] px-3 py-2.5 text-xs shadow-sm space-y-1">
+                      <p className="font-semibold text-[#231917] dark:text-[#F7F1E8]">{label}</p>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#6B5D57] dark:text-[#B6A9A2]">FY 2025-26:</span>
+                        <span className="font-mono-tabular font-semibold">
+                          {formatINR(point.priorYearPaise)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-[#6B1D2F] dark:text-[#EAB344]">FY 2026-27:</span>
+                        <span className="font-mono-tabular font-semibold">
+                          {point.currentYearPaise !== null ? formatINR(point.currentYearPaise) : 'Pending'}
+                        </span>
+                      </div>
+                      {point.yoyGrowthPct !== null && (
+                        <div className="flex items-center justify-between gap-4 border-t border-[#E6DDD0] dark:border-[#2E2422] pt-1">
+                          <span className="text-[#1E4D3B] dark:text-[#6EE7B7]">YoY Δ:</span>
+                          <span className="font-mono-tabular font-bold text-[#1E4D3B] dark:text-[#6EE7B7]">
+                            {point.yoyGrowthPct >= 0 ? '+' : ''}
+                            {point.yoyGrowthPct}%
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                }}
+              />
+              <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />
+              <Bar
+                yAxisId="rev"
+                dataKey="priorYearRupees"
+                name="FY 2025-26 (Prior)"
+                fill="#D6C8B8"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+              />
+              <Bar
+                yAxisId="rev"
+                dataKey="currentYearRupees"
+                name="FY 2026-27 (Current)"
+                fill="#6B1D2F"
+                radius={[4, 4, 0, 0]}
+                maxBarSize={22}
+              />
+              <Line
+                yAxisId="growth"
+                type="monotone"
+                dataKey="yoyGrowthPct"
+                name="YoY Growth (%)"
+                stroke="#1E4D3B"
+                strokeWidth={2.5}
+                dot={{ r: 3.5, fill: '#D99B26', stroke: '#1E4D3B', strokeWidth: 1.5 }}
+                activeDot={{ r: 5, fill: '#D99B26', stroke: '#1E4D3B', strokeWidth: 2 }}
+                connectNulls={false}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
         </div>
       </div>
 
@@ -416,14 +628,59 @@ export const ExecutiveDashboard: React.FC = () => {
                 {offlineOutbox.filter((o) => o.status === 'QUEUED').length} Pending
               </span>
             </div>
-            <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex items-start gap-2.5 text-xs">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">BlueStar Deep Freezer 400L Energy Anomaly</p>
-                <p className="text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5">
-                  Consuming 5.8 kWh vs 4.1 kWh baseline. Protected cutoff lock active — inspection ticket queued.
-                </p>
-              </div>
+            <div className="space-y-2 max-h-56 overflow-y-auto">
+              {alertTasks.length === 0 ? (
+                <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] text-xs text-[#1E4D3B] dark:text-[#6EE7B7]">
+                  All operational checks clear — zero open alerts.
+                </div>
+              ) : (
+                alertTasks.slice(0, 5).map((task) => (
+                  <div
+                    key={task.id}
+                    className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] flex items-start justify-between gap-2.5 text-xs"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          task.severity === 'CRITICAL'
+                            ? 'text-red-600'
+                            : task.severity === 'WARNING'
+                            ? 'text-amber-600'
+                            : 'text-[#6B1D2F]'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => setActiveModule(task.targetModule)}
+                          className="font-semibold text-left hover:underline"
+                        >
+                          {task.title}
+                        </button>
+                        <p className="text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5">{task.detail}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {task.status === 'OPEN' && (
+                        <button
+                          type="button"
+                          onClick={() => acknowledgeAlertTask(task.id)}
+                          className="px-2 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[10px] font-semibold"
+                        >
+                          Ack
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => resolveAlertTask(task.id)}
+                        className="px-2 py-1 rounded bg-[#1E4D3B] text-white text-[10px] font-semibold"
+                      >
+                        Resolve
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
           <div className="flex gap-2 pt-1">

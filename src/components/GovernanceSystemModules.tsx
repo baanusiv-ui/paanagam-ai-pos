@@ -11,7 +11,6 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
-  Trash2,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { BomReportKey, buildAll13BomReports } from '../engines/bomEngine';
@@ -29,6 +28,9 @@ import {
   canViewFinancialSecrets,
 } from '../utils/rbac';
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
+import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
+import { IntegrationCentre } from './IntegrationCentre';
+import { BackupRestorePreview } from '../services/backupRecoveryService';
 
 export const ComplianceBranchesFranchiseModule: React.FC<{
   mode: 'compliance_licences' | 'branch_management' | 'franchise_management';
@@ -384,12 +386,7 @@ interface ServerVaultStatus {
   backendReachable: boolean;
   lastHealthCheckAt: string | null;
   vaultFlags?: {
-    auth0ClientIdConfigured: boolean;
-    auth0ClientIdMask?: string;
-    auth0ClientSecretConfigured: boolean;
-    whatsappApiKeyConfigured: boolean;
-    metaAppSecretConfigured: boolean;
-    webhookVerifyTokenConfigured: boolean;
+    intelligenceSharedSecretConfigured: boolean;
   };
 }
 
@@ -399,31 +396,28 @@ export const IntegrationControlModule: React.FC = () => {
     whatsappConfig,
     whatsappOutbox,
     branches,
+    intelligenceConnection,
     updateWhatsAppConfig,
     toggleWhatsAppAutomation,
     disableAllWhatsAppAutomations,
     appendWhatsAppOutboxItem,
     retryWhatsAppMessage,
     reconcileUnknownWhatsApp,
+    syncedSopRecipes,
+    lastSyncedSopAt,
+    sopSyncStatus,
+    isSyncingSops,
+    syncRemoteSops,
   } = useBusinessOS();
 
   const [activeTab, setActiveTab] = useState<
-    'WHATSAPP_CONFIG' | 'WHATSAPP_DASHBOARD' | 'WHATSAPP_CHATBOT' | 'OTHER_INTEGRATIONS'
-  >('WHATSAPP_CONFIG');
+    'ECOSYSTEM_HUB' | 'WHATSAPP_CONFIG' | 'BRAND_LOYALTY' | 'WHATSAPP_DASHBOARD' | 'WHATSAPP_CHATBOT' | 'OTHER_INTEGRATIONS'
+  >('ECOSYSTEM_HUB');
   const [testResult, setTestResult] = useState<string | null>(null);
   const [serverStatus, setServerStatus] = useState<ServerVaultStatus | null>(null);
   const [statusFilter, setStatusFilter] = useState<'ALL' | WhatsAppOutboxStatus>('ALL');
   const [billFilter, setBillFilter] = useState('');
   const [branchFilter, setBranchFilter] = useState('ALL');
-
-  // Write-only API Key / Credential Vault Inputs (never stored in browser storage or echoed back)
-  const [auth0ClientIdInput, setAuth0ClientIdInput] = useState('');
-  const [auth0ClientSecretInput, setAuth0ClientSecretInput] = useState('');
-  const [whatsappApiKeyInput, setWhatsappApiKeyInput] = useState('');
-  const [metaAppSecretInput, setMetaAppSecretInput] = useState('');
-  const [webhookVerifyTokenInput, setWebhookVerifyTokenInput] = useState('');
-  const [vaultFeedback, setVaultFeedback] = useState<string | null>(null);
-  const [vaultSaving, setVaultSaving] = useState(false);
 
   // Send Approved Test Message state
   const [testPhoneInput, setTestPhoneInput] = useState('+91 7871797171');
@@ -511,7 +505,7 @@ export const IntegrationControlModule: React.FC = () => {
   };
 
   const handleReconnectAuth = async () => {
-    setTestResult('Refreshing Auth0 M2M authorization...');
+    setTestResult('Refreshing Paanagam Intelligence gateway authorization...');
     try {
       const resp = await fetch('/api/integrations/whatsapp/reconnect', {
         method: 'POST',
@@ -525,61 +519,6 @@ export const IntegrationControlModule: React.FC = () => {
       await refreshServerStatus();
     } catch {
       setTestResult('Unable to reach server for authorization refresh.');
-    }
-  };
-
-  const handleSaveCredentials = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isAdmin) return;
-    setVaultSaving(true);
-    setVaultFeedback(null);
-    try {
-      const resp = await fetch('/api/integrations/whatsapp/credentials', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
-        body: JSON.stringify({
-          auth0ClientId: auth0ClientIdInput,
-          auth0ClientSecret: auth0ClientSecretInput,
-          whatsappApiKey: whatsappApiKeyInput,
-          metaAppSecret: metaAppSecretInput,
-          webhookVerifyToken: webhookVerifyTokenInput,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setVaultFeedback(data.error || 'Could not update credentials.');
-      } else {
-        setAuth0ClientIdInput('');
-        setAuth0ClientSecretInput('');
-        setWhatsappApiKeyInput('');
-        setMetaAppSecretInput('');
-        setWebhookVerifyTokenInput('');
-        setVaultFeedback('API keys sealed in server-side AES-256-GCM vault (never stored in browser).');
-        await refreshServerStatus();
-      }
-    } catch {
-      setVaultFeedback('Server unavailable while saving encrypted credentials.');
-    } finally {
-      setVaultSaving(false);
-    }
-  };
-
-  const handleClearVault = async () => {
-    if (!isAdmin) return;
-    try {
-      const resp = await fetch('/api/integrations/whatsapp/credentials', {
-        method: 'DELETE',
-        headers: { 'x-paanagam-role': sessionUser?.role || 'CASHIER' },
-      });
-      if (resp.ok) {
-        setVaultFeedback('Vaulted runtime credentials cleared from server memory.');
-        await refreshServerStatus();
-      }
-    } catch {
-      setVaultFeedback('Could not clear server credential vault.');
     }
   };
 
@@ -637,13 +576,23 @@ export const IntegrationControlModule: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold">
-            Settings → Integrations → WhatsApp Business
+            Ecosystem Integration Hub & Communications Gateway
           </h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Official Meta Cloud API via authenticated Render MCP backend · Disabled by default · Zero client-side secret exposure
+            Paanagam Intelligence Central Connection · Official Meta WhatsApp Cloud API delegated exclusively to Paanagam Intelligence · Zero client-side secret exposure
           </p>
         </div>
-        <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+        <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+          <button
+            onClick={() => setActiveTab('ECOSYSTEM_HUB')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+              activeTab === 'ECOSYSTEM_HUB'
+                ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                : ''
+            }`}
+          >
+            Ecosystem Hub
+          </button>
           <button
             onClick={() => setActiveTab('WHATSAPP_CONFIG')}
             className={`px-3 py-1.5 rounded-md text-xs font-medium ${
@@ -652,7 +601,17 @@ export const IntegrationControlModule: React.FC = () => {
                 : ''
             }`}
           >
-            WhatsApp Settings ({enabledSwitchCount}/17 ON)
+            WhatsApp Gateway ({enabledSwitchCount}/17 ON)
+          </button>
+          <button
+            onClick={() => setActiveTab('BRAND_LOYALTY')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+              activeTab === 'BRAND_LOYALTY'
+                ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                : ''
+            }`}
+          >
+            Brand & Loyalty Config
           </button>
           <button
             onClick={() => setActiveTab('WHATSAPP_DASHBOARD')}
@@ -682,10 +641,12 @@ export const IntegrationControlModule: React.FC = () => {
                 : ''
             }`}
           >
-            Cloud, AI & Hardware
+            Cloud, SOP & Hardware
           </button>
         </div>
       </div>
+
+      {activeTab === 'ECOSYSTEM_HUB' && <IntegrationCentre />}
 
       {activeTab === 'WHATSAPP_CONFIG' && (
         <div className="space-y-6">
@@ -733,10 +694,10 @@ export const IntegrationControlModule: React.FC = () => {
                 <MessageSquare className="w-6 h-6 text-[#1E4D3B]" />
                 <div>
                   <h2 className="text-base font-bold">
-                    WhatsApp Business Account & Business IDs ({whatsappConfig.displayNumber})
+                    Paanagam Intelligence — Official Meta WhatsApp Cloud API ({whatsappConfig.displayNumber})
                   </h2>
                   <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    {whatsappConfig.mockMode ? 'Sandbox Safe Mode Active' : 'Live Render MCP Mode'} · GitHub Ref: {whatsappConfig.backendBranch}
+                    {whatsappConfig.mockMode ? 'Sandbox Safe Mode Active' : 'Live Paanagam Intelligence Gateway'} · Routing: {whatsappConfig.routingChannel}
                   </p>
                 </div>
               </div>
@@ -764,57 +725,24 @@ export const IntegrationControlModule: React.FC = () => {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
               <div>
-                <label className="block text-[#6B5D57] mb-1">Render Backend URL</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.backendUrl}
-                  onChange={(e) => updateWhatsAppConfig({ backendUrl: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
+                <label className="block text-[#6B5D57] mb-1">Central Intelligence Hub Status</label>
+                <div className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular flex items-center justify-between gap-2">
+                  <span>{intelligenceConnection.status}</span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('ECOSYSTEM_HUB')}
+                    className="text-[#6B1D2F] dark:text-[#EAB344] font-semibold hover:underline"
+                  >
+                    Manage Hub
+                  </button>
+                </div>
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">MCP Endpoint</label>
+                <label className="block text-[#6B5D57] mb-1">Active Gateway Endpoint</label>
                 <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.mcpEndpoint}
-                  onChange={(e) => updateWhatsAppConfig({ mcpEndpoint: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Meta Graph API Version</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.apiVersion}
-                  onChange={(e) => updateWhatsAppConfig({ apiVersion: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">WhatsApp Phone Number ID</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.phoneNumberId}
-                  onChange={(e) => updateWhatsAppConfig({ phoneNumberId: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">WhatsApp Business Account ID (WABA)</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.wabaId}
-                  onChange={(e) => updateWhatsAppConfig({ wabaId: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Meta Business ID</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.metaBusinessId}
-                  onChange={(e) => updateWhatsAppConfig({ metaBusinessId: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+                  disabled
+                  value={intelligenceConnection.endpointUrl || whatsappConfig.gatewayBaseUrl || 'Connect in Ecosystem Hub'}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular opacity-80"
                 />
               </div>
               <div>
@@ -823,24 +751,6 @@ export const IntegrationControlModule: React.FC = () => {
                   disabled={!isAdmin}
                   value={whatsappConfig.displayNumber}
                   onChange={(e) => updateWhatsAppConfig({ displayNumber: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Auth0 Issuer</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.auth0Issuer}
-                  onChange={(e) => updateWhatsAppConfig({ auth0Issuer: e.target.value })}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">OAuth Resource / Audience</label>
-                <input
-                  disabled={!isAdmin}
-                  value={whatsappConfig.oauthResource}
-                  onChange={(e) => updateWhatsAppConfig({ oauthResource: e.target.value })}
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
                 />
               </div>
@@ -926,151 +836,27 @@ export const IntegrationControlModule: React.FC = () => {
             </div>
           </div>
 
-          {/* 2. Secure Server-Side API Keys & OAuth Credentials Vault */}
-          <form
-            onSubmit={handleSaveCredentials}
-            className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E6DDD0] dark:border-[#2E2422]">
-              <div className="flex items-center gap-2.5">
-                <KeyRound className="w-5 h-5 text-[#6B1D2F] dark:text-[#EAB344]" />
-                <div>
-                  <h3 className="text-base font-bold">
-                    Secure API Keys & OAuth Credentials (Server-Side Vault Only)
-                  </h3>
-                  <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    Write-only inputs sealed with AES-256-GCM on the server (`process.env` overrides). Never written to browser storage, Firestore, or client logs.
-                  </p>
-                </div>
-              </div>
-              {isAdmin && (
-                <button
-                  type="button"
-                  onClick={handleClearVault}
-                  className="px-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-medium flex items-center gap-1.5 hover:bg-[#FAF6F0] dark:hover:bg-[#261E1D]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Clear Runtime Vault
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
-              <div>
-                <label className="flex justify-between text-[#6B5D57] mb-1">
-                  <span>Auth0 POS Client ID</span>
-                  <span className="font-mono-tabular">
-                    {serverStatus?.vaultFlags?.auth0ClientIdConfigured
-                      ? `Configured (${serverStatus.vaultFlags.auth0ClientIdMask || 'Masked'})`
-                      : 'Not Configured'}
-                  </span>
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={!isAdmin}
-                  value={auth0ClientIdInput}
-                  onChange={(e) => setAuth0ClientIdInput(e.target.value)}
-                  placeholder="Enter AUTH0_POS_CLIENT_ID to update"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-
-              <div>
-                <label className="flex justify-between text-[#6B5D57] mb-1">
-                  <span>Auth0 POS Client Secret</span>
-                  <span className="font-mono-tabular">
-                    {serverStatus?.vaultFlags?.auth0ClientSecretConfigured
-                      ? 'Configured'
-                      : 'Not Configured'}
-                  </span>
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={!isAdmin}
-                  value={auth0ClientSecretInput}
-                  onChange={(e) => setAuth0ClientSecretInput(e.target.value)}
-                  placeholder="Enter AUTH0_POS_CLIENT_SECRET"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-
-              <div>
-                <label className="flex justify-between text-[#6B5D57] mb-1">
-                  <span>Meta WhatsApp Cloud API Key / Token</span>
-                  <span className="font-mono-tabular">
-                    {serverStatus?.vaultFlags?.whatsappApiKeyConfigured
-                      ? 'Configured'
-                      : 'Not Configured'}
-                  </span>
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={!isAdmin}
-                  value={whatsappApiKeyInput}
-                  onChange={(e) => setWhatsappApiKeyInput(e.target.value)}
-                  placeholder="Enter WHATSAPP_CLOUD_API_KEY"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-
-              <div>
-                <label className="flex justify-between text-[#6B5D57] mb-1">
-                  <span>Meta App Secret (Webhook HMAC)</span>
-                  <span className="font-mono-tabular">
-                    {serverStatus?.vaultFlags?.metaAppSecretConfigured
-                      ? 'Configured'
-                      : 'Not Configured'}
-                  </span>
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={!isAdmin}
-                  value={metaAppSecretInput}
-                  onChange={(e) => setMetaAppSecretInput(e.target.value)}
-                  placeholder="Enter META_APP_SECRET"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-
-              <div>
-                <label className="flex justify-between text-[#6B5D57] mb-1">
-                  <span>Webhook Verify Token</span>
-                  <span className="font-mono-tabular">
-                    {serverStatus?.vaultFlags?.webhookVerifyTokenConfigured
-                      ? 'Configured'
-                      : 'Not Configured'}
-                  </span>
-                </label>
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  disabled={!isAdmin}
-                  value={webhookVerifyTokenInput}
-                  onChange={(e) => setWebhookVerifyTokenInput(e.target.value)}
-                  placeholder="Enter WHATSAPP_WEBHOOK_VERIFY_TOKEN"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-
-              <div className="flex items-end">
-                <button
-                  type="submit"
-                  disabled={!isAdmin || vaultSaving}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#6B1D2F] text-white font-semibold disabled:opacity-50"
-                >
-                  {vaultSaving ? 'Encrypting & Sealing...' : 'Save API Keys to Server Vault'}
-                </button>
+          {/* 2. Centralized Meta Cloud API Delegation Notice */}
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-2.5 max-w-2xl">
+              <KeyRound className="w-5 h-5 text-[#6B1D2F] dark:text-[#EAB344] shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold">
+                  Meta WhatsApp Cloud API Credentials Managed by Paanagam Intelligence
+                </h3>
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                  WABA IDs, Meta Business secrets, and Webhook tokens reside solely inside Paanagam Intelligence. POS stores only your receipt preferences and delivery outbox status (Hub Secret Vault: {serverStatus?.vaultFlags?.intelligenceSharedSecretConfigured ? 'Sealed' : 'Managed via Hub'}).
+                </p>
               </div>
             </div>
-            {vaultFeedback && (
-              <p className="text-xs text-[#1E4D3B] dark:text-[#6EE7B7] font-medium">
-                {vaultFeedback}
-              </p>
-            )}
-          </form>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ECOSYSTEM_HUB')}
+              className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold whitespace-nowrap shrink-0"
+            >
+              Open Intelligence Connection
+            </button>
+          </div>
 
           {/* 3. Send Approved Test Message */}
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
@@ -1178,6 +964,8 @@ export const IntegrationControlModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {activeTab === 'BRAND_LOYALTY' && <BrandLoyaltyConfigModule />}
 
       {activeTab === 'WHATSAPP_DASHBOARD' && (
         <div className="space-y-6">
@@ -1323,21 +1111,59 @@ export const IntegrationControlModule: React.FC = () => {
       )}
 
       {activeTab === 'OTHER_INTEGRATIONS' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          {[
-            { name: 'Firebase Auth & Cloud Firestore', status: 'Provisioned & Connected (Enterprise Edition)' },
-            { name: 'Google Gemini AI (gemini-4-hydrogen)', status: 'Server-side Express Proxy Active (process.env.GEMINI_API_KEY)' },
-            { name: 'Thermal Printer / Cash Drawer / Weighing Scale', status: 'Requires Authenticated Local Hardware Gateway' },
-            { name: 'External SSD / NAS Physical Backup', status: 'Requires Local Backup Gateway Mounting' },
-          ].map((item) => (
-            <div
-              key={item.name}
-              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1"
-            >
-              <p className="font-semibold text-sm">{item.name}</p>
-              <p className="text-[#6B5D57]">{item.status}</p>
+        <div className="space-y-4 text-xs">
+          <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <p className="font-semibold text-sm">Paanagam Intelligence SOP Mediation (Read-Only)</p>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                  {syncedSopRecipes.length} Cached Recipes
+                </span>
+              </div>
+              <p className="text-[#6B5D57] dark:text-[#B6A9A2]">
+                Hub: <code className="font-mono">paanagam-intelligence</code> · Route: <code className="font-mono">/api/intelligence/sop-recipes</code>
+              </p>
+              <p className="text-[11px] font-mono text-[#6B5D57] dark:text-[#B6A9A2]">
+                Last Synced: {lastSyncedSopAt ? new Date(lastSyncedSopAt).toLocaleString() : 'Never synced'}
+              </p>
+              {sopSyncStatus && (
+                <p
+                  className={`text-[11px] font-mono ${
+                    sopSyncStatus.startsWith('Error:')
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {sopSyncStatus}
+                </p>
+              )}
             </div>
-          ))}
+            <button
+              type="button"
+              onClick={() => syncRemoteSops()}
+              disabled={isSyncingSops}
+              className="px-4 py-2 rounded-lg bg-[#6B1D2F] hover:bg-[#521523] text-white text-xs font-semibold transition disabled:opacity-50 shrink-0"
+            >
+              {isSyncingSops ? 'Fetching from server...' : 'Sync SOPs Now'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              { name: 'Firebase Auth & Cloud Firestore', status: 'Provisioned & Connected (Enterprise Edition)' },
+              { name: 'Google Gemini AI (gemini-4-hydrogen)', status: 'Server-side Express Proxy Active (process.env.GEMINI_API_KEY)' },
+              { name: 'Thermal Printer / Cash Drawer / Weighing Scale', status: 'Requires Authenticated Local Hardware Gateway' },
+              { name: 'External SSD / NAS Physical Backup', status: 'Requires Local Backup Gateway Mounting' },
+            ].map((item) => (
+              <div
+                key={item.name}
+                className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1"
+              >
+                <p className="font-semibold text-sm">{item.name}</p>
+                <p className="text-[#6B5D57]">{item.status}</p>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -1347,21 +1173,53 @@ export const IntegrationControlModule: React.FC = () => {
 export const BackupSelfHealingAdminModule: React.FC<{
   mode: 'backup_recovery' | 'self_healing' | 'system_admin';
 }> = ({ mode }) => {
-  const { healthIncidents, auditLogs, offlineOutbox, runSelfHealingCheck, syncOfflineOutboxNow } =
-    useBusinessOS();
+  const {
+    healthIncidents,
+    auditLogs,
+    offlineOutbox,
+    backupSnapshots,
+    runSelfHealingCheck,
+    syncOfflineOutboxNow,
+    createBackupSnapshotNow,
+    previewRestoreFromSnapshot,
+    applyApprovedBackupRestore,
+  } = useBusinessOS();
+
+  const [restorePreview, setRestorePreview] = useState<BackupRestorePreview | null>(null);
+  const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [adminView, setAdminView] = useState<'AUDIT_TRAIL' | 'INTEGRATION_CENTRE'>('AUDIT_TRAIL');
 
   if (mode === 'backup_recovery') {
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-xl font-bold flex items-center gap-2">
-            <HardDrive className="w-5 h-5 text-[#1E4D3B]" />
-            Independent Encrypted Backup & Disaster Recovery
-          </h1>
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            3-tier architecture: Encrypted Local Cache · Independent Physical SSD/NAS Gateway · Versioned Cloud Firestore
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold flex items-center gap-2">
+              <HardDrive className="w-5 h-5 text-[#1E4D3B]" />
+              Independent Encrypted Backup & Disaster Recovery
+            </h1>
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+              Pre-upgrade recovery guard · Checksummed JSON snapshots · Non-destructive restore preview
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const snap = createBackupSnapshotNow('Manual Enterprise Recovery Checkpoint');
+              setBackupNotice(`Created verified snapshot ${snap.backupId} (checksum: ${snap.checksum})`);
+            }}
+            className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
+          >
+            <HardDrive className="w-3.5 h-3.5" /> Create Backup Snapshot Now
+          </button>
         </div>
+
+        {backupNotice && (
+          <div className="p-3 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-medium">
+            {backupNotice}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
             <p className="font-semibold text-sm">1. Browser Encrypted Local Outbox</p>
@@ -1374,17 +1232,115 @@ export const BackupSelfHealingAdminModule: React.FC<{
             </button>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
-            <p className="font-semibold text-sm">2. Physical External SSD / NAS</p>
-            <p className="text-amber-700 dark:text-amber-400 font-semibold">
-              Requires Local Backup Gateway
+            <p className="font-semibold text-sm">2. Versioned Workspace Snapshots</p>
+            <p className="text-[#1E4D3B] font-semibold">
+              {backupSnapshots.length} Snapshot(s) Stored
             </p>
-            <p className="text-[#6B5D57]">5-min incremental + daily full encrypted snapshot target.</p>
+            <p className="text-[#6B5D57]">Pre-upgrade & manual snapshots with FNV-1a verification.</p>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
-            <p className="font-semibold text-sm">3. Cloud Firestore Backup</p>
+            <p className="font-semibold text-sm">3. Cloud Firestore Persistence</p>
             <p className="text-[#1E4D3B] font-semibold">Online Persistence Active</p>
             <p className="text-[#6B5D57]">Supports hardware-independent restore.</p>
           </div>
+        </div>
+
+        {/* Saved Snapshots Table & Restore Preview */}
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
+          <h2 className="text-base font-bold">Saved Workspace Recovery Snapshots</h2>
+          <div className="space-y-2 text-xs">
+            {backupSnapshots.map((snap) => (
+              <div
+                key={snap.backupId}
+                className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3"
+              >
+                <div>
+                  <p className="font-semibold">
+                    {snap.label} · v{snap.version}
+                  </p>
+                  <p className="text-[11px] font-mono text-[#6B5D57]">
+                    {snap.checksum} · Products: {snap.recordCounts.products} · Ingredients: {snap.recordCounts.ingredients} · Recipes: {snap.recordCounts.recipes} · Sales: {snap.recordCounts.sales}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setRestorePreview(previewRestoreFromSnapshot(snap.backupId))}
+                    className="px-3 py-1.5 rounded bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] font-semibold"
+                  >
+                    Preview Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const json = JSON.stringify(snap, null, 2);
+                      const blob = new Blob([json], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${snap.backupId}.json`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+                  >
+                    Download JSON
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {restorePreview && (
+            <div className="p-4 rounded-xl border border-[#6B1D2F]/40 bg-[#FAF6F0] dark:bg-[#261E1D] space-y-3 text-xs">
+              <div className="flex justify-between items-center">
+                <h3 className="font-bold">
+                  Non-Destructive Restore Preview ({restorePreview.snapshot?.backupId || 'Unknown'})
+                </h3>
+                <button type="button" onClick={() => setRestorePreview(null)}>
+                  Close
+                </button>
+              </div>
+              <p className="font-mono">
+                Checksum Valid: {restorePreview.valid ? 'YES' : 'NO'} · Target Time: {restorePreview.snapshot?.createdAt || 'N/A'}
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {restorePreview.countsDelta.map((d) => {
+                  const delta = d.backupCount - d.currentCount;
+                  return (
+                    <div key={d.entity} className="p-2 rounded bg-white dark:bg-[#1D1716]">
+                      <p className="font-semibold capitalize">{d.entity}</p>
+                      <p className="font-mono text-[11px]">
+                        {d.currentCount} → {d.backupCount} ({delta >= 0 ? `+${delta}` : delta})
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+              {restorePreview.conflictsDetected.length > 0 && (
+                <p className="text-amber-700 dark:text-amber-400">
+                  {restorePreview.conflictsDetected.join(' ')}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={!restorePreview.valid || !restorePreview.snapshot}
+                onClick={() => {
+                  if (!restorePreview.snapshot) return;
+                  const res = applyApprovedBackupRestore(restorePreview.snapshot.backupId);
+                  setBackupNotice(
+                    res.ok
+                      ? 'Approved snapshot restored cleanly while preserving live POS sales.'
+                      : `Error: ${res.error}`
+                  );
+                  setRestorePreview(null);
+                }}
+                className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold disabled:opacity-50"
+              >
+                Apply Approved Non-Destructive Restore
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1443,36 +1399,69 @@ export const BackupSelfHealingAdminModule: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold">System Administration & Immutable Audit Trail</h1>
-        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Role governance, financial year settings (Apr–Mar · INR · Asia/Kolkata) & append-only audit log
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-bold">System Administration &amp; Ecosystem Control</h1>
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+            Role governance, financial year settings (Apr–Mar · INR · Asia/Kolkata), audit trail &amp; Integration Centre
+          </p>
+        </div>
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+          <button
+            type="button"
+            onClick={() => setAdminView('AUDIT_TRAIL')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+              adminView === 'AUDIT_TRAIL'
+                ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                : 'text-[#6B5D57] dark:text-[#B6A9A2]'
+            }`}
+          >
+            Immutable Audit Trail
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdminView('INTEGRATION_CENTRE')}
+            className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+              adminView === 'INTEGRATION_CENTRE'
+                ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                : 'text-[#6B5D57] dark:text-[#B6A9A2]'
+            }`}
+          >
+            Integration Centre
+          </button>
+        </div>
       </div>
-      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
-              <th className="py-2">Time (IST)</th>
-              <th className="py-2">Actor</th>
-              <th className="py-2">Action</th>
-              <th className="py-2">Details</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {auditLogs.map((a) => (
-              <tr key={a.id}>
-                <td className="py-2 font-mono-tabular">{formatISTTime(a.createdAt)}</td>
-                <td className="py-2">
-                  {a.actorName} ({a.actorRole})
-                </td>
-                <td className="py-2 font-mono-tabular font-semibold">{a.action}</td>
-                <td className="py-2 text-[#6B5D57]">{a.details}</td>
+
+      {adminView === 'INTEGRATION_CENTRE' ? (
+        <IntegrationCentre />
+      ) : (
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57] dark:text-[#B6A9A2]">
+                <th className="py-2">Time (IST)</th>
+                <th className="py-2">Actor</th>
+                <th className="py-2">Action</th>
+                <th className="py-2">Details</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+              {auditLogs.map((a) => (
+                <tr key={a.id}>
+                  <td className="py-2 font-mono-tabular whitespace-nowrap">
+                    {formatISTTime(a.createdAt)}
+                  </td>
+                  <td className="py-2">
+                    {a.actorName} ({a.actorRole})
+                  </td>
+                  <td className="py-2 font-mono-tabular font-semibold">{a.action}</td>
+                  <td className="py-2 text-[#6B5D57] dark:text-[#B6A9A2]">{a.details}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

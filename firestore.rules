@@ -132,20 +132,19 @@ service cloud.firestore {
     }
 
     function isValidWhatsAppConfig(data) {
-      return data.keys().hasAll(['id', 'enabled', 'mockMode', 'backendUrl', 'phoneNumberId', 'wabaId', 'metaBusinessId', 'updatedByUid', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'enabled', 'mockMode', 'backendUrl', 'mcpEndpoint', 'phoneNumberId', 'wabaId', 'metaBusinessId', 'displayNumber', 'apiVersion', 'auth0Issuer', 'oauthResource', 'selectedTemplate', 'defaultReceiptFormat', 'defaultLanguage', 'enabledAutomations', 'updatedByUid', 'updatedAt']) &&
+      return data.keys().hasAll(['id', 'enabled', 'mockMode', 'gatewayProjectId', 'gatewayBaseUrl', 'routingChannel', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'enabled', 'mockMode', 'gatewayProjectId', 'gatewayBaseUrl', 'routingChannel', 'phoneNumberId', 'wabaId', 'metaBusinessId', 'displayNumber', 'apiVersion', 'selectedTemplate', 'defaultReceiptFormat', 'defaultLanguage', 'enabledAutomations', 'updatedByUid', 'updatedAt']) &&
         data.id is string && data.id.size() > 0 && data.id.size() <= 64 &&
         data.enabled is bool &&
         data.mockMode is bool &&
-        data.backendUrl is string && data.backendUrl.size() <= 256 &&
-        (!('mcpEndpoint' in data) || (data.mcpEndpoint is string && data.mcpEndpoint.size() <= 256)) &&
-        data.phoneNumberId is string && data.phoneNumberId.size() <= 64 &&
-        data.wabaId is string && data.wabaId.size() <= 64 &&
-        data.metaBusinessId is string && data.metaBusinessId.size() <= 64 &&
+        data.gatewayProjectId == 'paanagam-intelligence' &&
+        data.gatewayBaseUrl is string && data.gatewayBaseUrl.size() <= 256 &&
+        data.routingChannel == 'PAANAGAM_INTELLIGENCE_META_CLOUD' &&
+        (!('phoneNumberId' in data) || (data.phoneNumberId is string && data.phoneNumberId.size() <= 64)) &&
+        (!('wabaId' in data) || (data.wabaId is string && data.wabaId.size() <= 64)) &&
+        (!('metaBusinessId' in data) || (data.metaBusinessId is string && data.metaBusinessId.size() <= 64)) &&
         (!('displayNumber' in data) || (data.displayNumber is string && data.displayNumber.size() <= 32)) &&
         (!('apiVersion' in data) || (data.apiVersion is string && data.apiVersion.size() <= 16)) &&
-        (!('auth0Issuer' in data) || (data.auth0Issuer is string && data.auth0Issuer.size() <= 256)) &&
-        (!('oauthResource' in data) || (data.oauthResource is string && data.oauthResource.size() <= 256)) &&
         (!('selectedTemplate' in data) || (data.selectedTemplate is string && data.selectedTemplate.size() <= 120)) &&
         (!('defaultReceiptFormat' in data) || data.defaultReceiptFormat in ['TEXT', 'PDF', 'LINK', 'TEMPLATE']) &&
         (!('defaultLanguage' in data) || data.defaultLanguage in ['en', 'ta', 'bilingual']) &&
@@ -255,6 +254,145 @@ service cloud.firestore {
         data.status in ['PENDING_APPROVAL', 'APPROVED', 'REJECTED'] &&
         (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
         data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidIntelligenceConnection(data) {
+      return data.keys().hasAll(['id', 'hubProjectId', 'hubAiStudioAppId', 'endpointUrl', 'posOriginUri', 'posInstanceId', 'firebaseProjectId', 'firestoreDatabaseId', 'connectionMethod', 'status', 'autoReconnect', 'updatedAt', 'updatedByUid']) &&
+        data.keys().hasOnly(['id', 'hubProjectId', 'hubAiStudioAppId', 'endpointUrl', 'posOriginUri', 'posInstanceId', 'firebaseProjectId', 'firestoreDatabaseId', 'connectionMethod', 'status', 'autoReconnect', 'lastVerifiedAt', 'lastSyncedAt', 'updatedAt', 'updatedByUid']) &&
+        data.id == 'default' &&
+        data.hubProjectId == 'paanagam-intelligence' &&
+        data.hubAiStudioAppId is string && data.hubAiStudioAppId.size() > 0 && data.hubAiStudioAppId.size() <= 64 &&
+        data.endpointUrl is string && data.endpointUrl.size() <= 512 &&
+        !data.endpointUrl.matches('.*whatsapp-ai-crm.*') &&
+        !data.endpointUrl.matches('.*auth0\\.com.*') &&
+        data.posOriginUri is string && data.posOriginUri.size() <= 512 &&
+        isValidId(data.posInstanceId) &&
+        data.firebaseProjectId is string && data.firebaseProjectId.size() <= 128 &&
+        data.firestoreDatabaseId is string && data.firestoreDatabaseId.size() <= 128 &&
+        data.connectionMethod in ['CODE', 'QR', 'MANUAL_URL', 'CONFIG_JSON'] &&
+        data.status in ['DISCONNECTED', 'PENDING_VERIFICATION', 'CONNECTED', 'ERROR'] &&
+        data.autoReconnect is bool &&
+        (!('lastVerifiedAt' in data) || (data.lastVerifiedAt is string && data.lastVerifiedAt.size() <= 64)) &&
+        (!('lastSyncedAt' in data) || (data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() <= 64 &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128;
+    }
+
+    function isValidIntelligenceSyncQueueItem(data) {
+      return data.keys().hasAll(['id', 'idempotencyKey', 'actionType', 'dataset', 'status', 'attempts', 'requiresManualAction', 'payloadSummary', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'idempotencyKey', 'actionType', 'dataset', 'status', 'attempts', 'requiresManualAction', 'payloadSummary', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 180 &&
+        data.actionType in ['MENU_CATALOG_PUSH', 'ORDER_STATUS_PUSH', 'ORDER_PULL', 'SOP_PULL', 'SOP_IMAGE_PROPOSAL_PUSH', 'WHATSAPP_RECEIPT_DISPATCH'] &&
+        data.dataset in ['MENU_CATALOG', 'ONLINE_ORDERS', 'SOP_RECIPES', 'RECIPE_IMAGES', 'WHATSAPP_RECEIPTS'] &&
+        data.status in ['QUEUED', 'SYNCED', 'FAILED'] &&
+        data.attempts is int && data.attempts >= 0 &&
+        data.requiresManualAction is bool &&
+        data.payloadSummary is string && data.payloadSummary.size() <= 512 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidIntelligenceLogEntry(data) {
+      return data.keys().hasAll(['id', 'action', 'dataset', 'outcome', 'details', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'action', 'dataset', 'outcome', 'details', 'createdByUid', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.action is string && data.action.size() > 0 && data.action.size() <= 128 &&
+        data.dataset in ['MENU_CATALOG', 'ONLINE_ORDERS', 'SOP_RECIPES', 'RECIPE_IMAGES', 'WHATSAPP_RECEIPTS'] &&
+        data.outcome in ['SUCCESS', 'FAILED', 'QUEUED', 'BLOCKED'] &&
+        data.details is string && data.details.size() <= 512 &&
+        data.createdByUid is string && data.createdByUid == request.auth.uid && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidSopVersionProposal(data) {
+      return data.keys().hasAll(['id', 'sourceRecipeId', 'localRecipeId', 'localSku', 'contentHash', 'approvalStatus', 'lastSyncedAt']) &&
+        data.keys().hasOnly(['id', 'sourceRecipeId', 'localRecipeId', 'localSku', 'contentHash', 'approvalStatus', 'reviewedByUid', 'lastSyncedAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.sourceRecipeId is string && data.sourceRecipeId.size() <= 128 &&
+        data.localRecipeId is string && data.localRecipeId.size() <= 64 &&
+        data.localSku is string && data.localSku.size() <= 48 &&
+        data.contentHash is string && data.contentHash.size() <= 64 &&
+        data.approvalStatus in ['PENDING', 'APPROVED', 'REJECTED'] &&
+        (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128)) &&
+        data.lastSyncedAt is string && data.lastSyncedAt.size() <= 64;
+    }
+
+    function isValidRecipeImageAsset(data) {
+      return data.keys().hasAll(['id', 'recipeId', 'sku', 'tier', 'url', 'contentHash', 'status', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'recipeId', 'sku', 'tier', 'url', 'contentHash', 'status', 'updatedByUid', 'updatedAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.recipeId is string && data.recipeId.size() <= 64 &&
+        data.sku is string && data.sku.size() <= 48 &&
+        data.tier is int && data.tier >= 1 && data.tier <= 5 &&
+        data.url is string && data.url.size() <= 512 &&
+        data.contentHash is string && data.contentHash.size() <= 64 &&
+        data.status in ['APPROVED', 'PENDING_APPROVAL', 'FAILED', 'MISSING'] &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidOnlineOrderRequest(data) {
+      return data.keys().hasAll(['id', 'externalOrderId', 'sourceProjectId', 'channel', 'branchId', 'totalPaise', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'externalOrderId', 'sourceProjectId', 'channel', 'branchId', 'totalPaise', 'status', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.externalOrderId is string && data.externalOrderId.size() <= 64 &&
+        data.sourceProjectId in ['paanagam-website', 'paanagam-intelligence'] &&
+        data.channel in ['WEBSITE', 'WHATSAPP'] &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.totalPaise is int && data.totalPaise >= 0 &&
+        data.status in ['PENDING_REVIEW', 'ACCEPTED', 'REJECTED'] &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidReturnRefundRecord(data) {
+      return data.keys().hasAll(['id', 'saleId', 'billNumber', 'branchId', 'refundMethod', 'amountPaise', 'stockAction', 'processedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'saleId', 'billNumber', 'branchId', 'refundMethod', 'amountPaise', 'stockAction', 'processedByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.saleId is string && data.saleId.size() <= 128 &&
+        data.billNumber is string && data.billNumber.size() <= 48 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.refundMethod in ['CASH', 'UPI', 'CARD', 'ONLINE'] &&
+        data.amountPaise is int && data.amountPaise >= 0 &&
+        data.stockAction in ['STOCK_RESTORED', 'WASTAGE_LOGGED'] &&
+        data.processedByUid is string && data.processedByUid == request.auth.uid && data.processedByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidEquipmentMaintenance(data) {
+      return data.keys().hasAll(['id', 'branchId', 'assetId', 'equipmentName', 'status', 'nextDueAt', 'updatedByUid']) &&
+        data.keys().hasOnly(['id', 'branchId', 'assetId', 'equipmentName', 'status', 'nextDueAt', 'updatedByUid']) &&
+        data.id is string && data.id.size() <= 64 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.assetId is string && data.assetId.size() <= 64 &&
+        data.equipmentName is string && data.equipmentName.size() <= 120 &&
+        data.status in ['SCHEDULED', 'DUE_SOON', 'OVERDUE', 'COMPLETED'] &&
+        data.nextDueAt is string && data.nextDueAt.size() <= 32 &&
+        data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128;
+    }
+
+    function isValidPayrollRun(data) {
+      return data.keys().hasAll(['id', 'branchId', 'employeeId', 'monthLabel', 'netPayPaise', 'status', 'createdByUid', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'employeeId', 'monthLabel', 'netPayPaise', 'status', 'createdByUid', 'createdAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.employeeId is string && data.employeeId.size() <= 64 &&
+        data.monthLabel is string && data.monthLabel.size() <= 32 &&
+        data.netPayPaise is int && data.netPayPaise >= 0 &&
+        data.status in ['DRAFT', 'APPROVED', 'PAID'] &&
+        data.createdByUid is string && data.createdByUid == request.auth.uid && data.createdByUid.size() <= 128 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidFoodSafetyChecklist(data) {
+      return data.keys().hasAll(['id', 'branchId', 'date', 'shiftId', 'completedByUid', 'completedAt']) &&
+        data.keys().hasOnly(['id', 'branchId', 'date', 'shiftId', 'completedByUid', 'completedAt']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.branchId is string && data.branchId.size() <= 64 &&
+        data.date is string && data.date.size() <= 32 &&
+        data.shiftId is string && data.shiftId.size() <= 64 &&
+        data.completedByUid is string && data.completedByUid == request.auth.uid && data.completedByUid.size() <= 128 &&
+        data.completedAt is string && data.completedAt.size() <= 64;
     }
 
     match /admins/{adminUid} {
@@ -440,6 +578,94 @@ service cloud.firestore {
       allow create, update: if isValidId(recId) && isVerified() && isValidBomAiRecommendation(incoming()) &&
         (isAdmin() || hasRole(['OWNER']));
       allow delete: if false;
+    }
+
+    match /intelligenceConnection/{hubId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'AUDITOR']);
+      allow create, update: if isValidId(hubId) && hubId == 'default' && isVerified() &&
+        isAdmin() && isValidIntelligenceConnection(incoming());
+      allow delete: if false;
+    }
+
+    match /intelligenceSyncQueue/{itemId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'AUDITOR']);
+      allow create: if isValidId(itemId) && isVerified() &&
+        isValidIntelligenceSyncQueueItem(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER']));
+      allow update: if isValidId(itemId) && isVerified() &&
+        isValidIntelligenceSyncQueueItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().idempotencyKey == existing().idempotencyKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attempts', 'requiresManualAction', 'updatedAt']) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER']));
+      allow delete: if false;
+    }
+
+    match /intelligenceLogs/{logId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'AUDITOR']);
+      allow create: if isValidId(logId) && isVerified() &&
+        isValidIntelligenceLogEntry(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER']));
+      allow update, delete: if false;
+    }
+
+    match /sopVersionProposals/{proposalId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER']);
+      allow create: if isValidId(proposalId) && isVerified() && isValidSopVersionProposal(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER']));
+      allow update: if isValidId(proposalId) && isVerified() && isValidSopVersionProposal(incoming()) &&
+        (isAdmin() || hasRole(['OWNER'])) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'reviewedByUid']);
+      allow delete: if false;
+    }
+
+    match /recipeImageAssets/{assetId} {
+      allow get, list: if isVerified();
+      allow create, update: if isValidId(assetId) && isVerified() && isValidRecipeImageAsset(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER']));
+      allow delete: if false;
+    }
+
+    match /onlineOrderRequests/{orderId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'KITCHEN_STAFF', 'CASHIER']);
+      allow create: if isValidId(orderId) && isVerified() && isValidOnlineOrderRequest(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
+      allow update: if isValidId(orderId) && isVerified() && isValidOnlineOrderRequest(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN_STAFF'])) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /returnRefunds/{refundId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if isValidId(refundId) && isVerified() && isValidReturnRefundRecord(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
+      allow update, delete: if false;
+    }
+
+    match /equipmentMaintenance/{taskId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'MAINTENANCE_STAFF', 'AUDITOR']);
+      allow create, update: if isValidId(taskId) && isVerified() && isValidEquipmentMaintenance(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'MAINTENANCE_STAFF']));
+      allow delete: if false;
+    }
+
+    match /payrollRuns/{runId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if isValidId(runId) && isVerified() && isValidPayrollRun(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT']));
+      allow update: if isValidId(runId) && isVerified() && isValidPayrollRun(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT'])) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /foodSafetyChecklists/{checklistId} {
+      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'KITCHEN_STAFF', 'AUDITOR']);
+      allow create: if isValidId(checklistId) && isVerified() && isValidFoodSafetyChecklist(incoming()) &&
+        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'KITCHEN_STAFF']));
+      allow update, delete: if false;
     }
   }
 }

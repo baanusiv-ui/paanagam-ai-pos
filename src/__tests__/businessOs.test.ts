@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildJournalEntriesForSale,
+  buildYearOverYearRevenueSeries,
   computeTrialBalance,
   createBalancedJournalEntry,
 } from '../engines/accountingEngine';
@@ -22,6 +23,7 @@ import {
 } from '../engines/whatsappEngine';
 import {
   SEED_BATCHES,
+  SEED_BRANCHES,
   SEED_CUSTOMERS,
   SEED_PRODUCTS,
   SEED_RECIPES,
@@ -196,6 +198,28 @@ describe('Paanagam Business OS — Core Financial & POS Engines', () => {
     });
     expect(matrix.items.length).toBe(SEED_PRODUCTS.length);
     expect(matrix.items.every((i) => ['STAR', 'PLOUGH_HORSE', 'PUZZLE', 'DOG'].includes(i.quadrant))).toBe(true);
+
+    const allYoy = buildYearOverYearRevenueSeries({
+      sales: SEED_SALES,
+      branchIds: SEED_BRANCHES.map((b) => b.id),
+      selectedBranchId: 'ALL',
+    });
+    const branchYoy = buildYearOverYearRevenueSeries({
+      sales: SEED_SALES,
+      branchIds: SEED_BRANCHES.map((b) => b.id),
+      selectedBranchId: 'branch_valayapatty',
+    });
+    expect(allYoy.series).toHaveLength(12);
+    expect(allYoy.currentYtdPaise).toBeGreaterThan(allYoy.priorYtdPaise);
+    expect(allYoy.overallYoYGrowthPct).toBeGreaterThan(0);
+    expect(branchYoy.currentYtdPaise).toBeLessThan(allYoy.currentYtdPaise);
+    expect(
+      validateSplitPayments(15000, [{ method: 'CASH', amountPaise: 15000 }])
+    ).toEqual({
+      valid: true,
+      paidPaise: 15000,
+      paymentMethod: 'CASH',
+    });
   });
 
   it('enforces Cashier financial & credential isolation across RBAC helpers', () => {
@@ -222,19 +246,18 @@ describe('Paanagam POS — WhatsApp Business Integration & Compliance Suite', ()
   it('defaults to DISABLED with all 17 automation toggles OFF, pre-populated IDs, and zero client secrets', () => {
     const cfg = createDefaultWhatsAppConfig();
     expect(cfg.enabled).toBe(false);
-    expect(cfg.phoneNumberId).toBe('779454168588200');
-    expect(cfg.wabaId).toBe('659350459843324');
-    expect(cfg.metaBusinessId).toBe('5650861795028175');
-    expect(cfg.backendUrl).toBe('https://whatsapp-ai-crm-api.onrender.com');
-    expect(cfg.mcpEndpoint).toBe('https://whatsapp-ai-crm-api.onrender.com/mcp');
+    expect(cfg.gatewayProjectId).toBe('paanagam-intelligence');
+    expect(cfg.routingChannel).toBe('PAANAGAM_INTELLIGENCE_META_CLOUD');
     expect(Object.keys(cfg.automations)).toHaveLength(17);
     expect(Object.values(cfg.automations).every((a) => a.enabled === false)).toBe(true);
 
-    // Ensure client config object never contains API keys or client secrets
+    // Ensure client config object never contains API keys, client secrets, or excluded CRM URLs
     const serialized = JSON.stringify(cfg);
     expect(serialized).not.toContain('clientSecret');
     expect(serialized).not.toContain('apiKey');
     expect(serialized).not.toContain('appSecret');
+    expect(serialized).not.toContain('render.com');
+    expect(serialized).not.toContain('auth0');
 
     // Only authorized administrators can configure WhatsApp settings
     expect(canConfigureWhatsApp('OWNER')).toBe(true);

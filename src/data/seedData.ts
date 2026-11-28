@@ -1642,6 +1642,6 @@ export const SEED_AUDIT_LOGS: AuditLog[] = [
 ];
 
 export const SEED_HEALTH_INCIDENTS: HealthIncident[] = [
-  { id: 'hlth_1', component: 'WhatsApp Render Backend Bridge', severity: 'INFO', message: 'Integration is currently disabled by default; local POS operates independently.', autoActionTaken: 'Outbox held safely in DISABLED/QUEUED inspection state.', requiresAdminApproval: false, resolved: true, createdAt: '2026-11-25T07:00:00+05:30' },
+  { id: 'hlth_1', component: 'Paanagam Intelligence WhatsApp Gateway', severity: 'INFO', message: 'Gateway routing is initialized safely in disabled mode by default; local POS operates independently.', autoActionTaken: 'Outbox held safely in DISABLED/QUEUED inspection state.', requiresAdminApproval: false, resolved: true, createdAt: '2026-11-25T07:00:00+05:30' },
   { id: 'hlth_2', component: 'Energy AI — BlueStar Deep Freezer 400L', severity: 'WARNING', message: 'Daily kWh (5.8 kWh) is 41% above 14-day baseline (4.1 kWh). Possible door seal wear.', autoActionTaken: 'Protected equipment exemption enforced: automatic power cutoff blocked.', requiresAdminApproval: true, resolved: false, createdAt: '2026-11-25T09:50:00+05:30' },
 ];

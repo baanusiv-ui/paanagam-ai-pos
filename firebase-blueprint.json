@@ -126,21 +126,20 @@
     },
     "WhatsAppConfig": {
       "title": "WhatsAppConfig",
-      "description": "Non-secret WhatsApp Business integration settings and automation switches (Admin only; API keys and secrets remain strictly server-side)",
+      "description": "Non-secret WhatsApp Business integration settings routed exclusively via Paanagam Intelligence (Admin only; API keys and secrets remain strictly server-side)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 64 },
         "enabled": { "type": "boolean" },
         "mockMode": { "type": "boolean" },
-        "backendUrl": { "type": "string", "maxLength": 256 },
-        "mcpEndpoint": { "type": "string", "maxLength": 256 },
+        "gatewayProjectId": { "type": "string", "enum": ["paanagam-intelligence"] },
+        "gatewayBaseUrl": { "type": "string", "maxLength": 256 },
+        "routingChannel": { "type": "string", "enum": ["PAANAGAM_INTELLIGENCE_META_CLOUD"] },
         "phoneNumberId": { "type": "string", "maxLength": 64 },
         "wabaId": { "type": "string", "maxLength": 64 },
         "metaBusinessId": { "type": "string", "maxLength": 64 },
         "displayNumber": { "type": "string", "maxLength": 32 },
         "apiVersion": { "type": "string", "maxLength": 16 },
-        "auth0Issuer": { "type": "string", "maxLength": 256 },
-        "oauthResource": { "type": "string", "maxLength": 256 },
         "selectedTemplate": { "type": "string", "maxLength": 120 },
         "defaultReceiptFormat": { "type": "string", "enum": ["TEXT", "PDF", "LINK", "TEMPLATE"] },
         "defaultLanguage": { "type": "string", "enum": ["en", "ta", "bilingual"] },
@@ -148,7 +147,7 @@
         "updatedByUid": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "enabled", "mockMode", "backendUrl", "phoneNumberId", "wabaId", "metaBusinessId", "updatedByUid", "updatedAt"]
+      "required": ["id", "enabled", "mockMode", "gatewayProjectId", "gatewayBaseUrl", "routingChannel", "updatedByUid", "updatedAt"]
     },
     "WhatsAppOutboxItem": {
       "title": "WhatsAppOutboxItem",
@@ -277,6 +276,173 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "category", "title", "status", "createdAt"]
+    },
+    "IntelligenceConnection": {
+      "title": "IntelligenceConnection",
+      "description": "Central hub connection link between Paanagam AI POS and Paanagam Intelligence (never stores raw connection secrets)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hubProjectId": { "type": "string", "enum": ["paanagam-intelligence"] },
+        "hubAiStudioAppId": { "type": "string", "maxLength": 64 },
+        "endpointUrl": { "type": "string", "maxLength": 512 },
+        "posOriginUri": { "type": "string", "maxLength": 512 },
+        "posInstanceId": { "type": "string", "maxLength": 128 },
+        "firebaseProjectId": { "type": "string", "maxLength": 128 },
+        "firestoreDatabaseId": { "type": "string", "maxLength": 128 },
+        "connectionMethod": { "type": "string", "enum": ["CODE", "QR", "MANUAL_URL", "CONFIG_JSON"] },
+        "status": { "type": "string", "enum": ["DISCONNECTED", "PENDING_VERIFICATION", "CONNECTED", "ERROR"] },
+        "autoReconnect": { "type": "boolean" },
+        "lastVerifiedAt": { "type": "string", "maxLength": 64 },
+        "lastSyncedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "hubProjectId", "hubAiStudioAppId", "endpointUrl", "posOriginUri", "posInstanceId", "firebaseProjectId", "firestoreDatabaseId", "connectionMethod", "status", "autoReconnect", "updatedAt", "updatedByUid"]
+    },
+    "IntelligenceSyncQueueItem": {
+      "title": "IntelligenceSyncQueueItem",
+      "description": "Offline-safe idempotent sync queue item for transfers with Paanagam Intelligence",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idempotencyKey": { "type": "string", "maxLength": 180 },
+        "actionType": { "type": "string", "enum": ["MENU_CATALOG_PUSH", "ORDER_STATUS_PUSH", "ORDER_PULL", "SOP_PULL", "SOP_IMAGE_PROPOSAL_PUSH", "WHATSAPP_RECEIPT_DISPATCH"] },
+        "dataset": { "type": "string", "enum": ["MENU_CATALOG", "ONLINE_ORDERS", "SOP_RECIPES", "RECIPE_IMAGES", "WHATSAPP_RECEIPTS"] },
+        "status": { "type": "string", "enum": ["QUEUED", "SYNCED", "FAILED"] },
+        "attempts": { "type": "integer" },
+        "requiresManualAction": { "type": "boolean" },
+        "payloadSummary": { "type": "string", "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "idempotencyKey", "actionType", "dataset", "status", "attempts", "requiresManualAction", "payloadSummary", "createdAt", "updatedAt"]
+    },
+    "IntelligenceSyncLogEntry": {
+      "title": "IntelligenceSyncLogEntry",
+      "description": "Append-only central Intelligence synchronization audit log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 128 },
+        "dataset": { "type": "string", "enum": ["MENU_CATALOG", "ONLINE_ORDERS", "SOP_RECIPES", "RECIPE_IMAGES", "WHATSAPP_RECEIPTS"] },
+        "outcome": { "type": "string", "enum": ["SUCCESS", "FAILED", "QUEUED", "BLOCKED"] },
+        "details": { "type": "string", "maxLength": 512 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "action", "dataset", "outcome", "details", "createdByUid", "createdAt"]
+    },
+    "SopVersionProposal": {
+      "title": "SopVersionProposal",
+      "description": "Admin-approval-gated SOP diff proposal protecting local POS/BOM customizations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sourceRecipeId": { "type": "string", "maxLength": 128 },
+        "localRecipeId": { "type": "string", "maxLength": 64 },
+        "localSku": { "type": "string", "maxLength": 48 },
+        "contentHash": { "type": "string", "maxLength": 64 },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "lastSyncedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sourceRecipeId", "localRecipeId", "localSku", "contentHash", "approvalStatus", "lastSyncedAt"]
+    },
+    "RecipeImageAsset": {
+      "title": "RecipeImageAsset",
+      "description": "5-tier offline-safe recipe image metadata record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipeId": { "type": "string", "maxLength": 64 },
+        "sku": { "type": "string", "maxLength": 48 },
+        "tier": { "type": "integer" },
+        "url": { "type": "string", "maxLength": 512 },
+        "contentHash": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["APPROVED", "PENDING_APPROVAL", "FAILED", "MISSING"] },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "recipeId", "sku", "tier", "url", "contentHash", "status", "updatedByUid", "updatedAt"]
+    },
+    "OnlineOrderRequest": {
+      "title": "OnlineOrderRequest",
+      "description": "Staged incoming order from Paanagam Website or Intelligence WhatsApp bot awaiting kitchen acceptance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "externalOrderId": { "type": "string", "maxLength": 64 },
+        "sourceProjectId": { "type": "string", "enum": ["paanagam-website", "paanagam-intelligence"] },
+        "channel": { "type": "string", "enum": ["WEBSITE", "WHATSAPP"] },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "totalPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "ACCEPTED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "externalOrderId", "sourceProjectId", "channel", "branchId", "totalPaise", "status", "createdAt"]
+    },
+    "ReturnRefundRecord": {
+      "title": "ReturnRefundRecord",
+      "description": "Append-only POS return and refund audit record linked to stock reversal",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "saleId": { "type": "string", "maxLength": 128 },
+        "billNumber": { "type": "string", "maxLength": 48 },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "refundMethod": { "type": "string", "enum": ["CASH", "UPI", "CARD", "ONLINE"] },
+        "amountPaise": { "type": "integer" },
+        "stockAction": { "type": "string", "enum": ["STOCK_RESTORED", "WASTAGE_LOGGED"] },
+        "processedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "saleId", "billNumber", "branchId", "refundMethod", "amountPaise", "stockAction", "processedByUid", "createdAt"]
+    },
+    "EquipmentMaintenance": {
+      "title": "EquipmentMaintenance",
+      "description": "Preventive maintenance and cold-chain calibration schedule record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "assetId": { "type": "string", "maxLength": 64 },
+        "equipmentName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["SCHEDULED", "DUE_SOON", "OVERDUE", "COMPLETED"] },
+        "nextDueAt": { "type": "string", "maxLength": 32 },
+        "updatedByUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "branchId", "assetId", "equipmentName", "status", "nextDueAt", "updatedByUid"]
+    },
+    "PayrollRun": {
+      "title": "PayrollRun",
+      "description": "Monthly staff salary, PF/ESI statutory deduction, and GL disbursement record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "monthLabel": { "type": "string", "maxLength": 32 },
+        "netPayPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "APPROVED", "PAID"] },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "employeeId", "monthLabel", "netPayPaise", "status", "createdByUid", "createdAt"]
+    },
+    "FoodSafetyChecklist": {
+      "title": "FoodSafetyChecklist",
+      "description": "FSSAI Critical Control Point temperature and allergen verification checklist",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchId": { "type": "string", "maxLength": 64 },
+        "date": { "type": "string", "maxLength": 32 },
+        "shiftId": { "type": "string", "maxLength": 64 },
+        "completedByUid": { "type": "string", "maxLength": 128 },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "branchId", "date", "shiftId", "completedByUid", "completedAt"]
     }
   },
   "firestore": {
@@ -343,6 +509,46 @@
     "/bomAiRecommendations/{recId}": {
       "schema": { "$ref": "#/entities/BomAiRecommendation" },
       "description": "Admin-approval-gated AI BOM & profitability recommendations"
+    },
+    "/intelligenceConnection/{hubId}": {
+      "schema": { "$ref": "#/entities/IntelligenceConnection" },
+      "description": "Single central connection record pointing POS exclusively to Paanagam Intelligence"
+    },
+    "/intelligenceSyncQueue/{itemId}": {
+      "schema": { "$ref": "#/entities/IntelligenceSyncQueueItem" },
+      "description": "Offline-safe idempotent sync queue for Paanagam Intelligence transfers"
+    },
+    "/intelligenceLogs/{logId}": {
+      "schema": { "$ref": "#/entities/IntelligenceSyncLogEntry" },
+      "description": "Append-only central Intelligence connection and sync log"
+    },
+    "/sopVersionProposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/SopVersionProposal" },
+      "description": "Non-destructive SOP diff proposals awaiting Admin approval"
+    },
+    "/recipeImageAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/RecipeImageAsset" },
+      "description": "5-tier resolved recipe image asset metadata"
+    },
+    "/onlineOrderRequests/{orderId}": {
+      "schema": { "$ref": "#/entities/OnlineOrderRequest" },
+      "description": "Incoming orders from Website & Paanagam Intelligence WhatsApp bot"
+    },
+    "/returnRefunds/{refundId}": {
+      "schema": { "$ref": "#/entities/ReturnRefundRecord" },
+      "description": "Append-only POS return and refund audit trail"
+    },
+    "/equipmentMaintenance/{taskId}": {
+      "schema": { "$ref": "#/entities/EquipmentMaintenance" },
+      "description": "Preventive equipment maintenance and calibration records"
+    },
+    "/payrollRuns/{runId}": {
+      "schema": { "$ref": "#/entities/PayrollRun" },
+      "description": "Monthly payroll and statutory PF/ESI disbursements"
+    },
+    "/foodSafetyChecklists/{checklistId}": {
+      "schema": { "$ref": "#/entities/FoodSafetyChecklist" },
+      "description": "FSSAI temperature & allergen verification logs"
     }
   }
 }
