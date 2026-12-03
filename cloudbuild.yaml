@@ -1,0 +1,53 @@
+# Standalone Cloud Build & Google Cloud Run Deployment for Paanagam AI POS
+# Reuses existing Firebase project (cryptic-form-279508) and Firestore DB (ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3)
+# Scale-to-zero configured (--min-instances=0, --cpu-throttling) to minimize hosting cost.
+
+substitutions:
+  _SERVICE_NAME: paanagam-pos
+  _REGION: asia-southeast1
+  _REPOSITORY: paanagam-services
+  _PAANAGAM_INTELLIGENCE_URL: ""
+  _PRODUCTION_APP_URL: ""
+
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
+      - "."
+
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    entrypoint: "bash"
+    args:
+      - "-c"
+      - |
+        gcloud run deploy ${_SERVICE_NAME} \
+          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID \
+          --region=${_REGION} \
+          --platform=managed \
+          --allow-unauthenticated \
+          --min-instances=0 \
+          --max-instances=3 \
+          --cpu=1 \
+          --memory=512Mi \
+          --concurrency=80 \
+          --timeout=300 \
+          --cpu-throttling \
+          --set-env-vars="NODE_ENV=production,DISABLE_HMR=true,PAANAGAM_INTELLIGENCE_URL=${_PAANAGAM_INTELLIGENCE_URL},PRODUCTION_APP_URL=${_PRODUCTION_APP_URL}"
+
+        DEPLOYED_URL=$(gcloud run services describe ${_SERVICE_NAME} --region=${_REGION} --format='value(status.url)')
+        echo "Deployed Paanagam POS URL: $$DEPLOYED_URL"
+        if [ -z "${_PRODUCTION_APP_URL}" ] && [ -n "$$DEPLOYED_URL" ]; then
+          gcloud run services update ${_SERVICE_NAME} \
+            --region=${_REGION} \
+            --update-env-vars="PRODUCTION_APP_URL=$$DEPLOYED_URL,APP_URL=$$DEPLOYED_URL"
+        fi
+
+images:
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"

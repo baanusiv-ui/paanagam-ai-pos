@@ -4,6 +4,7 @@ import { useBusinessOS } from '../store/BusinessOSContext';
 import { formatINR } from '../utils/formatters';
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
 import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
+import { getApiAuthHeaders } from '../lib/apiClient';
 
 export const CustomerStorefrontModule: React.FC = () => {
   const { products, branches, completePosSale } = useBusinessOS();
@@ -329,10 +330,10 @@ export const CustomersMarketingGAModule: React.FC<{
     try {
       const resp = await fetch('/api/intelligence/whatsapp-inbound', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'ADMIN',
-        },
+        }),
         body: JSON.stringify({
           senderPhone: inboundPhone,
           fromPhone: inboundPhone,

@@ -27,6 +27,7 @@ import {
   getExportableMenuDatasetSummary,
   PAANAGAM_ECOSYSTEM_APPS,
 } from '../lib/intelligenceConnection';
+import { getApiAuthHeaders } from '../lib/apiClient';
 import {
   getOwnFirebaseConfigSnapshot,
   OwnFirebaseConfigInput,
@@ -68,6 +69,7 @@ export const IntegrationCentre: React.FC<{
 }> = ({ initialTab = 'OVERVIEW' }) => {
   const {
     language,
+    isOnline,
     sessionUser,
     intelligenceConnection,
     intelligenceSyncQueue,
@@ -85,6 +87,11 @@ export const IntegrationCentre: React.FC<{
     whatsappOutbox,
     onlineOrderRequests,
     syncedSopRecipes,
+    realtimeSyncState,
+    retryRealtimeAnalysisSync,
+    retryRealtimeAnalysisEvent,
+    triggerAnalysisSyncEvent,
+    sync101SopRecipes,
     connectToIntelligence,
     testIntelligenceConnection,
     reconnectIntelligenceOnStartup,
@@ -131,14 +138,20 @@ export const IntegrationCentre: React.FC<{
   const hubIsConnected = intelligenceConnection.status === 'CONNECTED';
   const showHubConfigForm = !hubIsConnected || reconfigureHub;
 
+  const pendingAnalysisEvents = useMemo(
+    () => realtimeSyncState.pendingEvents || [],
+    [realtimeSyncState.pendingEvents]
+  );
   const failedQueueItems = useMemo(
     () => intelligenceSyncQueue.filter((item) => item.status === 'FAILED'),
     [intelligenceSyncQueue]
   );
-  const queuedOrFailedCount = useMemo(
-    () => intelligenceSyncQueue.filter((item) => item.status !== 'SYNCED').length,
+  const unresolvedHubQueueItems = useMemo(
+    () => intelligenceSyncQueue.filter((item) => item.status !== 'SYNCED'),
     [intelligenceSyncQueue]
   );
+  const queuedOrFailedCount = unresolvedHubQueueItems.length;
+  const totalFailedSyncCount = pendingAnalysisEvents.length + queuedOrFailedCount;
   const manualAttentionItems = useMemo(
     () =>
       intelligenceSyncQueue.filter(
@@ -146,6 +159,22 @@ export const IntegrationCentre: React.FC<{
       ),
     [intelligenceSyncQueue]
   );
+
+  const handleRetryAllFailedSyncs = async () => {
+    setBusyKey('retry_all_syncs');
+    const [rtRes, hubRes] = await Promise.all([
+      retryRealtimeAnalysisSync(),
+      retryFailedIntelligenceSync(),
+    ]);
+    setBusyKey(null);
+    const ackTotal = (rtRes?.successCount || 0) + (hubRes?.retriedCount || 0);
+    const remainingTotal =
+      (rtRes?.failedCount ?? realtimeSyncState.pendingQueueLength) +
+      Math.max(0, queuedOrFailedCount - (hubRes?.retriedCount || 0));
+    setFeedback(
+      `Retry All completed: ${ackTotal} sync item(s) processed/acknowledged, ${remainingTotal} remaining in queue.`
+    );
+  };
 
   // Dataset rows prepared for view/download (read-only sanitized views)
   const activeDatasetRows = useMemo<Record<string, unknown>[]>(() => {
@@ -334,20 +363,20 @@ export const IntegrationCentre: React.FC<{
       // First push latest non-PII summary to server snapshot route for verified checksum download
       await fetch('/api/intelligence/data/snapshot', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
         body: JSON.stringify({
           [selectedDataset]: filteredDatasetRows,
         }),
       });
       const resp = await fetch('/api/intelligence/data/download', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
         body: JSON.stringify({
           datasetName: selectedDataset,
           format,
@@ -445,22 +474,29 @@ export const IntegrationCentre: React.FC<{
         </div>
 
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Central Hub Status</p>
-          <div className="mt-1.5">
+          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Real-Time Connectivity</p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <span
-              className={`inline-block px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${hubStatusBadgeClass(
-                intelligenceConnection.status
-              )}`}
+              className={`inline-block px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${
+                !isOnline
+                  ? 'bg-red-500/10 text-red-700 dark:text-red-400 border border-red-500/30'
+                  : hubStatusBadgeClass(intelligenceConnection.status)
+              }`}
             >
-              {intelligenceConnection.status}
+              {!isOnline ? 'OFFLINE' : intelligenceConnection.status}
             </span>
           </div>
+          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2] mt-1 font-mono-tabular">
+            Sync Service: {realtimeSyncState.isRetrying ? 'RETRYING' : realtimeSyncState.status}
+          </p>
         </div>
 
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Last Mediated Sync</p>
+          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Last Update & Sync</p>
           <p className="text-sm font-bold font-mono-tabular mt-1">
-            {intelligenceConnection.lastSyncedAt
+            {realtimeSyncState.lastSuccessfulTransferAt
+              ? formatISTTime(realtimeSyncState.lastSuccessfulTransferAt)
+              : intelligenceConnection.lastSyncedAt
               ? formatISTTime(intelligenceConnection.lastSyncedAt)
               : 'Not synced yet'}
           </p>
@@ -470,12 +506,12 @@ export const IntegrationCentre: React.FC<{
         </div>
 
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Offline Queue / Failed</p>
+          <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">Failed / Queued Sync Events</p>
           <p className="text-xl font-bold font-mono-tabular mt-1">
-            {queuedOrFailedCount}
-            {failedQueueItems.length > 0 && (
+            {totalFailedSyncCount}
+            {(pendingAnalysisEvents.length > 0 || failedQueueItems.length > 0) && (
               <span className="text-xs text-red-600 dark:text-red-400 ml-1.5">
-                ({failedQueueItems.length} failed)
+                ({pendingAnalysisEvents.length + failedQueueItems.length} failed)
               </span>
             )}
           </p>
@@ -871,6 +907,279 @@ export const IntegrationCentre: React.FC<{
             )}
           </div>
 
+          {/* Real-Time Intelligence Synchronization Service Monitor */}
+          <div className="p-5 rounded-xl bg-[#FFF8E7] dark:bg-[#1D1716] border border-[#3478C9]/30 text-[#3E2723] dark:text-[#F5EFEA] space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-[#3478C9]/20">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Activity className="w-5 h-5 text-[#3478C9] shrink-0" />
+                  <h3 className="text-base font-bold text-[#3E2723] dark:text-[#FFF8E7]">
+                    Intelligence Synchronization Service Status
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${
+                      !isOnline
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/30'
+                        : totalFailedSyncCount > 0 || realtimeSyncState.status === 'ERROR'
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/30'
+                        : 'bg-[#1E4D3B]/15 text-[#1E4D3B] dark:text-[#6EE7B7] border border-[#1E4D3B]/30'
+                    }`}
+                  >
+                    {!isOnline
+                      ? 'NETWORK OFFLINE'
+                      : realtimeSyncState.isRetrying
+                      ? 'RETRYING SYNC'
+                      : totalFailedSyncCount > 0
+                      ? `DEGRADED · ${totalFailedSyncCount} FAILED/QUEUED`
+                      : `REAL-TIME CONNECTED (${intelligenceConnection.status})`}
+                  </span>
+                </div>
+                <p className="text-xs text-[#3E2723]/80 dark:text-[#B6A9A2]">
+                  Live connectivity status, update timestamps, and automatic failed event recovery to Paanagam Intelligence without blocking checkout.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyKey === 'sync_101_sop'}
+                  onClick={async () => {
+                    setBusyKey('sync_101_sop');
+                    const res = await sync101SopRecipes();
+                    setBusyKey(null);
+                    setFeedback(`Sync SOP Recipes (101): ${res.count} recipes synced & auto-matched by SKU/dish name.`);
+                  }}
+                  className="px-3.5 py-2 min-h-[40px] rounded-lg border border-[#3E2723]/25 dark:border-[#FFF8E7]/25 bg-white dark:bg-[#261E1D] text-[#3E2723] dark:text-[#FFF8E7] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <Database className="w-3.5 h-3.5 text-[#3478C9]" />
+                  {busyKey === 'sync_101_sop'
+                    ? 'Syncing 101 Recipes...'
+                    : `Sync SOP Recipes (101) · ${syncedSopRecipes.length}`}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyKey === 'push_analysis_snap'}
+                  onClick={async () => {
+                    setBusyKey('push_analysis_snap');
+                    const res = await triggerAnalysisSyncEvent({
+                      eventType: 'pos.analysis.updated',
+                      datasetName: 'POS_FULL_ANALYSIS',
+                      recordId: `manual_snap_${Date.now()}`,
+                      operationType: 'UPDATE',
+                    });
+                    setBusyKey(null);
+                    setFeedback(
+                      res?.ok
+                        ? `Dispatched comprehensive analysis snapshot (${res.eventId}).`
+                        : `Queued analysis snapshot locally (${res?.error || 'offline'}).`
+                    );
+                  }}
+                  className="px-3.5 py-2 min-h-[40px] rounded-lg bg-[#3478C9] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${busyKey === 'push_analysis_snap' ? 'animate-spin' : ''}`} />
+                  Sync Analysis Snapshot
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyKey === 'retry_all_syncs' || totalFailedSyncCount === 0}
+                  onClick={handleRetryAllFailedSyncs}
+                  className={`px-3.5 py-2 min-h-[40px] rounded-lg text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 ${
+                    totalFailedSyncCount > 0
+                      ? 'bg-red-600 text-white hover:bg-red-700'
+                      : 'border border-[#3E2723]/25 dark:border-[#FFF8E7]/25 bg-white dark:bg-[#261E1D] text-[#3E2723] dark:text-[#FFF8E7]'
+                  }`}
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${busyKey === 'retry_all_syncs' ? 'animate-spin' : ''}`} />
+                  Retry All ({totalFailedSyncCount})
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-lg bg-white/80 dark:bg-[#261E1D] border border-[#3E2723]/10 dark:border-[#2E2422]">
+                <p className="text-[11px] text-[#3E2723]/70 dark:text-[#B6A9A2]">Connectivity & Heartbeat</p>
+                <p className="font-mono-tabular font-semibold mt-1">
+                  {isOnline ? 'Online' : 'Offline'} · Hub {intelligenceConnection.status}
+                </p>
+                <p className="text-[10px] text-[#3E2723]/60 dark:text-[#B6A9A2] mt-0.5">
+                  Verified:{' '}
+                  {intelligenceConnection.lastVerifiedAt
+                    ? formatISTTime(intelligenceConnection.lastVerifiedAt)
+                    : 'Pending check'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-white/80 dark:bg-[#261E1D] border border-[#3E2723]/10 dark:border-[#2E2422]">
+                <p className="text-[11px] text-[#3E2723]/70 dark:text-[#B6A9A2]">Last Business Update</p>
+                <p className="font-mono-tabular font-semibold mt-1">
+                  {realtimeSyncState.lastBusinessUpdateAt
+                    ? formatISTTime(realtimeSyncState.lastBusinessUpdateAt)
+                    : 'Awaiting POS event'}
+                </p>
+                <p className="text-[10px] text-[#3E2723]/60 dark:text-[#B6A9A2] mt-0.5">
+                  Hub sync:{' '}
+                  {intelligenceConnection.lastSyncedAt
+                    ? formatISTTime(intelligenceConnection.lastSyncedAt)
+                    : 'Never'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-white/80 dark:bg-[#261E1D] border border-[#3E2723]/10 dark:border-[#2E2422]">
+                <p className="text-[11px] text-[#3E2723]/70 dark:text-[#B6A9A2]">Last Successful Transfer</p>
+                <p className="font-mono-tabular font-semibold mt-1 text-[#3478C9]">
+                  {realtimeSyncState.lastSuccessfulTransferAt
+                    ? formatISTTime(realtimeSyncState.lastSuccessfulTransferAt)
+                    : 'Not transferred yet'}
+                </p>
+                <p className="font-mono text-[10px] text-[#3E2723]/60 dark:text-[#B6A9A2] truncate mt-0.5">
+                  Ack: {realtimeSyncState.latestAcknowledgedEventType || 'None'}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-white/80 dark:bg-[#261E1D] border border-[#3E2723]/10 dark:border-[#2E2422]">
+                <p className="text-[11px] text-[#3E2723]/70 dark:text-[#B6A9A2]">Failed Sync Events</p>
+                <p className="font-mono-tabular font-bold text-sm mt-1">
+                  {pendingAnalysisEvents.length} analysis · {queuedOrFailedCount} hub queue
+                </p>
+                {realtimeSyncState.lastError ? (
+                  <p className="text-[10px] text-red-600 dark:text-red-400 truncate mt-0.5">
+                    {realtimeSyncState.lastError}
+                  </p>
+                ) : (
+                  <p className="text-[10px] text-[#1E4D3B] dark:text-[#6EE7B7] mt-0.5">
+                    Zero sync errors
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* Failed Sync Events List with Per-Event Retry & Retry All */}
+            <div className="rounded-lg bg-white/90 dark:bg-[#261E1D] border border-[#3E2723]/15 dark:border-[#2E2422] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {totalFailedSyncCount > 0 ? (
+                    <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 text-[#1E4D3B] dark:text-[#6EE7B7] shrink-0" />
+                  )}
+                  <h4 className="text-xs font-bold">
+                    Failed & Pending Sync Events ({totalFailedSyncCount})
+                  </h4>
+                </div>
+                {totalFailedSyncCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={busyKey === 'retry_all_syncs'}
+                    onClick={handleRetryAllFailedSyncs}
+                    className="px-3 py-1.5 rounded-md bg-[#6B1D2F] text-white text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Retry All Failed Events
+                  </button>
+                )}
+              </div>
+
+              {totalFailedSyncCount === 0 ? (
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                  No failed sync events. All real-time analysis events and Intelligence transfers are up to date.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57] dark:text-[#B6A9A2]">
+                        <th className="py-1.5 pr-3">Channel</th>
+                        <th className="py-1.5 pr-3">Event / Action</th>
+                        <th className="py-1.5 pr-3">Dataset & Record</th>
+                        <th className="py-1.5 pr-3">Timestamp</th>
+                        <th className="py-1.5 pr-3">Error / Reason</th>
+                        <th className="py-1.5 text-right">Retry</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+                      {pendingAnalysisEvents.map((evt) => (
+                        <tr key={evt.eventId}>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-[#3478C9] font-semibold whitespace-nowrap">
+                            REALTIME_EVENT
+                          </td>
+                          <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                            {evt.eventType}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px]">
+                            {evt.datasetName} · {evt.recordId}
+                          </td>
+                          <td className="py-2 pr-3 font-mono-tabular whitespace-nowrap">
+                            {formatISTTime(evt.lastAttemptAt || evt.changedAt)}
+                          </td>
+                          <td className="py-2 pr-3 text-red-700 dark:text-red-400 max-w-xs truncate">
+                            {evt.lastError || realtimeSyncState.lastError || 'Pending hub dispatch'}
+                            {evt.retryAttempts ? ` (attempt ${evt.retryAttempts})` : ''}
+                          </td>
+                          <td className="py-2 text-right">
+                            <button
+                              type="button"
+                              disabled={busyKey === `retry_evt_${evt.eventId}`}
+                              onClick={async () => {
+                                setBusyKey(`retry_evt_${evt.eventId}`);
+                                const res = await retryRealtimeAnalysisEvent(evt.eventId);
+                                setBusyKey(null);
+                                setFeedback(
+                                  res.ok
+                                    ? `Acknowledged analysis event ${evt.eventType} (${evt.eventId}).`
+                                    : `Retry queued for ${evt.eventType}: ${res.error || 'hub unreachable'}.`
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[11px] font-semibold hover:bg-[#FAF6F0] dark:hover:bg-[#1D1716] disabled:opacity-50"
+                            >
+                              Retry
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {unresolvedHubQueueItems.map((item) => (
+                        <tr key={item.id}>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-[#6B1D2F] dark:text-[#EAB344] font-semibold whitespace-nowrap">
+                            HUB_QUEUE
+                          </td>
+                          <td className="py-2 pr-3 font-mono font-semibold whitespace-nowrap">
+                            {item.actionType}
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px]">
+                            {item.dataset} · {item.payloadSummary}
+                          </td>
+                          <td className="py-2 pr-3 font-mono-tabular whitespace-nowrap">
+                            {formatISTTime(item.updatedAt || item.createdAt)}
+                          </td>
+                          <td className="py-2 pr-3 text-red-700 dark:text-red-400 max-w-xs truncate">
+                            {item.lastError || `${item.status} (${item.attempts}/${item.maxAttempts})`}
+                          </td>
+                          <td className="py-2 text-right">
+                            <button
+                              type="button"
+                              disabled={busyKey === `retry_hub_${item.id}`}
+                              onClick={async () => {
+                                setBusyKey(`retry_hub_${item.id}`);
+                                const res = await retryFailedIntelligenceSync(item.id);
+                                setBusyKey(null);
+                                setFeedback(
+                                  res.ok
+                                    ? `Retry completed for ${item.actionType}.`
+                                    : res.error || 'Retry queued.'
+                                );
+                              }}
+                              className="px-2.5 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[11px] font-semibold hover:bg-[#FAF6F0] dark:hover:bg-[#1D1716] disabled:opacity-50"
+                            >
+                              Retry
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+
           {/* Ecosystem Mediated Routing Map (Informational — Zero Direct P2P Links) */}
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
             <h3 className="text-sm font-bold">Paanagam Ecosystem Hub-and-Spoke Mediation</h3>
@@ -1058,23 +1367,15 @@ export const IntegrationCentre: React.FC<{
                   Failed or offline transfers queue idempotently with exponential backoff and never block POS billing.
                 </p>
               </div>
-              {queuedOrFailedCount > 0 && (
+              {totalFailedSyncCount > 0 && (
                 <button
                   type="button"
-                  disabled={busyKey === 'retry_queue_all'}
-                  onClick={async () => {
-                    setBusyKey('retry_queue_all');
-                    const res = await retryFailedIntelligenceSync();
-                    setBusyKey(null);
-                    setFeedback(
-                      res.ok
-                        ? `Retried ${res.retriedCount} queued sync item(s).`
-                        : res.error || 'Retry failed.'
-                    );
-                  }}
+                  disabled={busyKey === 'retry_all_syncs'}
+                  onClick={handleRetryAllFailedSyncs}
                   className="px-3.5 py-2 min-h-[40px] rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" /> Retry All ({queuedOrFailedCount})
+                  <RefreshCw className={`w-3.5 h-3.5 ${busyKey === 'retry_all_syncs' ? 'animate-spin' : ''}`} />
+                  Retry All ({totalFailedSyncCount})
                 </button>
               )}
             </div>

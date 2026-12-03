@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { clearApiSessionToken, establishApiSession, getApiAuthHeaders } from '../lib/apiClient';
 import {
   AlertTaskItem,
   AuditLog,
@@ -18,6 +19,7 @@ import {
   DenominationCount,
   Employee,
   EnergyDevice,
+  BatchStatus,
   EquipmentMaintenanceRecord,
   FinishedGoodsBatch,
   FixedAsset,
@@ -27,6 +29,8 @@ import {
   HousekeepingTask,
   Ingredient,
   IngredientCostSnapshot,
+  IngredientMappingException,
+  IngredientMigrationReport,
   IntelligenceConnectionRecord,
   IntelligenceSyncDataset,
   IntelligenceSyncLogEntry,
@@ -70,6 +74,8 @@ import {
   WhatsAppConfig,
   WhatsAppOutboxItem,
   WorkspaceBackupSnapshot,
+  AnalysisSyncEventType,
+  RealtimeAnalysisSyncState,
 } from '../types/domain';
 import {
   SEED_AI_BOM_RECOMMENDATIONS,
@@ -115,7 +121,12 @@ import {
   generateLocalBomAiRecommendations,
   reverseStockForCancelledSale,
 } from '../engines/bomEngine';
-import { consumeIngredientFIFO, getIngredientUnitCostFIFO } from '../engines/fifoEngine';
+import {
+  consumeIngredientFIFO,
+  getIngredientUnitCostFIFO,
+  getIngredientUnitCostInfoFIFO,
+  isBatchEligibleForConsumption,
+} from '../engines/fifoEngine';
 import {
   CartLineInput,
   calculatePosTotals,
@@ -124,7 +135,12 @@ import {
   validateSplitPayments,
 } from '../engines/posEngine';
 import { closeShiftBlind } from '../engines/shiftEngine';
-import { convertUnitCostPaise, convertUnitQty, normalizeUnit } from '../engines/unitConversionEngine';
+import {
+  convertUnitCostPaise,
+  convertUnitQty,
+  normalizeUnit,
+  validateIngredientUnitConfig,
+} from '../engines/unitConversionEngine';
 import {
   buildWhatsAppIdempotencyKey,
   createDefaultWhatsAppConfig,
@@ -143,7 +159,10 @@ import {
   buildPosStockMovementsWastage,
   buildPosOperatingExpensesSummary,
   buildPosPublicMenuStock,
+  buildComprehensiveAnalysisSnapshot,
+  createAnalysisSyncEvent,
 } from '../engines/intelligenceTelemetryEngine';
+import { realtimeAnalysisSyncService } from '../services/realtimeAnalysisSyncService';
 import {
   auth,
   db,
@@ -158,6 +177,8 @@ import {
   testFirestoreConnection,
 } from '../services/firebase';
 import {
+  decryptLocalPayload,
+  encryptLocalPayload,
   loadEncryptedOutbox,
   OfflineSyncEvent,
   saveEncryptedOutbox,
@@ -171,6 +192,12 @@ import {
   upsertSyncedSopsIntoLocalState,
   SyncSopResult,
 } from '../services/sopSyncService';
+import {
+  applySafeNonDestructiveMigration,
+  buildIngredientCostSnapshotFromRate,
+  generateIngredientMigrationReport,
+  normalizeIngredientName,
+} from '../services/ingredientNormalizationService';
 import {
   applyRestoreSnapshotNonDestructive,
   BackupRestorePreview,
@@ -326,6 +353,20 @@ interface BusinessOSContextValue {
   syncRemoteSops: (options?: { forceReapply?: boolean }) => Promise<SyncSopResult>;
 
   // Ingredient Master, Multi-Level BOM & Production Actions
+  mappingExceptions: IngredientMappingException[];
+  migrationReport: IngredientMigrationReport | null;
+  resolveMappingException: (params: {
+    exceptionId: string;
+    action: 'MAP_EXISTING' | 'CREATE_SEPARATE' | 'KEEP_AS_PREMIX' | 'DISMISS';
+    targetIngredientId?: string;
+    notes?: string;
+  }) => { ok: boolean; error?: string };
+  softDeactivateIngredient: (ingredientId: string, reason?: string) => { ok: boolean; error?: string };
+  updateBatchStatus: (batchId: string, status: BatchStatus, reason?: string) => { ok: boolean; error?: string };
+  runDryRunMigration: () => IngredientMigrationReport;
+  applyInventoryMigration: (options?: {
+    confirmMarkExpiredBatches?: boolean;
+  }) => Promise<{ ok: boolean; backupId?: string; report?: IngredientMigrationReport; error?: string }>;
   saveIngredient: (ing: Ingredient) => { ok: boolean; error?: string };
   saveRecipeWithBomCheck: (recipe: Recipe, notes?: string) => { ok: boolean; error?: string };
   restoreRecipeVersion: (recipeId: string, versionNumber: number) => { ok: boolean; error?: string };
@@ -421,6 +462,8 @@ interface BusinessOSContextValue {
     unit?: UnitOfMeasure;
     unitCostPaise: number;
     expiryDate?: string;
+    customBatchCode?: string;
+    invoiceTotalPaise?: number;
   }) => { ok: boolean; error?: string };
   matchBankTransaction: (txId: string, ledgerRef: string) => void;
   updateHousekeepingStatus: (taskId: string, status: HousekeepingTask['status']) => void;
@@ -461,6 +504,24 @@ interface BusinessOSContextValue {
     queueId?: string
   ) => Promise<{ ok: boolean; retriedCount: number; error?: string }>;
   refreshPosOrigin: () => { currentOrigin: string };
+
+  // Real-Time Event-Driven Analysis Synchronization
+  realtimeSyncState: RealtimeAnalysisSyncState;
+  retryRealtimeAnalysisSync: () => Promise<any>;
+  retryRealtimeAnalysisEvent: (eventId: string) => Promise<{
+    ok: boolean;
+    acknowledged: boolean;
+    error?: string;
+  }>;
+  triggerAnalysisSyncEvent: (params: {
+    eventType: AnalysisSyncEventType;
+    outletId?: string;
+    datasetName: string;
+    recordId: string;
+    operationType: 'CREATE' | 'UPDATE' | 'DELETE' | 'REFUND' | 'RECONCILE';
+    payload?: Record<string, unknown>;
+  }) => Promise<any>;
+  sync101SopRecipes: () => Promise<{ ok: boolean; count: number; message: string }>;
 
   // Non-Destructive SOP Diff Proposals & Staff Training
   sopVersionProposals: SopVersionProposal[];
@@ -568,13 +629,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [selectedBranchId, setSelectedBranchId] = useState<string>('branch_valayapatty');
 
   // Datasets
+  const PROD_INV_STORAGE_KEY = 'paanagam_prod_inventory_state_v1';
   const [branches] = useState<Branch[]>(SEED_BRANCHES);
   const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
   const [syncedSopRecipes, setSyncedSopRecipes] = useState<RemoteSopRecipe[]>(() => getCachedSopRecipes());
   const [initialSyncedBootstrap] = useState(() => {
     const cached = getCachedSopRecipes();
     if (cached.length === 0) {
-      return { nextIngredients: SEED_INGREDIENTS, nextRecipes: SEED_RECIPES };
+      return { nextIngredients: SEED_INGREDIENTS, nextRecipes: SEED_RECIPES, mappingExceptions: [] as IngredientMappingException[] };
     }
     return upsertSyncedSopsIntoLocalState({
       sops: cached,
@@ -590,14 +652,42 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [costSnapshots, setCostSnapshots] = useState<IngredientCostSnapshot[]>(SEED_COST_SNAPSHOTS);
   const [batches, setBatches] = useState<PurchaseBatch[]>(SEED_BATCHES);
   const [recipes, setRecipes] = useState<Recipe[]>(() => initialSyncedBootstrap.nextRecipes);
+  const [mappingExceptions, setMappingExceptions] = useState<IngredientMappingException[]>(
+    () => initialSyncedBootstrap.mappingExceptions || []
+  );
+  const [migrationReport, setMigrationReport] = useState<IngredientMigrationReport | null>(null);
   const ingredientsRef = useRef<Ingredient[]>(ingredients);
   const recipesRef = useRef<Recipe[]>(recipes);
+  const batchesRef = useRef<PurchaseBatch[]>(batches);
+  const inventoryTxQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const prodHydratedRef = useRef<boolean>(false);
   ingredientsRef.current = ingredients;
   recipesRef.current = recipes;
+  batchesRef.current = batches;
+
+  const withInventoryTxLock = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const run = inventoryTxQueueRef.current.then(fn, fn);
+    inventoryTxQueueRef.current = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
 
   const [lastSyncedSopAt, setLastSyncedSopAt] = useState<string>(() => getLastSyncedAt());
   const [sopSyncStatus, setSopSyncStatus] = useState<string>('');
   const [isSyncingSops, setIsSyncingSops] = useState<boolean>(false);
+
+  const [realtimeSyncState, setRealtimeSyncState] = useState<RealtimeAnalysisSyncState>(() =>
+    realtimeAnalysisSyncService.getState()
+  );
+
+  useEffect(() => {
+    const unsub = realtimeAnalysisSyncService.subscribe((s) => {
+      setRealtimeSyncState(s);
+    });
+    return () => unsub();
+  }, []);
 
   const syncRemoteSops = async (options?: { forceReapply?: boolean }): Promise<SyncSopResult> => {
     setIsSyncingSops(true);
@@ -607,6 +697,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       setSyncedSopRecipes(res.recipes);
       if (res.lastSyncedAt) {
         setLastSyncedSopAt(res.lastSyncedAt);
+      }
+      try {
+        localStorage.setItem('pos_synced_sop_recipes', JSON.stringify(res.recipes));
+      } catch {
+        // storage quota
       }
 
       let finalStatus = res.statusMessage;
@@ -643,6 +738,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           currentIngredients: ingredientsRef.current,
           currentRecipes: recipesRef.current,
           products,
+          existingExceptions: mappingExceptions,
           forceReapply: Boolean(options?.forceReapply),
         });
 
@@ -650,8 +746,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         recipesRef.current = applied.nextRecipes;
         setIngredients(applied.nextIngredients);
         setRecipes(applied.nextRecipes);
+        setMappingExceptions(applied.mappingExceptions);
 
+        const openExceptions = applied.mappingExceptions.filter((e) => e.status === 'OPEN').length;
         finalStatus = `${res.statusMessage} · Applied ${applied.recipesAppliedCount} recipes & ${applied.ingredientsUpsertedCount} ingredients${
+          openExceptions > 0 ? ` · ${openExceptions} mapping exception(s) in queue` : ''
+        }${
           queuedCount > 0 ? ` · ${queuedCount} SOP diff proposal(s) queued` : ''
         }${
           applied.skippedLocallyModifiedCount > 0
@@ -661,7 +761,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
         recordAudit(
           'REMOTE_SOP_SYNCED',
-          `Fetched ${res.fetchedCount} recipes (${res.syncedCount} updated, ${res.skippedUnchangedCount} unchanged); proposals=${queuedCount}`
+          `Fetched ${res.fetchedCount} recipes (${res.syncedCount} updated, ${res.skippedUnchangedCount} unchanged); proposals=${queuedCount}; openExceptions=${openExceptions}`
         );
       } else if (res.ok) {
         recordAudit(
@@ -676,6 +776,76 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsSyncingSops(false);
     }
   };
+
+  const sync101SopRecipes = async (): Promise<{ ok: boolean; count: number; message: string }> => {
+    const res = await syncRemoteSops({ forceReapply: false });
+    try {
+      localStorage.setItem('pos_synced_sop_recipes', JSON.stringify(res.recipes));
+    } catch {
+      // storage quota
+    }
+    return {
+      ok: res.ok,
+      count: res.recipes.length,
+      message: res.statusMessage,
+    };
+  };
+
+  const retryRealtimeAnalysisSync = async () => {
+    return realtimeAnalysisSyncService.retryFailedEvents();
+  };
+
+  const retryRealtimeAnalysisEvent = async (eventId: string) => {
+    return realtimeAnalysisSyncService.retryEventById(eventId);
+  };
+
+  const triggerAnalysisSyncEvent = async (params: {
+    eventType: AnalysisSyncEventType;
+    outletId?: string;
+    datasetName: string;
+    recordId: string;
+    operationType: 'CREATE' | 'UPDATE' | 'DELETE' | 'REFUND' | 'RECONCILE';
+    payload?: Record<string, unknown>;
+  }) => {
+    const branchId = params.outletId || (selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId);
+    const snapshot = buildComprehensiveAnalysisSnapshot({
+      sales,
+      returns: returnRefunds,
+      products,
+      recipes,
+      shifts,
+      dailyExpenses,
+      pettyCash: pettyCashExpenses,
+      batches,
+      stockMovements,
+      wastageRecords,
+      ingredients,
+      customers,
+      employees,
+      branchId,
+    });
+
+    const evt = createAnalysisSyncEvent({
+      eventType: params.eventType,
+      outletId: branchId,
+      datasetName: params.datasetName,
+      recordId: params.recordId,
+      operationType: params.operationType,
+      payload: {
+        ...params.payload,
+        analysisSnapshot: snapshot,
+      },
+    });
+
+    return realtimeAnalysisSyncService.dispatchAnalysisEvent(evt);
+  };
+
+  useEffect(() => {
+    if (syncedSopRecipes.length < 101) {
+      sync101SopRecipes().catch(() => {});
+    }
+  }, []);
+
   const [productionBatches, setProductionBatches] = useState<ProductionBatch[]>(SEED_PRODUCTION_BATCHES);
   const [finishedGoodsBatches, setFinishedGoodsBatches] = useState<FinishedGoodsBatch[]>([
     {
@@ -697,6 +867,92 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [bomAiRecommendations, setBomAiRecommendations] = useState<BomAiRecommendation[]>(
     SEED_AI_BOM_RECOMMENDATIONS
   );
+
+  // Hydrate encrypted Production Inventory State ONLY for authenticated non-demo sessions
+  useEffect(() => {
+    if (!sessionUser || !sessionUser.isFirebaseUser || sessionUser.uid.startsWith('demo_')) {
+      prodHydratedRef.current = false;
+      return;
+    }
+    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(PROD_INV_STORAGE_KEY) : null;
+    if (!raw) {
+      prodHydratedRef.current = true;
+      return;
+    }
+    decryptLocalPayload<{
+      ingredients?: Ingredient[];
+      batches?: PurchaseBatch[];
+      recipes?: Recipe[];
+      stockMovements?: StockMovement[];
+      wastageRecords?: WastageRecord[];
+      costSnapshots?: IngredientCostSnapshot[];
+      physicalCounts?: PhysicalStockCount[];
+      finishedGoodsBatches?: FinishedGoodsBatch[];
+      mappingExceptions?: IngredientMappingException[];
+    }>(raw, `paanagam-prod-${sessionUser.uid}`)
+      .then((saved) => {
+        if (saved) {
+          if (Array.isArray(saved.ingredients) && saved.ingredients.length > 0) setIngredients(saved.ingredients);
+          if (Array.isArray(saved.batches)) setBatches(saved.batches);
+          if (Array.isArray(saved.recipes) && saved.recipes.length > 0) setRecipes(saved.recipes);
+          if (Array.isArray(saved.stockMovements)) setStockMovements(saved.stockMovements);
+          if (Array.isArray(saved.wastageRecords)) setWastageRecords(saved.wastageRecords);
+          if (Array.isArray(saved.costSnapshots)) setCostSnapshots(saved.costSnapshots);
+          if (Array.isArray(saved.physicalCounts)) setPhysicalCounts(saved.physicalCounts);
+          if (Array.isArray(saved.finishedGoodsBatches)) setFinishedGoodsBatches(saved.finishedGoodsBatches);
+          if (Array.isArray(saved.mappingExceptions)) setMappingExceptions(saved.mappingExceptions);
+        }
+        prodHydratedRef.current = true;
+      })
+      .catch(() => {
+        prodHydratedRef.current = true;
+      });
+  }, [sessionUser]);
+
+  // Persist Production Inventory State automatically for live Firebase sessions (strictly separated from Demo Mode)
+  useEffect(() => {
+    if (
+      !prodHydratedRef.current ||
+      !sessionUser ||
+      !sessionUser.isFirebaseUser ||
+      sessionUser.uid.startsWith('demo_') ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      encryptLocalPayload(
+        {
+          ingredients,
+          batches,
+          recipes,
+          stockMovements: stockMovements.slice(0, 500),
+          wastageRecords: wastageRecords.slice(0, 300),
+          costSnapshots: costSnapshots.slice(0, 300),
+          physicalCounts: physicalCounts.slice(0, 200),
+          finishedGoodsBatches,
+          mappingExceptions,
+        },
+        `paanagam-prod-${sessionUser.uid}`
+      )
+        .then((cipher) => {
+          window.localStorage.setItem(PROD_INV_STORAGE_KEY, cipher);
+        })
+        .catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [
+    sessionUser,
+    ingredients,
+    batches,
+    recipes,
+    stockMovements,
+    wastageRecords,
+    costSnapshots,
+    physicalCounts,
+    finishedGoodsBatches,
+    mappingExceptions,
+  ]);
 
   const [sales, setSales] = useState<Sale[]>(SEED_SALES);
   const [consumedTxIds, setConsumedTxIds] = useState<Set<string>>(
@@ -1075,6 +1331,42 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => unsub();
   }, []);
 
+  // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
+  useEffect(() => {
+    let active = true;
+    if (!sessionUser) {
+      clearApiSessionToken();
+      return;
+    }
+    const syncToken = async () => {
+      if (firebaseUser && firebaseUser.emailVerified) {
+        try {
+          const idToken = await firebaseUser.getIdToken();
+          if (active && idToken) {
+            await establishApiSession({
+              idToken,
+              branchId: sessionUser.branchId,
+            });
+            return;
+          }
+        } catch {
+          // Fall through if Firebase ID token unavailable
+        }
+      }
+      if (active && !sessionUser.isFirebaseUser) {
+        await establishApiSession({
+          demoRole: sessionUser.role,
+          demoUid: sessionUser.uid,
+          branchId: sessionUser.branchId,
+        });
+      }
+    };
+    syncToken();
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser, sessionUser]);
+
   // Firestore real-time listeners only when authenticated via Firebase
   useEffect(() => {
     if (!firebaseUser || !firebaseUser.emailVerified) return;
@@ -1259,6 +1551,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const logout = async () => {
+    clearApiSessionToken();
     if (firebaseUser) {
       await signOut(auth);
     }
@@ -1302,53 +1595,283 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
       return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
     }
-    if (!ing.name.trim()) {
+    const cleanName = ing.name.trim();
+    if (!cleanName) {
       return { ok: false, error: 'Ingredient name is required.' };
     }
 
+    const storageUnit = normalizeUnit(ing.storageUnit || ing.unit);
+    const purchaseUnit = normalizeUnit(ing.purchaseUnit || storageUnit);
+    const consumptionUnit = normalizeUnit(ing.consumptionUnit || storageUnit);
+    const normalizedName = normalizeIngredientName(cleanName);
+    const cleanCode = (ing.code || '').trim().toLowerCase();
+
+    const duplicate = ingredients.find(
+      (other) =>
+        other.id !== ing.id &&
+        other.active !== false &&
+        (normalizeIngredientName(other.name) === normalizedName ||
+          (cleanCode !== '' && (other.code || '').trim().toLowerCase() === cleanCode))
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error: `Duplicate active ingredient detected ("${duplicate.name}" / code "${duplicate.code || duplicate.id}"). Edit the existing canonical record or deactivate it first.`,
+      };
+    }
+
+    const factor = Math.max(0.0001, ing.purchaseToStorageFactor || 1);
+    const pricePerStorage =
+      ing.purchasePricePaise && ing.purchasePricePaise > 0
+        ? Number((ing.purchasePricePaise / factor).toFixed(4))
+        : ing.pricePerStorageUnitPaise;
+
     const savedIng: Ingredient = {
       ...ing,
+      name: cleanName,
+      unit: storageUnit,
+      purchaseUnit,
+      storageUnit,
+      consumptionUnit,
+      purchaseToStorageFactor: factor,
+      storageToConsumptionFactor: ing.storageToConsumptionFactor ?? 1,
+      pricePerStorageUnitPaise: pricePerStorage,
+      costStatus:
+        ing.costStatus ||
+        (ing.purchasePricePaise && ing.purchasePricePaise > 0 ? 'ESTIMATED_FROM_SOP' : 'UNCOSTED'),
+      active: ing.active !== false,
       locallyModified: true,
     };
+
+    const unitValidation = validateIngredientUnitConfig(savedIng);
+    if (!unitValidation.valid) {
+      return {
+        ok: false,
+        error: `Invalid unit configuration: ${unitValidation.errors.join('; ')}`,
+      };
+    }
+
     const exists = ingredients.some((i) => i.id === savedIng.id);
     const nextList = exists
       ? ingredients.map((i) => (i.id === savedIng.id ? savedIng : i))
       : [savedIng, ...ingredients];
     setIngredients(nextList);
 
-    if (ing.purchasePricePaise && ing.purchasePricePaise > 0) {
-      const storageUnit = normalizeUnit(ing.storageUnit || ing.unit);
-      const purchaseUnit = normalizeUnit(ing.purchaseUnit || storageUnit);
-      const factor = Math.max(1, ing.purchaseToStorageFactor || 1);
-      const pricePerBase = Math.round(ing.purchasePricePaise / factor);
-      const snap: IngredientCostSnapshot = {
-        id: `cs_${ing.id}_${Date.now()}`,
-        ingredientId: ing.id,
-        pricePerStorageUnitPaise: pricePerBase,
-        purchasePricePaise: ing.purchasePricePaise,
-        purchaseUnit,
-        storageUnit,
-        recordedAt: new Date().toISOString(),
-        source: 'Ingredient Master Rate Update',
-      };
+    const snap = buildIngredientCostSnapshotFromRate({
+      ingredient: savedIng,
+      source: 'Ingredient Master Rate Update',
+    });
+    if (snap) {
       setCostSnapshots((prev) => [snap, ...prev]);
     }
 
     if (firebaseUser?.emailVerified && isOnline) {
-      setDoc(doc(db, 'ingredients', ing.id), {
-        id: ing.id,
-        code: (ing.code || ing.id).slice(0, 32),
-        name: ing.name.slice(0, 120),
-        defaultClassification: ing.defaultClassification || 'RAW_MATERIAL',
-        unit: normalizeUnit(ing.unit),
-        reorderLevel: Math.round(ing.reorderLevel),
+      setDoc(doc(db, 'ingredients', savedIng.id), {
+        id: savedIng.id,
+        code: (savedIng.code || savedIng.id).slice(0, 32),
+        name: savedIng.name.slice(0, 120),
+        defaultClassification: savedIng.defaultClassification || 'RAW_MATERIAL',
+        unit: storageUnit,
+        purchaseUnit,
+        storageUnit,
+        consumptionUnit,
+        purchaseToStorageFactor: factor,
+        reorderLevel: Math.round(savedIng.reorderLevel),
+        active: savedIng.active !== false,
         updatedByUid: firebaseUser.uid,
         updatedAt: new Date().toISOString(),
-      }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `ingredients/${ing.id}`));
+      }).catch((err) => handleFirestoreError(err, OperationType.WRITE, `ingredients/${savedIng.id}`));
     }
 
-    recordAudit('INGREDIENT_MASTER_SAVED', `${ing.code || ing.id} · ${ing.name} (${ing.defaultClassification})`);
+    recordAudit('INGREDIENT_MASTER_SAVED', `${savedIng.code || savedIng.id} · ${savedIng.name} (${savedIng.defaultClassification})`);
     return { ok: true };
+  };
+
+  const softDeactivateIngredient: BusinessOSContextValue['softDeactivateIngredient'] = (
+    ingredientId,
+    reason = 'Deactivated via Ingredient Master'
+  ) => {
+    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
+      return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
+    }
+    const target = ingredients.find((i) => i.id === ingredientId);
+    if (!target) return { ok: false, error: 'Ingredient not found.' };
+    const activeStock = batches
+      .filter((b) => b.ingredientId === ingredientId && b.remainingQty > 0 && isBatchEligibleForConsumption(b, b.branchId))
+      .reduce((s, b) => s + b.remainingQty, 0);
+    if (activeStock > 0) {
+      return {
+        ok: false,
+        error: `Cannot deactivate "${target.name}" while ${activeStock} units remain in active FIFO batches. Write off or consume stock first.`,
+      };
+    }
+    const now = new Date().toISOString();
+    setIngredients((prev) =>
+      prev.map((i) =>
+        i.id === ingredientId ? { ...i, active: false, deactivatedAt: now, locallyModified: true } : i
+      )
+    );
+    recordAudit('INGREDIENT_DEACTIVATED', `${target.name} (${ingredientId}): ${reason}`);
+    return { ok: true };
+  };
+
+  const updateBatchStatus: BusinessOSContextValue['updateBatchStatus'] = (
+    batchId,
+    status,
+    reason = 'Operator batch status update'
+  ) => {
+    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
+      return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
+    }
+    const target = batches.find((b) => b.id === batchId);
+    if (!target) return { ok: false, error: 'Batch not found.' };
+    setBatches((prev) => prev.map((b) => (b.id === batchId ? { ...b, status } : b)));
+    recordAudit('BATCH_STATUS_UPDATED', `Batch ${target.batchCode} -> ${status} (${reason})`);
+    return { ok: true };
+  };
+
+  const resolveMappingException: BusinessOSContextValue['resolveMappingException'] = ({
+    exceptionId,
+    action,
+    targetIngredientId,
+    notes,
+  }) => {
+    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
+      return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
+    }
+    const ex = mappingExceptions.find((e) => e.id === exceptionId);
+    if (!ex) return { ok: false, error: 'Mapping exception not found.' };
+    const now = new Date().toISOString();
+
+    if (action === 'MAP_EXISTING') {
+      if (!targetIngredientId) {
+        return { ok: false, error: 'Select a target canonical ingredient to map.' };
+      }
+      const targetIng = ingredients.find((i) => i.id === targetIngredientId);
+      if (!targetIng) return { ok: false, error: 'Target ingredient not found.' };
+
+      // Add source name as approved alias on canonical ingredient without overwriting its primary grade/units
+      setIngredients((prev) =>
+        prev.map((i) =>
+          i.id === targetIngredientId
+            ? {
+                ...i,
+                aliases: Array.from(new Set([...(i.aliases || []), ex.sourceIngredientNameEn])),
+                locallyModified: true,
+              }
+            : i
+        )
+      );
+      setRecipes((prev) =>
+        prev.map((r) =>
+          r.id === ex.sourceRecipeId || r.sopDetails?.sourceId === ex.sourceRecipeId
+            ? {
+                ...r,
+                ingredients: r.ingredients.map((line) =>
+                  line.ingredientId.includes(normalizeIngredientName(ex.sourceIngredientNameEn).replace(/\s+/g, '_'))
+                    ? { ...line, ingredientId: targetIngredientId }
+                    : line
+                ),
+              }
+            : r
+        )
+      );
+    } else if (action === 'CREATE_SEPARATE' || action === 'KEEP_AS_PREMIX') {
+      const unitParsed = normalizeUnit((ex.sourceUnit || ex.rawUnit || 'g') as LegacyUnitOfMeasure);
+      const newId = `ing_man_${Date.now().toString(36)}`;
+      const newIng: Ingredient = {
+        id: newId,
+        code: `MAN-${Date.now().toString().slice(-4)}`,
+        name: ex.sourceIngredientNameEn,
+        tamilName: ex.sourceIngredientNameTa || ex.sourceIngredientNameEn,
+        category: 'General',
+        unit: unitParsed,
+        purchaseUnit: unitParsed,
+        storageUnit: unitParsed,
+        consumptionUnit: unitParsed,
+        purchaseToStorageFactor: 1,
+        storageToConsumptionFactor: 1,
+        defaultClassification: action === 'KEEP_AS_PREMIX' ? 'SEMI_FINISHED' : 'RAW_MATERIAL',
+        costStatus: 'UNCOSTED',
+        reorderLevel: unitParsed === 'nos' ? 10 : 500,
+        safetyStock: unitParsed === 'nos' ? 5 : 200,
+        perishable: action === 'KEEP_AS_PREMIX',
+        sourceRecipeId: ex.sourceRecipeId,
+        active: true,
+        locallyModified: true,
+      };
+      setIngredients((prev) => [newIng, ...prev]);
+    }
+
+    setMappingExceptions((prev) =>
+      prev.map((e) =>
+        e.id === exceptionId
+          ? {
+              ...e,
+              status: action === 'DISMISS' ? 'DISMISSED' : 'RESOLVED',
+              resolutionAction: action,
+              resolvedIngredientId: targetIngredientId,
+              resolvedByUid: sessionUser.uid,
+              resolvedAt: now,
+              detail: notes ? `${e.detail} | Note: ${notes}` : e.detail,
+            }
+          : e
+      )
+    );
+    recordAudit('MAPPING_EXCEPTION_RESOLVED', `${ex.sourceIngredientNameEn} resolved via ${action}`);
+    return { ok: true };
+  };
+
+  const runDryRunMigration: BusinessOSContextValue['runDryRunMigration'] = () => {
+    const report = generateIngredientMigrationReport({
+      ingredients,
+      batches,
+      recipes,
+      finishedGoodsBatches,
+      mappingExceptions,
+      remoteSops: syncedSopRecipes,
+    });
+    setMigrationReport(report);
+    recordAudit(
+      'INVENTORY_MIGRATION_DRY_RUN',
+      `Dry-run: duplicates=${report.duplicateCandidates.length}, uncosted=${report.uncostedIngredients.length}, expired=${report.expiredBatches.length}`
+    );
+    return report;
+  };
+
+  const applyInventoryMigration: BusinessOSContextValue['applyInventoryMigration'] = async (
+    options
+  ) => {
+    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
+      return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
+    }
+    return withInventoryTxLock(async () => {
+      const res = await applySafeNonDestructiveMigration({
+        ingredients,
+        batches,
+        finishedGoodsBatches,
+        recipes,
+        products,
+        sales,
+        journalEntries,
+        customers,
+        employees,
+        branches,
+        ecosystemProjects: [intelligenceConnection],
+        actorUid: sessionUser.uid,
+        confirmMarkExpiredBatches: Boolean(options?.confirmMarkExpiredBatches),
+      });
+      setIngredients(res.nextIngredients);
+      setBatches(res.nextBatches);
+      setFinishedGoodsBatches(res.nextFinishedGoodsBatches);
+      setMigrationReport(res.report);
+      setBackupSnapshots(loadSavedBackupSnapshots());
+      recordAudit(
+        'INVENTORY_MIGRATION_APPLIED',
+        `Backup ${res.backupId} · Stock valuation preserved=${res.report.stockValuationPreserved} · ${res.auditNotes[0] || ''}`
+      );
+      return { ok: true, backupId: res.backupId, report: res.report };
+    });
   };
 
   const saveRecipeWithBomCheck: BusinessOSContextValue['saveRecipeWithBomCheck'] = (
@@ -1589,7 +2112,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const completeProductionBatch: BusinessOSContextValue['completeProductionBatch'] = async (
     params
-  ) => {
+  ) =>
+    withInventoryTxLock(async () => {
     if (!sessionUser || !canExecuteProduction(sessionUser.role)) {
       return { ok: false, error: 'Unauthorized to execute kitchen production batches.' };
     }
@@ -1656,6 +2180,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
     const now = new Date().toISOString();
+    const refDay = now.slice(0, 10);
     const batchId = `pb_${Date.now()}`;
     const batchNumber =
       params.customBatchNumber?.trim() ||
@@ -1679,11 +2204,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       sizeVariant: 'REGULAR',
       recipes,
       ingredients,
-      batches,
+      batches: batchesRef.current,
       branchId,
       referenceId: batchNumber,
       idempotencyPrefix: `PROD:${batchId}`,
       actorUid: sessionUser.uid,
+      referenceDateIso: refDay,
     });
 
     let runningBatches = bomConsumed.updatedBatches;
@@ -1701,7 +2227,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (rawMaterialCostPaise === 0) {
       targetRecipe.ingredients.forEach((line) => {
         const ing = ingredients.find((i) => i.id === line.ingredientId);
-        if (ing?.purchasePricePaise && ing.purchaseToStorageFactor) {
+        if (ing?.purchasePricePaise && ing.purchasePricePaise > 0 && ing.purchaseToStorageFactor) {
           rawMaterialCostPaise += Math.round(
             line.qtyPerBatch *
               scaleRatio *
@@ -1721,12 +2247,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       plannedQtyBase > 0
         ? Math.round((wastageQtyBase / plannedQtyBase) * actualTotalCostPaise)
         : 0;
-    const unitCostPaise = Math.max(
-      1,
-      Math.round(
-        Math.max(1, actualTotalCostPaise - wastageCostPaise) / actualYieldQtyBase
-      )
-    );
+    const netBatchValuePaise = Math.max(0, actualTotalCostPaise - wastageCostPaise);
+    const unitCostPaise =
+      netBatchValuePaise > 0 && actualYieldQtyBase > 0
+        ? Number((netBatchValuePaise / actualYieldQtyBase).toFixed(4))
+        : 0;
 
     let createdFinishedBatch: FinishedGoodsBatch | undefined;
     const targetIngOrProdId = isSemiFinished
@@ -1743,10 +2268,15 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         initialQty: actualYieldQtyBase,
         remainingQty: actualYieldQtyBase,
         unitCostPaise,
+        unitCostMicroPaise: Math.round(unitCostPaise * 10000),
+        originalInvoiceTotalPaise: netBatchValuePaise,
+        remainingInvoiceValuePaise: netBatchValuePaise,
         receivedAt: now,
         expiryDate: params.expiryDate,
         sourceType: 'PRODUCTION',
+        status: 'ACTIVE',
         productionBatchId: batchId,
+        idempotencyKey: `PROD_SF:${batchId}`,
       };
       runningBatches = [...runningBatches, semiBatch];
 
@@ -1759,7 +2289,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         movementType: 'PRODUCTION_OUTPUT',
         qtyDeltaBase: actualYieldQtyBase,
         unitCostPaise,
-        totalCostPaise: Math.max(0, actualTotalCostPaise - wastageCostPaise),
+        totalCostPaise: netBatchValuePaise,
         referenceId: batchNumber,
         notes: 'Semi-finished production output stocked',
         actorUid: sessionUser.uid,
@@ -1774,8 +2304,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         batchNumber,
         initialQty: actualYieldQtyBase,
         qtyAvailable: actualYieldQtyBase,
-        unitCostPaise,
+        unitCostPaise: Math.round(unitCostPaise),
         expiryDate: params.expiryDate,
+        status: 'ACTIVE',
         productionBatchId: batchId,
         producedAt: now,
       };
@@ -1789,8 +2320,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         batchId: createdFinishedBatch.id,
         movementType: 'PRODUCTION_OUTPUT',
         qtyDeltaBase: actualYieldQtyBase,
-        unitCostPaise,
-        totalCostPaise: Math.max(0, actualTotalCostPaise - wastageCostPaise),
+        unitCostPaise: Math.round(unitCostPaise),
+        totalCostPaise: netBatchValuePaise,
         referenceId: batchNumber,
         notes: `Finished goods inventory updated (${prodItem?.name || targetRecipe.name})`,
         actorUid: sessionUser.uid,
@@ -1798,6 +2329,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     }
 
+    batchesRef.current = runningBatches;
     setBatches(runningBatches);
     if (newMovements.length > 0) {
       setStockMovements((prev) => [...newMovements, ...prev]);
@@ -1885,9 +2417,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       `${batchNumber}: Produced ${actualYieldQtyBase} ${batchUnit} of ${sfIng?.name || prodItem?.name || targetRecipe.name || ''}`
     );
     return { ok: true, batch: prodRecord, finishedBatch: createdFinishedBatch };
-  };
+  });
 
-  const recordWastage: BusinessOSContextValue['recordWastage'] = async (params) => {
+  const recordWastage: BusinessOSContextValue['recordWastage'] = async (params) =>
+    withInventoryTxLock(async () => {
     if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
       return { ok: false, error: 'Unauthorized to log inventory wastage.' };
     }
@@ -1909,22 +2442,30 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
     const now = new Date().toISOString();
+    const refDay = now.slice(0, 10);
     const wstId = `wst_${Date.now()}`;
     let estimatedLossPaise = 0;
 
+    const currentBatches = batchesRef.current;
     if (params.deductFromStock !== false) {
       const consumed = consumeIngredientFIFO(
-        batches,
+        currentBatches,
         branchId,
         ing.id,
         qtyBase,
         wstId,
-        true
+        true,
+        refDay
       );
+      batchesRef.current = consumed.updatedBatches;
       setBatches(consumed.updatedBatches);
+      const unitInfo = getIngredientUnitCostInfoFIFO(currentBatches, branchId, ing.id, refDay, ing);
       estimatedLossPaise =
-        consumed.totalCostPaise ||
-        Math.round(qtyBase * getIngredientUnitCostFIFO(batches, branchId, ing.id));
+        consumed.totalCostPaise > 0
+          ? consumed.totalCostPaise
+          : unitInfo.costed && unitInfo.unitCostPaise !== null
+          ? Math.round(qtyBase * unitInfo.unitCostPaise)
+          : 0;
 
       const movements: StockMovement[] = consumed.allocations.map((a, idx) => ({
         id: `sm_wst_${Date.now()}_${idx}`,
@@ -1945,9 +2486,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         setStockMovements((prev) => [...movements, ...prev]);
       }
     } else {
-      estimatedLossPaise = Math.round(
-        qtyBase * getIngredientUnitCostFIFO(batches, branchId, ing.id)
-      );
+      const unitInfo = getIngredientUnitCostInfoFIFO(currentBatches, branchId, ing.id, refDay, ing);
+      estimatedLossPaise =
+        unitInfo.costed && unitInfo.unitCostPaise !== null
+          ? Math.round(qtyBase * unitInfo.unitCostPaise)
+          : 0;
     }
 
     const record: WastageRecord = {
@@ -1981,8 +2524,23 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     recordAudit('WASTAGE_RECORDED', `${params.category} · ${ing.name} (${qtyBase})`);
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.wastage.updated',
+        outletId: branchId,
+        datasetName: 'wastage_records',
+        recordId: record.id,
+        operationType: 'CREATE',
+        payload: { wastage: record },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return { ok: true, record };
-  };
+  });
 
   const recordPhysicalStockCount: BusinessOSContextValue['recordPhysicalStockCount'] = ({
     ingredientId,
@@ -1991,14 +2549,23 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
       return { ok: false, error: 'Unauthorized to record physical stock audit.' };
     }
+    const ing = ingredients.find((i) => i.id === ingredientId);
     const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const refDay = new Date().toISOString().slice(0, 10);
     const ingBatches = batches.filter(
-      (b) => b.branchId === branchId && b.ingredientId === ingredientId && b.remainingQty > 0
+      (b) =>
+        b.branchId === branchId &&
+        b.ingredientId === ingredientId &&
+        isBatchEligibleForConsumption(b, branchId, refDay)
     );
-    const systemQtyBase = ingBatches.reduce((s, b) => s + b.remainingQty, 0);
-    const varianceQtyBase = Number((countedQtyBase - systemQtyBase).toFixed(2));
-    const unitCost = getIngredientUnitCostFIFO(batches, branchId, ingredientId);
-    const varianceCostPaise = Math.round(Math.abs(varianceQtyBase) * unitCost);
+    const systemQtyBase = Number(ingBatches.reduce((s, b) => s + b.remainingQty, 0).toFixed(4));
+    const varianceQtyBase = Number((countedQtyBase - systemQtyBase).toFixed(4));
+    const unitInfo = getIngredientUnitCostInfoFIFO(batches, branchId, ingredientId, refDay, ing);
+    const unitCost = unitInfo.unitCostPaise ?? 0;
+    const varianceCostPaise =
+      unitInfo.costed && unitInfo.unitCostPaise !== null
+        ? Math.round(Math.abs(varianceQtyBase) * unitCost)
+        : 0;
 
     const count: PhysicalStockCount = {
       id: `phy_${Date.now()}`,
@@ -2015,7 +2582,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     if (varianceQtyBase < 0) {
       const shortage = Math.abs(varianceQtyBase);
-      const consumed = consumeIngredientFIFO(batches, branchId, ingredientId, shortage, count.id, true);
+      const consumed = consumeIngredientFIFO(batches, branchId, ingredientId, shortage, count.id, true, refDay);
       setBatches(consumed.updatedBatches);
       setStockMovements((prev) => [
         {
@@ -2026,7 +2593,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           movementType: 'ADJUSTMENT',
           qtyDeltaBase: -shortage,
           unitCostPaise: unitCost,
-          totalCostPaise: varianceCostPaise,
+          totalCostPaise: consumed.totalCostPaise || varianceCostPaise,
           referenceId: count.id,
           notes: 'Physical audit shrinkage adjustment',
           actorUid: sessionUser.uid,
@@ -2083,10 +2650,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const resp = await fetch('/api/ai/bom-analyze', {
           method: 'POST',
-          headers: {
+          headers: getApiAuthHeaders({
             'Content-Type': 'application/json',
             'x-paanagam-role': sessionUser.role,
-          },
+          }),
           body: JSON.stringify({
             language,
             bomSnapshot: localRecs.map((r) => ({
@@ -2169,7 +2736,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   // POS BILLING WITH AUTOMATIC MULTI-LEVEL BOM DEDUCTION & IDEMPOTENCY
   // =====================================================================
 
-  const completePosSale: BusinessOSContextValue['completePosSale'] = async (params) => {
+  const completePosSale: BusinessOSContextValue['completePosSale'] = async (params) =>
+    withInventoryTxLock(async () => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
     if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
@@ -2187,13 +2755,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     const branchId =
       selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
     const shiftId = activeShift?.id || 'shift_vlp_01';
+    const refDay = new Date().toISOString().slice(0, 10);
     const billNumber = `PNG-${new Date().getDate().toString().padStart(2, '0')}11-${(
       sales.length + 1
     )
       .toString()
       .padStart(3, '0')}`;
 
-    let runningBatches = [...batches];
+    let runningBatches = [...batchesRef.current];
     let runningFinishedBatches = [...finishedGoodsBatches];
     const allNewMovements: StockMovement[] = [];
     let totalCogsPaise = 0;
@@ -2208,15 +2777,16 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       let ingCost = 0;
       let pkgCost = 0;
       let ohCost = 0;
+      let costed = false;
 
-      // Finished goods priority deduction (FEFO): if ready finished goods batches exist, consume those first
+      // Finished goods priority deduction (FEFO, excluding expired/quarantined lots)
       let remainingFreshQty = item.qty;
       const eligibleFg = runningFinishedBatches
         .filter(
           (fg) =>
             fg.branchId === branchId &&
             fg.productId === item.productId &&
-            fg.qtyAvailable > 0
+            isBatchEligibleForConsumption(fg, branchId, refDay)
         )
         .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate));
 
@@ -2224,9 +2794,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         if (remainingFreshQty <= 0) break;
         const takeQty = Math.min(fgBatch.qtyAvailable, remainingFreshQty);
         remainingFreshQty -= takeQty;
-        const fgCost = takeQty * fgBatch.unitCostPaise;
+        const fgCost = Math.round(takeQty * fgBatch.unitCostPaise);
         ingCost += fgCost;
         itemFifoCost += fgCost;
+        if (fgBatch.unitCostPaise > 0) costed = true;
         runningFinishedBatches = runningFinishedBatches.map((b) =>
           b.id === fgBatch.id ? { ...b, qtyAvailable: b.qtyAvailable - takeQty } : b
         );
@@ -2263,6 +2834,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           referenceId: billNumber,
           idempotencyPrefix: `POS:${params.txId}:${lineIdx}`,
           actorUid: sessionUser.uid,
+          referenceDateIso: refDay,
         });
         runningBatches = bomRes.updatedBatches;
         allNewMovements.push(...bomRes.movements);
@@ -2273,13 +2845,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
             (recipe.electricityFuelAllocationPaise ?? recipe.energyAllocationPaise)) *
           remainingFreshQty;
         itemFifoCost += ingCost + bomRes.packagingCostPaise;
-        if (itemFifoCost === 0) {
-          itemFifoCost = Math.round(item.lineTotalPaise * 0.3);
+        if (itemFifoCost > 0) {
+          costed = true;
         }
-      } else if (!recipe && remainingFreshQty > 0) {
-        const fallback = Math.round((item.lineTotalPaise * (remainingFreshQty / Math.max(1, item.qty))) * 0.32);
-        itemFifoCost += fallback;
-        ingCost += fallback;
       }
 
       totalCogsPaise += itemFifoCost;
@@ -2291,6 +2859,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return {
         ...item,
         fifoCostPaise: itemFifoCost,
+        costed,
         historicalIngredientCostPaise: ingCost,
         historicalPackagingCostPaise: pkgCost,
         historicalOverheadPaise: ohCost,
@@ -2298,6 +2867,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     });
 
+    batchesRef.current = runningBatches;
     setBatches(runningBatches);
     setFinishedGoodsBatches(runningFinishedBatches);
     if (allNewMovements.length > 0) {
@@ -2398,8 +2968,79 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     recordAudit('POS_SALE_COMPLETED', `Bill ${billNumber} (${newSale.paymentMethod}) · BOM Auto-Deducted`);
+
+    // Real-Time Automatic Analysis Synchronization Event
+    try {
+      const updatedSalesList = [newSale, ...sales];
+      const snapshot = buildComprehensiveAnalysisSnapshot({
+        sales: updatedSalesList,
+        returns: returnRefunds,
+        products,
+        recipes,
+        shifts,
+        dailyExpenses,
+        pettyCash: pettyCashExpenses,
+        batches: runningBatches,
+        stockMovements: [...allNewMovements, ...stockMovements],
+        wastageRecords,
+        ingredients,
+        customers,
+        employees,
+        branchId,
+      });
+
+      const syncEvt = createAnalysisSyncEvent({
+        eventType: 'pos.sale.completed',
+        outletId: branchId,
+        datasetName: 'sales',
+        recordId: newSale.id,
+        operationType: 'CREATE',
+        affectedDateRange: { startDate: newSale.createdAt.slice(0, 10), endDate: newSale.createdAt.slice(0, 10) },
+        payload: {
+          saleId: newSale.id,
+          billNumber: newSale.billNumber,
+          totalPaise: newSale.totalPaise,
+          paymentMethod: newSale.paymentMethod,
+          itemsCount: newSale.items.length,
+          analysisSnapshot: snapshot,
+        },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(syncEvt).catch(() => {});
+    } catch {
+      // Non-blocking analysis synchronization
+    }
+
+    // Automatic immediate WhatsApp receipt dispatch through Intelligence
+    if (params.customerPhone) {
+      try {
+        fetch('/api/intelligence/whatsapp/outbox', {
+          method: 'POST',
+          headers: getApiAuthHeaders({
+            'Content-Type': 'application/json',
+            'x-paanagam-role': sessionUser?.role || 'CASHIER',
+          }),
+          body: JSON.stringify({
+            messageId: `wa_rcpt_${newSale.id}_${Date.now()}`,
+            orderId: newSale.id,
+            customerPhone: params.customerPhone,
+            customerName: customers.find((c) => c.phone === params.customerPhone)?.name || 'Valued Guest',
+            messageType: 'RECEIPT',
+            lineItems: newSale.items.map((it) => ({
+              name: it.name,
+              qty: it.qty,
+              pricePaise: it.lineTotalPaise,
+            })),
+            grandTotalPaise: newSale.totalPaise,
+            paymentMode: newSale.paymentMethod,
+          }),
+        }).catch(() => {});
+      } catch {
+        // Non-blocking receipt dispatch
+      }
+    }
+
     return { ok: true, sale: newSale };
-  };
+  });
 
   const cancelOrRefundSale: BusinessOSContextValue['cancelOrRefundSale'] = async ({
     saleId,
@@ -2465,6 +3106,75 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       'POS_SALE_CANCELLED',
       `Bill ${sale.billNumber} (${rev.actionTaken}): ${reason}`
     );
+
+    // Real-Time Analysis Sync Event for Refund / Cancellation
+    try {
+      const updatedSalesList = sales.map((s) => (s.id === saleId ? { ...s, paymentStatus: 'REFUNDED' as const } : s));
+      const snapshot = buildComprehensiveAnalysisSnapshot({
+        sales: updatedSalesList,
+        returns: returnRefunds,
+        products,
+        recipes,
+        shifts,
+        dailyExpenses,
+        pettyCash: pettyCashExpenses,
+        batches: rev.updatedBatches,
+        stockMovements: [...rev.newMovements, ...stockMovements],
+        wastageRecords: [...rev.newWastageRecords, ...wastageRecords],
+        ingredients,
+        customers,
+        employees,
+        branchId: sale.branchId,
+      });
+
+      const syncEvt = createAnalysisSyncEvent({
+        eventType: 'pos.sale.refunded',
+        outletId: sale.branchId,
+        datasetName: 'sales_refunds',
+        recordId: sale.id,
+        operationType: 'REFUND',
+        affectedDateRange: { startDate: now.slice(0, 10), endDate: now.slice(0, 10) },
+        payload: {
+          saleId: sale.id,
+          billNumber: sale.billNumber,
+          refundAmountPaise: sale.totalPaise,
+          stockAction: rev.actionTaken,
+          analysisSnapshot: snapshot,
+        },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(syncEvt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
+    if (sale.customerPhone) {
+      try {
+        fetch('/api/intelligence/whatsapp/outbox', {
+          method: 'POST',
+          headers: getApiAuthHeaders({
+            'Content-Type': 'application/json',
+            'x-paanagam-role': sessionUser?.role || 'CASHIER',
+          }),
+          body: JSON.stringify({
+            messageId: `wa_rfnd_${sale.id}_${Date.now()}`,
+            orderId: sale.id,
+            customerPhone: sale.customerPhone,
+            customerName: customers.find((c) => c.phone === sale.customerPhone)?.name || 'Valued Guest',
+            messageType: 'REFUND',
+            lineItems: sale.items.map((it) => ({
+              name: it.name,
+              qty: it.qty,
+              pricePaise: it.lineTotalPaise,
+            })),
+            grandTotalPaise: sale.totalPaise,
+            paymentMode: sale.paymentMethod,
+          }),
+        }).catch(() => {});
+      } catch {
+        // Non-blocking
+      }
+    }
+
     return { ok: true, actionTaken: rev.actionTaken };
   };
 
@@ -2543,6 +3253,45 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     recordAudit('BLIND_SHIFT_CLOSED', `Shift ${activeShift.id} locked and reconciled.`);
+
+    try {
+      const syncEvt = createAnalysisSyncEvent({
+        eventType: 'pos.shift.closed',
+        outletId: activeShift.branchId,
+        datasetName: 'shifts',
+        recordId: activeShift.id,
+        operationType: 'UPDATE',
+        payload: {
+          shiftId: activeShift.id,
+          cashVariancePaise: result.cashVariancePaise,
+          pettyCashVariancePaise: result.pettyCashVariancePaise,
+          closedAt: new Date().toISOString(),
+        },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(syncEvt).catch(() => {});
+
+      const reconEvt = createAnalysisSyncEvent({
+        eventType: 'pos.payment.reconciled',
+        outletId: activeShift.branchId,
+        datasetName: 'pos_cash_upi_reconciliation',
+        recordId: `recon_${activeShift.id}`,
+        operationType: 'RECONCILE',
+        payload: {
+          shiftId: activeShift.id,
+          expectedClosingCashPaise:
+            result.closedShift.expectedSalesCashPaise ?? result.closedShift.openingCashPaise,
+          actualClosingCashPaise:
+            result.closedShift.countedSalesCashPaise !== undefined
+              ? result.closedShift.openingCashPaise + result.closedShift.countedSalesCashPaise
+              : result.closedShift.expectedSalesCashPaise ?? result.closedShift.openingCashPaise,
+          variancePaise: result.cashVariancePaise,
+        },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(reconEvt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return {
       ok: true,
       cashVariancePaise: result.cashVariancePaise,
@@ -2590,6 +3339,20 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     };
     setPettyCashExpenses((prev) => [item, ...prev]);
     recordAudit('PETTY_CASH_VOUCHER_CREATED', `${item.voucherNumber} for ${params.payee}`);
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.expense.updated',
+        outletId: branchId,
+        datasetName: 'petty_cash',
+        recordId: item.id,
+        operationType: 'CREATE',
+        payload: { expense: item },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
   };
 
   const approvePettyCashExpense = (id: string, status: 'APPROVED' | 'REJECTED') => {
@@ -2635,16 +3398,51 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       postedBy: sessionUser?.name || 'Admin',
     });
     setJournalEntries((prev) => [je, ...prev]);
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.expense.updated',
+        outletId: branchId,
+        datasetName: 'daily_expenses',
+        recordId: exp.id,
+        operationType: 'CREATE',
+        payload: { expense: exp },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
   };
 
   const receiveIngredientBatch: BusinessOSContextValue['receiveIngredientBatch'] = (
     params
   ) => {
+    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
+      return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
+    }
     const branchId =
       selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
     const ing = ingredients.find((i) => i.id === params.ingredientId);
-    const storageUnit = normalizeUnit(ing?.storageUnit || ing?.unit || 'g');
-    const sourceUnit = normalizeUnit(params.unit || storageUnit);
+    if (!ing || ing.active === false) {
+      return { ok: false, error: 'Active canonical ingredient is required before recording a GRN.' };
+    }
+    const validSupplier =
+      params.supplierId === 'INTERNAL_KITCHEN' || suppliers.some((s) => s.id === params.supplierId);
+    if (!validSupplier) {
+      return { ok: false, error: 'Select a valid approved supplier for GRN receipt.' };
+    }
+    if (!Number.isFinite(params.qty) || params.qty <= 0) {
+      return { ok: false, error: 'Purchase quantity must be greater than zero.' };
+    }
+    if (!Number.isFinite(params.unitCostPaise) || params.unitCostPaise <= 0) {
+      return { ok: false, error: 'Unit cost (paise) must be greater than zero.' };
+    }
+    if (ing.perishable && !params.expiryDate?.trim()) {
+      return { ok: false, error: `Expiry date is mandatory for perishable ingredient "${ing.name}".` };
+    }
+
+    const storageUnit = normalizeUnit(ing.storageUnit || ing.unit);
+    const sourceUnit = normalizeUnit(params.unit || ing.purchaseUnit || storageUnit);
 
     let storageQty = params.qty;
     let unitCostStoragePaise = params.unitCostPaise;
@@ -2656,39 +3454,67 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         toUnit: storageUnit,
         ingredient: ing,
       });
-      unitCostStoragePaise = Math.round(
+      unitCostStoragePaise = Number(
         convertUnitCostPaise({
           unitCostPaise: params.unitCostPaise,
           fromUnit: sourceUnit,
           toUnit: storageUnit,
           ingredient: ing,
-        })
+        }).toFixed(4)
       );
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Unit conversion error.' };
     }
 
     const now = new Date().toISOString();
+    const originalInvoiceTotalPaise =
+      params.invoiceTotalPaise && params.invoiceTotalPaise > 0
+        ? Math.round(params.invoiceTotalPaise)
+        : Math.round(params.qty * params.unitCostPaise);
+    const batchCode = params.customBatchCode?.trim() || `GRN-${Date.now().toString().slice(-5)}`;
+    const batchId = `batch_${Date.now()}`;
+
     const batch: PurchaseBatch = {
-      id: `batch_${Date.now()}`,
+      id: batchId,
       branchId,
-      ingredientId: params.ingredientId,
+      ingredientId: ing.id,
       supplierId: params.supplierId,
-      batchCode: `GRN-${Date.now().toString().slice(-5)}`,
+      batchCode,
       initialQty: storageQty,
       remainingQty: storageQty,
       unitCostPaise: unitCostStoragePaise,
+      unitCostMicroPaise: Math.round(unitCostStoragePaise * 10000),
+      originalInvoiceTotalPaise,
+      remainingInvoiceValuePaise: originalInvoiceTotalPaise,
       receivedAt: now,
-      expiryDate: params.expiryDate,
+      expiryDate: params.expiryDate?.trim() || undefined,
       sourceType: 'PURCHASE',
+      status: 'ACTIVE',
+      idempotencyKey: `GRN:${branchId}:${ing.id}:${batchCode}:${Date.now()}`,
     };
-    setBatches((prev) => [...prev, batch]);
+    const nextBatches = [...batchesRef.current, batch];
+    batchesRef.current = nextBatches;
+    setBatches(nextBatches);
+
+    // Promote ingredient to VERIFIED_GRN cost status with exact storage-unit rate
+    setIngredients((prev) =>
+      prev.map((item) =>
+        item.id === ing.id
+          ? {
+              ...item,
+              purchasePricePaise: params.unitCostPaise,
+              pricePerStorageUnitPaise: unitCostStoragePaise,
+              costStatus: 'VERIFIED_GRN',
+            }
+          : item
+      )
+    );
 
     // Record historical ingredient cost snapshot
     setCostSnapshots((prev) => [
       {
         id: `cs_grn_${batch.id}`,
-        ingredientId: params.ingredientId,
+        ingredientId: ing.id,
         pricePerStorageUnitPaise: unitCostStoragePaise,
         purchasePricePaise: params.unitCostPaise,
         purchaseUnit: sourceUnit,
@@ -2704,35 +3530,49 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         id: `sm_grn_${batch.id}`,
         idempotencyKey: `GRN:${batch.id}`,
         branchId,
-        ingredientId: params.ingredientId,
+        ingredientId: ing.id,
         batchId: batch.id,
         movementType: 'GRN_IN',
         qtyDeltaBase: storageQty,
         unitCostPaise: unitCostStoragePaise,
-        totalCostPaise: Math.round(storageQty * unitCostStoragePaise),
+        totalCostPaise: originalInvoiceTotalPaise,
         referenceId: batch.batchCode,
-        actorUid: sessionUser?.uid || 'system',
+        actorUid: sessionUser.uid,
         createdAt: now,
       },
       ...prev,
     ]);
 
-    const totalVal = Math.round(storageQty * unitCostStoragePaise);
-    if (totalVal > 0) {
+    if (originalInvoiceTotalPaise > 0) {
       const je = createBalancedJournalEntry({
         id: `je_grn_${batch.id}`,
         branchId,
         referenceId: batch.batchCode,
         narration: `Inventory GRN ${batch.batchCode}`,
         lines: [
-          { accountCode: '1200', accountName: 'Inventory (FIFO Stock)', debitPaise: totalVal, creditPaise: 0 },
-          { accountCode: '2200', accountName: 'Accounts Payable (Suppliers)', debitPaise: 0, creditPaise: totalVal },
+          { accountCode: '1200', accountName: 'Inventory (FIFO Stock)', debitPaise: originalInvoiceTotalPaise, creditPaise: 0 },
+          { accountCode: '2200', accountName: 'Accounts Payable (Suppliers)', debitPaise: 0, creditPaise: originalInvoiceTotalPaise },
         ],
-        postedBy: sessionUser?.name || 'Inventory Manager',
+        postedBy: sessionUser.name || 'Inventory Manager',
       });
       setJournalEntries((prev) => [je, ...prev]);
     }
-    recordAudit('GRN_RECEIVED', `${batch.batchCode} (${storageQty} ${storageUnit})`);
+    recordAudit('GRN_RECEIVED', `${batch.batchCode} (${storageQty} ${storageUnit} @ ${originalInvoiceTotalPaise}p total)`);
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.purchase.updated',
+        outletId: branchId,
+        datasetName: 'pos_fifo_purchase_lots',
+        recordId: batch.id,
+        operationType: 'CREATE',
+        payload: { batch },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return { ok: true };
   };
 
@@ -2915,6 +3755,21 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Storage fallback
     }
     recordAudit('LOYALTY_CUSTOMER_REGISTERED', `Enrolled ${newCustomer.name} (${newCustomer.phone}) with ${initPoints} pts`);
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.customer.updated',
+        outletId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+        datasetName: 'customers',
+        recordId: newCustomer.id,
+        operationType: 'CREATE',
+        payload: { customer: newCustomer },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return { ok: true, customer: newCustomer };
   };
 
@@ -2942,6 +3797,21 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // Storage fallback
     }
+
+    try {
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.customer.updated',
+        outletId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+        datasetName: 'customers',
+        recordId: updated.id,
+        operationType: 'UPDATE',
+        payload: { customer: updated },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return { ok: true, customer: updated };
   };
 
@@ -2951,10 +3821,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await fetch('/api/integrations/whatsapp/config', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
         body: JSON.stringify(patch),
       });
     } catch {
@@ -3116,12 +3986,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/integrations/whatsapp/receipts', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser.role,
           'x-paanagam-uid': sessionUser.uid,
           'x-paanagam-branch': sessionUser.branchId,
-        },
+        }),
         body: JSON.stringify({
           branchId: sale.branchId,
           billId: sale.id,
@@ -3175,10 +4045,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/integrations/whatsapp/retry', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
         body: JSON.stringify({ id }),
       });
       const data = await resp.json();
@@ -3227,6 +4097,42 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     await saveEncryptedOutbox(updated);
     setSales((prev) => prev.map((s) => ({ ...s, offlinePendingSync: false })));
     recordAudit('OFFLINE_OUTBOX_SYNCED', `Synchronized ${queued.length} queued event(s) without duplicate stock deductions.`);
+
+    // Automatically recalculate and dispatch comprehensive analysis after offline transactions sync
+    try {
+      await realtimeAnalysisSyncService.retryFailedEvents();
+      const snapshot = buildComprehensiveAnalysisSnapshot({
+        sales: sales.map((s) => ({ ...s, offlinePendingSync: false })),
+        returns: returnRefunds,
+        products,
+        recipes,
+        shifts,
+        dailyExpenses,
+        pettyCash: pettyCashExpenses,
+        batches,
+        stockMovements,
+        wastageRecords,
+        ingredients,
+        customers,
+        employees,
+        branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+      });
+      const evt = createAnalysisSyncEvent({
+        eventType: 'pos.analysis.updated',
+        outletId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+        datasetName: 'offline_sync_reconciliation',
+        recordId: `offline_sync_${Date.now()}`,
+        operationType: 'RECONCILE',
+        payload: {
+          syncedCount: queued.length,
+          analysisSnapshot: snapshot,
+        },
+      });
+      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
+    } catch {
+      // Non-blocking
+    }
+
     return queued.length;
   };
 
@@ -3361,10 +4267,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/intelligence/sync', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'ADMIN',
-        },
+        }),
         body: JSON.stringify({
           actionType: params.actionType,
           idempotencyKey,
@@ -3449,11 +4355,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/intelligence/connect', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser.role,
           'x-paanagam-uid': sessionUser.uid,
-        },
+        }),
         body: JSON.stringify({
           targetProjectId: 'paanagam-intelligence',
           endpointUrl: parsed.endpointUrl,
@@ -3506,10 +4412,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/intelligence/test', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'ADMIN',
-        },
+        }),
       });
       const data = await resp.json();
       const status = String(data.status || (data.verified ? 'CONNECTED' : 'PENDING_VERIFICATION')) as IntelligenceConnectionRecord['status'];
@@ -3538,10 +4444,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       const resp = await fetch('/api/intelligence/reconnect', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'ADMIN',
-        },
+        }),
         body: JSON.stringify({
           endpointUrl: overrideEndpointUrl?.trim() || intelligenceConnection.endpointUrl || undefined,
           posOriginUri: detectPosOriginUri(),
@@ -3580,10 +4486,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     try {
       await fetch('/api/intelligence/disconnect', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser.role,
-        },
+        }),
       });
     } catch {
       // Clear local cached state cleanly even if offline
@@ -3633,10 +4539,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         try {
           await fetch('/api/intelligence/telemetry/push', {
             method: 'POST',
-            headers: {
+            headers: getApiAuthHeaders({
               'Content-Type': 'application/json',
               'x-paanagam-role': sessionUser?.role || 'CASHIER',
-            },
+            }),
             body: JSON.stringify({
               pos_daily_sales_summaries: buildPosDailySalesSummaries(sales, 'ALL'),
               pos_menu_item_sales_mix: buildPosMenuItemSalesMix(sales, products, 'ALL'),
@@ -3644,7 +4550,28 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
               pos_fifo_purchase_lots: buildPosFifoPurchaseLots(batches, 'ALL'),
               pos_stock_movements_wastage: buildPosStockMovementsWastage(stockMovements, wastageRecords, 'ALL'),
               pos_operating_labour_lpg_expenses: buildPosOperatingExpensesSummary(dailyExpenses, 'ALL'),
-              pos_public_menu_stock: buildPosPublicMenuStock(products, recipes),
+              pos_public_menu_stock: buildPosPublicMenuStock(products, recipes, {
+                ingredients,
+                batches,
+                finishedGoodsBatches,
+                branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+              }),
+              analysis_snapshot: buildComprehensiveAnalysisSnapshot({
+                sales,
+                returns: returnRefunds,
+                products,
+                recipes,
+                shifts,
+                dailyExpenses,
+                pettyCash: pettyCashExpenses,
+                batches,
+                stockMovements,
+                wastageRecords,
+                ingredients,
+                customers,
+                employees,
+                branchId: 'ALL',
+              }),
             }),
           });
         } catch {
@@ -3685,10 +4612,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const resp = await fetch('/api/intelligence/retry', {
           method: 'POST',
-          headers: {
+          headers: getApiAuthHeaders({
             'Content-Type': 'application/json',
             'x-paanagam-role': sessionUser?.role || 'ADMIN',
-          },
+          }),
           body: JSON.stringify({
             idempotencyKey: item.idempotencyKey,
             actionType: item.actionType,
@@ -3827,10 +4754,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     const syncTimer = setTimeout(() => {
       fetch('/api/intelligence/data/snapshot', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser.role,
-        },
+        }),
         body: JSON.stringify({
           MENU_CATALOG: products.map((p) => ({
             id: p.id,
@@ -3867,7 +4794,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           pos_fifo_purchase_lots: buildPosFifoPurchaseLots(batches, 'ALL'),
           pos_stock_movements_wastage: buildPosStockMovementsWastage(stockMovements, wastageRecords, 'ALL'),
           pos_operating_labour_lpg_expenses: buildPosOperatingExpensesSummary(dailyExpenses, 'ALL'),
-          pos_public_menu_stock: buildPosPublicMenuStock(products, recipes),
+          pos_public_menu_stock: buildPosPublicMenuStock(products, recipes, {
+            ingredients,
+            batches,
+            finishedGoodsBatches,
+            branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+          }),
         }),
       }).catch(() => {
         // non-blocking snapshot sync
@@ -3893,7 +4825,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!sessionUser) return;
     const fetchInbound = async () => {
       try {
-        const resp = await fetch('/api/intelligence/orders/inbound');
+        const resp = await fetch('/api/intelligence/orders/inbound', {
+          headers: getApiAuthHeaders({
+            'x-paanagam-role': sessionUser.role,
+          }),
+        });
         if (resp.ok) {
           const data = await resp.json();
           if (Array.isArray(data.orders) && data.orders.length > 0) {
@@ -4102,10 +5038,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       try {
         const resp = await fetch('/api/intelligence/images/generate', {
           method: 'POST',
-          headers: {
+          headers: getApiAuthHeaders({
             'Content-Type': 'application/json',
             'x-paanagam-role': sessionUser.role,
-          },
+          }),
           body: JSON.stringify({
             recipeTitle: r.name || r.productId,
             category: r.sopDetails?.category || 'South Indian Cafe',
@@ -4766,6 +5702,13 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         sopSyncStatus,
         isSyncingSops,
         syncRemoteSops,
+        mappingExceptions,
+        migrationReport,
+        resolveMappingException,
+        softDeactivateIngredient,
+        updateBatchStatus,
+        runDryRunMigration,
+        applyInventoryMigration,
         saveIngredient,
         saveRecipeWithBomCheck,
         restoreRecipeVersion,
@@ -4807,6 +5750,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         syncWithIntelligence,
         retryFailedIntelligenceSync,
         refreshPosOrigin,
+        realtimeSyncState,
+        retryRealtimeAnalysisSync,
+        retryRealtimeAnalysisEvent,
+        triggerAnalysisSyncEvent,
+        sync101SopRecipes,
         sopVersionProposals,
         approveSopVersionProposal,
         rejectSopVersionProposal,

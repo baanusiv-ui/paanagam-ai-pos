@@ -200,12 +200,17 @@ describe('SOP Sync Service & Auto-Apply Engine', () => {
     expect(secondPass.nextRecipes.every((r) => r.version === 1)).toBe(true);
 
     // Protect locallyModified recipe AND locallyModified ingredient unless forceReapply is true
+    const isJaggery = (ing: Ingredient) =>
+      ing.name === 'Palm Jaggery' ||
+      ing.name === 'Pure Palm Jaggery (Karupatti)' ||
+      (ing.aliases || []).some((a) => a.toLowerCase() === 'palm jaggery');
+
     const editedRecipes: Recipe[] = secondPass.nextRecipes.map((r, i) =>
       i === 0 ? { ...r, yieldPortions: 99, locallyModified: true } : r
     );
     const editedIngredients: Ingredient[] = secondPass.nextIngredients.map((ing) =>
-      ing.name === 'Palm Jaggery'
-        ? { ...ing, purchasePricePaise: 999, locallyModified: true }
+      isJaggery(ing)
+        ? { ...ing, purchasePricePaise: 999, pricePerStorageUnitPaise: 999, locallyModified: true }
         : ing
     );
     const updatedSops = sops16.map((s, i) =>
@@ -223,7 +228,7 @@ describe('SOP Sync Service & Auto-Apply Engine', () => {
     expect(protectedPass.skippedIngredientsCount).toBe(1);
     expect(protectedPass.nextRecipes[0].yieldPortions).toBe(99);
     expect(
-      protectedPass.nextIngredients.find((i) => i.name === 'Palm Jaggery')?.purchasePricePaise
+      protectedPass.nextIngredients.find(isJaggery)?.purchasePricePaise
     ).toBe(999);
 
     const forcedPass = upsertSyncedSopsIntoLocalState({
@@ -236,9 +241,9 @@ describe('SOP Sync Service & Auto-Apply Engine', () => {
     expect(forcedPass.skippedLocallyModifiedCount).toBe(0);
     expect(forcedPass.skippedIngredientsCount).toBe(0);
     expect(forcedPass.nextRecipes[0].yieldPortions).toBe(10);
-    expect(
-      forcedPass.nextIngredients.find((i) => i.name === 'Palm Jaggery')?.purchasePricePaise
-    ).toBe(25);
+    const forcedJaggery = forcedPass.nextIngredients.find(isJaggery);
+    expect(forcedJaggery?.pricePerStorageUnitPaise).toBe(25);
+    expect(forcedJaggery?.purchasePricePaise).toBe(25000);
   });
 });
 

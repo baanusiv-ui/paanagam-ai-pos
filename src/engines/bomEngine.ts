@@ -18,7 +18,12 @@ import {
   WastageCategory,
   WastageRecord,
 } from '../types/domain';
-import { consumeIngredientFIFO, getIngredientUnitCostFIFO } from './fifoEngine';
+import {
+  consumeIngredientFIFO,
+  getIngredientUnitCostFIFO,
+  getIngredientUnitCostInfoFIFO,
+  isBatchEligibleForConsumption,
+} from './fifoEngine';
 import { normalizeUnit, toIngredientStorageQty } from './unitConversionEngine';
 
 // =====================================================================
@@ -122,6 +127,9 @@ export interface MultiLevelRecipeCostBreakdown {
   targetFoodCostPercent: number;
   recommendedSellingPricePaise: number;
   usedLiveSemiFinishedStock: boolean;
+  isFullyCosted: boolean;
+  uncostedIngredientIds: string[];
+  validationIssues: string[];
 }
 
 function effectiveQtyInStorageUnits(
@@ -160,6 +168,7 @@ export function calculateMultiLevelRecipeCosting(params: {
   orderType?: OrderType;
   sizeVariant?: ProductSizeVariant;
   includeOptional?: boolean;
+  referenceDateIso?: string;
   visited?: Set<string>;
 }): MultiLevelRecipeCostBreakdown {
   const {
@@ -172,6 +181,7 @@ export function calculateMultiLevelRecipeCosting(params: {
     orderType = 'DINE_IN',
     sizeVariant = 'REGULAR',
     includeOptional = false,
+    referenceDateIso,
     visited = new Set<string>(),
   } = params;
 
@@ -184,14 +194,17 @@ export function calculateMultiLevelRecipeCosting(params: {
   const portions = Math.max(1, recipe.yieldPortions || 1);
   const sizeMult = recipe.sizeVariantMultipliers?.[sizeVariant] ?? 1;
 
-  let primaryBatch = 0;
-  let secondaryBatch = 0;
-  let semiFinishedBatch = 0;
-  let optionalBatch = 0;
-  let consumablesBatch = 0;
-  let packagingBatch = 0;
-  let wastageBatch = 0;
+  // Accumulate fractional float paise across all lines, rounding only at final output
+  let primaryBatchFloat = 0;
+  let secondaryBatchFloat = 0;
+  let semiFinishedBatchFloat = 0;
+  let optionalBatchFloat = 0;
+  let consumablesBatchFloat = 0;
+  let packagingBatchFloat = 0;
+  let wastageBatchFloat = 0;
   let usedLiveSemiFinishedStock = false;
+  const uncostedSet = new Set<string>();
+  const validationIssues: string[] = [];
 
   const pkgLines = recipe.orderTypePackaging?.[orderType] ?? [];
   const applicableLines = [
@@ -206,15 +219,31 @@ export function calculateMultiLevelRecipeCosting(params: {
 
   for (const line of applicableLines) {
     const ing = ingredients.find((i) => i.id === line.ingredientId);
-    const { netQtyBase, grossQtyBase, wastageQtyBase } = effectiveQtyInStorageUnits(
-      line,
-      ing
-    );
+    if (!ing) {
+      uncostedSet.add(line.ingredientId);
+      validationIssues.push(`Unmapped ingredient ID "${line.ingredientId}" in recipe "${recipe.name || recipe.id}"`);
+      continue;
+    }
+
+    let netQtyBase = 0;
+    let grossQtyBase = 0;
+    let wastageQtyBase = 0;
+    try {
+      const converted = effectiveQtyInStorageUnits(line, ing);
+      netQtyBase = converted.netQtyBase;
+      grossQtyBase = converted.grossQtyBase;
+      wastageQtyBase = converted.wastageQtyBase;
+    } catch (err) {
+      uncostedSet.add(line.ingredientId);
+      validationIssues.push(err instanceof Error ? err.message : `Invalid unit on ${ing.name}`);
+      continue;
+    }
+
     const scaledGross = grossQtyBase * (line.lineType === 'PACKAGING' ? 1 : sizeMult);
     const scaledNet = netQtyBase * (line.lineType === 'PACKAGING' ? 1 : sizeMult);
     const scaledWaste = wastageQtyBase * (line.lineType === 'PACKAGING' ? 1 : sizeMult);
 
-    const role = line.roleInRecipe || ing?.defaultClassification || 'PRIMARY';
+    const role = line.roleInRecipe || ing.defaultClassification || 'PRIMARY';
     const subRecipe = resolveSemiFinishedRecipe(line, recipes, ingredients);
 
     let unitCostBase = 0;
@@ -222,15 +251,27 @@ export function calculateMultiLevelRecipeCosting(params: {
       const stockedSemiQty = batches
         .filter(
           (b) =>
-            b.branchId === branchId &&
             b.ingredientId === line.ingredientId &&
-            b.remainingQty > 0
+            isBatchEligibleForConsumption(b, branchId, referenceDateIso)
         )
         .reduce((s, b) => s + b.remainingQty, 0);
 
       if (stockedSemiQty > 0) {
-        usedLiveSemiFinishedStock = true;
-        unitCostBase = getIngredientUnitCostFIFO(batches, branchId, line.ingredientId);
+        const info = getIngredientUnitCostInfoFIFO(
+          batches,
+          branchId,
+          line.ingredientId,
+          referenceDateIso,
+          ing,
+          true
+        );
+        if (info.costed && info.unitCostPaise !== null) {
+          usedLiveSemiFinishedStock = true;
+          unitCostBase = info.unitCostPaise;
+        } else {
+          uncostedSet.add(line.ingredientId);
+          validationIssues.push(`Stocked semi-finished "${ing.name}" has uncosted batch`);
+        }
       } else {
         const subCost = calculateMultiLevelRecipeCosting({
           recipe: subRecipe,
@@ -239,6 +280,7 @@ export function calculateMultiLevelRecipeCosting(params: {
           batches,
           branchId,
           netSellingPricePaise: 0,
+          referenceDateIso,
           visited: nextVisited,
         });
         const subBatchQty = Math.max(
@@ -246,45 +288,63 @@ export function calculateMultiLevelRecipeCosting(params: {
           subRecipe.expectedYieldQty || subRecipe.batchSizeQty || subRecipe.yieldPortions
         );
         unitCostBase = subCost.totalBatchCostPaise / subBatchQty;
+        if (!subCost.isFullyCosted) {
+          subCost.uncostedIngredientIds.forEach((id) => uncostedSet.add(id));
+          validationIssues.push(...subCost.validationIssues);
+        }
       }
     } else {
-      unitCostBase = getIngredientUnitCostFIFO(batches, branchId, line.ingredientId);
-      if (unitCostBase === 0 && ing?.purchasePricePaise && ing.purchaseToStorageFactor) {
-        unitCostBase = ing.purchasePricePaise / Math.max(1, ing.purchaseToStorageFactor);
+      const info = getIngredientUnitCostInfoFIFO(
+        batches,
+        branchId,
+        line.ingredientId,
+        referenceDateIso,
+        ing,
+        true
+      );
+      if (info.costed && info.unitCostPaise !== null) {
+        unitCostBase = info.unitCostPaise;
+      } else {
+        uncostedSet.add(line.ingredientId);
+        validationIssues.push(
+          info.hasOnlyExpiredOrBlockedStock
+            ? `"${ing.name}" only has expired or quarantined stock and no master cost`
+            : `Missing purchase cost for "${ing.name}"`
+        );
       }
     }
 
-    const lineNetCost = Math.round(scaledNet * unitCostBase);
-    const lineWasteCost = Math.round(scaledWaste * unitCostBase);
-    const lineTotal = Math.round(scaledGross * unitCostBase);
+    const lineNetCostFloat = scaledNet * unitCostBase;
+    const lineWasteCostFloat = scaledWaste * unitCostBase;
+    const lineTotalFloat = scaledGross * unitCostBase;
 
-    wastageBatch += lineWasteCost;
+    wastageBatchFloat += lineWasteCostFloat;
 
     if (line.lineType === 'PACKAGING' || role === 'PACKAGING') {
-      packagingBatch += lineTotal;
-    } else if (role === 'CONSUMABLE') {
-      consumablesBatch += lineTotal;
+      packagingBatchFloat += lineTotalFloat;
+    } else if (role === 'CONSUMABLE' || role === 'CLEANING_HOUSEKEEPING') {
+      consumablesBatchFloat += lineTotalFloat;
     } else if (line.isOptional || role === 'OPTIONAL') {
-      optionalBatch += lineNetCost;
+      optionalBatchFloat += lineNetCostFloat;
     } else if (subRecipe || role === 'SEMI_FINISHED' || line.lineType === 'SEMI_FINISHED') {
-      semiFinishedBatch += lineNetCost;
+      semiFinishedBatchFloat += lineNetCostFloat;
     } else if (role === 'SECONDARY') {
-      secondaryBatch += lineNetCost;
+      secondaryBatchFloat += lineNetCostFloat;
     } else {
-      primaryBatch += lineNetCost;
+      primaryBatchFloat += lineNetCostFloat;
     }
   }
 
-  const primaryPer = Math.round(primaryBatch / portions);
-  const secondaryPer = Math.round(secondaryBatch / portions);
-  const semiPer = Math.round(semiFinishedBatch / portions);
-  const optionalPer = Math.round(optionalBatch / portions);
-  const consumablesPer = Math.round(consumablesBatch / portions);
+  const primaryPer = Math.round(primaryBatchFloat / portions);
+  const secondaryPer = Math.round(secondaryBatchFloat / portions);
+  const semiPer = Math.round(semiFinishedBatchFloat / portions);
+  const optionalPer = Math.round(optionalBatchFloat / portions);
+  const consumablesPer = Math.round(consumablesBatchFloat / portions);
   const packagingPer =
     pkgLines.length > 0
-      ? Math.round(packagingBatch / portions)
+      ? Math.round(packagingBatchFloat / portions)
       : recipe.packagingCostPaise;
-  const wastagePer = Math.round(wastageBatch / portions);
+  const wastagePer = Math.round(wastageBatchFloat / portions);
 
   const labourPer =
     recipe.labourAllocationPaise !== undefined
@@ -295,10 +355,22 @@ export function calculateMultiLevelRecipeCosting(params: {
       ? recipe.electricityFuelAllocationPaise
       : recipe.energyAllocationPaise;
 
-  const ingredientPer = primaryPer + secondaryPer + semiPer + optionalPer + wastagePer;
+  // Preserve fractional total ingredient sum before final serving rounding to eliminate cumulative drift
+  const totalIngredientBatchFloat =
+    primaryBatchFloat +
+    secondaryBatchFloat +
+    semiFinishedBatchFloat +
+    optionalBatchFloat +
+    wastageBatchFloat;
+  const ingredientPer = Math.round(totalIngredientBatchFloat / portions);
   const totalProductionPer =
     ingredientPer + packagingPer + consumablesPer + labourPer + elecFuelPer;
-  const totalBatchCostPaise = totalProductionPer * portions;
+  const totalBatchCostPaise = Math.round(
+    totalIngredientBatchFloat +
+      (pkgLines.length > 0 ? packagingBatchFloat : recipe.packagingCostPaise * portions) +
+      consumablesBatchFloat +
+      (labourPer + elecFuelPer) * portions
+  );
 
   const directCostPer = ingredientPer + packagingPer + consumablesPer;
   const grossProfitPer = netSellingPricePaise - totalProductionPer;
@@ -312,6 +384,8 @@ export function calculateMultiLevelRecipeCosting(params: {
   const recommendedSellingPricePaise = Math.round(
     totalProductionPer / (targetPct / 100)
   );
+
+  const uncostedIngredientIds = Array.from(uncostedSet);
 
   return {
     recipeId: recipe.id,
@@ -336,6 +410,9 @@ export function calculateMultiLevelRecipeCosting(params: {
     targetFoodCostPercent: targetPct,
     recommendedSellingPricePaise,
     usedLiveSemiFinishedStock,
+    isFullyCosted: uncostedIngredientIds.length === 0 && validationIssues.length === 0,
+    uncostedIngredientIds,
+    validationIssues,
   };
 }
 
@@ -358,6 +435,7 @@ export function explodeAndConsumeBomForOrder(params: {
   referenceId: string;
   idempotencyPrefix: string;
   actorUid: string;
+  referenceDateIso?: string;
 }): {
   updatedBatches: PurchaseBatch[];
   allocations: FIFOAllocation[];
@@ -397,13 +475,12 @@ export function explodeAndConsumeBomForOrder(params: {
 
     if (subRecipe && !visitedIds.has(subRecipe.id)) {
       // SEMI-FINISHED PRIORITY RULE:
-      // If semi-finished product is already produced & stocked, deduct that stock ONLY!
+      // If non-expired, ACTIVE semi-finished product is already produced & stocked, deduct that stock ONLY!
       const availableSemiStock = runningBatches
         .filter(
           (b) =>
-            b.branchId === params.branchId &&
             b.ingredientId === line.ingredientId &&
-            b.remainingQty > 0
+            isBatchEligibleForConsumption(b, params.branchId, params.referenceDateIso)
         )
         .reduce((s, b) => s + b.remainingQty, 0);
 
@@ -415,7 +492,8 @@ export function explodeAndConsumeBomForOrder(params: {
           line.ingredientId,
           consumeFromSemiStock,
           params.referenceId,
-          true
+          true,
+          params.referenceDateIso
         );
         runningBatches = res.updatedBatches;
         allocations.push(...res.allocations);
@@ -481,9 +559,8 @@ export function explodeAndConsumeBomForOrder(params: {
       const avail = runningBatches
         .filter(
           (b) =>
-            b.branchId === params.branchId &&
             b.ingredientId === targetIngredientId &&
-            b.remainingQty > 0
+            isBatchEligibleForConsumption(b, params.branchId, params.referenceDateIso)
         )
         .reduce((s, b) => s + b.remainingQty, 0);
       if (avail < requiredBaseQty && line.substitutes && line.substitutes.length > 0) {
@@ -491,9 +568,8 @@ export function explodeAndConsumeBomForOrder(params: {
         const fallbackAvail = runningBatches
           .filter(
             (b) =>
-              b.branchId === params.branchId &&
               b.ingredientId === fallback.ingredientId &&
-              b.remainingQty > 0
+              isBatchEligibleForConsumption(b, params.branchId, params.referenceDateIso)
           )
           .reduce((s, b) => s + b.remainingQty, 0);
         if (fallbackAvail > avail) {
@@ -509,7 +585,8 @@ export function explodeAndConsumeBomForOrder(params: {
       targetIngredientId,
       qtyForTarget,
       params.referenceId,
-      true
+      true,
+      params.referenceDateIso
     );
     runningBatches = res.updatedBatches;
     allocations.push(...res.allocations);
@@ -667,7 +744,8 @@ export function reverseStockForCancelledSale(params: {
     const updatedBatches = params.batches.map((b) => {
       const addBack = restoreMap.get(b.id);
       if (!addBack) return b;
-      return { ...b, remainingQty: b.remainingQty + addBack };
+      const summed = Number((b.remainingQty + addBack).toFixed(4));
+      return { ...b, remainingQty: Math.abs(summed - Math.round(summed)) < 1e-4 ? Math.round(summed) : summed };
     });
 
     return {
@@ -753,6 +831,7 @@ export function computeInventoryPlanningMetrics(params: {
   recipes: Recipe[];
   products: Product[];
   sales: Sale[];
+  stockMovements?: StockMovement[];
   branchId: string;
   referenceDateIso?: string;
 }): {
@@ -764,6 +843,7 @@ export function computeInventoryPlanningMetrics(params: {
     expiryAlertsCount: number;
     excessAlertsCount: number;
     shortagesCount: number;
+    uncostedItemsCount: number;
     totalRecommendedPoValuePaise: number;
   };
 } {
@@ -773,21 +853,28 @@ export function computeInventoryPlanningMetrics(params: {
     recipes,
     products,
     sales,
+    stockMovements = [],
     branchId,
-    referenceDateIso = '2026-11-25T12:00:00Z',
+    referenceDateIso = new Date().toISOString().slice(0, 10),
   } = params;
   const scopedBranch = branchId === 'ALL' ? 'branch_valayapatty' : branchId;
-  const refMs = new Date(referenceDateIso).getTime();
+  const refDay = referenceDateIso.slice(0, 10);
+  const refMs = new Date(`${refDay}T12:00:00Z`).getTime();
 
-  // Compute daily sales volume per product (minimum 12 portions/day baseline for active menu items)
+  // Compute real daily sales velocity from historical sales (NO fabricated baseline portions)
+  const branchSales = sales.filter(
+    (s) => s.branchId === scopedBranch && s.paymentStatus !== 'REFUNDED'
+  );
+  const saleDays = new Set(branchSales.map((s) => s.createdAt.slice(0, 10)));
+  const spanDays = Math.max(1, saleDays.size);
+
   const productDailyQty = new Map<string, number>();
   for (const prod of products) {
-    const sold = sales
-      .filter((s) => s.branchId === scopedBranch && s.paymentStatus !== 'REFUNDED')
+    const sold = branchSales
       .flatMap((s) => s.items)
       .filter((i) => i.productId === prod.id)
       .reduce((sum, i) => sum + i.qty, 0);
-    productDailyQty.set(prod.id, Math.max(sold * 2, 15));
+    productDailyQty.set(prod.id, sold / spanDays);
   }
 
   const dailyReqMap = new Map<string, number>();
@@ -799,7 +886,7 @@ export function computeInventoryPlanningMetrics(params: {
     orderType: OrderType,
     visited = new Set<string>()
   ) {
-    if (visited.has(recipe.id)) return;
+    if (dailyPortions <= 0 || visited.has(recipe.id)) return;
     const nextV = new Set(visited);
     nextV.add(recipe.id);
     const portions = Math.max(1, recipe.yieldPortions);
@@ -810,7 +897,13 @@ export function computeInventoryPlanningMetrics(params: {
 
     for (const line of lines) {
       const ing = ingredients.find((i) => i.id === line.ingredientId);
-      const { grossQtyBase } = effectiveQtyInStorageUnits(line, ing);
+      if (!ing) continue;
+      let grossQtyBase = 0;
+      try {
+        grossQtyBase = effectiveQtyInStorageUnits(line, ing).grossQtyBase;
+      } catch {
+        continue;
+      }
       const dailyBase = (grossQtyBase / portions) * dailyPortions;
       dailyReqMap.set(
         line.ingredientId,
@@ -835,57 +928,108 @@ export function computeInventoryPlanningMetrics(params: {
   for (const prod of products) {
     const rec = recipes.find((r) => r.productId === prod.id);
     if (!rec) continue;
-    accumulateRecipeDemand(rec, productDailyQty.get(prod.id) ?? 15, 'DINE_IN');
+    accumulateRecipeDemand(rec, productDailyQty.get(prod.id) ?? 0, 'DINE_IN');
+  }
+
+  // Also factor actual historical stock consumption movements if higher/present
+  if (stockMovements.length > 0) {
+    const moveDays = Math.max(
+      1,
+      new Set(
+        stockMovements
+          .filter((m) => m.branchId === scopedBranch)
+          .map((m) => m.createdAt.slice(0, 10))
+      ).size
+    );
+    const moveConsumed = new Map<string, number>();
+    stockMovements.forEach((m) => {
+      if (
+        m.branchId === scopedBranch &&
+        (m.movementType === 'POS_CONSUME' || m.movementType === 'PRODUCTION_CONSUME')
+      ) {
+        moveConsumed.set(
+          m.ingredientId,
+          (moveConsumed.get(m.ingredientId) ?? 0) + Math.abs(m.qtyDeltaBase)
+        );
+      }
+    });
+    moveConsumed.forEach((totalQty, ingId) => {
+      const movDaily = totalQty / moveDays;
+      const prev = dailyReqMap.get(ingId) ?? 0;
+      if (movDaily > prev) {
+        dailyReqMap.set(ingId, movDaily);
+      }
+    });
   }
 
   let totalRecommendedPoValuePaise = 0;
+  let uncostedItemsCount = 0;
 
   const ingredientPlans: IngredientPlanningRow[] = ingredients.map((ing) => {
-    const activeBatches = batches.filter(
+    const usableBatches = batches.filter(
+      (b) =>
+        b.ingredientId === ing.id &&
+        isBatchEligibleForConsumption(b, scopedBranch, refDay)
+    );
+    const remainingIncludingExpiring = batches.filter(
       (b) => b.branchId === scopedBranch && b.ingredientId === ing.id && b.remainingQty > 0
     );
-    const currentStockBase = activeBatches.reduce((s, b) => s + b.remainingQty, 0);
-    const dailyRequirementBase = Math.round(dailyReqMap.get(ing.id) ?? 0);
-    const weeklyRequirementBase = dailyRequirementBase * 7;
+    const currentStockBase = Number(
+      usableBatches.reduce((s, b) => s + b.remainingQty, 0).toFixed(2)
+    );
+    const dailyRequirementBase = Number((dailyReqMap.get(ing.id) ?? 0).toFixed(2));
+    const weeklyRequirementBase = Number((dailyRequirementBase * 7).toFixed(2));
+    const leadTimeDays = Math.max(0, ing.leadTimeDays ?? 2);
+    const leadTimeDemand = dailyRequirementBase * leadTimeDays;
     const minLevel = ing.minStock ?? ing.reorderLevel;
+    const reorderPoint = Math.max(ing.reorderLevel, minLevel, Math.round(leadTimeDemand + ing.safetyStock));
     const targetNeeded = weeklyRequirementBase + ing.safetyStock;
-    const shortageBase = Math.max(0, weeklyRequirementBase - currentStockBase);
-    const recommendedPurchaseBase =
-      ing.defaultClassification === 'SEMI_FINISHED'
-        ? 0
-        : Math.max(0, targetNeeded - currentStockBase);
+    const shortageBase = Math.max(0, Number((weeklyRequirementBase - currentStockBase).toFixed(2)));
 
-    const reorderAlert = currentStockBase <= ing.reorderLevel || currentStockBase <= minLevel;
+    const cls = ing.defaultClassification || 'RAW_MATERIAL';
+    const isProducedLocally = cls === 'SEMI_FINISHED' || cls === 'PRODUCED_FINISHED';
+    const recommendedPurchaseBase = isProducedLocally
+      ? 0
+      : Math.max(0, Number((Math.max(targetNeeded, reorderPoint) - currentStockBase).toFixed(2)));
 
-    const sortedExpiry = activeBatches
+    const reorderAlert = currentStockBase <= reorderPoint;
+
+    const sortedExpiry = remainingIncludingExpiring
       .filter((b) => Boolean(b.expiryDate))
       .map((b) => b.expiryDate!)
       .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
     const nearestExpiryDate = sortedExpiry[0];
+    const shelfAlertDays = ing.shelfLifeDays && ing.shelfLifeDays < 3 ? ing.shelfLifeDays : 3;
     const expiryAlert = nearestExpiryDate
-      ? (new Date(nearestExpiryDate).getTime() - refMs) / (1000 * 60 * 60 * 24) <= 3
+      ? (new Date(`${nearestExpiryDate.slice(0, 10)}T12:00:00Z`).getTime() - refMs) /
+          (1000 * 60 * 60 * 24) <=
+        shelfAlertDays
       : false;
 
     const excessStockAlert =
       weeklyRequirementBase > 0
         ? currentStockBase > weeklyRequirementBase * 3 && currentStockBase > ing.reorderLevel * 3
-        : currentStockBase > ing.reorderLevel * 8;
+        : ing.reorderLevel > 0 && currentStockBase > ing.reorderLevel * 8;
 
     const daysOfStockCover =
       dailyRequirementBase > 0
         ? Number((currentStockBase / dailyRequirementBase).toFixed(1))
-        : 99;
+        : currentStockBase > 0
+        ? 99
+        : 0;
 
-    if (recommendedPurchaseBase > 0) {
-      const unitCost = getIngredientUnitCostFIFO(batches, scopedBranch, ing.id) || 10;
-      totalRecommendedPoValuePaise += Math.round(recommendedPurchaseBase * unitCost);
+    const costInfo = getIngredientUnitCostInfoFIFO(batches, scopedBranch, ing.id, refDay, ing, true);
+    if (!costInfo.costed) {
+      uncostedItemsCount += 1;
+    } else if (recommendedPurchaseBase > 0 && costInfo.unitCostPaise !== null) {
+      totalRecommendedPoValuePaise += Math.round(recommendedPurchaseBase * costInfo.unitCostPaise);
     }
 
     return {
       ingredientId: ing.id,
       name: ing.name,
       tamilName: ing.tamilName,
-      classification: ing.defaultClassification || 'RAW_MATERIAL',
+      classification: cls,
       unit: normalizeUnit(ing.storageUnit || ing.unit),
       currentStockBase,
       dailyRequirementBase,
@@ -906,13 +1050,17 @@ export function computeInventoryPlanningMetrics(params: {
       const ingId = r.semiFinishedIngredientId!;
       const ing = ingredients.find((i) => i.id === ingId);
       const currentStockBase = batches
-        .filter((b) => b.branchId === scopedBranch && b.ingredientId === ingId && b.remainingQty > 0)
+        .filter(
+          (b) =>
+            b.ingredientId === ingId &&
+            isBatchEligibleForConsumption(b, scopedBranch, refDay)
+        )
         .reduce((s, b) => s + b.remainingQty, 0);
-      const dailyReq = Math.round(semiDailyReqMap.get(r.id) ?? 500);
-      const weeklyReq = dailyReq * 7;
+      const dailyReq = Number((semiDailyReqMap.get(r.id) ?? 0).toFixed(2));
+      const weeklyReq = Number((dailyReq * 7).toFixed(2));
       const batchYield = Math.max(1, r.expectedYieldQty || r.batchSizeQty || 1000);
-      const shortfall = Math.max(0, weeklyReq - currentStockBase);
-      const requiredBatchesWeekly = Math.ceil(shortfall / batchYield);
+      const shortfall = Math.max(0, Number((weeklyReq - currentStockBase).toFixed(2)));
+      const requiredBatchesWeekly = shortfall > 0 ? Math.ceil(shortfall / batchYield) : 0;
       const dailyProductionCapacityBatches = 4;
       const weeklyCapacityBatches = dailyProductionCapacityBatches * 7;
       const daysOfStockCover = dailyReq > 0 ? Number((currentStockBase / dailyReq).toFixed(1)) : 99;
@@ -945,6 +1093,7 @@ export function computeInventoryPlanningMetrics(params: {
       expiryAlertsCount: ingredientPlans.filter((p) => p.expiryAlert).length,
       excessAlertsCount: ingredientPlans.filter((p) => p.excessStockAlert).length,
       shortagesCount: ingredientPlans.filter((p) => p.shortageBase > 0).length,
+      uncostedItemsCount,
       totalRecommendedPoValuePaise,
     },
   };

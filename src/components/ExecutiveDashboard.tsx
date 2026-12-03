@@ -20,6 +20,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { getApiAuthHeaders } from '../lib/apiClient';
 import {
   buildProfitAndLoss,
   buildYearOverYearRevenueSeries,
@@ -176,10 +177,10 @@ export const ExecutiveDashboard: React.FC = () => {
     try {
       const resp = await fetch('/api/ai/advise', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'OWNER',
-        },
+        }),
         body: JSON.stringify({
           language,
           question:

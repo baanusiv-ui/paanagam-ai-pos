@@ -1,5 +1,6 @@
 import {
   Ingredient,
+  IngredientMappingException,
   Product,
   Recipe,
   RecipeIngredientLine,
@@ -8,7 +9,19 @@ import {
   SopVersionProposal,
   UnitOfMeasure,
 } from '../types/domain';
-import { getUnitDimension, normalizeUnit } from '../engines/unitConversionEngine';
+import {
+  areUnitsCompatible,
+  getUnitDimension,
+  normalizeUnit,
+  parseUnitOfMeasure,
+} from '../engines/unitConversionEngine';
+import {
+  classifyIngredientFromSource,
+  detectCombinedIngredientDescription,
+  matchRemoteIngredientCanonically,
+  normalizeIngredientName,
+} from './ingredientNormalizationService';
+import { getApiAuthHeaders } from '../lib/apiClient';
 
 const STORAGE_KEY_RECIPES = 'paanagam_synced_sop_recipes';
 const STORAGE_KEY_LAST_SYNC = 'paanagam_sop_last_synced_at';
@@ -30,7 +43,9 @@ export interface UpsertSyncedSopsResult {
   ingredientsUpsertedCount: number;
   skippedIngredientsCount: number;
   recipesAppliedCount: number;
+  syncedCount: number;
   skippedLocallyModifiedCount: number;
+  mappingExceptions: IngredientMappingException[];
 }
 
 export function normalizeStepList(value: unknown): string[] {
@@ -48,15 +63,25 @@ export function normalizeStepList(value: unknown): string[] {
   return [];
 }
 
-export function mapRemoteUnitToOsUnit(rawUnit?: string): UnitOfMeasure {
+/**
+ * Strict unit mapper for remote SOP strings.
+ * Returns `null` when missing or unrecognized instead of silently guessing `'nos'` or `'g'`.
+ */
+export function mapRemoteUnitToOsUnitStrict(rawUnit?: string): UnitOfMeasure | null {
   const u = (rawUnit || '').trim().toLowerCase();
-  if (u === 'kg' || u === 'kgs' || u === 'kilogram' || u === 'kilograms') return 'kg';
-  if (u === 'g' || u === 'gm' || u === 'gms' || u === 'gram' || u === 'grams') return 'g';
-  if (u === 'l' || u === 'ltr' || u === 'ltrs' || u === 'liter' || u === 'liters' || u === 'litre' || u === 'litres') return 'l';
-  if (u === 'ml' || u === 'milliliter' || u === 'milliliters' || u === 'millilitre' || u === 'millilitres') return 'ml';
-  if (u === 'pkt' || u === 'pkts' || u === 'packet' || u === 'packets' || u === 'pack') return 'pkt';
-  if (u === 'box' || u === 'boxes' || u === 'tin' || u === 'crate') return 'box';
-  return 'nos';
+  if (!u) return null;
+  if (u === 'cup' || u === 'cups' || u === 'glass' || u === 'glasses' || u === 'serving' || u === 'servings') {
+    return 'nos';
+  }
+  return parseUnitOfMeasure(u);
+}
+
+export function mapRemoteUnitToOsUnit(rawUnit?: string): UnitOfMeasure {
+  const parsed = mapRemoteUnitToOsUnitStrict(rawUnit);
+  if (!parsed) {
+    throw new Error(`Invalid or unrecognized remote SOP unit: "${rawUnit || '(empty)'}"`);
+  }
+  return parsed;
 }
 
 export function getSopDedupeKey(sop: Pick<RemoteSopRecipe, 'sku' | 'id'>): string {
@@ -159,7 +184,11 @@ export function validateSopRequiredFields(
       if (!isNonEmptyString(ing.nameEn)) missing.push(`ingredients[${label}].nameEn`);
       if (!isNonEmptyString(ing.nameTa)) missing.push(`ingredients[${label}].nameTa`);
       if (!isValidNumber(ing.qty, { positive: true })) missing.push(`ingredients[${label}].qty`);
-      if (!isNonEmptyString(ing.unit)) missing.push(`ingredients[${label}].unit`);
+      if (!isNonEmptyString(ing.unit)) {
+        missing.push(`ingredients[${label}].unit`);
+      } else if (!mapRemoteUnitToOsUnitStrict(String(ing.unit))) {
+        missing.push(`ingredients[${label}].unit(${String(ing.unit)})`);
+      }
       if (!isValidNumber(ing.ratePerUnit, { positive: true })) {
         missing.push(`ingredients[${label}].ratePerUnit`);
       }
@@ -193,10 +222,10 @@ export function buildRemoteSopFromDoc(
     targetFoodCostPercent: Number(data.targetFoodCostPercent || 30),
     ingredients: Array.isArray(data.ingredients)
       ? data.ingredients.map((i: any) => ({
-          nameEn: isNonEmptyString(i?.nameEn) ? String(i.nameEn).trim() : 'Ingredient',
+          nameEn: isNonEmptyString(i?.nameEn) ? String(i.nameEn).trim() : '',
           nameTa: typeof i?.nameTa === 'string' ? i.nameTa.trim() : '',
           qty: Number(i?.qty || 0),
-          unit: isNonEmptyString(i?.unit) ? String(i.unit).trim() : 'g',
+          unit: isNonEmptyString(i?.unit) ? String(i.unit).trim() : '',
           ratePerUnit: Number(i?.ratePerUnit || 0),
         }))
       : [],
@@ -245,96 +274,294 @@ export function deduplicateRemoteSops(sops: RemoteSopRecipe[]): RemoteSopRecipe[
 
 /**
  * Upserts pulled SOP records into Paanagam Business OS's Ingredient Master and Recipe & BOM Editor
- * schemas, deduplicating by `sku` or `id` and preserving any records marked `locallyModified`
- * unless `forceReapply` is explicitly enabled.
+ * using canonical ingredient matching, proper classification, unit-dimension checks, sub-paisa precision,
+ * and an explicit mapping exception queue instead of blind defaults or unit-corrupting coercions.
  */
 export function upsertSyncedSopsIntoLocalState(params: {
   sops: RemoteSopRecipe[];
   currentIngredients: Ingredient[];
   currentRecipes: Recipe[];
-  products: Product[];
+  products?: Product[];
+  currentProducts?: Product[];
+  existingExceptions?: IngredientMappingException[];
   forceReapply?: boolean;
 }): UpsertSyncedSopsResult {
-  const { currentIngredients, currentRecipes, products, forceReapply = false } = params;
+  const { currentIngredients, currentRecipes, forceReapply = false } = params;
+  const products = params.products ?? params.currentProducts ?? [];
   const sops = deduplicateRemoteSops(params.sops);
   const now = new Date().toISOString();
 
-  // 1. Upsert Ingredient Master records idempotently by normalized name / syncedFromSopKey
   const nextIngredients = [...currentIngredients];
-  const ingIndexByKey = new Map<string, number>();
+  const mappingExceptions: IngredientMappingException[] = [...(params.existingExceptions || [])];
+  const seenExceptionKeys = new Set(
+    mappingExceptions.map((e) => `${e.sourceRecipeId}:${normalizeIngredientName(e.sourceIngredientNameEn)}:${e.reason}`)
+  );
 
-  nextIngredients.forEach((ing, idx) => {
-    if (ing.syncedFromSopKey) ingIndexByKey.set(ing.syncedFromSopKey.toLowerCase(), idx);
-    if (ing.name?.trim()) ingIndexByKey.set(ing.name.trim().toLowerCase(), idx);
-    if (ing.tamilName?.trim()) ingIndexByKey.set(ing.tamilName.trim().toLowerCase(), idx);
-  });
+  const pushException = (
+    ex: Omit<
+      IngredientMappingException,
+      'id' | 'createdAt' | 'status' | 'candidateIngredientIds'
+    > & { candidateIngredientIds?: string[] }
+  ) => {
+    const dedupeKey = `${ex.sourceRecipeId}:${normalizeIngredientName(ex.sourceIngredientNameEn)}:${ex.reason}`;
+    if (seenExceptionKeys.has(dedupeKey)) return;
+    seenExceptionKeys.add(dedupeKey);
+    mappingExceptions.push({
+      ...ex,
+      candidateIngredientIds: ex.candidateIngredientIds || [],
+      id: `mex_${Date.now().toString(36)}_${mappingExceptions.length + 1}`,
+      status: 'OPEN',
+      createdAt: now,
+    });
+  };
 
-  const upsertedIngKeys = new Set<string>();
-  const skippedIngKeys = new Set<string>();
+  const upsertedIngIds = new Set<string>();
+  const skippedIngIds = new Set<string>();
+  const resolvedIngredientPerLine = new Map<string, Ingredient>();
 
+  // 1. Canonical Ingredient Master resolution & upsert
   for (const sop of sops) {
+    const sourceRecipeId = sop.id || sop.sku || sop.titleEn;
     for (const remoteIng of sop.ingredients || []) {
       const nameEn = (remoteIng.nameEn || '').trim();
       const nameTa = (remoteIng.nameTa || '').trim();
-      if (!nameEn) continue;
-
-      const ingKey = nameEn.toLowerCase();
-      const mappedUnit = mapRemoteUnitToOsUnit(remoteIng.unit);
-      const remotePricePaise =
-        remoteIng.ratePerUnit > 0 ? Math.round(remoteIng.ratePerUnit * 100) : undefined;
-
-      let existingIdx = ingIndexByKey.get(ingKey);
-      if (existingIdx === undefined && nameTa) {
-        existingIdx = ingIndexByKey.get(nameTa.toLowerCase());
+      if (!nameEn) {
+        pushException({
+          sourceRecipeId,
+          sourceRecipeTitle: sop.titleEn,
+          sourceIngredientNameEn: '(missing English name)',
+          sourceIngredientNameTa: nameTa,
+          sourceUnit: remoteIng.unit,
+          sourceQty: remoteIng.qty,
+          rawUnit: remoteIng.unit,
+          rawQty: remoteIng.qty,
+          reason: 'MISSING_FIELDS',
+          detail: `Ingredient line in "${sop.titleEn}" has empty nameEn.`,
+        });
+        continue;
       }
 
-      if (existingIdx !== undefined) {
-        const existing = nextIngredients[existingIdx];
+      const mappedUnit = mapRemoteUnitToOsUnitStrict(remoteIng.unit);
+      if (!mappedUnit) {
+        pushException({
+          sourceRecipeId,
+          sourceRecipeTitle: sop.titleEn,
+          sourceIngredientNameEn: nameEn,
+          sourceIngredientNameTa: nameTa,
+          sourceUnit: remoteIng.unit,
+          sourceQty: remoteIng.qty,
+          rawUnit: remoteIng.unit,
+          rawQty: remoteIng.qty,
+          reason: 'INVALID_UNIT',
+          detail: `Unrecognized or missing unit "${remoteIng.unit}" for "${nameEn}" in "${sop.titleEn}". Cannot safely map to Ingredient Master.`,
+        });
+        continue;
+      }
+
+      const ingKey = normalizeIngredientName(nameEn);
+      const lineCacheKey = `${sourceRecipeId}::${ingKey}::${mappedUnit}`;
+
+      // Sub-paisa precision preserved for SOP rates (ratePerUnit is INR per remoteUnit)
+      const hasRemoteRate = Number.isFinite(remoteIng.ratePerUnit) && remoteIng.ratePerUnit > 0;
+      const remotePricePaisePerRemoteUnit = hasRemoteRate
+        ? Number((remoteIng.ratePerUnit * 100).toFixed(4))
+        : undefined;
+
+      // Detect combined description without explicit ratios (log exception only for non-premix SPLIT_CANDIDATE)
+      const combinedCheck = detectCombinedIngredientDescription(nameEn);
+      if (combinedCheck.isCombined && combinedCheck.classificationSuggestion === 'SPLIT_CANDIDATE') {
+        pushException({
+          sourceRecipeId,
+          sourceRecipeTitle: sop.titleEn,
+          sourceIngredientNameEn: nameEn,
+          sourceIngredientNameTa: nameTa,
+          sourceUnit: mappedUnit,
+          sourceQty: remoteIng.qty,
+          rawUnit: remoteIng.unit,
+          rawQty: remoteIng.qty,
+          reason: 'COMBINED_INGREDIENT',
+          detail: combinedCheck.reason,
+        });
+      }
+
+      const matchRes = matchRemoteIngredientCanonically({
+        nameEn,
+        nameTa,
+        remoteUnit: mappedUnit,
+        existingIngredients: nextIngredients,
+      });
+
+      if (matchRes.matchConfidence === 'AMBIGUOUS' || matchRes.matchConfidence === 'GRADE_CONFLICT') {
+        pushException({
+          sourceRecipeId,
+          sourceRecipeTitle: sop.titleEn,
+          sourceIngredientNameEn: nameEn,
+          sourceIngredientNameTa: nameTa,
+          sourceUnit: mappedUnit,
+          sourceQty: remoteIng.qty,
+          rawUnit: remoteIng.unit,
+          rawQty: remoteIng.qty,
+          reason:
+            matchRes.matchConfidence === 'GRADE_CONFLICT'
+              ? 'GRADE_OR_COMPOSITION_CONFLICT'
+              : 'AMBIGUOUS_DUPLICATE',
+          detail: matchRes.conflictReason || 'Ambiguous canonical match requires operator review.',
+          candidateIngredientIds: matchRes.candidateIds || [],
+        });
+      }
+
+      if (matchRes.matchConfidence === 'UNIT_CONFLICT' && matchRes.matchedIngredient) {
+        pushException({
+          sourceRecipeId,
+          sourceRecipeTitle: sop.titleEn,
+          sourceIngredientNameEn: nameEn,
+          sourceIngredientNameTa: nameTa,
+          sourceUnit: mappedUnit,
+          sourceQty: remoteIng.qty,
+          rawUnit: remoteIng.unit,
+          rawQty: remoteIng.qty,
+          reason: 'INCOMPATIBLE_UNIT_DIMENSION',
+          detail: matchRes.conflictReason || 'Incompatible unit dimension between SOP and Ingredient Master.',
+          candidateIngredientIds: [matchRes.matchedIngredient.id],
+        });
+        resolvedIngredientPerLine.set(lineCacheKey, matchRes.matchedIngredient);
+        continue;
+      }
+
+      if (
+        matchRes.matchedIngredient &&
+        (matchRes.matchConfidence === 'EXACT_ID' ||
+          matchRes.matchConfidence === 'EXACT_NAME' ||
+          matchRes.matchConfidence === 'APPROVED_ALIAS')
+      ) {
+        const existing = matchRes.matchedIngredient;
+        const existingIdx = nextIngredients.findIndex((i) => i.id === existing.id);
+        resolvedIngredientPerLine.set(lineCacheKey, existing);
+
         if (existing.locallyModified && !forceReapply) {
-          skippedIngKeys.add(ingKey);
+          skippedIngIds.add(existing.id);
           continue;
         }
 
-        // Preserve existing storage unit / conversion factor for pre-existing local ingredients
-        // so live FIFO purchase batches & Unit Audit rules stay consistent.
-        const preserveExistingUnits =
-          !existing.syncedFromSopKey ||
-          getUnitDimension(existing.storageUnit || existing.unit) === getUnitDimension(mappedUnit);
+        const storageUnit = normalizeUnit(existing.storageUnit || existing.unit);
+        const purchaseUnit = normalizeUnit(existing.purchaseUnit || storageUnit);
+        const consumptionUnit = normalizeUnit(existing.consumptionUnit || storageUnit);
+        const factor = Math.max(1, existing.purchaseToStorageFactor || 1);
 
-        const resolvedPurchaseUnit = preserveExistingUnits
-          ? existing.purchaseUnit || existing.unit
-          : mappedUnit;
-        const resolvedStorageUnit = preserveExistingUnits
-          ? existing.storageUnit || existing.unit
-          : mappedUnit;
-        const resolvedConsumptionUnit = preserveExistingUnits
-          ? existing.consumptionUnit || existing.unit
-          : mappedUnit;
+        // Compute purchase-unit price safely when SOP unit matches storage unit
+        let estimatedSopPaise = existing.estimatedSopCostPaise;
+        if (remotePricePaisePerRemoteUnit !== undefined) {
+          const dimMatch = getUnitDimension(mappedUnit) === getUnitDimension(storageUnit);
+          if (dimMatch) {
+            const perStoragePaise =
+              mappedUnit === 'kg' || mappedUnit === 'l'
+                ? Number((remotePricePaisePerRemoteUnit / 1000).toFixed(4))
+                : remotePricePaisePerRemoteUnit;
+            estimatedSopPaise = Number((perStoragePaise * factor).toFixed(4));
+          } else {
+            estimatedSopPaise = remotePricePaisePerRemoteUnit;
+          }
+        }
 
-        nextIngredients[existingIdx] = {
+        const shouldUpdatePurchasePrice =
+          !existing.purchasePricePaise ||
+          existing.purchasePricePaise <= 0 ||
+          (Boolean(existing.syncedFromSopKey) && !existing.locallyModified);
+
+        const nextPurchasePricePaise =
+          shouldUpdatePurchasePrice && estimatedSopPaise !== undefined
+            ? estimatedSopPaise
+            : existing.purchasePricePaise;
+
+        const pricePerStorage =
+          nextPurchasePricePaise && nextPurchasePricePaise > 0
+            ? Number((nextPurchasePricePaise / factor).toFixed(4))
+            : existing.pricePerStorageUnitPaise;
+
+        const mergedAliases = Array.from(
+          new Set([
+            ...(existing.aliases || []),
+            ...(nameEn !== existing.name ? [nameEn] : []),
+            ...(matchRes.canonicalDef?.aliases || []),
+          ])
+        );
+
+        const updatedIng: Ingredient = {
           ...existing,
-          name: nameEn,
-          tamilName: nameTa || existing.tamilName || nameEn,
-          unit: preserveExistingUnits ? existing.unit : mappedUnit,
-          purchaseUnit: resolvedPurchaseUnit as UnitOfMeasure,
-          storageUnit: resolvedStorageUnit as UnitOfMeasure,
-          consumptionUnit: resolvedConsumptionUnit as UnitOfMeasure,
-          purchaseToStorageFactor: preserveExistingUnits
-            ? existing.purchaseToStorageFactor ?? 1
-            : 1,
-          storageToConsumptionFactor: preserveExistingUnits
-            ? existing.storageToConsumptionFactor ?? 1
-            : 1,
-          purchasePricePaise:
-            preserveExistingUnits && existing.purchasePricePaise && !existing.syncedFromSopKey
-              ? existing.purchasePricePaise
-              : remotePricePaise ?? existing.purchasePricePaise,
-          category: sop.category || existing.category,
-          syncedFromSopKey: ingKey,
+          // Preserve canonical existing name when matched by alias; update Tamil name if missing
+          name:
+            matchRes.matchConfidence === 'APPROVED_ALIAS'
+              ? existing.name
+              : nameEn,
+          tamilName: existing.tamilName || nameTa || nameEn,
+          aliases: mergedAliases.length > 0 ? mergedAliases : existing.aliases,
+          compositionOrGrade:
+            existing.compositionOrGrade || matchRes.canonicalDef?.compositionOrGrade,
+          unit: storageUnit,
+          purchaseUnit,
+          storageUnit,
+          consumptionUnit,
+          purchaseToStorageFactor: factor,
+          storageToConsumptionFactor: existing.storageToConsumptionFactor ?? 1,
+          purchasePricePaise: nextPurchasePricePaise,
+          pricePerStorageUnitPaise: pricePerStorage,
+          estimatedSopCostPaise: estimatedSopPaise,
+          costStatus:
+            existing.costStatus === 'VERIFIED_GRN'
+              ? 'VERIFIED_GRN'
+              : nextPurchasePricePaise && nextPurchasePricePaise > 0
+              ? 'ESTIMATED_FROM_SOP'
+              : 'UNCOSTED',
+          category: existing.category || sop.category || 'General',
+          syncedFromSopKey: existing.syncedFromSopKey || ingKey,
+          sourceRecipeId: existing.sourceRecipeId || sop.id,
+          active: existing.active !== false,
           locallyModified: false,
         };
-        upsertedIngKeys.add(ingKey);
+
+        if (existingIdx >= 0) {
+          nextIngredients[existingIdx] = updatedIng;
+          resolvedIngredientPerLine.set(lineCacheKey, updatedIng);
+        }
+        upsertedIngIds.add(updatedIng.id);
       } else {
+        // Create new canonical Ingredient without blind defaults
+        const canon = matchRes.canonicalDef;
+        const classified = classifyIngredientFromSource({
+          nameEn,
+          category: sop.category,
+          unit: mappedUnit,
+        });
+
+        const storageUnit: UnitOfMeasure = canon?.defaultStorageUnit || mappedUnit;
+        const purchaseUnit: UnitOfMeasure = canon?.defaultPurchaseUnit || mappedUnit;
+        const factor =
+          purchaseUnit !== storageUnit && areUnitsCompatible(purchaseUnit, storageUnit)
+            ? canon?.defaultPurchaseToStorageFactor ||
+              (purchaseUnit === 'kg' && storageUnit === 'g'
+                ? 1000
+                : purchaseUnit === 'l' && storageUnit === 'ml'
+                ? 1000
+                : 1)
+            : 1;
+
+        const pricePerStoragePaise =
+          remotePricePaisePerRemoteUnit !== undefined
+            ? mappedUnit === storageUnit
+              ? remotePricePaisePerRemoteUnit
+              : Number(
+                  (
+                    remotePricePaisePerRemoteUnit /
+                    (mappedUnit === 'kg' || mappedUnit === 'l' ? 1000 : 1)
+                  ).toFixed(4)
+                )
+            : undefined;
+
+        const purchasePricePaise =
+          pricePerStoragePaise !== undefined
+            ? Number((pricePerStoragePaise * factor).toFixed(4))
+            : undefined;
+
         const slug = ingKey.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'item';
         let candidateId = `ing_sop_${slug}`;
         let suffix = 1;
@@ -345,28 +572,44 @@ export function upsertSyncedSopsIntoLocalState(params: {
         const newIng: Ingredient = {
           id: candidateId,
           code: `SOP-${slug.slice(0, 6).toUpperCase()}`,
-          name: nameEn,
-          tamilName: nameTa || nameEn,
-          unit: mappedUnit,
-          defaultClassification: 'RAW_MATERIAL',
+          name: canon?.canonicalNameEn || nameEn,
+          tamilName: nameTa || canon?.canonicalNameTa || nameEn,
+          aliases: Array.from(
+            new Set([...(canon?.aliases || []), ...(nameEn !== canon?.canonicalNameEn ? [nameEn] : [])])
+          ),
+          unit: storageUnit,
+          defaultClassification: canon?.classification || classified.classification,
+          compositionOrGrade: canon?.compositionOrGrade,
           category: sop.category || 'General',
-          purchasePricePaise: remotePricePaise ?? 0,
-          purchaseUnit: mappedUnit,
-          storageUnit: mappedUnit,
-          consumptionUnit: mappedUnit,
-          purchaseToStorageFactor: 1,
+          purchasePricePaise,
+          pricePerStorageUnitPaise: pricePerStoragePaise,
+          estimatedSopCostPaise: purchasePricePaise,
+          costStatus:
+            purchasePricePaise && purchasePricePaise > 0
+              ? 'ESTIMATED_FROM_SOP'
+              : 'UNCOSTED',
+          purchaseUnit,
+          storageUnit,
+          consumptionUnit: storageUnit,
+          purchaseToStorageFactor: factor,
           storageToConsumptionFactor: 1,
-          reorderLevel: 10,
-          safetyStock: 5,
-          perishable: false,
+          reorderLevel: classified.reorderLevel,
+          safetyStock: classified.safetyStock,
+          minStock: classified.safetyStock,
+          perishable: canon ? canon.perishable : classified.perishable,
+          shelfLifeDays: canon?.defaultShelfLifeDays ?? classified.shelfLifeDays,
+          leadTimeDays: canon?.leadTimeDays ?? classified.leadTimeDays,
+          sopSourceIngredientId: `${sourceRecipeId}:${ingKey}`,
+          sourceRecipeId: sop.id,
+          sourceRecipeVersion: 1,
           syncedFromSopKey: ingKey,
           locallyModified: false,
+          active: true,
         };
-        const newIdx = nextIngredients.length;
+
         nextIngredients.push(newIng);
-        ingIndexByKey.set(ingKey, newIdx);
-        if (nameTa) ingIndexByKey.set(nameTa.toLowerCase(), newIdx);
-        upsertedIngKeys.add(ingKey);
+        resolvedIngredientPerLine.set(lineCacheKey, newIng);
+        upsertedIngIds.add(newIng.id);
       }
     }
   }
@@ -383,7 +626,6 @@ export function upsertSyncedSopsIntoLocalState(params: {
     if (!sopKey) continue;
 
     if (sop.locallyModified && !forceReapply) {
-      // Check if local recipe exists; if so, skip overwrite
       const hasLocal = nextRecipes.some((r) => {
         const rSku = r.sopDetails?.sku?.trim().toLowerCase() || '';
         const rKey = r.syncedFromSopKey?.trim().toLowerCase() || '';
@@ -399,33 +641,40 @@ export function upsertSyncedSopsIntoLocalState(params: {
       }
     }
 
-    const mappedBomLines: RecipeIngredientLine[] = (sop.ingredients || [])
-      .filter((ri) => Boolean(ri.nameEn?.trim()))
-      .map((remoteIng) => {
-        const ingKey = remoteIng.nameEn.trim().toLowerCase();
-        const ingIdx =
-          ingIndexByKey.get(ingKey) ??
-          (remoteIng.nameTa ? ingIndexByKey.get(remoteIng.nameTa.trim().toLowerCase()) : undefined);
-        const resolvedIng = ingIdx !== undefined ? nextIngredients[ingIdx] : undefined;
-        let lineUnit = mapRemoteUnitToOsUnit(remoteIng.unit);
+    const mappedBomLines: RecipeIngredientLine[] = [];
+    for (const remoteIng of sop.ingredients || []) {
+      if (!remoteIng.nameEn?.trim()) continue;
+      const mappedUnit = mapRemoteUnitToOsUnitStrict(remoteIng.unit);
+      if (!mappedUnit) {
+        // Exception already recorded above; skip corrupt unit BOM insertion
+        continue;
+      }
 
-        if (resolvedIng) {
-          const storageUnit = normalizeUnit(resolvedIng.storageUnit || resolvedIng.unit);
-          if (getUnitDimension(lineUnit) !== getUnitDimension(storageUnit)) {
-            lineUnit = normalizeUnit(resolvedIng.consumptionUnit || storageUnit);
-          }
-        }
+      const ingKey = normalizeIngredientName(remoteIng.nameEn);
+      const lineCacheKey = `${sop.id || sop.sku}::${ingKey}::${mappedUnit}`;
+      const resolvedIng =
+        resolvedIngredientPerLine.get(lineCacheKey) ||
+        nextIngredients.find(
+          (i) =>
+            normalizeIngredientName(i.name) === ingKey ||
+            (i.aliases || []).some((a) => normalizeIngredientName(a) === ingKey)
+        );
 
-        return {
-          ingredientId: resolvedIng?.id || `ing_sop_${ingKey.replace(/[^a-z0-9]+/g, '_')}`,
-          qtyPerBatch: remoteIng.qty,
-          unit: lineUnit,
-          prepLossPercent: 0,
-          cookLossPercent: 0,
-          wastagePercent: sop.wastagePercent || 0,
-          roleInRecipe: 'PRIMARY',
-        };
+      const ingredientId =
+        resolvedIng?.id || `ing_sop_${ingKey.replace(/[^a-z0-9]+/g, '_')}`;
+
+      // CRITICAL: Never coerce dimensionally incompatible units (e.g. overwriting `g` -> `ml` without converting qty).
+      // If compatible (e.g. `kg` <-> `g`, `l` <-> `ml`), preserve exact BOM unit so bomEngine scales properly!
+      mappedBomLines.push({
+        ingredientId,
+        qtyPerBatch: remoteIng.qty,
+        unit: mappedUnit,
+        prepLossPercent: 0,
+        cookLossPercent: 0,
+        wastagePercent: sop.wastagePercent || 0,
+        roleInRecipe: 'PRIMARY',
       });
+    }
 
     const prepStepsEn = normalizeStepList(sop.prepStepsEn);
     const prepStepsTa = normalizeStepList(sop.prepStepsTa);
@@ -507,7 +756,7 @@ export function upsertSyncedSopsIntoLocalState(params: {
       );
     });
 
-    const yieldUnitMapped = mapRemoteUnitToOsUnit(sop.yieldUnit);
+    const yieldUnitMapped = mapRemoteUnitToOsUnitStrict(sop.yieldUnit) || 'portion';
     const yieldVal = sop.yieldValue && sop.yieldValue > 0 ? sop.yieldValue : 1;
     const packagingPaise = Math.round((sop.packagingCost || 0) * 100);
     const targetFc = sop.targetFoodCostPercent || 30;
@@ -576,10 +825,12 @@ export function upsertSyncedSopsIntoLocalState(params: {
   return {
     nextIngredients,
     nextRecipes,
-    ingredientsUpsertedCount: upsertedIngKeys.size,
-    skippedIngredientsCount: skippedIngKeys.size,
+    ingredientsUpsertedCount: upsertedIngIds.size,
+    skippedIngredientsCount: skippedIngIds.size,
     recipesAppliedCount,
+    syncedCount: sops.length,
     skippedLocallyModifiedCount,
+    mappingExceptions,
   };
 }
 
@@ -620,9 +871,7 @@ export function markCachedSopLocallyModified(keyOrId: string, modified = true): 
 }
 
 /**
- * Always executes a fresh server read via getDocsFromServer(collection(db, 'recipes'))
- * from the read-only ChefCost/SOP Firebase project, updates lastSyncedAt on fetch completion,
- * and upserts pulled records idempotently by normalized sku/id while respecting locallyModified.
+ * Fetches all recipes from Paanagam Intelligence Hub, updates local cache, and reports status.
  */
 export async function syncRemoteSopRecipes(options?: {
   forceReapply?: boolean;
@@ -631,9 +880,9 @@ export async function syncRemoteSopRecipes(options?: {
   try {
     const resp = await fetch('/api/intelligence/sop-recipes', {
       method: 'GET',
-      headers: {
+      headers: getApiAuthHeaders({
         'X-Paanagam-Source': 'paanagam-pos',
-      },
+      }),
     });
     if (!resp.ok) {
       throw new Error(`Intelligence Hub returned HTTP ${resp.status}`);
@@ -683,7 +932,7 @@ export async function syncRemoteSopRecipes(options?: {
         const nextIdx = mergedList.length;
         mergedList.push({ ...r, locallyModified: false });
         if (skuKey) indexBySkuOrId.set(`sku:${skuKey}`, nextIdx);
-        if (idKey) indexBySkuOrId.set(`id:${idKey}`, nextIdx);
+        if (idKey) indexByKeySafe(indexBySkuOrId, `id:${idKey}`, nextIdx);
       }
     });
 
@@ -721,6 +970,10 @@ export async function syncRemoteSopRecipes(options?: {
       error: message,
     };
   }
+}
+
+function indexByKeySafe(map: Map<string, number>, key: string, idx: number) {
+  map.set(key, idx);
 }
 
 export function getCachedSopRecipes(): RemoteSopRecipe[] {
@@ -777,8 +1030,6 @@ export function buildSopVersionProposals(params: {
     });
 
     if (!existingRec) {
-      // Brand new SOP not yet in POS — still emit proposal if approval-first audit is desired,
-      // or check if a proposal with same contentHash already exists.
       const dup = params.existingProposals.some(
         (p) =>
           p.sourceRecipeId === sop.id &&
@@ -865,4 +1116,3 @@ export function buildSopVersionProposals(params: {
 
   return newProposals;
 }
-

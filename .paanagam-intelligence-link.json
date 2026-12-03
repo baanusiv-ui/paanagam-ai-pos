@@ -1,0 +1,10 @@
+{
+  "hubProjectId": "paanagam-intelligence",
+  "endpointUrl": "",
+  "knownEndpoints": [],
+  "posOriginUri": "https://paanagam-pos-verify.run.app",
+  "connectionMethod": "CODE",
+  "autoReconnect": true,
+  "lastSyncedAt": null,
+  "updatedAt": "2026-11-28T13:10:00.368Z"
+}

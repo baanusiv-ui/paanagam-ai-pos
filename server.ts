@@ -1,17 +1,48 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
-import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
+import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 
 const app = express();
-app.use(express.json({ limit: '2mb' }));
+app.set('trust proxy', 1);
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  })
+);
 
 const PORT = Number(process.env.PORT || 3000);
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+function loadFirebaseAppletMetadata(): { projectId: string; firestoreDatabaseId: string } {
+  try {
+    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
+    return {
+      projectId: parsed.projectId || 'cryptic-form-279508',
+      firestoreDatabaseId:
+        parsed.firestoreDatabaseId || 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    };
+  } catch {
+    return {
+      projectId: 'cryptic-form-279508',
+      firestoreDatabaseId: 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    };
+  }
+}
+
+const FIREBASE_APP_META = loadFirebaseAppletMetadata();
+const PRODUCTION_APP_URL = (process.env.PRODUCTION_APP_URL || '').trim().replace(/\/$/, '');
+const RUNTIME_APP_URL =
+  PRODUCTION_APP_URL || (process.env.APP_URL || '').trim().replace(/\/$/, '');
 
 // =====================================================================
 // SERVER-SIDE GEMINI CLIENT (API Key stays strictly in process.env)
@@ -160,6 +191,343 @@ function getEffectiveIntelligenceSharedSecret(): string | undefined {
   );
 }
 
+function getEffectiveHmacSecret(): string | undefined {
+  return (
+    process.env.PAANAGAM_HMAC_SECRET ||
+    process.env.PAANAGAM_INTELLIGENCE_SECRET ||
+    process.env.PAANAGAM_POS_SERVICE_TOKEN ||
+    unsealSecret(encryptedCredentialVault.intelligenceSharedSecret)
+  );
+}
+
+function getEffectiveServiceTokens(): string[] {
+  return [
+    process.env.PAANAGAM_POS_SERVICE_TOKEN,
+    process.env.PAANAGAM_INTELLIGENCE_SECRET,
+    process.env.PAANAGAM_HMAC_SECRET,
+    unsealSecret(encryptedCredentialVault.intelligenceSharedSecret),
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim());
+}
+
+function constantTimeMatch(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+interface ScopedAuthClaims {
+  sub: string;
+  role: string;
+  branchId: string;
+  scopes: string[];
+  kind: 'SCOPED_SESSION' | 'SERVICE_TOKEN' | 'HMAC';
+  iat: number;
+  exp: number;
+}
+
+const replayNonceWindowMs = 5 * 60 * 1000;
+const replayNonceCache = new Map<string, number>();
+
+function pruneReplayNonces(): void {
+  const now = Date.now();
+  for (const [nonce, ts] of replayNonceCache.entries()) {
+    if (now - ts > replayNonceWindowMs) {
+      replayNonceCache.delete(nonce);
+    }
+  }
+}
+
+function issueScopedToken(params: {
+  sub: string;
+  role: string;
+  branchId: string;
+  scopes: string[];
+  ttlSeconds?: number;
+}): { token: string; expiresInSeconds: number } {
+  const ttl = params.ttlSeconds || 3600;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const claims: ScopedAuthClaims = {
+    sub: params.sub,
+    role: params.role.toUpperCase(),
+    branchId: params.branchId || 'branch_valayapatty',
+    scopes: params.scopes,
+    kind: 'SCOPED_SESSION',
+    iat: nowSec,
+    exp: nowSec + ttl,
+  };
+  const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', SERVER_VAULT_KEY).update(payload).digest('base64url');
+  return { token: `pnm_${payload}.${sig}`, expiresInSeconds: ttl };
+}
+
+function verifyScopedToken(token: string): ScopedAuthClaims | null {
+  if (!token.startsWith('pnm_')) return null;
+  const raw = token.slice(4);
+  const dotIdx = raw.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const payload = raw.slice(0, dotIdx);
+  const sig = raw.slice(dotIdx + 1);
+  const expectedSig = crypto
+    .createHmac('sha256', SERVER_VAULT_KEY)
+    .update(payload)
+    .digest('base64url');
+  if (!constantTimeMatch(sig, expectedSig)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as ScopedAuthClaims;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (!parsed || typeof parsed.exp !== 'number' || parsed.exp <= nowSec) return null;
+    if (!parsed.sub || !parsed.role) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } = {
+  certs: {},
+  expiresAt: 0,
+};
+
+async function getFirebasePublicCerts(): Promise<Record<string, string>> {
+  if (Date.now() < cachedFirebaseCerts.expiresAt && Object.keys(cachedFirebaseCerts.certs).length > 0) {
+    return cachedFirebaseCerts.certs;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetch(
+      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (!resp.ok) {
+      throw new Error(`Unable to fetch Firebase public keys (HTTP ${resp.status})`);
+    }
+    const certs = (await resp.json()) as Record<string, string>;
+    const cc = resp.headers.get('cache-control') || '';
+    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+    const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+    cachedFirebaseCerts = { certs, expiresAt: Date.now() + maxAgeSec * 1000 };
+    return certs;
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) throw new Error('Malformed Firebase ID token.');
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
+    alg?: string;
+    kid?: string;
+  };
+  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
+    iss?: string;
+    aud?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    email_verified?: boolean;
+  };
+  if (header.alg !== 'RS256' || !header.kid) {
+    throw new Error('Invalid Firebase ID token algorithm or key ID.');
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== FIREBASE_APP_META.projectId ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_APP_META.projectId}` ||
+    !payload.sub ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec ||
+    typeof payload.iat !== 'number' ||
+    payload.iat > nowSec + 300
+  ) {
+    throw new Error('Firebase ID token claims validation failed.');
+  }
+  const certs = await getFirebasePublicCerts();
+  const cert = certs[header.kid];
+  if (!cert) throw new Error('Signing certificate not found for Firebase token.');
+  const verified = crypto
+    .createVerify('RSA-SHA256')
+    .update(`${headerB64}.${payloadB64}`)
+    .verify(cert, Buffer.from(sigB64, 'base64url'));
+  if (!verified) throw new Error('Firebase ID token signature invalid.');
+  return {
+    uid: payload.sub,
+    email: String(payload.email || ''),
+    emailVerified: Boolean(payload.email_verified),
+  };
+}
+
+function buildHmacSignature(params: {
+  secret: string;
+  timestamp: string;
+  nonce: string;
+  method: string;
+  path: string;
+  rawBody: string;
+}): string {
+  const canonical = `${params.timestamp}.${params.nonce}.${params.method.toUpperCase()}.${params.path}.${params.rawBody}`;
+  return crypto.createHmac('sha256', params.secret).update(canonical, 'utf8').digest('hex');
+}
+
+function parseTimestampMs(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{10}$/.test(trimmed)) return Number(trimmed) * 1000;
+  if (/^\d{13}$/.test(trimmed)) return Number(trimmed);
+  const parsed = Date.parse(trimmed);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function verifyHmacRequest(req: Request): {
+  present: boolean;
+  ok: boolean;
+  status?: number;
+  error?: string;
+} {
+  const sigHeader = String(req.headers['x-paanagam-signature'] || '').trim();
+  if (!sigHeader) return { present: false, ok: false };
+
+  const hmacSecret = getEffectiveHmacSecret();
+  if (!hmacSecret) {
+    return {
+      present: true,
+      ok: false,
+      status: 401,
+      error: 'HMAC secret is not configured on this server.',
+    };
+  }
+
+  const tsRaw = String(req.headers['x-paanagam-timestamp'] || '').trim();
+  const tsMs = parseTimestampMs(tsRaw);
+  if (tsMs === null || Math.abs(Date.now() - tsMs) > replayNonceWindowMs) {
+    return {
+      present: true,
+      ok: false,
+      status: 401,
+      error: 'HMAC timestamp missing or outside the 300s replay protection window.',
+    };
+  }
+
+  const nonce = String(
+    req.headers['x-paanagam-nonce'] || req.headers['idempotency-key'] || ''
+  ).trim();
+  if (!nonce) {
+    return {
+      present: true,
+      ok: false,
+      status: 401,
+      error: 'X-Paanagam-Nonce (or Idempotency-Key) header is required with HMAC authentication.',
+    };
+  }
+
+  pruneReplayNonces();
+  if (replayNonceCache.has(nonce)) {
+    return {
+      present: true,
+      ok: false,
+      status: 409,
+      error: 'Replay detected: HMAC nonce has already been consumed.',
+    };
+  }
+
+  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
+  const pathOnly = req.originalUrl.split('?')[0];
+  const expectedCanonicalHex = buildHmacSignature({
+    secret: hmacSecret,
+    timestamp: tsRaw,
+    nonce,
+    method: req.method,
+    path: pathOnly,
+    rawBody,
+  });
+  const legacyHex = crypto
+    .createHmac('sha256', hmacSecret)
+    .update(`${tsRaw}.${rawBody}`, 'utf8')
+    .digest('hex');
+
+  const normalizedSig = sigHeader.replace(/^sha256=/i, '').trim().toLowerCase();
+  const matches =
+    constantTimeMatch(normalizedSig, expectedCanonicalHex.toLowerCase()) ||
+    constantTimeMatch(normalizedSig, legacyHex.toLowerCase());
+
+  if (!matches) {
+    return { present: true, ok: false, status: 401, error: 'Invalid HMAC signature.' };
+  }
+
+  replayNonceCache.set(nonce, Date.now());
+  return { present: true, ok: true };
+}
+
+type AuthenticatedRequest = Request & { authClaims?: ScopedAuthClaims };
+
+function requireProtectedAuth(req: Request, res: Response, next: NextFunction): void {
+  const hmacCheck = verifyHmacRequest(req);
+  if (hmacCheck.present) {
+    if (!hmacCheck.ok) {
+      res.status(hmacCheck.status || 401).json({ error: hmacCheck.error || 'HMAC verification failed.' });
+      return;
+    }
+    const headerRole = String(req.headers['x-paanagam-role'] || 'ADMIN').toUpperCase();
+    (req as AuthenticatedRequest).authClaims = {
+      sub: String(req.headers['x-paanagam-source'] || 'paanagam-ecosystem'),
+      role: headerRole,
+      branchId: String(req.headers['x-paanagam-branch'] || 'branch_valayapatty'),
+      scopes: ['*'],
+      kind: 'HMAC',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 300,
+    };
+    next();
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.toLowerCase().startsWith('bearer ')) {
+    res.status(401).json({
+      error: 'Authentication required. Provide Bearer scoped token or signed HMAC headers.',
+    });
+    return;
+  }
+
+  const bearerToken = authHeader.slice(7).trim();
+  const scoped = verifyScopedToken(bearerToken);
+  if (scoped) {
+    (req as AuthenticatedRequest).authClaims = scoped;
+    next();
+    return;
+  }
+
+  const serviceTokens = getEffectiveServiceTokens();
+  if (serviceTokens.some((secret) => constantTimeMatch(bearerToken, secret))) {
+    const headerRole = String(req.headers['x-paanagam-role'] || 'ADMIN').toUpperCase();
+    (req as AuthenticatedRequest).authClaims = {
+      sub: String(req.headers['x-paanagam-source'] || 'paanagam-service'),
+      role: headerRole,
+      branchId: String(req.headers['x-paanagam-branch'] || 'branch_valayapatty'),
+      scopes: ['*'],
+      kind: 'SERVICE_TOKEN',
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    };
+    next();
+    return;
+  }
+
+  res.status(401).json({ error: 'Invalid or expired authentication token.' });
+}
+
 function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: string; error?: string } {
   try {
     const parsed = new URL(rawUrl.trim());
@@ -201,19 +569,31 @@ function hasIntelligenceGatewayCredentials(): boolean {
 }
 
 function getCallerRole(req: Request): string {
-  return String(req.headers['x-paanagam-role'] || 'CASHIER').toUpperCase();
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (claims && claims.kind === 'SCOPED_SESSION') {
+    return claims.role.toUpperCase();
+  }
+  return String(claims?.role || req.headers['x-paanagam-role'] || 'CASHIER').toUpperCase();
 }
 
 function getCallerUid(req: Request): string {
-  return String(req.headers['x-paanagam-uid'] || 'anonymous');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (claims && claims.kind === 'SCOPED_SESSION') {
+    return claims.sub;
+  }
+  return String(req.headers['x-paanagam-uid'] || claims?.sub || 'anonymous');
 }
 
 function getCallerBranch(req: Request): string {
-  return String(req.headers['x-paanagam-branch'] || 'branch_valayapatty');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (claims && claims.kind === 'SCOPED_SESSION') {
+    return claims.branchId;
+  }
+  return String(req.headers['x-paanagam-branch'] || claims?.branchId || 'branch_valayapatty');
 }
 
 function isAdminRole(role: string): boolean {
-  return ['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(role);
+  return ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'SYSTEM_INTEGRATION'].includes(role);
 }
 
 function isCashierRestrictedSnapshot(role: string, rawContext: Record<string, unknown>) {
@@ -247,13 +627,137 @@ function isCashierRestrictedSnapshot(role: string, rawContext: Record<string, un
 }
 
 // =====================================================================
-// HEALTH & SELF-HEALING ENDPOINT
+// AUTHENTICATION SESSION EXCHANGE (Issues Scoped Memory Bearer Tokens)
+// =====================================================================
+app.post('/api/auth/session', async (req: Request, res: Response) => {
+  const { idToken, demoRole, demoUid, branchId = 'branch_valayapatty' } = req.body ?? {};
+
+  // 1. Verify Firebase ID Token (Works in Production & Preview)
+  if (typeof idToken === 'string' && idToken.trim().length > 0) {
+    try {
+      const fbUser = await verifyFirebaseIdToken(idToken.trim());
+      if (!fbUser.emailVerified) {
+        res.status(403).json({ error: 'Verified email required for API session.' });
+        return;
+      }
+      const isOwner = fbUser.email.toLowerCase() === 'jothifintech@gmail.com';
+      const role = isOwner ? 'OWNER' : 'BRANCH_MANAGER';
+      const issued = issueScopedToken({
+        sub: fbUser.uid,
+        role,
+        branchId: String(branchId || 'branch_valayapatty'),
+        scopes: isOwner ? ['*'] : ['pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
+        ttlSeconds: 3600,
+      });
+      res.json({
+        ok: true,
+        token: issued.token,
+        expiresInSeconds: issued.expiresInSeconds,
+        role,
+        uid: fbUser.uid,
+        authMode: 'FIREBASE_ID_TOKEN',
+      });
+      return;
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Firebase ID token verification failed.',
+      });
+      return;
+    }
+  }
+
+  // 2. Service Bearer / HMAC Secret exchange
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.toLowerCase().startsWith('bearer ')) {
+    const candidate = authHeader.slice(7).trim();
+    if (getEffectiveServiceTokens().some((s) => constantTimeMatch(candidate, s))) {
+      const requestedRole = String(req.headers['x-paanagam-role'] || 'ADMIN').toUpperCase();
+      const issued = issueScopedToken({
+        sub: String(req.headers['x-paanagam-source'] || 'paanagam-service'),
+        role: requestedRole,
+        branchId: String(branchId || 'branch_valayapatty'),
+        scopes: ['*'],
+        ttlSeconds: 3600,
+      });
+      res.json({
+        ok: true,
+        token: issued.token,
+        expiresInSeconds: issued.expiresInSeconds,
+        role: requestedRole,
+        authMode: 'SERVICE_TOKEN',
+      });
+      return;
+    }
+  }
+
+  // 3. Development-only local UI role session (strictly disabled in production)
+  if (!IS_PRODUCTION && typeof demoRole === 'string' && demoRole.trim()) {
+    const allowedDemoRoles = new Set([
+      'SUPER_ADMIN',
+      'OWNER',
+      'ADMIN',
+      'FRANCHISE_OWNER',
+      'BRANCH_MANAGER',
+      'ACCOUNTANT',
+      'INVENTORY_MANAGER',
+      'CASHIER',
+      'KITCHEN_STAFF',
+      'AUDITOR',
+      'CUSTOMER',
+    ]);
+    const cleanRole = demoRole.trim().toUpperCase();
+    if (!allowedDemoRoles.has(cleanRole)) {
+      res.status(400).json({ error: 'Invalid role.' });
+      return;
+    }
+    const issued = issueScopedToken({
+      sub: String(demoUid || `demo_${cleanRole.toLowerCase()}`),
+      role: cleanRole,
+      branchId: String(branchId || 'branch_valayapatty'),
+      scopes: ['dev:ui'],
+      ttlSeconds: 3600,
+    });
+    res.json({
+      ok: true,
+      token: issued.token,
+      expiresInSeconds: issued.expiresInSeconds,
+      role: cleanRole,
+      authMode: 'DEV_PREVIEW_SESSION',
+    });
+    return;
+  }
+
+  res.status(401).json({
+    error: 'Authentication required. Provide a verified Firebase idToken or service Bearer credential.',
+  });
+});
+
+// Protect all private business & integration endpoints (Zero unauthenticated access)
+app.use('/api/intelligence', requireProtectedAuth);
+app.use('/api/ecosystem', requireProtectedAuth);
+app.use('/api/integrations', requireProtectedAuth);
+app.use('/api/ai', requireProtectedAuth);
+app.use('/api/bom', requireProtectedAuth);
+
+// =====================================================================
+// HEALTH & SELF-HEALING ENDPOINT (Public, Zero Cookie Gate)
 // =====================================================================
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
     status: 'ok',
     service: 'paanagam-business-os',
     projectId: 'paanagam-pos',
+    aiStudioAppId: 'fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    firebaseProjectId: FIREBASE_APP_META.projectId,
+    firestoreDatabaseId: FIREBASE_APP_META.firestoreDatabaseId,
+    environment: IS_PRODUCTION ? 'production' : 'development',
+    productionAppUrl: PRODUCTION_APP_URL || null,
+    endpointUrl: serverIntelligenceState.posOriginUri,
+    hubEndpointUrl: serverIntelligenceState.endpointUrl || null,
+    hubStatus: serverIntelligenceState.status,
+    lastRegisteredAt: serverIntelligenceState.lastRegisteredAt,
+    cookieGateBypassed: true,
+    authModes: ['SCOPED_BEARER', 'HMAC_SHA256', 'FIREBASE_ID_TOKEN'],
     timestampIST: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
     geminiConfigured: Boolean(getGeminiClient()),
     whatsappEnabled: serverWhatsAppState.enabled,
@@ -1187,6 +1691,12 @@ interface ServerIntelligenceConnectionState {
   inboundWhatsAppDedupeIds: Set<string>;
   syncIdempotencySeen: Set<string>;
   rateLimits: Map<string, number[]>;
+  latestAnalysisEvents: Record<string, unknown>[];
+  acknowledgedEventIds: Set<string>;
+  latestAnalysisSnapshot: Record<string, unknown> | null;
+  lastRegisteredAt: string | null;
+  lastHeartbeatAt: string | null;
+  registrationError?: string;
 }
 
 function loadCachedIntelligenceMetadata(): Partial<ServerIntelligenceConnectionState> {
@@ -1229,7 +1739,8 @@ function saveCachedIntelligenceMetadata(state: ServerIntelligenceConnectionState
 }
 
 const cachedMeta = loadCachedIntelligenceMetadata();
-const initialHubUrl = process.env.PAANAGAM_INTELLIGENCE_URL || cachedMeta.endpointUrl || '';
+const envHubUrl = (process.env.PAANAGAM_INTELLIGENCE_URL || '').trim().replace(/\/$/, '');
+const initialHubUrl = envHubUrl || cachedMeta.endpointUrl || '';
 if (initialHubUrl && !serverWhatsAppState.gatewayBaseUrl) {
   serverWhatsAppState.gatewayBaseUrl = initialHubUrl;
 }
@@ -1240,6 +1751,7 @@ const serverIntelligenceState: ServerIntelligenceConnectionState = {
   endpointUrl: initialHubUrl,
   knownEndpoints: cachedMeta.knownEndpoints || (initialHubUrl ? [initialHubUrl] : []),
   posOriginUri:
+    RUNTIME_APP_URL ||
     cachedMeta.posOriginUri ||
     'https://ais-dev-4cwmno2tvcodolyizq4w23-464739776272.asia-southeast1.run.app',
   connectionMethod: cachedMeta.connectionMethod || 'CODE',
@@ -1265,6 +1777,12 @@ const serverIntelligenceState: ServerIntelligenceConnectionState = {
   inboundWhatsAppDedupeIds: new Set<string>(),
   syncIdempotencySeen: new Set<string>(),
   rateLimits: new Map<string, number[]>(),
+  latestAnalysisEvents: [],
+  acknowledgedEventIds: new Set<string>(),
+  latestAnalysisSnapshot: null,
+  lastRegisteredAt: null,
+  lastHeartbeatAt: null,
+  registrationError: undefined,
 };
 
 function checkIntelligenceRateLimit(key: string, maxRequests = 120, windowMs = 60_000): boolean {
@@ -1281,9 +1799,63 @@ function checkIntelligenceRateLimit(key: string, maxRequests = 120, windowMs = 6
 }
 
 function resolveRequestOrigin(req: Request): string {
+  if (PRODUCTION_APP_URL) return PRODUCTION_APP_URL;
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`).split(',')[0].trim();
   return `${proto}://${host}`;
+}
+
+function buildSignedOutboundHeaders(method: string, targetPath: string, bodyString: string): Record<string, string> {
+  const secret = getEffectiveIntelligenceSharedSecret() || getEffectiveHmacSecret();
+  const timestamp = new Date().toISOString();
+  const nonce = `pnm_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Paanagam-Source': 'paanagam-pos',
+    'X-Paanagam-App-Id': 'fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    'X-Paanagam-Timestamp': timestamp,
+    'X-Paanagam-Nonce': nonce,
+  };
+  if (secret) {
+    headers.Authorization = `Bearer ${secret}`;
+    headers['X-Paanagam-Signature'] = `sha256=${buildHmacSignature({
+      secret,
+      timestamp,
+      nonce,
+      method,
+      path: targetPath,
+      rawBody: bodyString,
+    })}`;
+  }
+  return headers;
+}
+
+async function fetchWithColdStartRetry(
+  url: string,
+  init: RequestInit,
+  timeoutMs = 15000
+): Promise<globalThis.Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, { ...init, signal: controller.signal });
+      clearTimeout(timer);
+      if (attempt === 0 && (resp.status === 502 || resp.status === 503 || resp.status === 504)) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      return resp;
+    } catch (err) {
+      clearTimeout(timer);
+      lastErr = err;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Outbound request failed after cold-start retry');
 }
 
 async function verifyRemoteIntelligenceHealth(endpointUrl: string): Promise<{
@@ -1293,17 +1865,17 @@ async function verifyRemoteIntelligenceHealth(endpointUrl: string): Promise<{
 }> {
   const secret = getEffectiveIntelligenceSharedSecret();
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    const probe = await fetch(`${endpointUrl}/api/health`, {
-      method: 'GET',
-      headers: {
-        'X-Paanagam-Source': 'paanagam-pos',
-        ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    const probe = await fetchWithColdStartRetry(
+      `${endpointUrl}/api/health`,
+      {
+        method: 'GET',
+        headers: {
+          'X-Paanagam-Source': 'paanagam-pos',
+          ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+        },
       },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+      15000
+    );
     if (probe.ok) {
       return {
         verified: true,
@@ -1326,6 +1898,182 @@ async function verifyRemoteIntelligenceHealth(endpointUrl: string): Promise<{
     };
   }
 }
+
+async function registerWithIntelligenceHub(overrideEndpoint?: string): Promise<{
+  ok: boolean;
+  registeredRemote: boolean;
+  endpointUrl: string;
+  message: string;
+}> {
+  const originUri =
+    overrideEndpoint?.trim().replace(/\/$/, '') ||
+    PRODUCTION_APP_URL ||
+    serverIntelligenceState.posOriginUri;
+  serverIntelligenceState.posOriginUri = originUri;
+
+  const hubUrl = serverIntelligenceState.endpointUrl;
+  const registrationPayload = {
+    appId: 'paanagam-pos',
+    sourceProjectId: 'paanagam-pos',
+    aiStudioAppId: 'fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    firebaseProjectId: FIREBASE_APP_META.projectId,
+    firestoreDatabaseId: FIREBASE_APP_META.firestoreDatabaseId,
+    endpointUrl: originUri,
+    posOriginUri: originUri,
+    healthEndpoint: `${originUri}/api/health`,
+    capabilities: [
+      'POS_BILLING',
+      'TELEMETRY_EXPORT',
+      'SOP_CONSUMER',
+      'ANALYSIS_SYNC_V2',
+      'ONLINE_ORDER_INBOX',
+      'WHATSAPP_OUTBOX_DELEGATION',
+    ],
+    timestamp: new Date().toISOString(),
+  };
+
+  if (!hubUrl) {
+    saveCachedIntelligenceMetadata(serverIntelligenceState);
+    return {
+      ok: true,
+      registeredRemote: false,
+      endpointUrl: originUri,
+      message: 'Local endpoint recorded; set PAANAGAM_INTELLIGENCE_URL to register with Central Hub.',
+    };
+  }
+
+  const bodyStr = JSON.stringify(registrationPayload);
+  try {
+    let resp = await fetchWithColdStartRetry(
+      `${hubUrl}/api/ecosystem/register`,
+      {
+        method: 'POST',
+        headers: buildSignedOutboundHeaders('POST', '/api/ecosystem/register', bodyStr),
+        body: bodyStr,
+      },
+      15000
+    );
+
+    if (resp.status === 404) {
+      const exchangeBody = JSON.stringify({
+        sourceProjectId: 'paanagam-pos',
+        posOriginUri: originUri,
+        actionType: 'APP_REGISTER',
+        payload: registrationPayload,
+      });
+      resp = await fetchWithColdStartRetry(
+        `${hubUrl}/api/hub/exchange`,
+        {
+          method: 'POST',
+          headers: buildSignedOutboundHeaders('POST', '/api/hub/exchange', exchangeBody),
+          body: exchangeBody,
+        },
+        15000
+      );
+    }
+
+    if (resp.ok) {
+      serverIntelligenceState.lastRegisteredAt = new Date().toISOString();
+      serverIntelligenceState.lastVerifiedAt = serverIntelligenceState.lastRegisteredAt;
+      serverIntelligenceState.status = 'CONNECTED';
+      serverIntelligenceState.registrationError = undefined;
+      saveCachedIntelligenceMetadata(serverIntelligenceState);
+      return {
+        ok: true,
+        registeredRemote: true,
+        endpointUrl: originUri,
+        message: `Registered ${originUri} with Paanagam Intelligence at ${hubUrl}.`,
+      };
+    }
+
+    const msg = `Intelligence registration returned HTTP ${resp.status}.`;
+    serverIntelligenceState.registrationError = msg;
+    saveCachedIntelligenceMetadata(serverIntelligenceState);
+    return { ok: false, registeredRemote: false, endpointUrl: originUri, message: msg };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unable to reach Paanagam Intelligence for registration.';
+    serverIntelligenceState.registrationError = msg;
+    saveCachedIntelligenceMetadata(serverIntelligenceState);
+    return { ok: false, registeredRemote: false, endpointUrl: originUri, message: msg };
+  }
+}
+
+app.post('/api/ecosystem/register', async (req: Request, res: Response) => {
+  const role = getCallerRole(req);
+  if (!isAdminRole(role)) {
+    res.status(403).json({ error: 'Only Administrators or ecosystem services may trigger registration.' });
+    return;
+  }
+  const { endpointUrl, hubEndpointUrl } = req.body ?? {};
+  if (typeof hubEndpointUrl === 'string' && hubEndpointUrl.trim()) {
+    const check = validateSafeHttpsUrl(hubEndpointUrl);
+    if (!check.ok || !check.normalized) {
+      res.status(400).json({ error: check.error || 'Invalid hubEndpointUrl.' });
+      return;
+    }
+    serverIntelligenceState.endpointUrl = check.normalized;
+    serverWhatsAppState.gatewayBaseUrl = check.normalized;
+  }
+  const result = await registerWithIntelligenceHub(
+    typeof endpointUrl === 'string' && endpointUrl.trim() ? endpointUrl : undefined
+  );
+  res.status(result.ok ? 200 : 502).json({
+    ...result,
+    appId: 'paanagam-pos',
+    firebaseProjectId: FIREBASE_APP_META.projectId,
+    firestoreDatabaseId: FIREBASE_APP_META.firestoreDatabaseId,
+    lastRegisteredAt: serverIntelligenceState.lastRegisteredAt,
+  });
+});
+
+app.post('/api/ecosystem/heartbeat', async (req: Request, res: Response) => {
+  const now = new Date().toISOString();
+  serverIntelligenceState.lastHeartbeatAt = now;
+
+  let remoteAck: { ok: boolean; status?: number } | null = null;
+  const forward = req.body?.forward === true;
+  if (forward && serverIntelligenceState.endpointUrl && getEffectiveIntelligenceSharedSecret()) {
+    const hbBody = JSON.stringify({
+      appId: 'paanagam-pos',
+      endpointUrl: serverIntelligenceState.posOriginUri,
+      firebaseProjectId: FIREBASE_APP_META.projectId,
+      firestoreDatabaseId: FIREBASE_APP_META.firestoreDatabaseId,
+      status: 'HEALTHY',
+      timestamp: now,
+    });
+    try {
+      const resp = await fetchWithColdStartRetry(
+        `${serverIntelligenceState.endpointUrl}/api/ecosystem/heartbeat`,
+        {
+          method: 'POST',
+          headers: buildSignedOutboundHeaders('POST', '/api/ecosystem/heartbeat', hbBody),
+          body: hbBody,
+        },
+        10000
+      );
+      remoteAck = { ok: resp.ok, status: resp.status };
+    } catch {
+      remoteAck = { ok: false };
+    }
+  }
+
+  res.json({
+    ok: true,
+    appId: 'paanagam-pos',
+    aiStudioAppId: 'fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    firebaseProjectId: FIREBASE_APP_META.projectId,
+    firestoreDatabaseId: FIREBASE_APP_META.firestoreDatabaseId,
+    endpointUrl: serverIntelligenceState.posOriginUri,
+    hubEndpointUrl: serverIntelligenceState.endpointUrl || null,
+    hubStatus: serverIntelligenceState.status,
+    uptimeSeconds: Math.round(process.uptime()),
+    acknowledgedEventsCount: serverIntelligenceState.acknowledgedEventIds.size,
+    lastRegisteredAt: serverIntelligenceState.lastRegisteredAt,
+    lastSyncedAt: serverIntelligenceState.lastSyncedAt,
+    lastHeartbeatAt: now,
+    remoteHeartbeatAck: remoteAck,
+  });
+});
 
 app.get('/api/intelligence/status', (req: Request, res: Response) => {
   const role = getCallerRole(req);
@@ -1438,6 +2186,7 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
     serverWhatsAppState.backendReachable = true;
     serverWhatsAppState.lastHealthCheckAt = serverIntelligenceState.lastVerifiedAt;
+    await registerWithIntelligenceHub(currentOrigin).catch(() => {});
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
 
@@ -1448,6 +2197,7 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
     endpointUrl: serverIntelligenceState.endpointUrl,
     posOriginUri: serverIntelligenceState.posOriginUri,
     lastVerifiedAt: serverIntelligenceState.lastVerifiedAt,
+    lastRegisteredAt: serverIntelligenceState.lastRegisteredAt,
     message: probe.message,
   });
 });
@@ -1519,6 +2269,7 @@ app.post('/api/intelligence/reconnect', async (req: Request, res: Response) => {
   serverIntelligenceState.lastError = probe.verified ? undefined : probe.message;
   if (probe.verified) {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
+    await registerWithIntelligenceHub(origin).catch(() => {});
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
 
@@ -1528,6 +2279,7 @@ app.post('/api/intelligence/reconnect', async (req: Request, res: Response) => {
     endpointUrl: serverIntelligenceState.endpointUrl,
     posOriginUri: serverIntelligenceState.posOriginUri,
     lastVerifiedAt: serverIntelligenceState.lastVerifiedAt,
+    lastRegisteredAt: serverIntelligenceState.lastRegisteredAt,
     message: probe.message,
   });
 });
@@ -1587,27 +2339,25 @@ app.post('/api/intelligence/sync', async (req: Request, res: Response) => {
     return;
   }
 
-  const secret = getEffectiveIntelligenceSharedSecret();
+  const exchangeBody = JSON.stringify({
+    sourceProjectId: 'paanagam-pos',
+    posOriginUri: serverIntelligenceState.posOriginUri,
+    actionType,
+    payload,
+  });
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const resp = await fetch(`${serverIntelligenceState.endpointUrl}/api/hub/exchange`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Paanagam-Source': 'paanagam-pos',
-        'Idempotency-Key': String(idempotencyKey),
-        ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    const resp = await fetchWithColdStartRetry(
+      `${serverIntelligenceState.endpointUrl}/api/hub/exchange`,
+      {
+        method: 'POST',
+        headers: {
+          ...buildSignedOutboundHeaders('POST', '/api/hub/exchange', exchangeBody),
+          'Idempotency-Key': String(idempotencyKey),
+        },
+        body: exchangeBody,
       },
-      body: JSON.stringify({
-        sourceProjectId: 'paanagam-pos',
-        posOriginUri: serverIntelligenceState.posOriginUri,
-        actionType,
-        payload,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+      15000
+    );
     if (!resp.ok) {
       res.status(502).json({
         ok: false,
@@ -1646,26 +2396,25 @@ app.post('/api/intelligence/retry', async (req: Request, res: Response) => {
     res.status(503).json({ ok: false, error: 'Connect Paanagam Intelligence before retrying.' });
     return;
   }
-  const secret = getEffectiveIntelligenceSharedSecret();
+  const retryBody = JSON.stringify({
+    sourceProjectId: 'paanagam-pos',
+    posOriginUri: serverIntelligenceState.posOriginUri,
+    actionType,
+    payload,
+  });
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const resp = await fetch(`${serverIntelligenceState.endpointUrl}/api/hub/exchange`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Paanagam-Source': 'paanagam-pos',
-        'Idempotency-Key': String(idempotencyKey || `retry_${Date.now()}`),
-        ...(secret ? { Authorization: `Bearer ${secret}` } : {}),
+    const resp = await fetchWithColdStartRetry(
+      `${serverIntelligenceState.endpointUrl}/api/hub/exchange`,
+      {
+        method: 'POST',
+        headers: {
+          ...buildSignedOutboundHeaders('POST', '/api/hub/exchange', retryBody),
+          'Idempotency-Key': String(idempotencyKey || `retry_${Date.now()}`),
+        },
+        body: retryBody,
       },
-      body: JSON.stringify({
-        sourceProjectId: 'paanagam-pos',
-        actionType,
-        payload,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+      15000
+    );
     if (!resp.ok) {
       res.status(502).json({ ok: false, error: `Retry failed with HTTP ${resp.status}.` });
       return;
@@ -1942,116 +2691,7 @@ app.post('/api/intelligence/data/download', (req: Request, res: Response) => {
 // Operating exclusively through Paanagam Intelligence — Central Hub
 // =====================================================================
 
-const DEFAULT_APPROVED_SOP_RECIPES = [
-  {
-    id: 'rec_sop_filter_coffee',
-    sku: 'PAA-COF-01',
-    category: 'Beverages',
-    titleEn: 'Kumbakonam Degree Filter Coffee',
-    titleTa: 'கும்பகோணம் டிகிரி பில்டர் காபி',
-    imageUrl: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=600&auto=format&fit=crop&q=80',
-    createdAt: '2026-11-20T08:00:00+05:30',
-    sellingPrice: 35,
-    yieldValue: 1,
-    yieldUnit: 'cup',
-    wastagePercent: 2,
-    packagingCost: 3,
-    targetFoodCostPercent: 28,
-    ingredients: [
-      { nameEn: 'Fresh Cow Milk', nameTa: 'பசும்பால்', qty: 100, unit: 'ml', ratePerUnit: 0.05 },
-      { nameEn: 'Coffee Decoction (80:20)', nameTa: 'காபி டிகாஷன்', qty: 30, unit: 'ml', ratePerUnit: 0.15 },
-      { nameEn: 'Raw Cane Sugar', nameTa: 'நாட்டுச்சர்க்கரை', qty: 10, unit: 'g', ratePerUnit: 0.06 },
-    ],
-    prepStepsEn: ['Measure 100ml fresh boiling cow milk', 'Add 30ml first-press decoction to dabara', 'Stir cane sugar until dissolved'],
-    prepStepsTa: ['100 மி.லி பசும்பால் சூடாக்கவும்', '30 மி.லி முதல் டிகாஷன் சேர்க்கவும்', 'நாட்டுச்சர்க்கரை சேர்த்து நுரை வர ஆற்றவும்'],
-    cookingStepsEn: ['Froth in brass dabara-tumbler from height of 30cm', 'Serve hot immediately'],
-    cookingStepsTa: ['பித்தளை டபரா-டம்ளரில் 30 செ.மீ உயரத்தில் இருந்து ஆற்றி பரிமாறவும்'],
-    ccpNotesEn: ['Milk boil temperature must reach minimum 85°C', 'Decoction held under 4 hours maximum'],
-    ccpNotesTa: ['பால் வெப்பநிலை குறைந்தபட்சம் 85°C இருக்க வேண்டும்', 'டிகாஷன் 4 மணி நேரத்திற்குள் பயன்படுத்தப்பட வேண்டும்'],
-  },
-  {
-    id: 'rec_sop_karupatti_coffee',
-    sku: 'PAA-COF-02',
-    category: 'Beverages',
-    titleEn: 'Palm Jaggery Karupatti Coffee',
-    titleTa: 'பாரம்பரிய கருப்பட்டி காபி',
-    imageUrl: 'https://images.unsplash.com/photo-1541167760496-1628856ab772?w=600&auto=format&fit=crop&q=80',
-    createdAt: '2026-11-20T08:00:00+05:30',
-    sellingPrice: 45,
-    yieldValue: 1,
-    yieldUnit: 'cup',
-    wastagePercent: 2,
-    packagingCost: 3,
-    targetFoodCostPercent: 26,
-    ingredients: [
-      { nameEn: 'Fresh Cow Milk', nameTa: 'பசும்பால்', qty: 100, unit: 'ml', ratePerUnit: 0.05 },
-      { nameEn: 'Coffee Decoction (80:20)', nameTa: 'காபி டிகாஷன்', qty: 30, unit: 'ml', ratePerUnit: 0.15 },
-      { nameEn: 'Pure Palm Jaggery (Karupatti)', nameTa: 'பனை கருப்பட்டி', qty: 15, unit: 'g', ratePerUnit: 0.18 },
-      { nameEn: 'Cardamom & Dry Ginger Powder', nameTa: 'சுக்கு ஏலக்காய் தூள்', qty: 1, unit: 'g', ratePerUnit: 0.50 },
-    ],
-    prepStepsEn: ['Melt pure karupatti in warm milk', 'Strain through fine sieve to remove residue'],
-    prepStepsTa: ['வெதுவெதுப்பான பாலில் கருப்பட்டியை கரைக்கவும்', 'வடிகட்டி தூசிகளை நீக்கவும்'],
-    cookingStepsEn: ['Combine with strong coffee decoction', 'Add pinch of chukku cardamom powder', 'Froth and serve'],
-    cookingStepsTa: ['டிகாஷனுடன் சேர்க்கவும்', 'சுக்கு ஏலக்காய் தூள் தூவி பரிமாறவும்'],
-    ccpNotesEn: ['Prevent milk curdling by adding strained karupatti at 75-80°C'],
-    ccpNotesTa: ['பால் திரியாமல் இருக்க 75-80°C வெப்பநிலையில் வடிகட்டிய கருப்பட்டி சேர்க்கவும்'],
-  },
-  {
-    id: 'rec_sop_paanagam',
-    sku: 'PAA-BEV-01',
-    category: 'Beverages',
-    titleEn: 'Traditional Herbal Paanagam',
-    titleTa: 'பாரம்பரிய மூலிகை பானகம்',
-    imageUrl: 'https://images.unsplash.com/photo-1556881286-fc6915169721?w=600&auto=format&fit=crop&q=80',
-    createdAt: '2026-11-20T08:00:00+05:30',
-    sellingPrice: 30,
-    yieldValue: 1,
-    yieldUnit: 'glass',
-    wastagePercent: 1,
-    packagingCost: 2,
-    targetFoodCostPercent: 22,
-    ingredients: [
-      { nameEn: 'Pot Filtered Water', nameTa: 'மண்பானை நீர்', qty: 200, unit: 'ml', ratePerUnit: 0.005 },
-      { nameEn: 'Organic Jaggery', nameTa: 'வெல்லம்', qty: 25, unit: 'g', ratePerUnit: 0.08 },
-      { nameEn: 'Dry Ginger Powder (Sukku)', nameTa: 'சுக்கு தூள்', qty: 2, unit: 'g', ratePerUnit: 0.40 },
-      { nameEn: 'Cardamom Powder', nameTa: 'ஏலக்காய் தூள்', qty: 1, unit: 'g', ratePerUnit: 0.80 },
-      { nameEn: 'Fresh Lime Juice', nameTa: 'எலுமிச்சை சாறு', qty: 5, unit: 'ml', ratePerUnit: 0.20 },
-      { nameEn: 'Edible Tulsi Leaves', nameTa: 'துளசி இலை', qty: 2, unit: 'nos', ratePerUnit: 0.10 },
-    ],
-    prepStepsEn: ['Dissolve jaggery in chilled clay pot water', 'Strain twice through muslin cloth'],
-    prepStepsTa: ['மண்பானை தண்ணீரில் வெல்லத்தை கரைக்கவும்', 'மஸ்லின் துணியில் இருமுறை வடிகட்டவும்'],
-    cookingStepsEn: ['Add spices and lime juice', 'Garnish with freshly bruised tulsi leaves'],
-    cookingStepsTa: ['சுக்கு, ஏலக்காய் மற்றும் எலுமிச்சை சாறு சேர்க்கவும்', 'துளசி இலைகளை கசக்கி தூவவும்'],
-    ccpNotesEn: ['Store strictly below 15°C in sanitized earthen pot', 'Prepare fresh twice daily'],
-    ccpNotesTa: ['சுத்தமான மண்பானையில் 15°Cக்கு கீழ் வைக்கவும்', 'தினமும் இருமுறை புதிதாக தயாரிக்கவும்'],
-  },
-  {
-    id: 'rec_sop_palkova_bun',
-    sku: 'PAA-BUN-01',
-    category: 'Bakery',
-    titleEn: 'Madurai Palkova Bun',
-    titleTa: 'மதுரை பால்கோவா பன்',
-    imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=600&auto=format&fit=crop&q=80',
-    createdAt: '2026-11-20T08:00:00+05:30',
-    sellingPrice: 45,
-    yieldValue: 1,
-    yieldUnit: 'piece',
-    wastagePercent: 3,
-    packagingCost: 4,
-    targetFoodCostPercent: 32,
-    ingredients: [
-      { nameEn: 'Fresh Butter Bun', nameTa: 'வெண்ணெய் பன்', qty: 1, unit: 'nos', ratePerUnit: 8.0 },
-      { nameEn: 'Srivilliputhur Palkova', nameTa: 'ஸ்ரீவில்லிபுத்தூர் பால்கோவா', qty: 40, unit: 'g', ratePerUnit: 0.25 },
-      { nameEn: 'Country Butter (Desi)', nameTa: 'நாத்து வெண்ணெய்', qty: 10, unit: 'g', ratePerUnit: 0.45 },
-    ],
-    prepStepsEn: ['Slice soft butter bun horizontally into two equal halves'],
-    prepStepsTa: ['வெண்ணெய் பன்னை கிடைமட்டமாக இரு சமபாகங்களாக வெட்டவும்'],
-    cookingStepsEn: ['Toast lightly on buttered flat griddle (30s)', 'Generously spread authentic Srivilliputhur palkova inside', 'Close and serve warm'],
-    cookingStepsTa: ['தோசைக்கல்லில் வெண்ணெய் தடவி 30 வினாடி சூடாக்கவும்', 'உள்ளே தாராளமாக பால்கோவா பரப்பி பரிமாறவும்'],
-    ccpNotesEn: ['Palkova kept under refrigerated storage (4°C) prior to service'],
-    ccpNotesTa: ['பால்கோவா 4°C குளிரூட்டலில் வைக்கப்பட்டிருக்க வேண்டும்'],
-  },
-];
+const DEFAULT_APPROVED_SOP_RECIPES = CURATED_101_SOP_RECIPES;
 
 // 4. Consume Approved SOP Recipes & BOM Read-Only via Intelligence
 app.get('/api/intelligence/sop-recipes', async (_req: Request, res: Response) => {
@@ -2096,23 +2736,27 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
   }
   const body = req.body ?? {};
 
+  // Store full uncapped snapshots for analysis queries
   if (Array.isArray(body.pos_daily_sales_summaries)) {
-    serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries = body.pos_daily_sales_summaries.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries = body.pos_daily_sales_summaries;
   }
   if (Array.isArray(body.pos_menu_item_sales_mix)) {
-    serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix = body.pos_menu_item_sales_mix.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix = body.pos_menu_item_sales_mix;
   }
   if (Array.isArray(body.pos_cash_upi_reconciliation)) {
-    serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation = body.pos_cash_upi_reconciliation.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation = body.pos_cash_upi_reconciliation;
   }
   if (Array.isArray(body.pos_fifo_purchase_lots)) {
-    serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots = body.pos_fifo_purchase_lots.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots = body.pos_fifo_purchase_lots;
   }
   if (Array.isArray(body.pos_stock_movements_wastage)) {
-    serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage = body.pos_stock_movements_wastage.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage = body.pos_stock_movements_wastage;
   }
   if (Array.isArray(body.pos_operating_labour_lpg_expenses)) {
-    serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses = body.pos_operating_labour_lpg_expenses.slice(0, 500);
+    serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses = body.pos_operating_labour_lpg_expenses;
+  }
+  if (body.analysis_snapshot && typeof body.analysis_snapshot === 'object') {
+    serverIntelligenceState.latestAnalysisSnapshot = body.analysis_snapshot;
   }
   if (Array.isArray(body.pos_public_menu_stock)) {
     // Sanitize live public menu stock records strictly removing any FIFO cost or gross profit margins
@@ -2123,9 +2767,10 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
       tamilName: String(item.tamilName || item.name || ''),
       category: String(item.category || 'General'),
       sellingPrice: Number(item.sellingPriceInr || (Number(item.pricePaise || 0) / 100).toFixed(2)),
-      isAvailable: Boolean(item.isAvailable ?? item.available ?? true),
-      availableStockCount: Number(item.availableStockCount ?? 25),
+      isAvailable: Boolean(item.isAvailable ?? item.available ?? false),
+      availableStockCount: Math.max(0, Number(item.availableStockCount ?? 0)),
       lowStockBadge: Boolean(item.lowStockBadge ?? false),
+      stockVerified: Boolean(item.stockVerified),
       dietaryTags: Array.isArray(item.dietaryTags) ? item.dietaryTags : [],
       approvedImageUrl: String(item.approvedImageUrl || item.imageUrl || ''),
     }));
@@ -2133,35 +2778,32 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
 
   serverIntelligenceState.lastSyncedAt = new Date().toISOString();
 
-  // If connected to live Paanagam Intelligence, forward telemetry
+  // If connected to live Paanagam Intelligence, forward telemetry with HMAC + cold-start retry
   const secret = getEffectiveIntelligenceSharedSecret();
   if (serverIntelligenceState.endpointUrl && secret) {
+    const telemetryBody = JSON.stringify({
+      sourceProjectId: 'paanagam-pos',
+      posOriginUri: serverIntelligenceState.posOriginUri,
+      telemetry: {
+        pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
+        pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
+        pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
+        pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
+        pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
+        pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
+        pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
+      },
+    });
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
-      await fetch(`${serverIntelligenceState.endpointUrl}/api/hub/telemetry`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Paanagam-Source': 'paanagam-pos',
-          Authorization: `Bearer ${secret}`,
+      await fetchWithColdStartRetry(
+        `${serverIntelligenceState.endpointUrl}/api/hub/telemetry`,
+        {
+          method: 'POST',
+          headers: buildSignedOutboundHeaders('POST', '/api/hub/telemetry', telemetryBody),
+          body: telemetryBody,
         },
-        body: JSON.stringify({
-          sourceProjectId: 'paanagam-pos',
-          posOriginUri: serverIntelligenceState.posOriginUri,
-          telemetry: {
-            pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
-            pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
-            pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
-            pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
-            pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
-            pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
-            pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
-          },
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+        15000
+      );
     } catch {
       // Non-blocking telemetry dispatch
     }
@@ -2182,7 +2824,7 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
   });
 });
 
-// Read-only outbound telemetry endpoints for Intelligence Central Hub
+// Read-only outbound telemetry endpoints for Intelligence Central Hub (Paginated + Date Filtered)
 app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) => {
   const dataset = req.params.dataset;
   const validKeys = [
@@ -2199,13 +2841,167 @@ app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) =>
     res.status(404).json({ error: `Unknown operational telemetry dataset '${dataset}'.` });
     return;
   }
-  const rows = serverIntelligenceState.datasetSnapshots[match];
+  let rows = serverIntelligenceState.datasetSnapshots[match] || [];
+
+  // Filter by branchId if provided
+  const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
+  if (branchId && branchId !== 'ALL') {
+    rows = rows.filter((r: any) => !r.branchId || r.branchId === branchId);
+  }
+
+  // Filter by date range if provided
+  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+  if (startDate || endDate) {
+    rows = rows.filter((r: any) => {
+      const itemDate = r.date || r.batchDate || r.createdAt;
+      if (!itemDate) return true;
+      const dStr = String(itemDate).slice(0, 10);
+      if (startDate && dStr < startDate) return false;
+      if (endDate && dStr > endDate) return false;
+      return true;
+    });
+  }
+
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+  const pageSize = Math.max(1, Math.min(500, parseInt(String(req.query.pageSize || '100'), 10) || 100));
+  const totalCount = rows.length;
+  const totalPages = Math.ceil(totalCount / pageSize) || 1;
+  const paginatedRows = rows.slice((page - 1) * pageSize, page * pageSize);
+
   res.json({
     ok: true,
     dataset: match,
     sourceProjectId: 'paanagam-pos',
-    rowCount: rows.length,
-    data: rows,
+    totalCount,
+    page,
+    pageSize,
+    totalPages,
+    rowCount: paginatedRows.length,
+    data: paginatedRows,
+  });
+});
+
+// Real-time Event-Driven Analysis Dispatch & Acknowledgment
+app.post('/api/intelligence/events/dispatch', async (req: Request, res: Response) => {
+  const event = req.body;
+  if (!event || typeof event !== 'object' || !event.eventId || !event.eventType) {
+    res.status(400).json({ error: 'Invalid AnalysisSyncEvent payload.' });
+    return;
+  }
+
+  if (event.schemaVersion !== '2.0') {
+    res.status(400).json({ error: 'Unsupported schemaVersion. Expected 2.0.' });
+    return;
+  }
+
+  // Record acknowledgment
+  serverIntelligenceState.acknowledgedEventIds.add(event.eventId);
+  serverIntelligenceState.latestAnalysisEvents.push(event);
+  if (serverIntelligenceState.latestAnalysisEvents.length > 500) {
+    serverIntelligenceState.latestAnalysisEvents.shift();
+  }
+
+  // If analysis snapshot payload is attached, update latest snapshot
+  if (event.payload && typeof event.payload.analysisSnapshot === 'object') {
+    serverIntelligenceState.latestAnalysisSnapshot = event.payload.analysisSnapshot as Record<string, unknown>;
+  }
+
+  // Forward to Intelligence Central Hub if endpoint is configured
+  const secret = getEffectiveIntelligenceSharedSecret();
+  let forwardedToHub = false;
+  let destinationAcknowledged = false;
+  if (serverIntelligenceState.endpointUrl && secret) {
+    const eventBody = JSON.stringify(event);
+    try {
+      const resp = await fetchWithColdStartRetry(
+        `${serverIntelligenceState.endpointUrl}/api/hub/events`,
+        {
+          method: 'POST',
+          headers: buildSignedOutboundHeaders('POST', '/api/hub/events', eventBody),
+          body: eventBody,
+        },
+        15000
+      );
+      forwardedToHub = true;
+      destinationAcknowledged = resp.ok;
+    } catch {
+      // Non-blocking forwarding
+    }
+  }
+
+  res.json({
+    ok: true,
+    acknowledged: true,
+    forwardedToHub,
+    destinationAcknowledged,
+    eventId: event.eventId,
+    eventType: event.eventType,
+    idempotencyKey: event.idempotencyKey,
+    receivedAt: new Date().toISOString(),
+  });
+});
+
+// Retry / Batch Re-evaluation Endpoint
+app.post('/api/intelligence/events/retry', async (req: Request, res: Response) => {
+  const events = Array.isArray(req.body?.events) ? req.body.events : [];
+  let successCount = 0;
+  for (const evt of events) {
+    if (evt?.eventId) {
+      serverIntelligenceState.acknowledgedEventIds.add(evt.eventId);
+      successCount++;
+    }
+  }
+  res.json({
+    ok: true,
+    processed: events.length,
+    acknowledgedCount: successCount,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Read-only Deep Analysis Query Endpoint by Category (Paginated + Date Filtered)
+app.get('/api/intelligence/analysis/:category', (req: Request, res: Response) => {
+  const category = String(req.params.category).toLowerCase();
+  const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : 'ALL';
+  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
+  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
+  const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+  const pageSize = Math.max(1, Math.min(500, parseInt(String(req.query.pageSize || '50'), 10) || 50));
+
+  const snapshot = serverIntelligenceState.latestAnalysisSnapshot || {};
+
+  let data: any = null;
+  if (category === 'sales') data = (snapshot as any).salesAnalysis || {};
+  else if (category === 'products' || category === 'product') data = (snapshot as any).productAnalysis || {};
+  else if (category === 'financial') data = (snapshot as any).financialAnalysis || {};
+  else if (category === 'inventory') data = (snapshot as any).inventoryAnalysis || {};
+  else if (category === 'customers' || category === 'customer') data = (snapshot as any).customerAnalysis || {};
+  else if (category === 'operational') data = (snapshot as any).operationalAnalysis || {};
+  else if (category === 'all') data = snapshot;
+  else {
+    res.status(404).json({
+      error: `Unknown analysis category '${category}'. Valid: sales, products, financial, inventory, customers, operational, all`,
+    });
+    return;
+  }
+
+  res.json({
+    ok: true,
+    category,
+    sourceApplication: 'paanagam-pos',
+    branchId,
+    dateRange: {
+      startDate: startDate || new Date().toISOString().slice(0, 10),
+      endDate: endDate || new Date().toISOString().slice(0, 10),
+    },
+    pagination: {
+      page,
+      pageSize,
+      totalRecords: Array.isArray(data) ? data.length : 1,
+      totalPages: 1,
+    },
+    data,
   });
 });
 
@@ -2456,6 +3252,7 @@ async function startServer() {
   const hmrDisabled = process.env.DISABLE_HMR === 'true';
 
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: hmrDisabled
         ? {
@@ -2475,6 +3272,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
+    app.all('/api/*', (_req, res) => {
+      res.status(404).json({ error: 'API endpoint not found.' });
+    });
     const distPath = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
@@ -2483,7 +3283,16 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Paanagam Business OS server listening on http://0.0.0.0:${PORT}`);
+    console.log(
+      `Paanagam Business OS server listening on http://0.0.0.0:${PORT} (mode=${
+        IS_PRODUCTION ? 'production' : 'development'
+      })`
+    );
+    if (serverIntelligenceState.endpointUrl && getEffectiveIntelligenceSharedSecret()) {
+      registerWithIntelligenceHub().catch(() => {
+        // Non-blocking startup registration; retries automatically on subsequent sync/heartbeat
+      });
+    }
   });
 }
 

@@ -89,12 +89,36 @@ export function createWorkspaceBackupSnapshot(params: {
   return snapshot;
 }
 
+const memoryBackupStore = new Map<string, string>();
+
+function readBackupStorage(key: string): string | null {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(key);
+    }
+  } catch {
+    // Fall back to in-memory store
+  }
+  return memoryBackupStore.get(key) ?? null;
+}
+
+function writeBackupStorage(key: string, value: string): void {
+  memoryBackupStore.set(key, value);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, value);
+    }
+  } catch {
+    // In-memory store retains snapshot for tests/SSR
+  }
+}
+
 export function savePreUpgradeBackupIfMissing(
   payload: WorkspaceBackupPayload,
   actorUid = 'system'
 ): WorkspaceBackupSnapshot {
   try {
-    const existingRaw = localStorage.getItem(PRE_UPGRADE_STORAGE_KEY);
+    const existingRaw = readBackupStorage(PRE_UPGRADE_STORAGE_KEY);
     if (existingRaw) {
       return JSON.parse(existingRaw) as WorkspaceBackupSnapshot;
     }
@@ -107,20 +131,16 @@ export function savePreUpgradeBackupIfMissing(
     payload,
     encrypted: false,
   });
-  try {
-    localStorage.setItem(PRE_UPGRADE_STORAGE_KEY, JSON.stringify(snap));
-  } catch {
-    // Storage unavailable in SSR/tests
-  }
+  writeBackupStorage(PRE_UPGRADE_STORAGE_KEY, JSON.stringify(snap));
   return snap;
 }
 
 export function loadSavedBackupSnapshots(): WorkspaceBackupSnapshot[] {
   const list: WorkspaceBackupSnapshot[] = [];
   try {
-    const pre = localStorage.getItem(PRE_UPGRADE_STORAGE_KEY);
+    const pre = readBackupStorage(PRE_UPGRADE_STORAGE_KEY);
     if (pre) list.push(JSON.parse(pre) as WorkspaceBackupSnapshot);
-    const saved = localStorage.getItem(LATEST_BACKUP_STORAGE_KEY);
+    const saved = readBackupStorage(LATEST_BACKUP_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
@@ -143,7 +163,7 @@ export function persistBackupSnapshot(snapshot: WorkspaceBackupSnapshot): void {
       (s) => s.backupId !== snapshot.backupId && !s.label.startsWith('Pre-Ecosystem')
     );
     const next = [snapshot, ...existing].slice(0, 8);
-    localStorage.setItem(LATEST_BACKUP_STORAGE_KEY, JSON.stringify(next));
+    writeBackupStorage(LATEST_BACKUP_STORAGE_KEY, JSON.stringify(next));
   } catch {
     // Ignore
   }

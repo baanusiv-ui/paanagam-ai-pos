@@ -181,6 +181,7 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
       netSellingPricePaise: 4286,
       orderType: 'DINE_IN',
       sizeVariant: 'REGULAR',
+      referenceDateIso: '2026-11-25',
     });
     const takeawayLargeCost = calculateMultiLevelRecipeCosting({
       recipe: kaapiRec,
@@ -191,6 +192,7 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
       netSellingPricePaise: 6190,
       orderType: 'TAKEAWAY',
       sizeVariant: 'LARGE',
+      referenceDateIso: '2026-11-25',
     });
 
     expect(dineInCost.usedLiveSemiFinishedStock).toBe(true);
@@ -225,6 +227,7 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
       referenceId: 'BILL-TEST-SF',
       idempotencyPrefix: 'TX-SF',
       actorUid: 'u_cashier',
+      referenceDateIso: '2026-11-25',
     });
 
     expect(
@@ -302,6 +305,7 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
       referenceId: sale.billNumber,
       idempotencyPrefix: 'TX-CANCEL',
       actorUid: 'u_cashier',
+      referenceDateIso: '2026-11-25',
     });
 
     // Before preparation (kdsStatus === 'NEW') -> restore usable stock

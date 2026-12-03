@@ -31,6 +31,7 @@ import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
 import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
 import { IntegrationCentre } from './IntegrationCentre';
 import { BackupRestorePreview } from '../services/backupRecoveryService';
+import { getApiAuthHeaders } from '../lib/apiClient';
 
 export const ComplianceBranchesFranchiseModule: React.FC<{
   mode: 'compliance_licences' | 'branch_management' | 'franchise_management';
@@ -392,11 +393,16 @@ interface ServerVaultStatus {
 
 export const IntegrationControlModule: React.FC = () => {
   const {
+    isOnline,
     sessionUser,
     whatsappConfig,
     whatsappOutbox,
     branches,
     intelligenceConnection,
+    intelligenceSyncQueue,
+    realtimeSyncState,
+    retryRealtimeAnalysisSync,
+    retryFailedIntelligenceSync,
     updateWhatsAppConfig,
     toggleWhatsAppAutomation,
     disableAllWhatsAppAutomations,
@@ -409,6 +415,7 @@ export const IntegrationControlModule: React.FC = () => {
     isSyncingSops,
     syncRemoteSops,
   } = useBusinessOS();
+  const [retryingAllBanner, setRetryingAllBanner] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
     'ECOSYSTEM_HUB' | 'WHATSAPP_CONFIG' | 'BRAND_LOYALTY' | 'WHATSAPP_DASHBOARD' | 'WHATSAPP_CHATBOT' | 'OTHER_INTEGRATIONS'
@@ -429,7 +436,7 @@ export const IntegrationControlModule: React.FC = () => {
   const refreshServerStatus = async () => {
     try {
       const resp = await fetch('/api/integrations/whatsapp/status', {
-        headers: { 'x-paanagam-role': sessionUser?.role || 'CASHIER' },
+        headers: getApiAuthHeaders({ 'x-paanagam-role': sessionUser?.role || 'CASHIER' }),
       });
       if (resp.ok) {
         const data = (await resp.json()) as ServerVaultStatus;
@@ -487,10 +494,10 @@ export const IntegrationControlModule: React.FC = () => {
     try {
       const resp = await fetch('/api/integrations/whatsapp/test', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
       });
       const data = await resp.json();
       setTestResult(
@@ -509,10 +516,10 @@ export const IntegrationControlModule: React.FC = () => {
     try {
       const resp = await fetch('/api/integrations/whatsapp/reconnect', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
-        },
+        }),
       });
       const data = await resp.json();
       setTestResult(data.ok ? data.message : data.error || 'Authorization refresh failed.');
@@ -536,11 +543,11 @@ export const IntegrationControlModule: React.FC = () => {
     try {
       const resp = await fetch('/api/integrations/whatsapp/send-test', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
           'x-paanagam-uid': sessionUser?.uid || 'admin',
-        },
+        }),
         body: JSON.stringify({
           recipientPhone: phoneCheck.e164,
           consentVerified: true,
@@ -645,6 +652,69 @@ export const IntegrationControlModule: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Live Intelligence Synchronization Status Strip (Visible across all Integration Control tabs) */}
+      {(() => {
+        const failedRealtime = realtimeSyncState.pendingEvents?.length ?? realtimeSyncState.pendingQueueLength;
+        const failedHub = intelligenceSyncQueue.filter((q) => q.status !== 'SYNCED').length;
+        const totalFailed = failedRealtime + failedHub;
+        const lastUpdateTs =
+          realtimeSyncState.lastSuccessfulTransferAt ||
+          realtimeSyncState.lastBusinessUpdateAt ||
+          intelligenceConnection.lastSyncedAt;
+
+        return (
+          <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span
+                className={`px-2.5 py-1 rounded font-mono font-semibold text-[11px] ${
+                  !isOnline
+                    ? 'bg-red-500/15 text-red-700 dark:text-red-300 border border-red-500/30'
+                    : totalFailed > 0 || realtimeSyncState.status === 'ERROR'
+                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
+                    : 'bg-[#1E4D3B]/10 text-[#1E4D3B] dark:bg-[#1E4D3B]/30 dark:text-[#6EE7B7] border border-[#1E4D3B]/30'
+                }`}
+              >
+                {!isOnline
+                  ? 'OFFLINE'
+                  : realtimeSyncState.isRetrying
+                  ? 'SYNC RETRYING'
+                  : totalFailed > 0
+                  ? `SYNC DEGRADED (${totalFailed} FAILED/QUEUED)`
+                  : `SYNC CONNECTED (${intelligenceConnection.status})`}
+              </span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2] font-mono-tabular">
+                Last Update:{' '}
+                <strong className="text-[#231917] dark:text-[#F5EFEA]">
+                  {lastUpdateTs ? formatISTTime(lastUpdateTs) : 'Awaiting POS event'}
+                </strong>
+              </span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2] font-mono-tabular">
+                Failed Events:{' '}
+                <strong className={totalFailed > 0 ? 'text-red-600 dark:text-red-400' : 'text-[#1E4D3B] dark:text-[#6EE7B7]'}>
+                  {totalFailed}
+                </strong>
+              </span>
+            </div>
+
+            {totalFailed > 0 && (
+              <button
+                type="button"
+                disabled={retryingAllBanner}
+                onClick={async () => {
+                  setRetryingAllBanner(true);
+                  await Promise.all([retryRealtimeAnalysisSync(), retryFailedIntelligenceSync()]);
+                  setRetryingAllBanner(false);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-[#6B1D2F] text-white font-semibold flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${retryingAllBanner ? 'animate-spin' : ''}`} />
+                Retry All ({totalFailed})
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {activeTab === 'ECOSYSTEM_HUB' && <IntegrationCentre />}
 

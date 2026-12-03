@@ -180,12 +180,17 @@ service cloud.firestore {
 
     function isValidIngredient(data) {
       return data.keys().hasAll(['id', 'code', 'name', 'defaultClassification', 'unit', 'reorderLevel', 'updatedByUid', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'code', 'name', 'defaultClassification', 'unit', 'reorderLevel', 'updatedByUid', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'code', 'name', 'defaultClassification', 'unit', 'purchaseUnit', 'storageUnit', 'consumptionUnit', 'purchaseToStorageFactor', 'active', 'reorderLevel', 'updatedByUid', 'updatedAt']) &&
         data.id is string && data.id.size() <= 64 &&
         data.code is string && data.code.size() <= 32 &&
         data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
-        data.defaultClassification in ['PRIMARY', 'SECONDARY', 'RAW_MATERIAL', 'SEMI_FINISHED', 'FINISHED_PRODUCT', 'OPTIONAL', 'CONSUMABLE', 'PACKAGING'] &&
-        data.unit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs'] &&
+        data.defaultClassification in ['PRIMARY', 'SECONDARY', 'RAW_MATERIAL', 'SEMI_FINISHED', 'FINISHED_PRODUCT', 'PURCHASED_FINISHED', 'PRODUCED_FINISHED', 'OPTIONAL', 'CONSUMABLE', 'PACKAGING', 'CLEANING_HOUSEKEEPING'] &&
+        data.unit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs', 'tray', 'portion', 'piece'] &&
+        (!('purchaseUnit' in data) || data.purchaseUnit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs', 'tray', 'portion', 'piece']) &&
+        (!('storageUnit' in data) || data.storageUnit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs', 'tray', 'portion', 'piece']) &&
+        (!('consumptionUnit' in data) || data.consumptionUnit in ['kg', 'g', 'l', 'ml', 'nos', 'pkt', 'box', 'pcs', 'tray', 'portion', 'piece']) &&
+        (!('purchaseToStorageFactor' in data) || (data.purchaseToStorageFactor is number && data.purchaseToStorageFactor > 0)) &&
+        (!('active' in data) || data.active is bool) &&
         data.reorderLevel is int && data.reorderLevel >= 0 &&
         data.updatedByUid is string && data.updatedByUid == request.auth.uid && data.updatedByUid.size() <= 128 &&
         data.updatedAt is string && data.updatedAt.size() <= 64;
@@ -239,7 +244,7 @@ service cloud.firestore {
         data.idempotencyKey is string && data.idempotencyKey.size() <= 180 &&
         data.branchId is string && data.branchId.size() <= 64 &&
         data.ingredientId is string && data.ingredientId.size() <= 64 &&
-        data.movementType in ['GRN_RECEIVE', 'POS_CONSUME', 'POS_REVERSAL', 'PRODUCTION_CONSUME', 'PRODUCTION_OUTPUT', 'WASTAGE', 'ADJUSTMENT'] &&
+        data.movementType in ['GRN_IN', 'GRN_RECEIVE', 'POS_CONSUME', 'POS_REVERSAL', 'PRODUCTION_CONSUME', 'PRODUCTION_OUTPUT', 'WASTAGE', 'ADJUSTMENT'] &&
         data.qtyDeltaBase is number &&
         data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
         data.createdAt is string && data.createdAt.size() <= 64;

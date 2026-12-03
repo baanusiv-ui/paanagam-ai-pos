@@ -53,8 +53,8 @@ export type ModuleId =
   | 'system_admin'
   | 'customer_website';
 
-export type UnitOfMeasure = 'kg' | 'g' | 'l' | 'ml' | 'nos' | 'pkt' | 'box';
-export type LegacyUnitOfMeasure = UnitOfMeasure | 'pcs';
+export type UnitOfMeasure = 'kg' | 'g' | 'l' | 'ml' | 'nos' | 'pkt' | 'box' | 'tray' | 'portion';
+export type LegacyUnitOfMeasure = UnitOfMeasure | 'pcs' | 'piece';
 export type UnitDimension = 'WEIGHT' | 'VOLUME' | 'COUNT';
 
 export type IngredientClassification =
@@ -63,9 +63,12 @@ export type IngredientClassification =
   | 'RAW_MATERIAL'
   | 'SEMI_FINISHED'
   | 'FINISHED_PRODUCT'
+  | 'PURCHASED_FINISHED'
+  | 'PRODUCED_FINISHED'
   | 'OPTIONAL'
   | 'CONSUMABLE'
-  | 'PACKAGING';
+  | 'PACKAGING'
+  | 'CLEANING_HOUSEKEEPING';
 
 export type ProductSizeVariant = 'SMALL' | 'REGULAR' | 'LARGE';
 
@@ -130,21 +133,33 @@ export interface Product {
   modifierBomRules?: ModifierBomRule[];
 }
 
+export type IngredientCostStatus =
+  | 'VERIFIED_GRN'
+  | 'ESTIMATED_FROM_SOP'
+  | 'COSTED'
+  | 'UNCOSTED'
+  | 'ESTIMATED_SOP';
+
 export interface Ingredient {
   id: string;
   code?: string;
   name: string;
   tamilName: string;
-  unit: LegacyUnitOfMeasure; // Primary storage base unit ('g', 'ml', 'nos', 'pcs', etc.)
+  aliases?: string[];
+  compositionOrGrade?: string;
+  unit: LegacyUnitOfMeasure; // Primary storage base unit ('g', 'ml', 'nos', 'portion', etc.)
   defaultClassification?: IngredientClassification;
   supplierId?: string;
   purchasePricePaise?: number; // Price per purchaseUnit
+  pricePerStorageUnitPaise?: number; // High-precision fractional paise per storage unit
+  costStatus?: IngredientCostStatus;
+  estimatedSopCostPaise?: number;
   purchaseUnit?: UnitOfMeasure;
   storageUnit?: UnitOfMeasure;
   consumptionUnit?: UnitOfMeasure;
   /** How many storageUnits are in 1 purchaseUnit (e.g., 1 kg = 1000 g, 1 pkt = 500 g, 1 box = 100 nos) */
   purchaseToStorageFactor?: number;
-  /** How many consumptionUnits are in 1 storageUnit (e.g., 1 when storageUnit === consumptionUnit) */
+  /** How many consumptionUnits are in 1 storageUnit (e.g., 1 when storageUnit === consumptionUnit, or 2 portions per piece) */
   storageToConsumptionFactor?: number;
   /** Explicit ingredient-specific density for Weight <-> Volume conversions ONLY */
   weightToVolumeFactorGramsPerMl?: number;
@@ -153,9 +168,16 @@ export interface Ingredient {
   minStock?: number;
   reorderLevel: number;
   safetyStock: number;
+  leadTimeDays?: number;
+  shelfLifeDays?: number;
   category: string;
   perishable: boolean;
   semiFinishedRecipeId?: string;
+  sopSourceIngredientId?: string;
+  sourceRecipeId?: string;
+  sourceRecipeVersion?: number;
+  active?: boolean;
+  deactivatedAt?: string;
   locallyModified?: boolean;
   syncedFromSopKey?: string;
 }
@@ -171,6 +193,9 @@ export interface IngredientCostSnapshot {
   source: string;
 }
 
+export type PurchaseBatchStatus = 'ACTIVE' | 'QUARANTINED' | 'REJECTED' | 'EXPIRED';
+export type BatchStatus = PurchaseBatchStatus;
+
 export interface PurchaseBatch {
   id: string;
   branchId: string;
@@ -179,11 +204,16 @@ export interface PurchaseBatch {
   batchCode: string;
   initialQty: number;
   remainingQty: number;
-  unitCostPaise: number; // paise per storage base unit
+  unitCostPaise: number; // paise per storage base unit (preserves fractional decimals)
+  unitCostMicroPaise?: number;
+  originalInvoiceTotalPaise?: number;
+  remainingInvoiceValuePaise?: number;
   receivedAt: string;
   expiryDate?: string;
+  status?: PurchaseBatchStatus;
   sourceType?: 'PURCHASE' | 'PRODUCTION' | 'OPENING';
   productionBatchId?: string;
+  idempotencyKey?: string;
 }
 
 export interface FIFOAllocation {
@@ -384,9 +414,11 @@ export interface FinishedGoodsBatch {
   recipeId: string;
   batchNumber: string;
   initialQty: number;
+  qtyProduced?: number;
   qtyAvailable: number;
   unitCostPaise: number;
   expiryDate: string;
+  status?: PurchaseBatchStatus;
   productionBatchId?: string;
   producedAt: string;
 }
@@ -463,6 +495,7 @@ export interface SaleItem {
   taxPaise: number;
   lineTotalPaise: number;
   fifoCostPaise: number;
+  costed?: boolean;
   historicalIngredientCostPaise?: number;
   historicalPackagingCostPaise?: number;
   historicalOverheadPaise?: number;
@@ -975,7 +1008,63 @@ export type IntelligenceSyncDataset =
   | 'POS_PUBLIC_MENU_STOCK'
   | 'SOP_APPROVED_RECIPES'
   | 'WEBSITE_ORDERS'
-  | 'WHATSAPP_OUTBOX';
+  | 'WHATSAPP_OUTBOX'
+  | 'POS_SALES_ANALYSIS'
+  | 'POS_PRODUCT_ANALYSIS'
+  | 'POS_FINANCIAL_ANALYSIS'
+  | 'POS_INVENTORY_ANALYSIS'
+  | 'POS_CUSTOMER_ANALYSIS'
+  | 'POS_OPERATIONAL_ANALYSIS'
+  | 'POS_FULL_ANALYSIS';
+
+export type AnalysisSyncEventType =
+  | 'pos.sale.completed'
+  | 'pos.sale.updated'
+  | 'pos.sale.refunded'
+  | 'pos.expense.updated'
+  | 'pos.purchase.updated'
+  | 'pos.inventory.updated'
+  | 'pos.wastage.updated'
+  | 'pos.payment.reconciled'
+  | 'pos.shift.closed'
+  | 'pos.customer.updated'
+  | 'pos.analysis.updated';
+
+export interface AnalysisSyncEvent {
+  eventId: string;
+  eventType: AnalysisSyncEventType;
+  sourceApplication: 'paanagam-pos';
+  destinationApplication: 'paanagam-intelligence';
+  firebaseProjectId: 'cryptic-form-279508';
+  firestoreDatabaseId: 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3';
+  outletId: string;
+  datasetName: string;
+  recordId: string;
+  recordVersion: number;
+  changedAt: string;
+  operationType: 'CREATE' | 'UPDATE' | 'DELETE' | 'REFUND' | 'RECONCILE';
+  affectedDateRange: { startDate: string; endDate: string };
+  schemaVersion: '2.0';
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  lastError?: string;
+  retryAttempts?: number;
+  lastAttemptAt?: string;
+}
+
+export interface RealtimeAnalysisSyncState {
+  status: IntelligenceHubStatus;
+  lastBusinessUpdateAt: string | null;
+  lastSuccessfulTransferAt: string | null;
+  latestAcknowledgedEventId: string | null;
+  latestAcknowledgedEventType: AnalysisSyncEventType | null;
+  failedEventsCount: number;
+  isRetrying: boolean;
+  pendingQueueLength: number;
+  autoSyncEnabled: boolean;
+  lastError?: string;
+  pendingEvents?: AnalysisSyncEvent[];
+}
 
 export interface IntelligenceConnectionRecord {
   id: 'default';
@@ -1328,5 +1417,89 @@ export interface WorkspaceBackupSnapshot {
   };
   payloadJson: string;
 }
+
+// =====================================================================
+// CANONICAL INGREDIENT MAPPING EXCEPTIONS & SAFE MIGRATION AUDIT
+// =====================================================================
+
+export type IngredientExceptionReason =
+  | 'INVALID_UNIT'
+  | 'INCOMPATIBLE_UNIT_DIMENSION'
+  | 'AMBIGUOUS_DUPLICATE'
+  | 'GRADE_OR_COMPOSITION_CONFLICT'
+  | 'DIFFERENT_GRADE_MISMATCH'
+  | 'COMBINED_INGREDIENT'
+  | 'COMBINED_INGREDIENT_DESCRIPTION'
+  | 'MISSING_FIELDS'
+  | 'MISSING_PURCHASE_COST'
+  | 'UNMAPPED_RECIPE_INGREDIENT';
+
+export interface IngredientMappingException {
+  id: string;
+  sourceRecipeId: string;
+  sourceRecipeTitle: string;
+  sourceIngredientNameEn: string;
+  sourceIngredientNameTa?: string;
+  sopSourceIngredientId?: string;
+  sourceQty?: number;
+  sourceUnit?: string;
+  rawQty?: number;
+  rawUnit?: string;
+  rawRatePerUnit?: number;
+  reason: IngredientExceptionReason;
+  detail: string;
+  candidateIngredientIds: string[];
+  suggestedClassification?: IngredientClassification;
+  status: 'OPEN' | 'RESOLVED' | 'DISMISSED' | 'IGNORED';
+  resolutionAction?: 'MAP_EXISTING' | 'CREATE_SEPARATE' | 'KEEP_AS_PREMIX' | 'DISMISS';
+  resolvedIngredientId?: string;
+  resolvedByUid?: string;
+  resolvedAt?: string;
+  createdAt: string;
+}
+
+export interface IngredientDuplicateCandidate {
+  candidateId: string;
+  ingredientIds: string[];
+  names: string[];
+  reason: 'EXACT_DUPLICATE' | 'ALIAS_MATCH' | 'GRADE_CONFLICT' | 'INCOMPATIBLE_UNITS';
+  canAutoMerge: boolean;
+  recommendation: string;
+}
+
+export interface IngredientMigrationReport {
+  generatedAt: string;
+  dryRun: boolean;
+  backupId?: string;
+  beforeCounts: {
+    ingredients: number;
+    activeIngredients: number;
+    batches: number;
+    expiredBatches: number;
+    uncostedIngredients: number;
+    recipes: number;
+    mappingExceptions: number;
+    totalStockValuePaise: number;
+  };
+  afterCounts: {
+    ingredients: number;
+    activeIngredients: number;
+    batches: number;
+    expiredBatches: number;
+    uncostedIngredients: number;
+    recipes: number;
+    mappingExceptions: number;
+    totalStockValuePaise: number;
+  };
+  duplicateCandidates: IngredientDuplicateCandidate[];
+  uncostedIngredients: string[];
+  estimatedCostIngredients: string[];
+  invalidUnitIngredients: { ingredientId: string; name: string; issues: string[] }[];
+  expiredBatches: { batchId: string; batchCode: string; ingredientId: string; expiryDate: string; remainingQty: number }[];
+  missingOrBrokenBomIngredients: { recipeId: string; recipeName: string; ingredientId: string; issue: string }[];
+  combinedDescriptions: { ingredientId: string; name: string; suggestion: 'KEEP_AS_PREMIX' | 'SPLIT_CANDIDATE' }[];
+  stockValuationPreserved: boolean;
+}
+
 
 

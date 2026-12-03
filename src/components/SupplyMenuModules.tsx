@@ -1,16 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
+  Ban,
   Check,
+  CheckCircle2,
   ChefHat,
   ClipboardCheck,
   Copy,
+  Download,
+  Factory,
   History,
   Layers,
+  Package,
   PackagePlus,
   Plus,
+  RefreshCw,
+  ShieldAlert,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
@@ -20,9 +29,22 @@ import {
   computeInventoryPlanningMetrics,
   computeTheoreticalVsActualVariance,
 } from '../engines/bomEngine';
-import { computeMenuEngineeringMatrix } from '../engines/menuEngineeringEngine';
-import { SUPPORTED_UNITS, normalizeUnit } from '../engines/unitConversionEngine';
 import {
+  getBatchRemainingValuePaise,
+  getIngredientUnitCostInfoFIFO,
+  isBatchEligibleForConsumption,
+  isBatchExpired,
+} from '../engines/fifoEngine';
+import { computeMenuEngineeringMatrix } from '../engines/menuEngineeringEngine';
+import {
+  SUPPORTED_UNITS,
+  convertUnitQty,
+  getUnitDimension,
+  normalizeUnit,
+  parseUnitOfMeasure,
+} from '../engines/unitConversionEngine';
+import {
+  BatchStatus,
   Ingredient,
   IngredientClassification,
   OrderType,
@@ -42,14 +64,17 @@ import {
 } from '../utils/rbac';
 
 const CLASSIFICATIONS: { value: IngredientClassification; label: string }[] = [
-  { value: 'PRIMARY', label: 'Primary Ingredient' },
-  { value: 'SECONDARY', label: 'Secondary Ingredient' },
   { value: 'RAW_MATERIAL', label: 'Raw Material' },
   { value: 'SEMI_FINISHED', label: 'Semi-Finished Ingredient' },
-  { value: 'FINISHED_PRODUCT', label: 'Finished Product' },
-  { value: 'OPTIONAL', label: 'Optional Ingredient' },
-  { value: 'CONSUMABLE', label: 'Consumable' },
+  { value: 'PURCHASED_FINISHED', label: 'Purchased Finished Product' },
+  { value: 'PRODUCED_FINISHED', label: 'Internally Produced Finished' },
+  { value: 'FINISHED_PRODUCT', label: 'Finished Product (Legacy)' },
   { value: 'PACKAGING', label: 'Packaging Material' },
+  { value: 'CONSUMABLE', label: 'Consumable' },
+  { value: 'CLEANING_HOUSEKEEPING', label: 'Cleaning & Housekeeping' },
+  { value: 'PRIMARY', label: 'Primary Ingredient (Recipe)' },
+  { value: 'SECONDARY', label: 'Secondary Ingredient (Recipe)' },
+  { value: 'OPTIONAL', label: 'Optional Ingredient (Recipe)' },
 ];
 
 const WASTAGE_CATEGORIES: { value: WastageCategory; label: string }[] = [
@@ -63,76 +88,241 @@ const WASTAGE_CATEGORIES: { value: WastageCategory; label: string }[] = [
   { value: 'MISSING_STOCK', label: 'Missing Stock' },
 ];
 
+type InventoryTab =
+  | 'overview'
+  | 'master'
+  | 'batches'
+  | 'semi_finished'
+  | 'finished'
+  | 'audit'
+  | 'ledger'
+  | 'exceptions';
+
 export const InventoryModule: React.FC = () => {
   const {
     sessionUser,
     ingredients,
     costSnapshots,
     batches,
+    productionBatches,
+    finishedGoodsBatches,
     stockMovements,
     physicalCounts,
     suppliers,
     selectedBranchId,
+    mappingExceptions,
+    migrationReport,
     receiveIngredientBatch,
     saveIngredient,
+    softDeactivateIngredient,
+    updateBatchStatus,
+    expireBatchToWastage,
     recordPhysicalStockCount,
+    resolveMappingException,
+    runDryRunMigration,
+    applyInventoryMigration,
   } = useBusinessOS();
 
   const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
   const canEditStock = sessionUser ? canManageWastageAndStock(sessionUser.role) : false;
 
-  const [tab, setTab] = useState<'master' | 'batches' | 'audit' | 'ledger'>('master');
+  const [tab, setTab] = useState<InventoryTab>('overview');
   const [classFilter, setClassFilter] = useState<'ALL' | IngredientClassification>('ALL');
+  const [unitFilter, setUnitFilter] = useState<'ALL' | UnitOfMeasure>('ALL');
+  const [activeFilter, setActiveFilter] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>('ACTIVE');
+  const [costStatusFilter, setCostStatusFilter] = useState<
+    'ALL' | 'VERIFIED_GRN' | 'ESTIMATED_FROM_SOP' | 'UNCOSTED'
+  >('ALL');
+  const [batchStatusFilter, setBatchStatusFilter] = useState<'ALL' | BatchStatus | 'EXPIRED_DATE'>('ALL');
   const [search, setSearch] = useState('');
 
-  // GRN Form State
+  // GRN Form State — NO hardcoded 5 / 18000 / 2027-06-30 defaults
   const [ingId, setIngId] = useState(ingredients[0]?.id || '');
   const [supId, setSupId] = useState(suppliers[0]?.id || '');
-  const [grnQty, setGrnQty] = useState('5');
-  const [grnUnit, setGrnUnit] = useState<UnitOfMeasure>('kg');
-  const [unitCostPaise, setUnitCostPaise] = useState('18000');
-  const [expiryDate, setExpiryDate] = useState('2027-06-30');
+  const [grnQty, setGrnQty] = useState('');
+  const [grnUnit, setGrnUnit] = useState<UnitOfMeasure>(
+    normalizeUnit(ingredients[0]?.purchaseUnit || ingredients[0]?.unit || 'kg')
+  );
+  const [unitCostPaise, setUnitCostPaise] = useState('');
+  const [invoiceTotalPaise, setInvoiceTotalPaise] = useState('');
+  const [customBatchCode, setCustomBatchCode] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [grnMsg, setGrnMsg] = useState('');
 
-  // Ingredient Master Modal State
+  // Ingredient Master Modal & Bulk State
   const [editingIng, setEditingIng] = useState<Ingredient | null>(null);
   const [ingMsg, setIngMsg] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkClassTarget, setBulkClassTarget] = useState<IngredientClassification>('RAW_MATERIAL');
+  const [masterFeedback, setMasterFeedback] = useState('');
+
+  // Exception Resolution UI State
+  const [exceptionMapTargets, setExceptionMapTargets] = useState<Record<string, string>>({});
+  const [exceptionFeedback, setExceptionFeedback] = useState('');
+
+  // Migration UI State
+  const [confirmMarkExpired, setConfirmMarkExpired] = useState(true);
+  const [migrationStatusMsg, setMigrationStatusMsg] = useState('');
 
   // Physical Audit State
   const [auditIngId, setAuditIngId] = useState(ingredients[0]?.id || '');
   const [countedQty, setCountedQty] = useState('');
   const [auditFeedback, setAuditFeedback] = useState('');
 
+  const referenceDateIso = useMemo(() => new Date().toISOString(), []);
+
   const stockByIngredient = useMemo(() => {
     const map = new Map<string, number>();
     batches
-      .filter((b) => b.branchId === branchId && b.remainingQty > 0)
+      .filter(
+        (b) =>
+          b.branchId === branchId &&
+          b.remainingQty > 0 &&
+          isBatchEligibleForConsumption(b, branchId, referenceDateIso)
+      )
       .forEach((b) => map.set(b.ingredientId, (map.get(b.ingredientId) ?? 0) + b.remainingQty));
     return map;
-  }, [batches, branchId]);
+  }, [batches, branchId, referenceDateIso]);
+
+  const overviewStats = useMemo(() => {
+    const branchBatches = batches.filter((b) => b.branchId === branchId);
+    const eligibleStockValuePaise = branchBatches
+      .filter((b) => b.remainingQty > 0 && isBatchEligibleForConsumption(b, branchId, referenceDateIso))
+      .reduce((sum, b) => sum + getBatchRemainingValuePaise(b), 0);
+
+    const expiredOrExpiringCount = branchBatches.filter((b) => {
+      if (b.remainingQty <= 0) return false;
+      if (isBatchExpired(b, referenceDateIso) || b.status === 'EXPIRED') return true;
+      if (!b.expiryDate) return false;
+      const expMs = Date.parse(`${b.expiryDate.slice(0, 10)}T00:00:00Z`);
+      const nowMs = Date.parse(`${referenceDateIso.slice(0, 10)}T00:00:00Z`);
+      const diffDays = (expMs - nowMs) / (1000 * 60 * 60 * 24);
+      return diffDays >= 0 && diffDays <= 7;
+    }).length;
+
+    const activeIngredients = ingredients.filter((i) => i.active !== false);
+    const lowStockCount = activeIngredients.filter(
+      (i) => (stockByIngredient.get(i.id) ?? 0) <= i.reorderLevel
+    ).length;
+
+    const uncostedCount = activeIngredients.filter((i) => {
+      const info = getIngredientUnitCostInfoFIFO(
+        batches,
+        branchId,
+        i.id,
+        referenceDateIso,
+        i
+      );
+      return !info.costed || i.costStatus === 'UNCOSTED';
+    }).length;
+
+    const openExceptionsCount = mappingExceptions.filter((e) => e.status === 'OPEN').length;
+
+    return {
+      eligibleStockValuePaise,
+      expiredOrExpiringCount,
+      lowStockCount,
+      uncostedCount,
+      openExceptionsCount,
+      activeCount: activeIngredients.length,
+    };
+  }, [batches, branchId, ingredients, mappingExceptions, referenceDateIso, stockByIngredient]);
 
   const filteredIngredients = useMemo(() => {
     const q = search.trim().toLowerCase();
     return ingredients.filter((i) => {
+      const isActive = i.active !== false;
+      const activeMatch =
+        activeFilter === 'ALL' ||
+        (activeFilter === 'ACTIVE' && isActive) ||
+        (activeFilter === 'INACTIVE' && !isActive);
       const clsMatch =
         classFilter === 'ALL' || (i.defaultClassification || 'RAW_MATERIAL') === classFilter;
+      const storageU = normalizeUnit(i.storageUnit || i.unit);
+      const unitMatch = unitFilter === 'ALL' || storageU === unitFilter;
+      const info = getIngredientUnitCostInfoFIFO(batches, branchId, i.id, referenceDateIso, i);
+      const resolvedCostStatus = info.costed ? info.costStatus : 'UNCOSTED';
+      const costMatch = costStatusFilter === 'ALL' || resolvedCostStatus === costStatusFilter;
+      const aliasBlob = (i.aliases || []).join(' ').toLowerCase();
       const qMatch =
         !q ||
         i.name.toLowerCase().includes(q) ||
         i.tamilName.toLowerCase().includes(q) ||
-        (i.code || '').toLowerCase().includes(q);
-      return clsMatch && qMatch;
+        (i.code || '').toLowerCase().includes(q) ||
+        aliasBlob.includes(q);
+      return activeMatch && clsMatch && unitMatch && costMatch && qMatch;
     });
-  }, [ingredients, classFilter, search]);
+  }, [
+    ingredients,
+    activeFilter,
+    classFilter,
+    unitFilter,
+    costStatusFilter,
+    search,
+    branchId,
+    batches,
+    referenceDateIso,
+  ]);
+
+  const selectedGrnIngredient = useMemo(
+    () => ingredients.find((i) => i.id === ingId),
+    [ingredients, ingId]
+  );
+
+  const grnConversionPreview = useMemo(() => {
+    if (!selectedGrnIngredient) return null;
+    const q = Number(grnQty);
+    const cost = Number(unitCostPaise);
+    const storageU = normalizeUnit(selectedGrnIngredient.storageUnit || selectedGrnIngredient.unit);
+    if (!Number.isFinite(q) || q <= 0) return null;
+    try {
+      const converted = convertUnitQty({
+        qty: q,
+        fromUnit: grnUnit,
+        toUnit: storageU,
+        ingredient: selectedGrnIngredient,
+      });
+      const totalInvoice =
+        invoiceTotalPaise.trim() && Number(invoiceTotalPaise) > 0
+          ? Number(invoiceTotalPaise)
+          : Number.isFinite(cost) && cost > 0
+          ? Math.round(q * cost)
+          : 0;
+      const perStoragePaise =
+        converted > 0 && totalInvoice > 0 ? Number((totalInvoice / converted).toFixed(4)) : 0;
+      return { converted, storageU, totalInvoice, perStoragePaise };
+    } catch (err) {
+      return {
+        converted: 0,
+        storageU,
+        totalInvoice: 0,
+        perStoragePaise: 0,
+        error: err instanceof Error ? err.message : 'Incompatible unit dimension.',
+      };
+    }
+  }, [selectedGrnIngredient, grnQty, grnUnit, unitCostPaise, invoiceTotalPaise]);
 
   const handleGrn = (e: React.FormEvent) => {
     e.preventDefault();
     setGrnMsg('');
-    const q = Number(grnQty) || 0;
-    const cost = Number(unitCostPaise) || 0;
-    if (q <= 0 || cost <= 0) {
-      setGrnMsg('Enter positive quantity and cost.');
+    if (!ingId) {
+      setGrnMsg('Select an active ingredient.');
+      return;
+    }
+    const q = Number(grnQty);
+    const cost = Number(unitCostPaise);
+    const invTotal = invoiceTotalPaise.trim() ? Number(invoiceTotalPaise) : undefined;
+    if (!Number.isFinite(q) || q <= 0) {
+      setGrnMsg('Enter a valid positive received quantity.');
+      return;
+    }
+    if ((!Number.isFinite(cost) || cost <= 0) && (!invTotal || invTotal <= 0)) {
+      setGrnMsg('Enter a positive unit cost or invoice total (paise).');
+      return;
+    }
+    if (selectedGrnIngredient?.perishable && !expiryDate.trim()) {
+      setGrnMsg(`Expiry date is mandatory for perishable ingredient "${selectedGrnIngredient.name}".`);
       return;
     }
     const res = receiveIngredientBatch({
@@ -140,14 +330,21 @@ export const InventoryModule: React.FC = () => {
       supplierId: supId,
       qty: q,
       unit: grnUnit,
-      unitCostPaise: cost,
-      expiryDate,
+      unitCostPaise: Number.isFinite(cost) && cost > 0 ? cost : Math.round((invTotal || 0) / q),
+      expiryDate: expiryDate.trim() || undefined,
+      customBatchCode: customBatchCode.trim() || undefined,
+      invoiceTotalPaise: invTotal,
     });
     if (!res.ok) {
       setGrnMsg(res.error || 'Could not receive GRN.');
       return;
     }
-    setGrnMsg(`Received ${q} ${grnUnit} into FIFO stock with automatic base conversion.`);
+    setGrnMsg(`Received ${q} ${grnUnit} into FEFO/FIFO stock (${grnConversionPreview?.converted ?? q} ${grnConversionPreview?.storageU || grnUnit}).`);
+    setGrnQty('');
+    setUnitCostPaise('');
+    setInvoiceTotalPaise('');
+    setCustomBatchCode('');
+    setExpiryDate('');
   };
 
   const openNewIngredient = () => {
@@ -158,21 +355,23 @@ export const InventoryModule: React.FC = () => {
       name: '',
       tamilName: '',
       unit: 'g',
-      defaultClassification: 'RAW_MATERIAL',
-      supplierId: suppliers[0]?.id || 'sup_1',
-      purchasePricePaise: 10000,
       purchaseUnit: 'kg',
       storageUnit: 'g',
       consumptionUnit: 'g',
       purchaseToStorageFactor: 1000,
       storageToConsumptionFactor: 1,
+      defaultClassification: 'RAW_MATERIAL',
+      costStatus: 'UNCOSTED',
+      supplierId: suppliers[0]?.id || '',
+      purchasePricePaise: 0,
       storageLocation: 'Dry Pantry',
-      expiryDate: '2027-06-30',
-      minStock: 1000,
-      reorderLevel: 1500,
-      safetyStock: 500,
+      expiryDate: '',
+      minStock: 0,
+      reorderLevel: 0,
+      safetyStock: 0,
       category: 'General',
       perishable: false,
+      active: true,
     });
   };
 
@@ -188,6 +387,120 @@ export const InventoryModule: React.FC = () => {
       return;
     }
     setEditingIng(null);
+  };
+
+  const handleBulkUpdateClassification = () => {
+    if (selectedIds.length === 0) return;
+    let updated = 0;
+    let failed = 0;
+    selectedIds.forEach((id) => {
+      const target = ingredients.find((i) => i.id === id);
+      if (!target) return;
+      const res = saveIngredient({ ...target, defaultClassification: bulkClassTarget });
+      if (res.ok) updated++;
+      else failed++;
+    });
+    setMasterFeedback(`Bulk classification updated: ${updated} succeeded, ${failed} skipped.`);
+    setSelectedIds([]);
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'id',
+      'code',
+      'name',
+      'tamilName',
+      'defaultClassification',
+      'purchaseUnit',
+      'storageUnit',
+      'consumptionUnit',
+      'purchaseToStorageFactor',
+      'storageToConsumptionFactor',
+      'reorderLevel',
+      'safetyStock',
+      'perishable',
+      'costStatus',
+      'active',
+    ];
+    const rows = filteredIngredients.map((i) =>
+      [
+        i.id,
+        i.code || '',
+        `"${(i.name || '').replace(/"/g, '""')}"`,
+        `"${(i.tamilName || '').replace(/"/g, '""')}"`,
+        i.defaultClassification || 'RAW_MATERIAL',
+        i.purchaseUnit || i.unit,
+        i.storageUnit || i.unit,
+        i.consumptionUnit || i.unit,
+        i.purchaseToStorageFactor ?? 1,
+        i.storageToConsumptionFactor ?? 1,
+        i.reorderLevel,
+        i.safetyStock ?? 0,
+        i.perishable ? 'true' : 'false',
+        i.costStatus || 'UNCOSTED',
+        i.active !== false ? 'true' : 'false',
+      ].join(',')
+    );
+    const blob = new Blob([[headers.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `paanagam-ingredient-master-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    if (lines.length < 2) {
+      setMasterFeedback('CSV file has no data rows.');
+      return;
+    }
+    let imported = 0;
+    const errors: string[] = [];
+    for (let idx = 1; idx < lines.length; idx++) {
+      const cols = lines[idx].split(',').map((c) => c.trim().replace(/^"|"$/g, ''));
+      const [code, name, tamilName, cls, pUnit, sUnit, cUnit, factorStr, reorderStr, perishableStr] = cols;
+      if (!name || !sUnit) {
+        errors.push(`Row ${idx + 1}: Missing name or storage unit.`);
+        continue;
+      }
+      const parsedS = parseUnitOfMeasure(sUnit);
+      const parsedP = parseUnitOfMeasure(pUnit || sUnit);
+      const parsedC = parseUnitOfMeasure(cUnit || sUnit);
+      if (!parsedS || !parsedP || !parsedC) {
+        errors.push(`Row ${idx + 1} (${name}): Invalid unit (${pUnit}/${sUnit}/${cUnit}).`);
+        continue;
+      }
+      const res = saveIngredient({
+        id: `ing_csv_${Date.now()}_${idx}`,
+        code: code || `CSV-${idx}`,
+        name,
+        tamilName: tamilName || name,
+        category: 'General',
+        unit: parsedS,
+        purchaseUnit: parsedP,
+        storageUnit: parsedS,
+        consumptionUnit: parsedC,
+        purchaseToStorageFactor: Math.max(0.0001, Number(factorStr) || 1),
+        storageToConsumptionFactor: 1,
+        defaultClassification: (cls as IngredientClassification) || 'RAW_MATERIAL',
+        reorderLevel: Math.max(0, Number(reorderStr) || 0),
+        safetyStock: 0,
+        perishable: perishableStr === 'true',
+        costStatus: 'UNCOSTED',
+        active: true,
+      });
+      if (res.ok) imported++;
+      else errors.push(`Row ${idx + 1} (${name}): ${res.error}`);
+    }
+    setMasterFeedback(
+      `CSV import completed: ${imported} added.${errors.length > 0 ? ` ${errors.length} rejected: ${errors.slice(0, 3).join(' | ')}` : ''}`
+    );
+    e.target.value = '';
   };
 
   const handleAuditSubmit = (e: React.FormEvent) => {
@@ -207,28 +520,45 @@ export const InventoryModule: React.FC = () => {
     setCountedQty('');
   };
 
+  const filteredBatches = useMemo(() => {
+    return batches.filter((b) => {
+      if (batchStatusFilter === 'ALL') return true;
+      if (batchStatusFilter === 'EXPIRED_DATE') {
+        return b.status === 'EXPIRED' || isBatchExpired(b, referenceDateIso);
+      }
+      return (b.status || 'ACTIVE') === batchStatusFilter;
+    });
+  }, [batches, batchStatusFilter, referenceDateIso]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold">Ingredient Master & FIFO/FEFO Inventory</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            8 ingredient classifications · Multi-unit conversion guard · Stocked semi-finished batches · Atomic audit ledger
+            Canonical inventory master · Multi-unit & density guard · FEFO expiry enforcement · Safe non-destructive migration
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
           {(
             [
+              { id: 'overview', label: 'Overview' },
               { id: 'master', label: 'Ingredient Master' },
-              { id: 'batches', label: 'FIFO / Semi-Finished Batches' },
-              { id: 'audit', label: 'Physical Audit' },
-              { id: 'ledger', label: 'Stock Movements' },
+              { id: 'batches', label: 'Purchase & GRN (FIFO)' },
+              { id: 'semi_finished', label: 'Semi-Finished Lots' },
+              { id: 'finished', label: 'Finished Stock' },
+              { id: 'audit', label: 'Stock Audit' },
+              { id: 'ledger', label: 'Movements' },
+              {
+                id: 'exceptions',
+                label: `Exceptions (${overviewStats.openExceptionsCount})`,
+              },
             ] as const
           ).map((t) => (
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium ${
+              className={`px-2.5 py-1.5 rounded-md text-xs font-medium ${
                 tab === t.id
                   ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
                   : ''
@@ -240,6 +570,150 @@ export const InventoryModule: React.FC = () => {
         </div>
       </div>
 
+      {/* 1. OVERVIEW + SAFE DRY-RUN / APPLY MIGRATION */}
+      {tab === 'overview' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57]">Eligible Stock Value</p>
+              <p className="text-lg font-bold font-mono-tabular mt-1 text-[#1E4D3B] dark:text-[#6EE7B7]">
+                {canFinancial ? formatINR(overviewStats.eligibleStockValuePaise) : 'Restricted'}
+              </p>
+              <p className="text-[11px] text-[#6B5D57] mt-0.5">
+                Active canonical SKUs: {overviewStats.activeCount}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57]">Low Stock Items</p>
+              <p className="text-lg font-bold font-mono-tabular mt-1 text-amber-700 dark:text-amber-400">
+                {overviewStats.lowStockCount}
+              </p>
+              <p className="text-[11px] text-[#6B5D57] mt-0.5">At or below reorder threshold</p>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57]">Expired / Expiring ≤7d</p>
+              <p className="text-lg font-bold font-mono-tabular mt-1 text-red-700 dark:text-red-400">
+                {overviewStats.expiredOrExpiringCount}
+              </p>
+              <p className="text-[11px] text-[#6B5D57] mt-0.5">Blocked or FEFO-prioritized</p>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57]">Uncosted Ingredients</p>
+              <p className="text-lg font-bold font-mono-tabular mt-1 text-[#6B1D2F] dark:text-[#EAB344]">
+                {overviewStats.uncostedCount}
+              </p>
+              <p className="text-[11px] text-[#6B5D57] mt-0.5">Distinct from ₹0.00 cost</p>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[11px] uppercase tracking-wider text-[#6B5D57]">Mapping Exceptions</p>
+              <p className="text-lg font-bold font-mono-tabular mt-1">
+                {overviewStats.openExceptionsCount}
+              </p>
+              <button
+                onClick={() => setTab('exceptions')}
+                className="text-[11px] underline text-[#6B1D2F] dark:text-[#EAB344] mt-0.5"
+              >
+                Review Exceptions Queue
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+                  Safe Non-Destructive Ingredient & Inventory Migration Audit
+                </h3>
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                  Audits canonical duplicates, combined descriptions, unit mismatches, uncosted items, and expired batches. Creates an encrypted backup before applying non-destructive normalization.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const report = runDryRunMigration();
+                    setMigrationStatusMsg(
+                      `Dry-run complete (${formatISTDate(report.generatedAt)}): ${report.duplicateCandidates.length} duplicate group(s), ${report.combinedDescriptions.length} combined description(s), ${report.expiredBatches.length} expired batch(es), ${report.uncostedIngredients.length} uncosted.`
+                    );
+                  }}
+                  className="px-3 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] text-xs font-semibold"
+                >
+                  Run Dry-Run Audit
+                </button>
+                {canEditStock && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await applyInventoryMigration({
+                        confirmMarkExpiredBatches: confirmMarkExpired,
+                      });
+                      setMigrationStatusMsg(
+                        res.ok
+                          ? `Safe migration applied. Encrypted backup saved (${res.backupId}). Stock valuation preserved: ${res.report?.stockValuationPreserved ? 'YES' : 'CHECK'}.`
+                          : res.error || 'Migration failed.'
+                      );
+                    }}
+                    className="px-3.5 py-2 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold"
+                  >
+                    Backup & Apply Safe Migration
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {canEditStock && (
+              <label className="flex items-center gap-2 text-xs text-[#6B5D57]">
+                <input
+                  type="checkbox"
+                  checked={confirmMarkExpired}
+                  onChange={(e) => setConfirmMarkExpired(e.target.checked)}
+                />
+                Flag past-expiry purchase/finished batches as EXPIRED (non-destructive; stock history preserved)
+              </label>
+            )}
+
+            {migrationStatusMsg && (
+              <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
+                {migrationStatusMsg}
+              </div>
+            )}
+
+            {migrationReport && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs pt-2 border-t border-[#E6DDD0] dark:border-[#2E2422]">
+                <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-1">
+                  <div className="font-bold">Master & Duplicate Findings</div>
+                  <div>Total Ingredients: {migrationReport.beforeCounts.ingredients}</div>
+                  <div>Duplicate Candidates: {migrationReport.duplicateCandidates.length}</div>
+                  <div>Combined Descriptions: {migrationReport.combinedDescriptions.length}</div>
+                  <div>Invalid / Missing Units: {migrationReport.invalidUnitIngredients.length}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-1">
+                  <div className="font-bold">Costing & Expiry Health</div>
+                  <div>Uncosted Ingredients: {migrationReport.uncostedIngredients.length}</div>
+                  <div>SOP Rate Estimated: {migrationReport.estimatedCostIngredients.length}</div>
+                  <div>Expired Lots (Raw+FG): {migrationReport.expiredBatches.length}</div>
+                  <div>Broken BOM Links: {migrationReport.missingOrBrokenBomIngredients.length}</div>
+                </div>
+                <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-1">
+                  <div className="font-bold">Valuation & Backup Integrity</div>
+                  <div>
+                    Valuation Before: {canFinancial ? formatINR(migrationReport.beforeCounts.totalStockValuePaise) : 'Restricted'}
+                  </div>
+                  <div>
+                    Valuation After: {canFinancial ? formatINR(migrationReport.afterCounts.totalStockValuePaise) : 'Restricted'}
+                  </div>
+                  <div>Valuation Preserved: {migrationReport.stockValuationPreserved ? 'YES' : 'NO'}</div>
+                  <div>Open Exceptions: {migrationReport.beforeCounts.mappingExceptions}</div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 2. INGREDIENT MASTER */}
       {tab === 'master' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -247,8 +721,8 @@ export const InventoryModule: React.FC = () => {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search code, ingredient or Tamil name..."
-                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs min-w-[220px]"
+                placeholder="Search code, EN/TA name, alias..."
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs min-w-[210px]"
               />
               <select
                 value={classFilter}
@@ -257,37 +731,127 @@ export const InventoryModule: React.FC = () => {
                 }
                 className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-2 text-xs"
               >
-                <option value="ALL">All 8 Classifications</option>
+                <option value="ALL">All Classifications</option>
                 {CLASSIFICATIONS.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
                 ))}
               </select>
-            </div>
-            {canEditStock && (
-              <button
-                onClick={openNewIngredient}
-                className="px-3.5 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
+              <select
+                value={unitFilter}
+                onChange={(e) => setUnitFilter(e.target.value as 'ALL' | UnitOfMeasure)}
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-2 text-xs"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Ingredient
+                <option value="ALL">All Units</option>
+                {SUPPORTED_UNITS.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.code}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={costStatusFilter}
+                onChange={(e) =>
+                  setCostStatusFilter(
+                    e.target.value as 'ALL' | 'VERIFIED_GRN' | 'ESTIMATED_FROM_SOP' | 'UNCOSTED'
+                  )
+                }
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-2 text-xs"
+              >
+                <option value="ALL">All Cost States</option>
+                <option value="VERIFIED_GRN">Verified GRN/Lot</option>
+                <option value="ESTIMATED_FROM_SOP">Estimated from SOP</option>
+                <option value="UNCOSTED">Uncosted</option>
+              </select>
+              <select
+                value={activeFilter}
+                onChange={(e) => setActiveFilter(e.target.value as 'ACTIVE' | 'INACTIVE' | 'ALL')}
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-2 text-xs"
+              >
+                <option value="ACTIVE">Active Only</option>
+                <option value="INACTIVE">Inactive Only</option>
+                <option value="ALL">All Statuses</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="px-3 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] text-xs font-medium flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV Export
               </button>
-            )}
+              {canEditStock && (
+                <label className="px-3 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] text-xs font-medium flex items-center gap-1.5 cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" /> CSV Import
+                  <input type="file" accept=".csv" onChange={handleCsvImport} className="hidden" />
+                </label>
+              )}
+              {canEditStock && (
+                <button
+                  onClick={openNewIngredient}
+                  className="px-3.5 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Ingredient
+                </button>
+              )}
+            </div>
           </div>
+
+          {canEditStock && selectedIds.length > 0 && (
+            <div className="p-3 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/50 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="font-semibold">{selectedIds.length} ingredient(s) selected</span>
+              <div className="flex items-center gap-2">
+                <select
+                  value={bulkClassTarget}
+                  onChange={(e) => setBulkClassTarget(e.target.value as IngredientClassification)}
+                  className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-1.5 text-xs"
+                >
+                  {CLASSIFICATIONS.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleBulkUpdateClassification}
+                  className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold"
+                >
+                  Apply Bulk Classification
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422]"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
+          {masterFeedback && (
+            <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-xs">
+              {masterFeedback}
+            </div>
+          )}
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
+                  {canEditStock && <th className="py-2 pr-2">Sel</th>}
                   <th className="py-2">Code</th>
                   <th className="py-2">Ingredient · தமிழ்</th>
                   <th className="py-2">Classification</th>
                   <th className="py-2">Units (Buy / Store / Use)</th>
-                  <th className="py-2 text-right">Stock</th>
-                  <th className="py-2 text-right">Min / Reorder</th>
-                  {canFinancial && <th className="py-2 text-right">Purchase Price</th>}
-                  <th className="py-2">Location & Expiry</th>
-                  {canEditStock && <th className="py-2 text-right">Edit</th>}
+                  <th className="py-2 text-right">Eligible Stock</th>
+                  <th className="py-2 text-right">Reorder / Safety</th>
+                  {canFinancial && <th className="py-2 text-right">FIFO Unit Cost</th>}
+                  <th className="py-2">Status & Perishable</th>
+                  {canEditStock && <th className="py-2 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
@@ -297,15 +861,43 @@ export const InventoryModule: React.FC = () => {
                   const purchaseU = normalizeUnit(i.purchaseUnit || storageU);
                   const consU = normalizeUnit(i.consumptionUnit || storageU);
                   const low = stock <= i.reorderLevel;
+                  const costInfo = getIngredientUnitCostInfoFIFO(
+                    batches,
+                    branchId,
+                    i.id,
+                    referenceDateIso,
+                    i
+                  );
+                  const isChecked = selectedIds.includes(i.id);
                   return (
-                    <tr key={i.id}>
+                    <tr key={i.id} className={i.active === false ? 'opacity-55' : ''}>
+                      {canEditStock && (
+                        <td className="py-2.5 pr-2">
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={(e) =>
+                              setSelectedIds((prev) =>
+                                e.target.checked ? [...prev, i.id] : prev.filter((x) => x !== i.id)
+                              )
+                            }
+                          />
+                        </td>
+                      )}
                       <td className="py-2.5 font-mono-tabular font-semibold">{i.code || i.id}</td>
                       <td className="py-2.5">
-                        <div className="font-semibold">{i.name}</div>
+                        <div className="font-semibold">
+                          {i.name}
+                          {i.compositionOrGrade && (
+                            <span className="ml-1.5 text-[10px] font-mono text-[#6B1D2F] dark:text-[#EAB344]">
+                              [{i.compositionOrGrade}]
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[#6B5D57]">{i.tamilName}</div>
                       </td>
                       <td className="py-2.5 font-mono-tabular">
-                        {(i.defaultClassification || 'RAW_MATERIAL').replace('_', ' ')}
+                        {(i.defaultClassification || 'RAW_MATERIAL').replace(/_/g, ' ')}
                       </td>
                       <td className="py-2.5 font-mono-tabular text-[#6B5D57]">
                         {purchaseU} · {storageU} · {consU}
@@ -315,25 +907,37 @@ export const InventoryModule: React.FC = () => {
                       </td>
                       <td className="py-2.5 text-right font-mono-tabular font-semibold">
                         <span className={low ? 'text-red-600 dark:text-red-400' : ''}>
-                          {stock.toLocaleString('en-IN')} {storageU}
+                          {Number(stock.toFixed(2)).toLocaleString('en-IN')} {storageU}
                         </span>
                       </td>
                       <td className="py-2.5 text-right font-mono-tabular text-[#6B5D57]">
-                        {i.minStock ?? i.reorderLevel} / {i.reorderLevel}
+                        {i.reorderLevel} / {i.safetyStock ?? 0}
                       </td>
                       {canFinancial && (
                         <td className="py-2.5 text-right font-mono-tabular">
-                          {i.purchasePricePaise
-                            ? `${formatINR(i.purchasePricePaise)} / ${purchaseU}`
-                            : 'Produced'}
+                          {costInfo.costed && costInfo.unitCostPaise !== null ? (
+                            <div>
+                              <span>{formatINR(Math.round(costInfo.unitCostPaise))}</span>
+                              <span className="block text-[10px] text-[#6B5D57]">
+                                {costInfo.costStatus === 'ESTIMATED_FROM_SOP' || costInfo.costStatus === 'ESTIMATED_SOP'
+                                  ? 'SOP Est.'
+                                  : 'Verified'}{' '}
+                                / {storageU}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-semibold">
+                              UNCOSTED
+                            </span>
+                          )}
                         </td>
                       )}
                       <td className="py-2.5 text-[#6B5D57]">
-                        <div>{i.storageLocation || 'Main Store'}</div>
-                        <div className="font-mono-tabular">{i.expiryDate || '—'}</div>
+                        <div>{i.active === false ? 'INACTIVE' : 'ACTIVE'} · {i.perishable ? 'Perishable' : 'Ambient'}</div>
+                        <div className="font-mono-tabular text-[11px]">{i.storageLocation || 'Main Store'}</div>
                       </td>
                       {canEditStock && (
-                        <td className="py-2.5 text-right">
+                        <td className="py-2.5 text-right space-x-2">
                           <button
                             onClick={() => {
                               setIngMsg('');
@@ -343,6 +947,17 @@ export const InventoryModule: React.FC = () => {
                           >
                             Edit
                           </button>
+                          {i.active !== false && (
+                            <button
+                              onClick={() => {
+                                const res = softDeactivateIngredient(i.id);
+                                setMasterFeedback(res.ok ? `Deactivated ${i.name}.` : res.error || 'Blocked.');
+                              }}
+                              className="underline text-red-700 dark:text-red-400"
+                            >
+                              Deactivate
+                            </button>
+                          )}
                         </td>
                       )}
                     </tr>
@@ -378,137 +993,260 @@ export const InventoryModule: React.FC = () => {
         </div>
       )}
 
+      {/* 3. PURCHASE & GRN (FIFO/FEFO BATCHES) */}
       {tab === 'batches' && (
         <div className="space-y-5">
           {canEditStock && (
             <form
               onSubmit={handleGrn}
-              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-1 sm:grid-cols-7 gap-3 items-end"
+              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3"
             >
-              <div className="sm:col-span-2">
-                <label className="block text-xs text-[#6B5D57] mb-1">Ingredient (GRN)</label>
-                <select
-                  value={ingId}
-                  onChange={(e) => setIngId(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
+              <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-8 gap-3 items-end">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs text-[#6B5D57] mb-1">Active Ingredient (GRN)</label>
+                  <select
+                    value={ingId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setIngId(nextId);
+                      const nextIng = ingredients.find((i) => i.id === nextId);
+                      if (nextIng) {
+                        setGrnUnit(normalizeUnit(nextIng.purchaseUnit || nextIng.unit));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
+                  >
+                    {ingredients
+                      .filter((i) => i.active !== false)
+                      .map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.name} (store: {normalizeUnit(i.storageUnit || i.unit)})
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6B5D57] mb-1">Supplier</label>
+                  <select
+                    value={supId}
+                    onChange={(e) => setSupId(e.target.value)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
+                  >
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6B5D57] mb-1">Qty</label>
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="any"
+                    placeholder="e.g. 5"
+                    value={grnQty}
+                    onChange={(e) => setGrnQty(e.target.value)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6B5D57] mb-1">Purchase Unit</label>
+                  <select
+                    value={grnUnit}
+                    onChange={(e) => setGrnUnit(e.target.value as UnitOfMeasure)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
+                  >
+                    {SUPPORTED_UNITS.map((u) => (
+                      <option key={u.code} value={u.code}>
+                        {u.code}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6B5D57] mb-1">Cost / Unit (Paise)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    placeholder="e.g. 18000"
+                    value={unitCostPaise}
+                    onChange={(e) => setUnitCostPaise(e.target.value)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-[#6B5D57] mb-1">
+                    Expiry {selectedGrnIngredient?.perishable ? '(Required)' : '(Optional)'}
+                  </label>
+                  <input
+                    type="date"
+                    value={expiryDate}
+                    onChange={(e) => setExpiryDate(e.target.value)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="py-2 px-3 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold flex items-center justify-center gap-1"
                 >
-                  {ingredients.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name} (base: {normalizeUnit(i.storageUnit || i.unit)})
-                    </option>
-                  ))}
-                </select>
+                  <PackagePlus className="w-3.5 h-3.5" /> Receive GRN
+                </button>
               </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Supplier</label>
-                <select
-                  value={supId}
-                  onChange={(e) => setSupId(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
-                >
-                  {suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block text-[#6B5D57] mb-1">Batch Code (Optional)</label>
+                  <input
+                    value={customBatchCode}
+                    onChange={(e) => setCustomBatchCode(e.target.value)}
+                    placeholder="Auto-generated if blank"
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[#6B5D57] mb-1">Invoice Total (Paise, Optional)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={invoiceTotalPaise}
+                    onChange={(e) => setInvoiceTotalPaise(e.target.value)}
+                    placeholder="Exact supplier bill total in paise"
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 font-mono-tabular"
+                  />
+                </div>
+                <div className="flex items-end pb-1 font-mono-tabular text-[#6B5D57]">
+                  {grnConversionPreview?.error ? (
+                    <span className="text-red-600">{grnConversionPreview.error}</span>
+                  ) : grnConversionPreview ? (
+                    <span>
+                      Preview: +{grnConversionPreview.converted} {grnConversionPreview.storageU}
+                      {grnConversionPreview.totalInvoice > 0
+                        ? ` · Invoice ${formatINR(grnConversionPreview.totalInvoice)} (${grnConversionPreview.perStoragePaise} p/${grnConversionPreview.storageU})`
+                        : ''}
+                    </span>
+                  ) : (
+                    <span>Enter quantity & cost to preview storage unit conversion</span>
+                  )}
+                </div>
               </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Qty</label>
-                <input
-                  type="number"
-                  step="any"
-                  value={grnQty}
-                  onChange={(e) => setGrnQty(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
-                />
-              </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Purchase Unit</label>
-                <select
-                  value={grnUnit}
-                  onChange={(e) => setGrnUnit(e.target.value as UnitOfMeasure)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
-                >
-                  {SUPPORTED_UNITS.map((u) => (
-                    <option key={u.code} value={u.code}>
-                      {u.code}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Cost / Unit (Paise)</label>
-                <input
-                  type="number"
-                  value={unitCostPaise}
-                  onChange={(e) => setUnitCostPaise(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
-                />
-              </div>
-              <button
-                type="submit"
-                className="py-2 px-3 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold flex items-center justify-center gap-1"
-              >
-                <PackagePlus className="w-3.5 h-3.5" /> Receive
-              </button>
               {grnMsg && (
-                <div className="sm:col-span-7 text-xs text-[#6B1D2F] dark:text-[#EAB344]">
+                <div className="text-xs text-[#6B1D2F] dark:text-[#EAB344] font-medium">
                   {grnMsg}
                 </div>
               )}
             </form>
           )}
 
-          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 overflow-x-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">FIFO / FEFO Purchase & Production Lots</h3>
+              <select
+                value={batchStatusFilter}
+                onChange={(e) =>
+                  setBatchStatusFilter(e.target.value as 'ALL' | BatchStatus | 'EXPIRED_DATE')
+                }
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 text-xs"
+              >
+                <option value="ALL">All Batch States</option>
+                <option value="ACTIVE">Active</option>
+                <option value="EXPIRED_DATE">Expired / Past Expiry</option>
+                <option value="QUARANTINED">Quarantined</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+            <table className="w-full text-xs">
               <thead>
-                <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
+                <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
                   <th className="py-2">Batch Code</th>
                   <th className="py-2">Source</th>
                   <th className="py-2">Ingredient</th>
                   <th className="py-2 text-right">Remaining / Initial</th>
-                  {canFinancial && <th className="py-2 text-right">Unit Cost</th>}
-                  {canFinancial && <th className="py-2 text-right">Batch Value</th>}
-                  <th className="py-2">Expiry (FEFO)</th>
+                  {canFinancial && <th className="py-2 text-right">Storage Unit Rate</th>}
+                  {canFinancial && <th className="py-2 text-right">Remaining Value</th>}
+                  <th className="py-2">Expiry & Status</th>
+                  {canEditStock && <th className="py-2 text-right">Controls</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-                {batches.map((b) => {
+                {filteredBatches.map((b) => {
                   const ing = ingredients.find((i) => i.id === b.ingredientId);
-                  const val = Math.round(b.remainingQty * b.unitCostPaise);
-                  const isLow = ing ? b.remainingQty <= ing.reorderLevel : false;
+                  const val = getBatchRemainingValuePaise(b);
+                  const pastExpiry = isBatchExpired(b, referenceDateIso);
+                  const eligible = isBatchEligibleForConsumption(b, branchId, referenceDateIso);
+                  const statusLabel = pastExpiry && (b.status || 'ACTIVE') === 'ACTIVE'
+                    ? 'EXPIRED (Date)'
+                    : b.status || 'ACTIVE';
                   return (
-                    <tr key={b.id}>
-                      <td className="py-2.5 font-mono-tabular text-xs font-semibold">
-                        {b.batchCode}
-                      </td>
-                      <td className="py-2.5 text-xs text-[#6B5D57]">
+                    <tr key={b.id} className={!eligible ? 'opacity-70 bg-red-500/5' : ''}>
+                      <td className="py-2.5 font-mono-tabular font-semibold">{b.batchCode}</td>
+                      <td className="py-2.5 text-[#6B5D57]">
                         {b.sourceType === 'PRODUCTION' ? 'Semi-Finished Prod' : 'Supplier GRN'}
                       </td>
-                      <td className="py-2.5 text-xs">
+                      <td className="py-2.5">
                         {ing?.name} <span className="text-[#6B5D57]">· {ing?.tamilName}</span>
                       </td>
-                      <td className="py-2.5 text-right font-mono-tabular text-xs">
-                        {b.remainingQty.toLocaleString('en-IN')} /{' '}
-                        {b.initialQty.toLocaleString('en-IN')} {normalizeUnit(ing?.storageUnit || ing?.unit)}
-                        {isLow && (
-                          <span className="ml-2 text-amber-700 dark:text-amber-400 font-semibold">
-                            Low
-                          </span>
-                        )}
+                      <td className="py-2.5 text-right font-mono-tabular">
+                        {Number(b.remainingQty.toFixed(2)).toLocaleString('en-IN')} /{' '}
+                        {Number(b.initialQty.toFixed(2)).toLocaleString('en-IN')}{' '}
+                        {normalizeUnit(ing?.storageUnit || ing?.unit)}
                       </td>
                       {canFinancial && (
-                        <td className="py-2.5 text-right font-mono-tabular text-xs">
-                          {formatINR(b.unitCostPaise)}
+                        <td className="py-2.5 text-right font-mono-tabular">
+                          {b.unitCostPaise < 100
+                            ? `${b.unitCostPaise.toFixed(2)} p`
+                            : formatINR(Math.round(b.unitCostPaise))}
                         </td>
                       )}
                       {canFinancial && (
-                        <td className="py-2.5 text-right font-mono-tabular font-semibold text-xs">
+                        <td className="py-2.5 text-right font-mono-tabular font-semibold">
                           {formatINR(val)}
                         </td>
                       )}
-                      <td className="py-2.5 font-mono-tabular text-xs">{b.expiryDate || '—'}</td>
+                      <td className="py-2.5 font-mono-tabular">
+                        <span>{b.expiryDate || 'Undated'}</span>
+                        <span
+                          className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            !eligible
+                              ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                              : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </td>
+                      {canEditStock && (
+                        <td className="py-2.5 text-right space-x-2">
+                          {b.remainingQty > 0 && (b.status || 'ACTIVE') === 'ACTIVE' && (
+                            <button
+                              type="button"
+                              onClick={() => updateBatchStatus(b.id, 'QUARANTINED')}
+                              className="underline text-amber-700 dark:text-amber-300"
+                            >
+                              Quarantine
+                            </button>
+                          )}
+                          {b.remainingQty > 0 && b.status === 'QUARANTINED' && (
+                            <button
+                              type="button"
+                              onClick={() => updateBatchStatus(b.id, 'ACTIVE')}
+                              className="underline text-[#1E4D3B] dark:text-[#6EE7B7]"
+                            >
+                              Release
+                            </button>
+                          )}
+                          {b.remainingQty > 0 && pastExpiry && (
+                            <button
+                              type="button"
+                              onClick={() => expireBatchToWastage({ batchId: b.id, reason: 'FEFO Expired Write-off' })}
+                              className="underline text-red-700 dark:text-red-400"
+                            >
+                              Write-off Expired
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -518,6 +1256,133 @@ export const InventoryModule: React.FC = () => {
         </div>
       )}
 
+      {/* 4. SEMI-FINISHED LOTS */}
+      {tab === 'semi_finished' && (
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4 overflow-x-auto">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Factory className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+                Semi-Finished Production Runs & Active Buffer Lots
+              </h3>
+              <p className="text-xs text-[#6B5D57]">
+                Active stocked semi-finished lots (decoction, syrup, batter, sambar) are consumed via FEFO before falling back to raw materials.
+              </p>
+            </div>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
+                <th className="py-2">Production Batch</th>
+                <th className="py-2">Semi-Finished Item</th>
+                <th className="py-2 text-right">Planned / Actual Yield</th>
+                <th className="py-2 text-right">Wastage</th>
+                {canFinancial && <th className="py-2 text-right">Batch Cost</th>}
+                <th className="py-2">Produced At</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+              {productionBatches.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-[#6B5D57]">
+                    No semi-finished production lots logged yet.
+                  </td>
+                </tr>
+              ) : (
+                productionBatches.map((pb) => {
+                  const sfIng = ingredients.find((i) => i.id === pb.semiFinishedIngredientId);
+                  return (
+                    <tr key={pb.id}>
+                      <td className="py-2.5 font-mono-tabular font-semibold">{pb.batchNumber}</td>
+                      <td className="py-2.5">{sfIng?.name || pb.semiFinishedIngredientId}</td>
+                      <td className="py-2.5 text-right font-mono-tabular">
+                        {pb.plannedQtyBase} → {pb.actualYieldQtyBase}{' '}
+                        {normalizeUnit(sfIng?.storageUnit || sfIng?.unit || 'ml')}
+                      </td>
+                      <td className="py-2.5 text-right font-mono-tabular text-[#6B5D57]">
+                        {pb.wastageQtyBase}
+                      </td>
+                      {canFinancial && (
+                        <td className="py-2.5 text-right font-mono-tabular font-semibold">
+                          {formatINR(pb.actualTotalCostPaise)}
+                        </td>
+                      )}
+                      <td className="py-2.5 font-mono-tabular">{formatISTDate(pb.createdAt)}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* 5. FINISHED GOODS STOCK */}
+      {tab === 'finished' && (
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4 overflow-x-auto">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Package className="w-4 h-4 text-[#1E4D3B] dark:text-[#6EE7B7]" />
+              Finished Goods Batch Stock (Pre-Prepared / Packaged Retail Lots)
+            </h3>
+            <p className="text-xs text-[#6B5D57]">
+              Only active, non-expired finished goods lots contribute to live availability and Website `pos_public_menu_stock`.
+            </p>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57]">
+                <th className="py-2">Batch Number</th>
+                <th className="py-2">Product</th>
+                <th className="py-2 text-right">Available / Initial</th>
+                {canFinancial && <th className="py-2 text-right">Unit Cost</th>}
+                <th className="py-2">Expiry & Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+              {finishedGoodsBatches.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-6 text-center text-[#6B5D57]">
+                    No finished goods batch stock lots logged.
+                  </td>
+                </tr>
+              ) : (
+                finishedGoodsBatches.map((fg) => {
+                  const eligible = isBatchEligibleForConsumption(fg, fg.branchId, referenceDateIso);
+                  return (
+                    <tr key={fg.id} className={!eligible ? 'opacity-65 bg-red-500/5' : ''}>
+                      <td className="py-2.5 font-mono-tabular font-semibold">{fg.batchNumber}</td>
+                      <td className="py-2.5">{fg.productId}</td>
+                      <td className="py-2.5 text-right font-mono-tabular">
+                        {fg.qtyAvailable} / {fg.qtyProduced ?? fg.initialQty}
+                      </td>
+                      {canFinancial && (
+                        <td className="py-2.5 text-right font-mono-tabular">
+                          {formatINR(Math.round(fg.unitCostPaise))}
+                        </td>
+                      )}
+                      <td className="py-2.5 font-mono-tabular">
+                        {fg.expiryDate || 'Undated'}{' '}
+                        <span
+                          className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                            eligible
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                          }`}
+                        >
+                          {eligible ? 'ACTIVE' : fg.status || 'EXPIRED'}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* 6. PHYSICAL AUDIT */}
       {tab === 'audit' && (
         <div className="space-y-5">
           {canEditStock && (
@@ -532,16 +1397,18 @@ export const InventoryModule: React.FC = () => {
                   onChange={(e) => setAuditIngId(e.target.value)}
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
                 >
-                  {ingredients.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.name} (System: {stockByIngredient.get(i.id) ?? 0}{' '}
-                      {normalizeUnit(i.storageUnit || i.unit)})
-                    </option>
-                  ))}
+                  {ingredients
+                    .filter((i) => i.active !== false)
+                    .map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {i.name} (Eligible System: {stockByIngredient.get(i.id) ?? 0}{' '}
+                        {normalizeUnit(i.storageUnit || i.unit)})
+                      </option>
+                    ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Physical Count (Base Unit)</label>
+                <label className="block text-xs text-[#6B5D57] mb-1">Physical Count (Storage Unit)</label>
                 <input
                   type="number"
                   min={0}
@@ -612,6 +1479,7 @@ export const InventoryModule: React.FC = () => {
         </div>
       )}
 
+      {/* 7. LEDGER */}
       {tab === 'ledger' && (
         <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
           <h3 className="text-sm font-semibold mb-3">
@@ -629,7 +1497,7 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {stockMovements.slice(0, 40).map((m) => {
+              {stockMovements.slice(0, 60).map((m) => {
                 const ing = ingredients.find((i) => i.id === m.ingredientId);
                 return (
                   <tr key={m.id}>
@@ -658,12 +1526,157 @@ export const InventoryModule: React.FC = () => {
         </div>
       )}
 
+      {/* 8. MAPPING EXCEPTIONS QUEUE */}
+      {tab === 'exceptions' && (
+        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 text-amber-600" />
+                SOP & Ingredient Mapping Exceptions Queue
+              </h3>
+              <p className="text-xs text-[#6B5D57]">
+                Combined ingredient descriptions, grade/composition conflicts, incompatible unit dimensions, and invalid source units are quarantined here instead of auto-merging or corrupting units.
+              </p>
+            </div>
+          </div>
+
+          {exceptionFeedback && (
+            <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
+              {exceptionFeedback}
+            </div>
+          )}
+
+          {mappingExceptions.length === 0 ? (
+            <div className="py-8 text-center text-xs text-[#6B5D57]">
+              No mapping exceptions recorded. All canonical ingredients synced cleanly.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {mappingExceptions.map((ex) => (
+                <div
+                  key={ex.id}
+                  className={`p-4 rounded-xl border text-xs space-y-2 ${
+                    ex.status === 'OPEN'
+                      ? 'bg-[#FAF6F0] dark:bg-[#261E1D] border-amber-500/40'
+                      : 'bg-white dark:bg-[#1D1716] border-[#E6DDD0] dark:border-[#2E2422] opacity-75'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-mono text-[10px] font-bold">
+                        {ex.reason}
+                      </span>
+                      <span className="font-bold">
+                        {ex.sourceIngredientNameEn}
+                        {ex.sourceIngredientNameTa ? ` · ${ex.sourceIngredientNameTa}` : ''}
+                      </span>
+                      <span className="font-mono text-[#6B5D57]">
+                        ({ex.sourceQty ?? ex.rawQty ?? 0} {ex.sourceUnit || ex.rawUnit || '?'})
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11px] text-[#6B5D57]">
+                      Recipe: {ex.sourceRecipeTitle || ex.sourceRecipeId} · Status: {ex.status}
+                    </span>
+                  </div>
+                  <p className="text-[#6B5D57] dark:text-[#B6A9A2]">{ex.detail}</p>
+
+                  {ex.status === 'OPEN' && canEditStock && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <select
+                        value={exceptionMapTargets[ex.id] ?? ex.candidateIngredientIds?.[0] ?? ''}
+                        onChange={(e) =>
+                          setExceptionMapTargets((prev) => ({ ...prev, [ex.id]: e.target.value }))
+                        }
+                        className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-1.5 text-xs min-w-[200px]"
+                      >
+                        <option value="">-- Select Canonical Target --</option>
+                        {ingredients
+                          .filter((i) => i.active !== false)
+                          .map((i) => (
+                            <option key={i.id} value={i.id}>
+                              {i.name} ({normalizeUnit(i.storageUnit || i.unit)})
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId =
+                            exceptionMapTargets[ex.id] ?? ex.candidateIngredientIds?.[0];
+                          const res = resolveMappingException({
+                            exceptionId: ex.id,
+                            action: 'MAP_EXISTING',
+                            targetIngredientId: targetId,
+                          });
+                          setExceptionFeedback(
+                            res.ok
+                              ? `Mapped "${ex.sourceIngredientNameEn}" as alias on target canonical SKU.`
+                              : res.error || 'Failed to map.'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold"
+                      >
+                        Map to Existing
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = resolveMappingException({
+                            exceptionId: ex.id,
+                            action: 'KEEP_AS_PREMIX',
+                          });
+                          setExceptionFeedback(
+                            res.ok
+                              ? `Created dedicated Premix / Semi-Finished SKU for "${ex.sourceIngredientNameEn}".`
+                              : res.error || 'Error'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#6B1D2F] text-white font-semibold"
+                      >
+                        Keep as Premix SKU
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = resolveMappingException({
+                            exceptionId: ex.id,
+                            action: 'CREATE_SEPARATE',
+                          });
+                          setExceptionFeedback(
+                            res.ok
+                              ? `Created separate canonical SKU for "${ex.sourceIngredientNameEn}".`
+                              : res.error || 'Error'
+                          );
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] font-semibold"
+                      >
+                        Create Separate SKU
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          resolveMappingException({ exceptionId: ex.id, action: 'DISMISS' })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg text-[#6B5D57] underline"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Ingredient Create/Edit Modal */}
       {editingIng && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
           <form
             onSubmit={handleSaveIngredient}
-            className="max-w-2xl w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-4 my-8"
+            className="max-w-3xl w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-4 my-8"
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-bold">Ingredient Master Record</h3>
@@ -682,7 +1695,7 @@ export const InventoryModule: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">Ingredient Name</label>
+                <label className="block text-[#6B5D57] mb-1">English Name *</label>
                 <input
                   required
                   value={editingIng.name}
@@ -719,6 +1732,34 @@ export const InventoryModule: React.FC = () => {
                 </select>
               </div>
               <div>
+                <label className="block text-[#6B5D57] mb-1">Composition / Grade</label>
+                <input
+                  value={editingIng.compositionOrGrade || ''}
+                  placeholder="e.g. A2_FARM_FRESH / 80:20"
+                  onChange={(e) =>
+                    setEditingIng({ ...editingIng, compositionOrGrade: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Approved Aliases (comma-sep)</label>
+                <input
+                  value={(editingIng.aliases || []).join(', ')}
+                  onChange={(e) =>
+                    setEditingIng({
+                      ...editingIng,
+                      aliases: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+
+              <div>
                 <label className="block text-[#6B5D57] mb-1">Purchase Unit</label>
                 <select
                   value={editingIng.purchaseUnit || 'kg'}
@@ -735,15 +1776,33 @@ export const InventoryModule: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">Storage & Recipe Unit</label>
+                <label className="block text-[#6B5D57] mb-1">Storage Unit</label>
                 <select
                   value={editingIng.storageUnit || 'g'}
                   onChange={(e) =>
                     setEditingIng({
                       ...editingIng,
                       storageUnit: e.target.value as UnitOfMeasure,
-                      consumptionUnit: e.target.value as UnitOfMeasure,
                       unit: e.target.value as UnitOfMeasure,
+                    })
+                  }
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                >
+                  {SUPPORTED_UNITS.map((u) => (
+                    <option key={u.code} value={u.code}>
+                      {u.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Consumption Unit</label>
+                <select
+                  value={editingIng.consumptionUnit || editingIng.storageUnit || 'g'}
+                  onChange={(e) =>
+                    setEditingIng({
+                      ...editingIng,
+                      consumptionUnit: e.target.value as UnitOfMeasure,
                     })
                   }
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
@@ -760,7 +1819,9 @@ export const InventoryModule: React.FC = () => {
                 <label className="block text-[#6B5D57] mb-1">1 Buy Unit = X Storage</label>
                 <input
                   type="number"
-                  value={editingIng.purchaseToStorageFactor || 1000}
+                  step="any"
+                  min="0.0001"
+                  value={editingIng.purchaseToStorageFactor || 1}
                   onChange={(e) =>
                     setEditingIng({
                       ...editingIng,
@@ -771,21 +1832,23 @@ export const InventoryModule: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">Purchase Price (Paise)</label>
+                <label className="block text-[#6B5D57] mb-1">1 Storage = X Consumption</label>
                 <input
                   type="number"
-                  value={editingIng.purchasePricePaise || 0}
+                  step="any"
+                  min="0.0001"
+                  value={editingIng.storageToConsumptionFactor || 1}
                   onChange={(e) =>
                     setEditingIng({
                       ...editingIng,
-                      purchasePricePaise: Number(e.target.value) || 0,
+                      storageToConsumptionFactor: Number(e.target.value) || 1,
                     })
                   }
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
                 />
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">Density g/ml (Optional)</label>
+                <label className="block text-[#6B5D57] mb-1">Density g/ml (wt↔vol)</label>
                 <input
                   type="number"
                   step="0.01"
@@ -804,19 +1867,10 @@ export const InventoryModule: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-[#6B5D57] mb-1">Storage Location</label>
-                <input
-                  value={editingIng.storageLocation || ''}
-                  onChange={(e) =>
-                    setEditingIng({ ...editingIng, storageLocation: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
-                />
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Min Stock / Reorder</label>
+                <label className="block text-[#6B5D57] mb-1">Reorder Level (Storage Unit)</label>
                 <input
                   type="number"
+                  min={0}
                   value={editingIng.reorderLevel}
                   onChange={(e) =>
                     setEditingIng({
@@ -829,13 +1883,75 @@ export const InventoryModule: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[#6B5D57] mb-1">Expiry Date</label>
+                <label className="block text-[#6B5D57] mb-1">Safety Stock</label>
                 <input
-                  type="date"
-                  value={editingIng.expiryDate || ''}
-                  onChange={(e) => setEditingIng({ ...editingIng, expiryDate: e.target.value })}
+                  type="number"
+                  min={0}
+                  value={editingIng.safetyStock ?? 0}
+                  onChange={(e) =>
+                    setEditingIng({ ...editingIng, safetyStock: Number(e.target.value) || 0 })
+                  }
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
                 />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Lead Time (Days) / Shelf Life</label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Lead"
+                    value={editingIng.leadTimeDays ?? 1}
+                    onChange={(e) =>
+                      setEditingIng({ ...editingIng, leadTimeDays: Number(e.target.value) || 0 })
+                    }
+                    className="w-1/2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-2 font-mono-tabular"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Shelf d"
+                    value={editingIng.shelfLifeDays ?? ''}
+                    onChange={(e) =>
+                      setEditingIng({
+                        ...editingIng,
+                        shelfLifeDays: e.target.value ? Number(e.target.value) : undefined,
+                      })
+                    }
+                    className="w-1/2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-2 font-mono-tabular"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Storage Location</label>
+                <input
+                  value={editingIng.storageLocation || ''}
+                  onChange={(e) =>
+                    setEditingIng({ ...editingIng, storageLocation: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
+                />
+              </div>
+              <div className="flex items-end gap-4 pb-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingIng.perishable)}
+                    onChange={(e) => setEditingIng({ ...editingIng, perishable: e.target.checked })}
+                  />
+                  <span>Perishable (Expiry mandatory on GRN)</span>
+                </label>
+              </div>
+              <div className="flex items-end gap-4 pb-2">
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingIng.active !== false}
+                    onChange={(e) => setEditingIng({ ...editingIng, active: e.target.checked })}
+                  />
+                  <span>Active in Master</span>
+                </label>
               </div>
             </div>
 
@@ -1616,14 +2732,21 @@ export const RecipesProductionModule: React.FC = () => {
               {/* Financial Costing & Margin Breakdown (Blocked for Cashiers/Non-Financial) */}
               {canFinancial ? (
                 <div className="p-4 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-[#6B5D57]">
                       Itemized Recipe Costing & Target Pricing ({previewOrderType} · {previewSize})
                     </h3>
-                    <span className="font-mono-tabular text-xs font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                      Food Cost {activeCosting.foodCostPercent}% (Target{' '}
-                      {activeCosting.targetFoodCostPercent}%)
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {!activeCosting.isFullyCosted && (
+                        <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[10px] font-bold">
+                          UNCOSTED / INCOMPLETE BOM ({activeCosting.uncostedIngredientIds?.length || 0} uncosted)
+                        </span>
+                      )}
+                      <span className="font-mono-tabular text-xs font-bold text-[#6B1D2F] dark:text-[#EAB344]">
+                        Food Cost {activeCosting.foodCostPercent}% (Target{' '}
+                        {activeCosting.targetFoodCostPercent}%)
+                      </span>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                     <div>
@@ -2681,10 +3804,14 @@ export const RecipesProductionModule: React.FC = () => {
                         <td className="py-2 font-medium">{prod.name}</td>
                         <td className="py-2 text-[#6B5D57] dark:text-[#B6A9A2]">{flags.join(', ')}</td>
                         <td className="py-2 text-right font-mono-tabular">
-                          {primaryPlan ? Math.max(8, Math.round(primaryPlan.dailyRequirementBase / 10)) : 12}
+                          {primaryPlan ? Math.round(primaryPlan.dailyRequirementBase) : 0}
                         </td>
                         <td className="py-2 text-right font-mono-tabular">
-                          {primaryPlan ? `${primaryPlan.daysOfStockCover} days` : 'Adequate'}
+                          {primaryPlan
+                            ? primaryPlan.daysOfStockCover >= 999
+                              ? 'Zero usage / Verified'
+                              : `${primaryPlan.daysOfStockCover} days`
+                            : 'No stock data'}
                         </td>
                       </tr>
                     );

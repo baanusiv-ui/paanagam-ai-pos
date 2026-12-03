@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { getApiAuthHeaders } from '../lib/apiClient';
 import {
   GeminiChatModel,
   GeminiChatRolePreset,
@@ -278,12 +279,12 @@ export const WhatsAppGeminiChatbot: React.FC<WhatsAppGeminiChatbotProps> = ({
     try {
       const resp = await fetch('/api/ai/chat', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
           'x-paanagam-uid': sessionUser?.uid || 'anonymous',
           'x-paanagam-branch': selectedBranchId,
-        },
+        }),
         body: JSON.stringify({
           message: trimmed,
           history: historyForServer,
@@ -384,12 +385,12 @@ export const WhatsAppGeminiChatbot: React.FC<WhatsAppGeminiChatbotProps> = ({
     try {
       const resp = await fetch('/api/integrations/whatsapp/receipts', {
         method: 'POST',
-        headers: {
+        headers: getApiAuthHeaders({
           'Content-Type': 'application/json',
           'x-paanagam-role': sessionUser?.role || 'CASHIER',
           'x-paanagam-uid': sessionUser?.uid || 'anonymous',
           'x-paanagam-branch': selectedBranchId,
-        },
+        }),
         body: JSON.stringify({
           branchId: selectedBranchId,
           billId: turn.id,

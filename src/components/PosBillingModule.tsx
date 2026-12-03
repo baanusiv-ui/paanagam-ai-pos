@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
+import QRCode from 'qrcode';
 import {
   Banknote,
   CheckCircle2,
@@ -109,6 +110,26 @@ export const PosBillingModule: React.FC = () => {
 
   // Completed Sale & Receipt Completion State
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
+  const [billQrUrl, setBillQrUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (completedSale) {
+      const payload = JSON.stringify({
+        billNo: completedSale.billNumber,
+        total: completedSale.totalPaise,
+        method: completedSale.paymentMethod,
+        items: completedSale.items.map((i) => ({ name: i.name, qty: i.qty, price: i.unitPricePaise })),
+        date: completedSale.createdAt,
+        branch: completedSale.branchId,
+        project: 'paanagam-pos',
+      });
+      QRCode.toDataURL(payload, { width: 220, margin: 2 }, (err, url) => {
+        if (!err && url) setBillQrUrl(url);
+      });
+    } else {
+      setBillQrUrl(null);
+    }
+  }, [completedSale]);
   const [customerPhoneInput, setCustomerPhoneInput] = useState('');
   const [consentChecked, setConsentChecked] = useState(false);
   const [receiptLang, setReceiptLang] = useState<ReceiptLanguage>('bilingual');
@@ -1143,10 +1164,24 @@ export const PosBillingModule: React.FC = () => {
               </label>
             </div>
 
-            {/* Live Receipt Preview */}
-            <pre className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#141010] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-mono-tabular whitespace-pre-wrap max-h-48 overflow-y-auto">
-              {formatWhatsAppReceiptText(completedSale, receiptLang)}
-            </pre>
+            {/* Customer Bill QR Code & Live Receipt Preview */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-xl bg-[#FAF6F0] dark:bg-[#141010] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-col items-center justify-center text-center space-y-2">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#6B5D57]">Customer Bill QR Code</h4>
+                {billQrUrl ? (
+                  <img src={billQrUrl} alt="Bill QR Code" className="w-36 h-36 rounded-lg border bg-white p-1 shadow-sm" />
+                ) : (
+                  <div className="w-36 h-36 flex items-center justify-center text-xs text-gray-400">Generating QR...</div>
+                )}
+                <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">
+                  Scan for instant digital bill, loyalty & quick checkout.
+                </p>
+              </div>
+
+              <pre className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#141010] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-mono-tabular whitespace-pre-wrap max-h-48 overflow-y-auto">
+                {formatWhatsAppReceiptText(completedSale, receiptLang)}
+              </pre>
+            </div>
 
             {waResult && (
               <div className="p-3 rounded-lg bg-white dark:bg-[#261E1D] border border-[#D99B26]/50 text-xs">
