@@ -8,6 +8,7 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
+import { FirestoreWhatsAppOutboxRepository } from './src/services/firestoreWhatsAppOutbox';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -101,6 +102,12 @@ interface ServerWhatsAppOutboxRecord {
 }
 
 export const whatsappOutboxStore = new DurableWhatsAppOutboxStore();
+export const firestoreOutboxRepo: FirestoreWhatsAppOutboxRepository | null = (() => {
+  if (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST) {
+    return new FirestoreWhatsAppOutboxRepository();
+  }
+  return null;
+})();
 
 const serverWhatsAppState = {
   enabled: process.env.WHATSAPP_INTEGRATION_ENABLED === 'true', // false by default

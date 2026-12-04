@@ -47,6 +47,34 @@ export class FirestoreWhatsAppOutboxRepository {
     this.db = db || createFirestoreOutboxClient();
   }
 
+  public async getAll(): Promise<DurableWhatsAppOutboxRecord[]> {
+    const snap = await this.db.collection(this.outboxCol).get();
+    return snap.docs.map((d) => d.data() as DurableWhatsAppOutboxRecord);
+  }
+
+  public async getById(id: string): Promise<DurableWhatsAppOutboxRecord | null> {
+    const snap = await this.db.collection(this.outboxCol).doc(id).get();
+    return snap.exists ? (snap.data() as DurableWhatsAppOutboxRecord) : null;
+  }
+
+  public async updateStatus(
+    id: string,
+    patch: Partial<DurableWhatsAppOutboxRecord>
+  ): Promise<DurableWhatsAppOutboxRecord | null> {
+    const ref = this.db.collection(this.outboxCol).doc(id);
+    return this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const updated = {
+        ...(snap.data() as DurableWhatsAppOutboxRecord),
+        ...patch,
+        updatedAt: new Date().toISOString(),
+      };
+      tx.set(ref, updated);
+      return updated;
+    });
+  }
+
   public async claimCreateOrGet(
     record: Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>,
     initialStatus: WhatsAppDeliveryStatus
