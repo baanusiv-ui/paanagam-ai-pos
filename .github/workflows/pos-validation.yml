@@ -20,13 +20,15 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Checkout repository
+      -       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
       - name: Install dependencies
