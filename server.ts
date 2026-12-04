@@ -7,6 +7,7 @@ import path from 'path';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
+import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -99,6 +100,8 @@ interface ServerWhatsAppOutboxRecord {
   updatedAt: string;
 }
 
+export const whatsappOutboxStore = new DurableWhatsAppOutboxStore();
+
 const serverWhatsAppState = {
   enabled: process.env.WHATSAPP_INTEGRATION_ENABLED === 'true', // false by default
   mockMode: process.env.WHATSAPP_MOCK_MODE !== 'false', // true by default for safe dev/testing
@@ -110,7 +113,7 @@ const serverWhatsAppState = {
   lastHealthCheckAt: null as string | null,
   backendReachable: false,
   tokenStatus: 'NOT_CONFIGURED' as 'NOT_CONFIGURED' | 'VALID' | 'EXPIRED' | 'MOCK',
-  outbox: [] as ServerWhatsAppOutboxRecord[],
+  outbox: whatsappOutboxStore.getOutbox() as ServerWhatsAppOutboxRecord[],
   auditLog: [] as { id: string; actorRole: string; action: string; at: string }[],
 };
 
@@ -3327,4 +3330,8 @@ async function startServer() {
   });
 }
 
-startServer();
+export { app, serverWhatsAppState };
+
+if (process.env.NODE_ENV !== 'test') {
+  startServer();
+}
