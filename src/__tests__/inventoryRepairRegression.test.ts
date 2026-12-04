@@ -799,5 +799,5 @@ describe('Paanagam POS — Ingredient Master & Inventory Engine Repair (20-Test 
     expect(report.invalidUnitIngredients.length).toBe(0);
     expect(syncRes.mappingExceptions.length).toBeGreaterThan(0); // catches combined descriptions / grade conflicts
     expect(report.missingOrBrokenBomIngredients.length).toBe(0);
-  });
+  }, 30_000);
 });

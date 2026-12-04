@@ -1616,7 +1616,7 @@ app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response)
   res.json({ message: msg });
 });
 
-app.post('/api/integrations/whatsapp/retry', (req: Request, res: Response) => {
+app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const { id } = req.body ?? {};
   const msg = serverWhatsAppState.outbox.find((m) => m.id === id);
@@ -1642,15 +1642,46 @@ app.post('/api/integrations/whatsapp/retry', (req: Request, res: Response) => {
     res.status(400).json({ error: `Cannot retry message in state ${msg.status}.` });
     return;
   }
+
   msg.retryCount += 1;
-  msg.status = serverWhatsAppState.enabled
-    ? serverWhatsAppState.mockMode
-      ? 'SENT'
-      : 'QUEUED'
-    : 'DISABLED';
-  msg.errorMessage = undefined;
   msg.updatedAt = new Date().toISOString();
-  res.json({ message: msg });
+
+  if (serverWhatsAppState.enabled && !serverWhatsAppState.mockMode && serverWhatsAppState.gatewayBaseUrl) {
+    msg.status = 'SENDING';
+    try {
+      const dispatchRes = await fetch(`${serverWhatsAppState.gatewayBaseUrl.replace(/\/$/, '')}/api/whatsapp/dispatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: msg.idempotencyKey,
+          branchId: msg.branchId,
+          recipientPhone: msg.recipientPhone,
+          purpose: msg.purpose,
+          format: msg.format,
+          language: msg.language,
+          templateName: msg.templateName,
+          messageBody: msg.messageBody,
+        }),
+      });
+      if (dispatchRes.ok) {
+        const data = (await dispatchRes.json().catch(() => ({}))) as { providerMessageId?: string };
+        msg.status = 'SENT';
+        msg.providerMessageId = data.providerMessageId || msg.providerMessageId;
+        msg.errorMessage = undefined;
+      } else {
+        msg.status = dispatchRes.status >= 500 ? 'UNKNOWN' : 'FAILED';
+        msg.errorMessage = `Gateway returned HTTP ${dispatchRes.status}`;
+      }
+    } catch (err) {
+      msg.status = 'FAILED';
+      msg.errorMessage = err instanceof Error ? err.message : 'Retry dispatch failed.';
+    }
+    msg.updatedAt = new Date().toISOString();
+  } else {
+    msg.status = serverWhatsAppState.enabled ? 'QUEUED' : 'DISABLED';
+  }
+
+  res.json({ ok: true, message: msg });
 });
 
 
