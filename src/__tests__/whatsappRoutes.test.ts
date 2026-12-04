@@ -30,6 +30,8 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     });
     const authData = (await authRes.json()) as { token?: string };
     cashierTokenBranchA = authData.token || '';
+    expect(authRes.status).toBe(200);
+    expect(cashierTokenBranchA.length).toBeGreaterThan(0);
   });
 
   afterAll(async () => {
@@ -42,7 +44,6 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   });
 
   it('2. denies cross-branch access on GET /api/integrations/whatsapp/messages/:id with 403', async () => {
-    if (!cashierTokenBranchA) return; // skip if demo auth disabled
     serverWhatsAppState.outbox.unshift({
       id: 'wa_other_branch',
       idempotencyKey: 'idem_other_branch',
@@ -70,7 +71,6 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   });
 
   it('3. blocks retry of UNKNOWN status with 409 on POST /api/integrations/whatsapp/retry', async () => {
-    if (!cashierTokenBranchA) return;
     serverWhatsAppState.outbox.unshift({
       id: 'wa_route_unknown',
       idempotencyKey: 'idem_route_unknown',
@@ -103,7 +103,6 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   });
 
   it('4. retries FAILED status on POST /api/integrations/whatsapp/retry and returns 200', async () => {
-    if (!cashierTokenBranchA) return;
     serverWhatsAppState.outbox.unshift({
       id: 'wa_route_failed',
       idempotencyKey: 'idem_route_failed',
