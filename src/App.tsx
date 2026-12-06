@@ -72,7 +72,6 @@ import {
 } from './components/OperationsModules';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
-import { DemoChatWidget } from './components/DemoChatWidget';
 import {
   InventoryModule,
   MenuEngineeringModule,
@@ -670,7 +669,6 @@ export default function App() {
       </nav>
 
       <OfflineOutboxBanner />
-      <DemoChatWidget />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Clock, Globe, Lock, Plus, RotateCcw, ShieldAlert, Thermometer, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Clock, Lock, Plus, RotateCcw, ShieldAlert, Thermometer, XCircle } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngine';
 import { DailyExpense, DenominationCount, FoodSafetyChecklistItem, KdsStatus } from '../types/domain';
@@ -15,7 +15,6 @@ export const OrdersKitchenModule: React.FC = () => {
     updateKdsStatus,
     cancelOrRefundSale,
     onlineOrderRequests,
-    receiveIncomingOnlineOrder,
     acceptOnlineOrderRequest,
     rejectOnlineOrderRequest,
     returnRefunds,
@@ -33,10 +32,10 @@ export const OrdersKitchenModule: React.FC = () => {
   const [onlineMsg, setOnlineMsg] = useState('');
 
   // Food Safety Form State
-  const [chillerTemp, setChillerTemp] = useState('3.6°C');
-  const [freezerTemp, setFreezerTemp] = useState('-18.2°C');
-  const [milkBoilTemp, setMilkBoilTemp] = useState('82.0°C');
-  const [allergenVerified, setAllergenVerified] = useState(true);
+  const [chillerTemp, setChillerTemp] = useState('');
+  const [freezerTemp, setFreezerTemp] = useState('');
+  const [milkBoilTemp, setMilkBoilTemp] = useState('');
+  const [allergenVerified, setAllergenVerified] = useState(false);
   const [safetyMsg, setSafetyMsg] = useState('');
 
   const activeTickets = useMemo(() => {
@@ -69,34 +68,6 @@ export const OrdersKitchenModule: React.FC = () => {
     );
     setCancellingId(null);
     setCancelReason('');
-  };
-
-  const handleSimulateWebsiteOrder = () => {
-    const firstProd = products[0];
-    if (!firstProd) return;
-    const res = receiveIncomingOnlineOrder({
-      externalOrderId: `WEB-${Math.floor(1000 + Math.random() * 9000)}`,
-      sourceProjectId: 'paanagam-intelligence',
-      channel: 'WEBSITE',
-      branchId,
-      customerName: 'Karthik Subramanian',
-      customerPhone: '+919842211009',
-      orderType: 'TAKEAWAY',
-      items: [
-        {
-          productId: firstProd.id,
-          sku: firstProd.sku,
-          name: firstProd.name,
-          qty: 2,
-          pricePaise: firstProd.pricePaise,
-        },
-      ],
-      totalPaise: firstProd.pricePaise * 2,
-      notes: 'Website pickup staging test',
-    });
-    if (res.ok) {
-      setOnlineMsg(`Received ${res.order.externalOrderId} into review inbox.`);
-    }
   };
 
   const handleSubmitSafety = (e: React.FormEvent) => {
@@ -326,20 +297,18 @@ export const OrdersKitchenModule: React.FC = () => {
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
               Orders staged via <strong>Paanagam Intelligence Central Hub</strong> (Website & WhatsApp Bot). Accepting posts POS sale, FIFO consumption, and KDS ticket.
             </p>
-            <button
-              type="button"
-              onClick={handleSimulateWebsiteOrder}
-              className="px-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5"
-            >
-              <Globe className="w-3.5 h-3.5 text-[#6B1D2F] dark:text-[#EAB344]" /> Stage Sample Website Order
-            </button>
           </div>
           {onlineMsg && (
             <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
               {onlineMsg}
             </div>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {onlineOrderRequests.length === 0 ? (
+            <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs text-[#6B5D57]">
+              No incoming website or WhatsApp orders awaiting review.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {onlineOrderRequests.map((ord) => (
               <div
                 key={ord.id}
@@ -407,7 +376,8 @@ export const OrdersKitchenModule: React.FC = () => {
                 </div>
               </div>
             ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -547,15 +517,15 @@ export const ShiftCashModule: React.FC = () => {
   } = useBusinessOS();
 
   const [denom, setDenom] = useState<DenominationCount>({
-    500: 10,
-    200: 2,
-    100: 2,
-    50: 1,
-    20: 1,
-    10: 1,
-    coinsPaise: 500,
+    500: 0,
+    200: 0,
+    100: 0,
+    50: 0,
+    20: 0,
+    10: 0,
+    coinsPaise: 0,
   });
-  const [pettyCountRupees, setPettyCountRupees] = useState('1350');
+  const [pettyCountRupees, setPettyCountRupees] = useState('');
   const [closeOutcome, setCloseOutcome] = useState<{
     cashVariancePaise: number;
     pettyCashVariancePaise: number;

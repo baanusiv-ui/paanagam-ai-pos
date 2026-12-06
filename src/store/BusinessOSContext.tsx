@@ -78,34 +78,11 @@ import {
   RealtimeAnalysisSyncState,
 } from '../types/domain';
 import {
-  SEED_AI_BOM_RECOMMENDATIONS,
-  SEED_ASSETS,
-  SEED_AUDIT_LOGS,
-  SEED_BANK_ACCOUNTS,
-  SEED_BANK_TRANSACTIONS,
-  SEED_BATCHES,
   SEED_BRANCHES,
-  SEED_COST_SNAPSHOTS,
-  SEED_CUSTOMERS,
-  SEED_DAILY_EXPENSES,
-  SEED_EMPLOYEES,
-  SEED_ENERGY_DEVICES,
-  SEED_HEALTH_INCIDENTS,
-  SEED_HOUSEKEEPING,
   SEED_INGREDIENTS,
-  SEED_INVESTMENTS,
-  SEED_JOURNAL_ENTRIES,
-  SEED_LICENCES,
-  SEED_PETTY_CASH,
-  SEED_PRODUCTION_BATCHES,
   SEED_PRODUCTS,
-  SEED_PURCHASE_ORDERS,
   SEED_RECIPES,
-  SEED_SALES,
-  SEED_SHIFT,
-  SEED_STOCK_MOVEMENTS,
   SEED_SUPPLIERS,
-  SEED_WASTAGE_RECORDS,
 } from '../data/seedData';
 import {
   buildJournalEntriesForSale,
@@ -649,8 +626,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [ingredients, setIngredients] = useState<Ingredient[]>(
     () => initialSyncedBootstrap.nextIngredients
   );
-  const [costSnapshots, setCostSnapshots] = useState<IngredientCostSnapshot[]>(SEED_COST_SNAPSHOTS);
-  const [batches, setBatches] = useState<PurchaseBatch[]>(SEED_BATCHES);
+  const [costSnapshots, setCostSnapshots] = useState<IngredientCostSnapshot[]>([]);
+  const [batches, setBatches] = useState<PurchaseBatch[]>([]);
   const [recipes, setRecipes] = useState<Recipe[]>(() => initialSyncedBootstrap.nextRecipes);
   const [mappingExceptions, setMappingExceptions] = useState<IngredientMappingException[]>(
     () => initialSyncedBootstrap.mappingExceptions || []
@@ -846,27 +823,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
-  const [productionBatches, setProductionBatches] = useState<ProductionBatch[]>(SEED_PRODUCTION_BATCHES);
-  const [finishedGoodsBatches, setFinishedGoodsBatches] = useState<FinishedGoodsBatch[]>([
-    {
-      id: 'fg_seed_palkova_01',
-      branchId: 'branch_valayapatty',
-      productId: 'prod_palkova_bun',
-      recipeId: 'rec_palkova_bun',
-      batchNumber: 'FG-PKV-2501',
-      initialQty: 16,
-      qtyAvailable: 12,
-      unitCostPaise: 2940,
-      expiryDate: '2026-11-26',
-      producedAt: '2026-11-25T07:15:00+05:30',
-    },
-  ]);
-  const [wastageRecords, setWastageRecords] = useState<WastageRecord[]>(SEED_WASTAGE_RECORDS);
-  const [stockMovements, setStockMovements] = useState<StockMovement[]>(SEED_STOCK_MOVEMENTS);
+  const [productionBatches, setProductionBatches] = useState<ProductionBatch[]>([]);
+  const [finishedGoodsBatches, setFinishedGoodsBatches] = useState<FinishedGoodsBatch[]>([]);
+  const [wastageRecords, setWastageRecords] = useState<WastageRecord[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [physicalCounts, setPhysicalCounts] = useState<PhysicalStockCount[]>([]);
-  const [bomAiRecommendations, setBomAiRecommendations] = useState<BomAiRecommendation[]>(
-    SEED_AI_BOM_RECOMMENDATIONS
-  );
+  const [bomAiRecommendations, setBomAiRecommendations] = useState<BomAiRecommendation[]>([]);
 
   // Hydrate encrypted Production Inventory State ONLY for authenticated non-demo sessions
   useEffect(() => {
@@ -954,19 +916,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     mappingExceptions,
   ]);
 
-  const [sales, setSales] = useState<Sale[]>(SEED_SALES);
-  const [consumedTxIds, setConsumedTxIds] = useState<Set<string>>(
-    () => new Set(SEED_SALES.map((s) => s.txId))
-  );
-  const [shifts, setShifts] = useState<Shift[]>([SEED_SHIFT]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [consumedTxIds, setConsumedTxIds] = useState<Set<string>>(() => new Set());
+  const [shifts, setShifts] = useState<Shift[]>([]);
   const [pettyCashExpenses, setPettyCashExpenses] =
-    useState<PettyCashExpense[]>(SEED_PETTY_CASH);
+    useState<PettyCashExpense[]>([]);
   const [dailyExpenses, setDailyExpenses] =
-    useState<DailyExpense[]>(SEED_DAILY_EXPENSES);
+    useState<DailyExpense[]>([]);
   const [journalEntries, setJournalEntries] =
-    useState<JournalEntry[]>(SEED_JOURNAL_ENTRIES);
+    useState<JournalEntry[]>([]);
   const [suppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(SEED_PURCHASE_ORDERS);
+  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [customers, setCustomers] = useState<Customer[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_loyalty_ledger');
@@ -977,35 +937,20 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch {
       // Storage fallback
     }
-    return SEED_CUSTOMERS.map((c) => ({
-      ...c,
-      tier: c.tier as CustomerTier,
-      loyaltyHistory: [
-        {
-          id: `act_${c.id}_init`,
-          date: c.lastVisitAt || new Date().toISOString(),
-          type: 'EARN_VISIT',
-          points: c.loyaltyPoints,
-          balanceAfter: c.loyaltyPoints,
-          note: `Initial loyalty membership balance (${c.visits} visits)`,
-        },
-      ],
-    }));
+    return [];
   });
-  const [assets] = useState<FixedAsset[]>(SEED_ASSETS);
-  const [investments] = useState<InvestmentRecord[]>(SEED_INVESTMENTS);
-  const [bankAccounts] = useState<BankAccount[]>(SEED_BANK_ACCOUNTS);
-  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>(
-    SEED_BANK_TRANSACTIONS
-  );
-  const [employees] = useState<Employee[]>(SEED_EMPLOYEES);
-  const [energyDevices] = useState<EnergyDevice[]>(SEED_ENERGY_DEVICES);
+  const [assets] = useState<FixedAsset[]>([]);
+  const [investments] = useState<InvestmentRecord[]>([]);
+  const [bankAccounts] = useState<BankAccount[]>([]);
+  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>([]);
+  const [employees] = useState<Employee[]>([]);
+  const [energyDevices] = useState<EnergyDevice[]>([]);
   const [housekeepingTasks, setHousekeepingTasks] =
-    useState<HousekeepingTask[]>(SEED_HOUSEKEEPING);
-  const [licences] = useState<ComplianceLicence[]>(SEED_LICENCES);
-  const [auditLogs, setAuditLogs] = useState<AuditLog[]>(SEED_AUDIT_LOGS);
+    useState<HousekeepingTask[]>([]);
+  const [licences] = useState<ComplianceLicence[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [healthIncidents, setHealthIncidents] =
-    useState<HealthIncident[]>(SEED_HEALTH_INCIDENTS);
+    useState<HealthIncident[]>([]);
   const [offlineOutbox, setOfflineOutbox] = useState<OfflineSyncEvent[]>([]);
 
   // Brand & Loyalty Engine Configuration
@@ -1083,19 +1028,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [sopVersionProposals, setSopVersionProposals] = useState<SopVersionProposal[]>([]);
   const [staffSopAcknowledgements, setStaffSopAcknowledgements] = useState<
     StaffSopAcknowledgement[]
-  >([
-    {
-      id: 'ack_seed_1',
-      employeeId: 'emp_4',
-      employeeName: 'Velmurugan S',
-      recipeId: 'rec_filter_coffee',
-      recipeName: 'Authentic Brass Filter Coffee',
-      sopVersion: 1,
-      quizScorePercent: 100,
-      passed: true,
-      acknowledgedAt: '2026-11-25T07:10:00+05:30',
-    },
-  ]);
+  >([]);
 
   const [recipeImageAssets, setRecipeImageAssets] = useState<RecipeImageAsset[]>(() =>
     buildInitialRecipeImageAssets({ recipes: recipesRef.current, products: SEED_PRODUCTS })
@@ -1113,27 +1046,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   });
 
   const [returnRefunds, setReturnRefunds] = useState<ReturnRefundRecord[]>([]);
-  const [onlineOrderRequests, setOnlineOrderRequests] = useState<OnlineOrderRequest[]>([
-    {
-      id: 'onl_seed_1',
-      externalOrderId: 'WEB-2611-104',
-      websiteOrderId: 'WEB-2611-104',
-      sourceProjectId: 'paanagam-intelligence',
-      channel: 'WEBSITE',
-      branchId: 'branch_valayapatty',
-      customerName: 'Aravindh Krishnan',
-      customerPhone: '+919843012210',
-      orderType: 'TAKEAWAY',
-      items: [
-        { productId: 'prod_filter_coffee', sku: 'PAA-COF-01', name: 'Authentic Filter Coffee', qty: 2, pricePaise: 3500 },
-        { productId: 'prod_palkova_bun', sku: 'PAA-BUN-01', name: 'Madurai Palkova Bun', qty: 1, pricePaise: 4500 },
-      ],
-      totalPaise: 12075,
-      notes: 'Less sugar in 1 filter coffee',
-      status: 'PENDING_REVIEW',
-      createdAt: '2026-11-26T10:15:00+05:30',
-    },
-  ]);
+  const [onlineOrderRequests, setOnlineOrderRequests] = useState<OnlineOrderRequest[]>([]);
 
   const [receiptPrinterConfig, setReceiptPrinterConfig] = useState<ReceiptPrinterConfig>(() => {
     try {
@@ -1157,105 +1070,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   });
 
-  const [foodSafetyChecklists, setFoodSafetyChecklists] = useState<FoodSafetyChecklist[]>([
-    {
-      id: 'fs_seed_1',
-      branchId: 'branch_valayapatty',
-      date: '2026-11-26',
-      shiftId: SEED_SHIFT.id,
-      items: [
-        { id: 'fsi_1', label: 'Chiller temperature <= 4°C', category: 'CCP_TEMP', checked: true, readingValue: '3.8°C' },
-        { id: 'fsi_2', label: 'Freezer temperature <= -18°C', category: 'CCP_TEMP', checked: true, readingValue: '-18.2°C' },
-        { id: 'fsi_3', label: 'Allergen segregation & utensil sanitization verified', category: 'ALLERGEN', checked: true },
-      ],
-      completedBy: 'Velmurugan S',
-      approvedBy: 'Kavitha Murugan',
-      completedAt: '2026-11-26T07:15:00+05:30',
-    },
-  ]);
+  const [foodSafetyChecklists, setFoodSafetyChecklists] = useState<FoodSafetyChecklist[]>([]);
 
   const [acknowledgedAlertIds, setAcknowledgedAlertIds] = useState<Set<string>>(new Set());
   const [resolvedAlertIds, setResolvedAlertIds] = useState<Set<string>>(new Set());
 
-  const [customerFeedback, setCustomerFeedback] = useState<CustomerFeedbackItem[]>([
-    {
-      id: 'fb_1',
-      sourceProjectId: 'paanagam-intelligence',
-      channel: 'WHATSAPP',
-      customerName: 'Senthil Kumar R',
-      customerPhone: '+919842211001',
-      rating: 5,
-      sentiment: 'POSITIVE',
-      comment: 'Filter coffee brass davara froth and palkova bun were awesome this morning!',
-      status: 'NEW',
-      createdAt: '2026-11-26T09:10:00+05:30',
-    },
-    {
-      id: 'fb_2',
-      sourceProjectId: 'paanagam-intelligence',
-      channel: 'GOOGLE',
-      customerName: 'Deepa R',
-      rating: 3,
-      sentiment: 'NEUTRAL',
-      comment: 'Do you have parcel packing for Elaneer Payasam on Sunday morning?',
-      status: 'NEW',
-      createdAt: '2026-11-26T08:40:00+05:30',
-    },
-  ]);
+  const [customerFeedback, setCustomerFeedback] = useState<CustomerFeedbackItem[]>([]);
 
-  const [equipmentMaintenance, setEquipmentMaintenance] = useState<EquipmentMaintenanceRecord[]>([
-    {
-      id: 'mnt_1',
-      branchId: 'branch_valayapatty',
-      assetId: 'ast_2',
-      equipmentName: 'BlueStar Deep Freezer 400L',
-      taskType: 'COLD_CHAIN_CHECK',
-      frequencyDays: 30,
-      lastCompletedAt: '2026-10-28',
-      nextDueAt: '2026-11-28',
-      status: 'DUE_SOON',
-      technician: 'Suresh Refrigeration',
-      isProtectedEquipment: true,
-    },
-    {
-      id: 'mnt_2',
-      branchId: 'branch_valayapatty',
-      assetId: 'ast_1',
-      equipmentName: 'Commercial Brass Coffee Brewer (Dual)',
-      taskType: 'DESCALING',
-      frequencyDays: 7,
-      lastCompletedAt: '2026-11-22',
-      nextDueAt: '2026-11-29',
-      status: 'SCHEDULED',
-      technician: 'Karthik Maintenance',
-      isProtectedEquipment: true,
-    },
-  ]);
+  const [equipmentMaintenance, setEquipmentMaintenance] = useState<EquipmentMaintenanceRecord[]>([]);
 
   const [payrollRuns, setPayrollRuns] = useState<PayrollRun[]>([]);
-  const [dailyChecklists, setDailyChecklists] = useState<DailyOperationalChecklist[]>([
-    {
-      id: 'chk_open_vlp',
-      branchId: 'branch_valayapatty',
-      date: '2026-11-26',
-      checklistType: 'OPENING',
-      items: [
-        { id: 'c1', label: 'Verify POS cash drawer float & UPI QR display', done: true, doneBy: 'Kavitha Murugan' },
-        { id: 'c2', label: 'Flush brass coffee filter & check boiler temperature', done: true, doneBy: 'Velmurugan S' },
-        { id: 'c3', label: 'Check chiller & deep freezer temperature log', done: false },
-      ],
-    },
-    {
-      id: 'chk_close_vlp',
-      branchId: 'branch_valayapatty',
-      date: '2026-11-26',
-      checklistType: 'CLOSING',
-      items: [
-        { id: 'c4', label: 'Complete blind shift cash denomination count', done: false },
-        { id: 'c5', label: 'Sanitize beverage counter & seal leftover perishables', done: false },
-      ],
-    },
-  ]);
+  const [dailyChecklists, setDailyChecklists] = useState<DailyOperationalChecklist[]>([]);
 
   const [backupSnapshots, setBackupSnapshots] = useState<WorkspaceBackupSnapshot[]>(() =>
     loadSavedBackupSnapshots()
@@ -2754,7 +2579,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const branchId =
       selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const shiftId = activeShift?.id || 'shift_vlp_01';
+    const shiftId = activeShift?.id || 'unassigned_shift';
     const refDay = new Date().toISOString().slice(0, 10);
     const billNumber = `PNG-${new Date().getDate().toString().padStart(2, '0')}11-${(
       sales.length + 1
@@ -3325,7 +3150,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     const item: PettyCashExpense = {
       id: `pc_${Date.now()}`,
       branchId,
-      shiftId: activeShift?.id || 'shift_vlp_01',
+      shiftId: activeShift?.id || 'unassigned_shift',
       voucherNumber: `PCV-${(pettyCashExpenses.length + 1).toString().padStart(4, '0')}`,
       category: params.category,
       payee: params.payee,

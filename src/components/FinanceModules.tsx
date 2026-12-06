@@ -195,7 +195,7 @@ export const FinanceAccountingModule: React.FC = () => {
 export const InvestmentAssetsModule: React.FC = () => {
   const { investments, assets, sales, dailyExpenses } = useBusinessOS();
   const pnl = buildProfitAndLoss({ sales, expenses: dailyExpenses, assets });
-  const metrics = calculateInvestmentMetrics(investments, Math.max(12000000, Math.abs(pnl.netProfitPaise) * 12));
+  const metrics = calculateInvestmentMetrics(investments, pnl.netProfitPaise * 12);
 
   return (
     <div className="space-y-6">
@@ -318,7 +318,7 @@ export const BankReconciliationModule: React.FC = () => {
                     <div className="flex gap-1.5">
                       <input
                         placeholder="Ledger Ref"
-                        value={refInputs[tx.id] ?? 'SWG-SETTLE-NOV'}
+                        value={refInputs[tx.id] ?? ''}
                         onChange={(e) =>
                           setRefInputs((prev) => ({ ...prev, [tx.id]: e.target.value }))
                         }
@@ -326,7 +326,7 @@ export const BankReconciliationModule: React.FC = () => {
                       />
                       <button
                         onClick={() =>
-                          matchBankTransaction(tx.id, refInputs[tx.id] || 'SWG-SETTLE-NOV')
+                          matchBankTransaction(tx.id, refInputs[tx.id] || '')
                         }
                         className="px-2.5 py-1 rounded bg-[#1E4D3B] text-white text-xs font-semibold"
                       >

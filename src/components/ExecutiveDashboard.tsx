@@ -104,15 +104,32 @@ export const ExecutiveDashboard: React.FC = () => {
     [investments, pnl.netProfitPaise]
   );
 
-  const yoySummary = useMemo(
-    () =>
-      buildYearOverYearRevenueSeries({
-        sales,
-        branchIds: branches.map((b) => b.id),
-        selectedBranchId,
-      }),
-    [sales, branches, selectedBranchId]
-  );
+  const yoySummary = useMemo(() => {
+    if (sales.length === 0) {
+      const months = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
+      return {
+        series: months.map((month, monthIndex) => ({
+          month,
+          monthIndex,
+          priorYearPaise: 0,
+          currentYearPaise: null,
+          priorYearRupees: 0,
+          currentYearRupees: null,
+          yoyGrowthPct: null,
+        })),
+        priorYtdPaise: 0,
+        currentYtdPaise: 0,
+        overallYoYGrowthPct: 0,
+        bestMonthLabel: '—',
+        bestMonthGrowthPct: 0,
+      };
+    }
+    return buildYearOverYearRevenueSeries({
+      sales,
+      branchIds: branches.map((b) => b.id),
+      selectedBranchId,
+    });
+  }, [sales, branches, selectedBranchId]);
 
   const todaySalesPaise = scopedSales.reduce((s, x) => s + x.totalPaise, 0);
   const totalOrders = scopedSales.length;
@@ -207,7 +224,7 @@ export const ExecutiveDashboard: React.FC = () => {
             data.error || 'Offline'
           }): Net Sales ${formatINR(pnl.netSalesExclGstPaise)} · Gross Margin ${
             pnl.grossMarginPct
-          }% · Food Cost ${foodCostPct}% · ${expiringLicences} statutory licence(s) expiring soon · Check Deep Freezer 400L energy anomaly (+41% over baseline).`
+          }% · Food Cost ${foodCostPct}% · ${expiringLicences} statutory licence(s) expiring soon · ${alertTasks.length} open operational alert(s).`
         );
       }
     } catch {

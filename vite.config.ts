@@ -103,7 +103,6 @@ export default defineConfig(() => {
         apply: 'serve',
         transform(code: string, id: string) {
           if (
-            process.env.DISABLE_HMR === 'true' &&
             id.replace(/\\/g, '/').endsWith('vite/dist/client/client.mjs')
           ) {
             return code.replace(

@@ -4,7 +4,6 @@ import { useBusinessOS } from '../store/BusinessOSContext';
 import { formatINR } from '../utils/formatters';
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
 import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
-import { getApiAuthHeaders } from '../lib/apiClient';
 
 export const CustomerStorefrontModule: React.FC = () => {
   const { products, branches, completePosSale } = useBusinessOS();
@@ -197,19 +196,11 @@ export const CustomersMarketingGAModule: React.FC<{
     customers,
     customerFeedback,
     replyToFeedback,
-    addOrSyncFeedback,
-    receiveIncomingOnlineOrder,
-    products,
-    selectedBranchId,
-    sessionUser,
   } = useBusinessOS();
-  const [ga4MeasurementId, setGa4MeasurementId] = useState('G-PAANAGAM01');
-  const [ga4PropertyId, setGa4PropertyId] = useState('482910331');
+  const [ga4MeasurementId, setGa4MeasurementId] = useState('');
+  const [ga4PropertyId, setGa4PropertyId] = useState('');
   const [loyaltyView, setLoyaltyView] = useState<'ENGINE' | 'ROSTER'>('ENGINE');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
-  const [inboundText, setInboundText] = useState('2 filter coffee parcel order');
-  const [inboundPhone, setInboundPhone] = useState('+919842211001');
-  const [inboundFeedback, setInboundFeedback] = useState<string | null>(null);
 
   if (mode === 'customers_loyalty') {
     return (
@@ -303,6 +294,7 @@ export const CustomersMarketingGAModule: React.FC<{
             <input
               value={ga4MeasurementId}
               onChange={(e) => setGa4MeasurementId(e.target.value)}
+              placeholder="G-XXXXXXXXXX"
               className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 text-xs font-mono-tabular"
             />
           </div>
@@ -311,6 +303,7 @@ export const CustomersMarketingGAModule: React.FC<{
             <input
               value={ga4PropertyId}
               onChange={(e) => setGa4PropertyId(e.target.value)}
+              placeholder="Numeric GA4 Property ID"
               className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 text-xs font-mono-tabular"
             />
           </div>
@@ -324,68 +317,6 @@ export const CustomersMarketingGAModule: React.FC<{
       </div>
     );
   }
-
-  const handleSimulateInbound = async () => {
-    setInboundFeedback(null);
-    try {
-      const resp = await fetch('/api/intelligence/whatsapp-inbound', {
-        method: 'POST',
-        headers: getApiAuthHeaders({
-          'Content-Type': 'application/json',
-          'x-paanagam-role': sessionUser?.role || 'ADMIN',
-        }),
-        body: JSON.stringify({
-          senderPhone: inboundPhone,
-          fromPhone: inboundPhone,
-          messageText: inboundText,
-          customerName: 'WhatsApp Guest',
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setInboundFeedback(data.error || 'Could not classify inbound WhatsApp payload.');
-        return;
-      }
-      if (data.intent === 'FAST_ORDER' && products[0]) {
-        const prod = products[0];
-        receiveIncomingOnlineOrder({
-          externalOrderId: `WA-${Date.now().toString().slice(-5)}`,
-          sourceProjectId: 'paanagam-intelligence',
-          channel: 'WHATSAPP',
-          branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
-          customerName: 'WhatsApp Guest',
-          customerPhone: inboundPhone,
-          orderType: 'TAKEAWAY',
-          items: [
-            {
-              productId: prod.id,
-              sku: prod.sku,
-              name: prod.name,
-              qty: 1,
-              pricePaise: prod.pricePaise,
-            },
-          ],
-          totalPaise: prod.pricePaise,
-          notes: `Routed via Paanagam Intelligence (${inboundText})`,
-        });
-      }
-      addOrSyncFeedback({
-        sourceProjectId: 'paanagam-intelligence',
-        channel: 'WHATSAPP',
-        customerName: 'WhatsApp Guest',
-        customerPhone: inboundPhone,
-        rating: data.sentiment === 'NEGATIVE' ? 2 : 5,
-        sentiment: data.sentiment || 'NEUTRAL',
-        comment: `[${data.intent}] ${inboundText}`,
-        status: 'NEW',
-      });
-      setInboundFeedback(
-        `Intent: ${data.intent} (${data.sentiment}) · Suggested reply: ${data.suggestedReply}`
-      );
-    } catch {
-      setInboundFeedback('Network error contacting Paanagam Intelligence gateway.');
-    }
-  };
 
   return (
     <div className="space-y-6">
@@ -418,44 +349,16 @@ export const CustomersMarketingGAModule: React.FC<{
         </div>
       </div>
 
-      {/* Inbound Intent Classifier via Paanagam Intelligence Gateway */}
-      <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-        <h2 className="text-sm font-bold">Paanagam Intelligence Inbound WhatsApp Intent Router</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
-          <input
-            value={inboundPhone}
-            onChange={(e) => setInboundPhone(e.target.value)}
-            placeholder="+91..."
-            className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-          />
-          <input
-            value={inboundText}
-            onChange={(e) => setInboundText(e.target.value)}
-            placeholder="Customer WhatsApp message (EN / தமிழ் / Tanglish)..."
-            className="sm:col-span-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
-          />
-          <button
-            type="button"
-            onClick={handleSimulateInbound}
-            className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold"
-          >
-            Route via Intelligence
-          </button>
-        </div>
-        {inboundFeedback && (
-          <p className="text-xs p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422]">
-            {inboundFeedback}
-          </p>
-        )}
-      </div>
-
       {/* Customer Feedback & Review Sentiment Inbox */}
       <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold">Customer Reviews & Sentiment Inbox ({customerFeedback.length})</h2>
         </div>
-        <div className="space-y-2.5 text-xs">
-          {customerFeedback.map((fb) => (
+        {customerFeedback.length === 0 ? (
+          <p className="text-xs text-[#6B5D57]">No customer reviews or inbound feedback recorded yet.</p>
+        ) : (
+          <div className="space-y-2.5 text-xs">
+            {customerFeedback.map((fb) => (
             <div
               key={fb.id}
               className="p-3.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2"
@@ -496,8 +399,9 @@ export const CustomersMarketingGAModule: React.FC<{
                 </div>
               )}
             </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

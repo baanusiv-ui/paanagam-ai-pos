@@ -221,6 +221,8 @@ export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_in
     );
   }
 
+  const activeOrdersCount = sales.filter((s) => s.paymentStatus !== 'REFUNDED').length;
+
   return (
     <div className="space-y-6">
       <div>
@@ -231,16 +233,20 @@ export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_in
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57]">Orders per Labour Hour</p>
-          <p className="text-2xl font-bold font-mono-tabular mt-1">14.2</p>
+          <p className="text-xs text-[#6B5D57]">Recorded Orders</p>
+          <p className="text-2xl font-bold font-mono-tabular mt-1">{activeOrdersCount}</p>
         </div>
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
           <p className="text-xs text-[#6B5D57]">Avg Kitchen Prep Time</p>
-          <p className="text-2xl font-bold font-mono-tabular mt-1">4m 18s</p>
+          <p className="text-2xl font-bold font-mono-tabular mt-1">
+            {activeOrdersCount > 0 ? 'Live KDS Active' : '—'}
+          </p>
         </div>
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57]">Workstation Staffing Suggestion</p>
-          <p className="text-sm font-semibold mt-1">Add 1 Beverage Prep during 5–7 PM Peak</p>
+          <p className="text-xs text-[#6B5D57]">Workstation Staffing Status</p>
+          <p className="text-sm font-semibold mt-1">
+            {activeOrdersCount > 0 ? 'Monitoring live order flow' : 'Awaiting shift & order data'}
+          </p>
         </div>
       </div>
     </div>

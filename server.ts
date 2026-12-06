@@ -3289,6 +3289,7 @@ app.post('/api/ai/bom-analyze', async (req: Request, res: Response) => {
 // VITE MIDDLEWARE (DEV) OR STATIC DIST SERVING (PROD)
 // =====================================================================
 async function startServer() {
+  process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
   const httpServer = http.createServer(app);
   const hmrDisabled = process.env.DISABLE_HMR === 'true';
 
@@ -3339,6 +3340,6 @@ async function startServer() {
 
 export { app, serverWhatsAppState };
 
-if (process.env.NODE_ENV !== 'test') {
+if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
   startServer();
 }
