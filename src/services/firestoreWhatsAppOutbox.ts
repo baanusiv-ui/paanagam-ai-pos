@@ -22,8 +22,12 @@ const STATUS_RANK: Record<WhatsAppDeliveryStatus, number> = {
 };
 
 export function createFirestoreOutboxClient(
-  projectId = process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID,
-  databaseId = process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID
+  projectId = process.env.FIRESTORE_EMULATOR_HOST
+    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
+    : process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID,
+  databaseId = process.env.FIRESTORE_EMULATOR_HOST
+    ? '(default)'
+    : process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID
 ): Firestore {
   const existing = getApps().find((a) => a.name === 'paanagam-outbox');
   const app =
@@ -37,7 +41,7 @@ export function createFirestoreOutboxClient(
           },
       'paanagam-outbox'
     );
-  return getFirestore(app, databaseId);
+  return process.env.FIRESTORE_EMULATOR_HOST ? getFirestore(app) : getFirestore(app, databaseId);
 }
 
 export class FirestoreWhatsAppOutboxRepository {
