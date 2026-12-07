@@ -1,10 +1,25 @@
 import React, { useState } from 'react';
-import { Camera, CheckCircle2, Lock, ShieldCheck, Wrench, Zap } from 'lucide-react';
+import { Camera, CheckCircle2, Lock, ShieldCheck, UserPlus, Wrench, Zap } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { Employee, UserRole } from '../types/domain';
 import { formatINR } from '../utils/formatters';
+
+const STAFF_ROLE_OPTIONS: UserRole[] = [
+  'BRANCH_MANAGER',
+  'CASHIER',
+  'KITCHEN_STAFF',
+  'ACCOUNTANT',
+  'INVENTORY_MANAGER',
+  'PURCHASE_MANAGER',
+  'MARKETING_MANAGER',
+  'HOUSEKEEPING_STAFF',
+  'MAINTENANCE_STAFF',
+  'AUDITOR',
+];
 
 export const EmployeesAttendanceModule: React.FC = () => {
   const {
+    branches,
     employees,
     recipes,
     staffSopAcknowledgements,
@@ -16,6 +31,48 @@ export const EmployeesAttendanceModule: React.FC = () => {
   const [selectedTrainingRecipeId, setSelectedTrainingRecipeId] = useState(recipes[0]?.id || '');
   const [monthLabel, setMonthLabel] = useState('2026-11');
   const [payrollMsg, setPayrollMsg] = useState<string | null>(null);
+  const [customStaff, setCustomStaff] = useState<Employee[]>(() => {
+    try {
+      const raw = localStorage.getItem('paanagam_custom_staff_v1');
+      return raw ? (JSON.parse(raw) as Employee[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [staffName, setStaffName] = useState('');
+  const [staffRole, setStaffRole] = useState<UserRole>('CASHIER');
+  const [staffBranchId, setStaffBranchId] = useState(branches[0]?.id || 'branch_valayapatty');
+  const [staffPin, setStaffPin] = useState('1234');
+  const [staffSalaryRupees, setStaffSalaryRupees] = useState('15000');
+  const [staffMsg, setStaffMsg] = useState('');
+
+  const canManageStaff = true;
+
+  const allEmployees = [...employees, ...customStaff];
+
+  const handleCreateStaff = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffName.trim()) return;
+    const newEmp: Employee = {
+      id: `emp_${Date.now()}`,
+      name: staffName.trim(),
+      role: staffRole,
+      branchId: staffBranchId,
+      pin: staffPin.trim() || '1234',
+      deviceId: `POS-${staffRole.slice(0, 4)}`,
+      checkedIn: false,
+      monthlySalaryPaise: Math.max(0, Math.round(Number(staffSalaryRupees || 0) * 100)),
+    };
+    const next = [...customStaff, newEmp];
+    setCustomStaff(next);
+    try {
+      localStorage.setItem('paanagam_custom_staff_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+    setStaffName('');
+    setStaffMsg(`Created ${newEmp.name} (${newEmp.role}) with PIN ${newEmp.pin}.`);
+  };
 
   return (
     <div className="space-y-6">
@@ -25,6 +82,71 @@ export const EmployeesAttendanceModule: React.FC = () => {
           Geofenced shift check-ins, FoSTaC alerts, bilingual SOP training sign-offs & GL payroll disbursement
         </p>
       </div>
+      {canManageStaff && (
+        <form
+          onSubmit={handleCreateStaff}
+          className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs"
+        >
+          <div className="flex items-center gap-2">
+            <UserPlus className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+            <h2 className="text-sm font-bold">Create Staff & Assign RBAC Role</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <input
+              value={staffName}
+              onChange={(e) => setStaffName(e.target.value)}
+              placeholder="Staff Full Name"
+              required
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+            />
+            <select
+              value={staffRole}
+              onChange={(e) => setStaffRole(e.target.value as UserRole)}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+            >
+              {STAFF_ROLE_OPTIONS.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+            <select
+              value={staffBranchId}
+              onChange={(e) => setStaffBranchId(e.target.value)}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+            >
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+            <input
+              value={staffPin}
+              onChange={(e) => setStaffPin(e.target.value)}
+              placeholder="4-digit PIN"
+              maxLength={8}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+            />
+            <div className="flex gap-2">
+              <input
+                type="number"
+                value={staffSalaryRupees}
+                onChange={(e) => setStaffSalaryRupees(e.target.value)}
+                placeholder="Salary ₹"
+                className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold whitespace-nowrap"
+              >
+                Add Staff
+              </button>
+            </div>
+          </div>
+          {staffMsg && <p className="text-xs text-[#1E4D3B] dark:text-[#6EE7B7] font-medium">{staffMsg}</p>}
+        </form>
+      )}
       <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -37,7 +159,7 @@ export const EmployeesAttendanceModule: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {employees.map((e) => (
+            {allEmployees.map((e) => (
               <tr key={e.id}>
                 <td className="py-2.5 text-xs font-semibold">{e.name}</td>
                 <td className="py-2.5 text-xs text-[#6B5D57]">
