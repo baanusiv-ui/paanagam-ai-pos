@@ -79,6 +79,7 @@ import {
 } from '../types/domain';
 import {
   SEED_BRANCHES,
+  SEED_EMPLOYEES,
   SEED_INGREDIENTS,
   SEED_PRODUCTS,
   SEED_RECIPES,
@@ -943,7 +944,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [investments] = useState<InvestmentRecord[]>([]);
   const [bankAccounts] = useState<BankAccount[]>([]);
   const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>([]);
-  const [employees] = useState<Employee[]>([]);
+  const [employees] = useState<Employee[]>(SEED_EMPLOYEES);
   const [energyDevices] = useState<EnergyDevice[]>([]);
   const [housekeepingTasks, setHousekeepingTasks] =
     useState<HousekeepingTask[]>([]);
@@ -1137,15 +1138,16 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       if (user && user.emailVerified) {
-        const isBootAdmin = user.email === 'jothifintech@gmail.com';
+        const isBootAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
         setSessionUser((prev) => {
           if (prev && !prev.isFirebaseUser) return prev;
+          const role: UserRole = isBootAdmin ? 'OWNER' : (prev?.role || 'BRANCH_MANAGER');
           return {
             uid: user.uid,
-            name: user.displayName || user.email || 'Authenticated User',
+            name: user.displayName || user.email || (isBootAdmin ? 'Owner' : 'Branch Manager'),
             email: user.email || '',
-            role: isBootAdmin ? 'OWNER' : 'CUSTOMER',
-            branchId: 'branch_valayapatty',
+            role,
+            branchId: prev?.branchId || 'branch_valayapatty',
             isFirebaseUser: true,
             geofenceVerified: true,
             storeQrVerified: true,
@@ -1168,10 +1170,15 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         try {
           const idToken = await firebaseUser.getIdToken();
           if (active && idToken) {
-            await establishApiSession({
+            const res = await establishApiSession({
               idToken,
               branchId: sessionUser.branchId,
             });
+            if (active && res.ok && res.role) {
+              setSessionUser((prev) =>
+                prev ? { ...prev, role: res.role as UserRole } : prev
+              );
+            }
             return;
           }
         } catch {
@@ -1235,7 +1242,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     let unsubWaConfig: (() => void) | undefined;
-    if (firebaseUser.email === 'jothifintech@gmail.com') {
+    if (firebaseUser.email?.toLowerCase() === 'jothifintech@gmail.com') {
       unsubWaConfig = onSnapshot(
         doc(db, 'whatsappConfigs', 'default'),
         (snap) => {
@@ -1323,11 +1330,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const loginWithGoogle = async () => {
     const cred = await signInWithPopup(auth, googleProvider);
     const user = cred.user;
-    const isAdmin = user.email === 'jothifintech@gmail.com';
+    if (!user.emailVerified) {
+      await signOut(auth);
+      throw new Error(
+        'Email verification required. Please verify your email with Google before signing into Paanagam OS.'
+      );
+    }
+    const isAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
     const role: UserRole = isAdmin ? 'OWNER' : 'BRANCH_MANAGER';
     setSessionUser({
       uid: user.uid,
-      name: user.displayName || user.email || 'Owner',
+      name: user.displayName || user.email || (isAdmin ? 'Owner' : 'Branch Manager'),
       email: user.email || '',
       role,
       branchId: 'branch_valayapatty',
