@@ -115,7 +115,12 @@ const serverWhatsAppState = {
   gatewayProjectId: 'paanagam-intelligence' as const,
   gatewayBaseUrl: process.env.PAANAGAM_INTELLIGENCE_URL || '',
   routingChannel: 'PAANAGAM_INTELLIGENCE_META_CLOUD' as const,
-  displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 7871797171',
+  displayName: process.env.WHATSAPP_DISPLAY_NAME || 'Paanagam',
+  displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 94887 13616',
+  wabaId: process.env.WHATSAPP_WABA_ID || '1153607770460877',
+  phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059',
+  metaAppId: process.env.META_APP_ID || '1141437475556104',
+  businessPortfolioId: process.env.META_BUSINESS_PORTFOLIO_ID || '1220162205109484',
   selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
   lastHealthCheckAt: null as string | null,
   backendReachable: false,
@@ -1625,6 +1630,61 @@ app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response)
   }
   res.json({ message: msg });
 });
+
+async function dispatchMetaCloudReceipt(params: {
+  recipientPhone: string;
+  messageBody: string;
+  templateName?: string;
+  language?: 'en' | 'ta' | 'bilingual';
+}): Promise<{ ok: boolean; statusCode: number; providerMessageId?: string; errorMessage?: string }> {
+  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  if (!accessToken) {
+    return { ok: false, statusCode: 503, errorMessage: 'WHATSAPP_ACCESS_TOKEN not configured.' };
+  }
+  const to = params.recipientPhone.replace(/[^0-9]/g, '');
+  const endpoint = `https://graph.facebook.com/v21.0/${serverWhatsAppState.phoneNumberId}/messages`;
+  const payload = params.templateName
+    ? {
+        messaging_product: 'whatsapp',
+        to,
+        type: 'template',
+        template: {
+          name: params.templateName,
+          language: { code: params.language === 'ta' ? 'ta' : 'en' },
+        },
+      }
+    : {
+        messaging_product: 'whatsapp',
+        to,
+        type: 'text',
+        text: { body: params.messageBody },
+      };
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    messages?: { id?: string }[];
+    error?: { message?: string };
+  };
+  if (!res.ok) {
+    return {
+      ok: false,
+      statusCode: res.status,
+      errorMessage: data.error?.message || `Meta Cloud API HTTP ${res.status}`,
+    };
+  }
+  return {
+    ok: true,
+    statusCode: res.status,
+    providerMessageId: data.messages?.[0]?.id,
+  };
+}
 
 app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
