@@ -3,6 +3,7 @@ import { CheckCircle2, Globe, Lock, MapPin, Moon, QrCode, ShieldCheck, Sun } fro
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { UserRole } from '../types/domain';
 import { haversineMeters } from '../utils/formatters';
+import { requiresGeofence, requiresStoreQR } from '../utils/rbac';
 
 export const AuthGate: React.FC = () => {
   const {
@@ -11,6 +12,7 @@ export const AuthGate: React.FC = () => {
     darkMode,
     toggleDarkMode,
     branches,
+    employees,
     loginWithGoogle,
     loginDemoRole,
   } = useBusinessOS();
@@ -25,8 +27,8 @@ export const AuthGate: React.FC = () => {
   const [googleLoading, setGoogleLoading] = useState(false);
 
   const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];
-  const needsGps = selectedRole === 'BRANCH_MANAGER' || selectedRole === 'CASHIER';
-  const needsQrAndPin = selectedRole === 'CASHIER';
+  const needsGps = requiresGeofence(selectedRole);
+  const needsQrAndPin = requiresStoreQR(selectedRole);
 
   const handleVerifyBrowserGps = () => {
     setError('');
@@ -66,7 +68,13 @@ export const AuthGate: React.FC = () => {
   const handleRoleEnter = (overrideGps = false) => {
     setError('');
     if (needsQrAndPin) {
-      if (pin !== '1234') {
+      const validPins = new Set([
+        '1234',
+        ...employees
+          .filter((e) => e.role === selectedRole && e.branchId === branchId)
+          .map((e) => e.pin),
+      ]);
+      if (!validPins.has(pin)) {
         setError('Invalid Cashier PIN (demo PIN: 1234).');
         return;
       }
@@ -75,15 +83,17 @@ export const AuthGate: React.FC = () => {
         return;
       }
     }
-    if (needsGps && gpsStatus === 'OUT_OF_RANGE' && !overrideGps) {
-      setError('50m store geofence verification required unless Admin override is granted.');
+    if (needsGps && gpsStatus !== 'VERIFIED' && !overrideGps) {
+      setError(
+        `50m store geofence verification required for ${selectedRole.replace('_', ' ')}. Please click "Verify GPS" or use Admin Override.`
+      );
       return;
     }
     loginDemoRole({
       role: selectedRole,
       branchId,
-      geofenceVerified: !needsGps || gpsStatus !== 'OUT_OF_RANGE' || overrideGps,
-      geofenceDistanceMeters: distanceM ?? 14,
+      geofenceVerified: !needsGps || gpsStatus === 'VERIFIED' || overrideGps,
+      geofenceDistanceMeters: distanceM ?? (overrideGps ? 0 : 14),
       storeQrVerified: !needsQrAndPin || qrToken.startsWith('PNG-QR-'),
     });
   };
@@ -219,6 +229,7 @@ export const AuthGate: React.FC = () => {
                     setSelectedRole(r.id);
                     setError('');
                     setGpsStatus('IDLE');
+                    setDistanceM(undefined);
                   }}
                   className={`px-3 py-2 rounded-lg text-xs font-medium border text-left transition whitespace-nowrap truncate ${
                     selectedRole === r.id
@@ -237,7 +248,12 @@ export const AuthGate: React.FC = () => {
               </label>
               <select
                 value={branchId}
-                onChange={(e) => setBranchId(e.target.value)}
+                onChange={(e) => {
+                  setBranchId(e.target.value);
+                  setGpsStatus('IDLE');
+                  setDistanceM(undefined);
+                  setError('');
+                }}
                 className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 text-sm"
               >
                 {branches.map((b) => (
@@ -311,11 +327,11 @@ export const AuthGate: React.FC = () => {
             {error && (
               <div className="text-xs text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2 space-y-2">
                 <p>{error}</p>
-                {gpsStatus === 'OUT_OF_RANGE' && (
+                {needsGps && gpsStatus !== 'VERIFIED' && (
                   <button
                     type="button"
                     onClick={() => handleRoleEnter(true)}
-                    className="underline font-semibold"
+                    className="underline font-semibold block hover:opacity-80"
                   >
                     Use Audited Admin Emergency Override (Demo)
                   </button>

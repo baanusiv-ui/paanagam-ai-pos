@@ -86,8 +86,8 @@ import {
 } from './components/WorkforceFacilitiesModules';
 import { labelModule, NAV_GROUPS, UI_COPY } from './i18n/translations';
 import { useBusinessOS } from './store/BusinessOSContext';
-import { ModuleId } from './types/domain';
-import { canAccessModule } from './utils/rbac';
+import { ModuleId, UserRole } from './types/domain';
+import { canAccessModule, getAllowedModules } from './utils/rbac';
 
 const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   executive_dashboard: LayoutDashboard,
@@ -125,7 +125,18 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   system_admin: Settings,
 };
 
-function renderActiveModule(activeModule: ModuleId): React.ReactNode {
+function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.ReactNode {
+  if (role && !canAccessModule(role, activeModule)) {
+    return (
+      <div className="p-8 text-center bg-white dark:bg-[#1D1716] rounded-2xl border border-red-200 dark:border-red-900 shadow-sm space-y-2">
+        <ShieldAlert className="w-12 h-12 text-red-500 mx-auto" />
+        <h3 className="text-lg font-bold text-red-700 dark:text-red-400">Access Restricted</h3>
+        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Your role ({role.replace('_', ' ')}) does not have permission to view this module.
+        </p>
+      </div>
+    );
+  }
   switch (activeModule) {
     case 'executive_dashboard':
       return <ExecutiveDashboard />;
@@ -239,6 +250,16 @@ export default function App() {
       setExpandedGroupId(ownerGroup.id);
     }
   }, [activeModule]);
+
+  // Ensure activeModule is authorized for the current user role
+  useEffect(() => {
+    if (sessionUser && !canAccessModule(sessionUser.role, activeModule)) {
+      const allowed = getAllowedModules(sessionUser.role);
+      if (allowed.length > 0) {
+        setActiveModule(allowed[0]);
+      }
+    }
+  }, [sessionUser, activeModule, setActiveModule]);
 
   const togglePinModule = (modId: ModuleId) => {
     setPinnedModules((prev) => {
@@ -623,7 +644,7 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {renderActiveModule(activeModule)}
+          {renderActiveModule(activeModule, sessionUser?.role)}
         </main>
       </div>
 
