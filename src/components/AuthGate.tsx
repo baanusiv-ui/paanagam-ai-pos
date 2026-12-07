@@ -68,9 +68,19 @@ export const AuthGate: React.FC = () => {
   const handleRoleEnter = (overrideGps = false) => {
     setError('');
     if (needsQrAndPin) {
+      let customStaff: { role: string; branchId: string; pin: string }[] = [];
+      try {
+        const raw = localStorage.getItem('paanagam_custom_staff_v1');
+        if (raw) customStaff = JSON.parse(raw);
+      } catch {
+        // ignore
+      }
       const validPins = new Set([
         '1234',
         ...employees
+          .filter((e) => e.role === selectedRole && e.branchId === branchId)
+          .map((e) => e.pin),
+        ...customStaff
           .filter((e) => e.role === selectedRole && e.branchId === branchId)
           .map((e) => e.pin),
       ]);
