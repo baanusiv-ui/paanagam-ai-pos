@@ -29,10 +29,12 @@ export function createFirestoreOutboxClient(
   const app =
     existing ||
     initializeApp(
-      {
-        projectId,
-        credential: applicationDefault(),
-      },
+      process.env.FIRESTORE_EMULATOR_HOST
+        ? { projectId }
+        : {
+            projectId,
+            credential: applicationDefault(),
+          },
       'paanagam-outbox'
     );
   return getFirestore(app, databaseId);
