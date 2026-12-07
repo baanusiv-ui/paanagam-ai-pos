@@ -3348,6 +3348,111 @@ app.post('/api/ai/bom-analyze', async (req: Request, res: Response) => {
 // =====================================================================
 // VITE MIDDLEWARE (DEV) OR STATIC DIST SERVING (PROD)
 // =====================================================================
+// =====================================================================
+// READ-ONLY HMAC INTELLIGENCE HANDSHAKE & EXPORT API (/api/v1/intelligence-export/*)
+// =====================================================================
+const intelligenceExportNonceCache = new Map<string, number>();
+
+function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): void {
+  const secret = (process.env.INTELLIGENCE_HMAC_SECRET || '').trim();
+  if (!secret) {
+    res.status(503).json({ error: 'INTELLIGENCE_HMAC_SECRET is not configured.' });
+    return;
+  }
+
+  const signature = String(req.headers['x-signature'] || '').trim();
+  const timestampStr = String(req.headers['x-timestamp'] || '').trim();
+  const nonce = String(req.headers['x-nonce'] || '').trim();
+  const keyId = String(req.headers['x-key-id'] || '').trim();
+  const tenantScope = String(req.headers['x-tenant-scope'] || '').trim();
+
+  if (!signature || !timestampStr || !nonce || !keyId || !tenantScope) {
+    res.status(401).json({ error: 'Missing required HMAC authentication headers.' });
+    return;
+  }
+  if (tenantScope !== 'paanagam-cafe:valayapatty-namakkal') {
+    res.status(403).json({ error: 'Invalid tenantScope.' });
+    return;
+  }
+
+  const ts = Number(timestampStr);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > 300) {
+    res.status(401).json({ error: 'HMAC timestamp expired or invalid.' });
+    return;
+  }
+
+  for (const [k, exp] of intelligenceExportNonceCache.entries()) {
+    if (exp < nowSec) intelligenceExportNonceCache.delete(k);
+  }
+  if (intelligenceExportNonceCache.has(nonce)) {
+    res.status(401).json({ error: 'HMAC nonce replay detected.' });
+    return;
+  }
+  intelligenceExportNonceCache.set(nonce, nowSec + 300);
+
+  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
+  const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
+  const canonical = `${timestampStr}.${nonce}.${keyId}.${tenantScope}.${req.method.toUpperCase()}.${req.originalUrl}.${bodyHash}`;
+  const expected = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
+
+  const sigBuf = Buffer.from(signature, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    res.status(401).json({ error: 'Invalid HMAC signature.' });
+    return;
+  }
+
+  next();
+}
+
+app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'paanagam-ai-pos',
+    orgId: 'paanagam-cafe',
+    outletId: 'valayapatty-namakkal',
+    timezone: 'Asia/Kolkata',
+    currency: 'INR',
+    monetaryUnit: 'integer_paise',
+  });
+});
+
+app.get('/api/v1/intelligence-export/sales', verifyIntelligenceExportHmac, (req: Request, res: Response) => {
+  const from = String(req.query.from || '').trim();
+  const to = String(req.query.to || '').trim();
+  res.json({
+    orgId: 'paanagam-cafe',
+    outletId: 'valayapatty-namakkal',
+    currency: 'INR',
+    monetaryUnit: 'integer_paise',
+    from: from || null,
+    to: to || null,
+    summary: {
+      grossSalesPaise: 0,
+      discountsPaise: 0,
+      refundsPaise: 0,
+      netSalesPaise: 0,
+      transactionCount: 0,
+      channelSplit: {},
+      paymentMethods: {},
+      hourlySales: [],
+    },
+  });
+});
+
+app.get('/api/v1/intelligence-export/inventory', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.json({
+    orgId: 'paanagam-cafe',
+    outletId: 'valayapatty-namakkal',
+    currency: 'INR',
+    monetaryUnit: 'integer_paise',
+    ingredients: [],
+    closingStock: [],
+    wastage: [],
+  });
+});
+
 async function startServer() {
   process.env.DISABLE_HMR = process.env.DISABLE_HMR || 'true';
   const httpServer = http.createServer(app);
