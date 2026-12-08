@@ -9,7 +9,7 @@ import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
-import { FirestoreWhatsAppOutboxRepository } from './src/services/firestoreWhatsAppOutbox';
+import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -681,11 +681,38 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
         return;
       }
       const isOwner = fbUser.email.toLowerCase() === 'jothifintech@gmail.com';
-      const role = isOwner ? 'OWNER' : 'BRANCH_MANAGER';
+      // Existing bootstrap owner is retained until the UID-based owner migration.
+      // Every other verified identity must have an active, server-provisioned staff profile.
+      let role = 'OWNER';
+      let authorizedBranch = String(branchId || 'branch_valayapatty');
+      if (!isOwner) {
+        let profile;
+        try {
+          const db = createFirestoreOutboxClient();
+          const snapshot = await db.collection('users').doc(fbUser.uid).get();
+          profile = snapshot.data();
+        } catch {
+          res.status(503).json({ error: 'Staff authorization service unavailable.' });
+          return;
+        }
+        const staffRoles = new Set([
+          'SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER',
+          'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER',
+          'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR',
+        ]);
+        if (!profile || profile.uid !== fbUser.uid || profile.active !== true ||
+            typeof profile.role !== 'string' || !staffRoles.has(profile.role) ||
+            typeof profile.branchId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.branchId)) {
+          res.status(403).json({ error: 'Active authorized staff membership required.' });
+          return;
+        }
+        role = profile.role;
+        authorizedBranch = profile.branchId;
+      }
       const issued = issueScopedToken({
         sub: fbUser.uid,
         role,
-        branchId: String(branchId || 'branch_valayapatty'),
+        branchId: authorizedBranch,
         scopes: isOwner ? ['*'] : ['pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
         ttlSeconds: 3600,
       });
@@ -700,7 +727,7 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
       return;
     } catch (err) {
       res.status(401).json({
-        error: err instanceof Error ? err.message : 'Firebase ID token verification failed.',
+        error: 'Firebase ID token verification failed.',
       });
       return;
     }
@@ -886,6 +913,10 @@ app.post('/api/ai/advise', async (req: Request, res: Response) => {
 // DEMO MODE AI CHAT AGENT (Server-Side Gemini + Sample Dataset)
 // =====================================================================
 app.post('/api/demo-chat', async (req: Request, res: Response) => {
+  if (IS_PRODUCTION) {
+    res.status(404).json({ error: 'Not found.' });
+    return;
+  }
   const { message } = req.body ?? {};
   if (!message || typeof message !== 'string' || message.trim().length === 0) {
     res.status(400).json({ error: 'Message is required.' });
