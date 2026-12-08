@@ -44,6 +44,16 @@ export function createFirestoreOutboxClient(
   return process.env.FIRESTORE_EMULATOR_HOST ? getFirestore(app) : getFirestore(app, databaseId);
 }
 
+function omitUndefined<T extends Record<string, unknown>>(obj: T): T {
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned as T;
+}
+
 export class FirestoreWhatsAppOutboxRepository {
   private readonly db: Firestore;
   private readonly outboxCol = 'whatsapp_outbox';
@@ -193,13 +203,13 @@ export class FirestoreWhatsAppOutboxRepository {
         return msg;
       }
 
-      const updated: DurableWhatsAppOutboxRecord = {
+      const updated = omitUndefined({
         ...msg,
         status: providerStatus,
         providerMessageId: providerMessageId || msg.providerMessageId,
         errorMessage: providerStatus === 'FAILED' ? msg.errorMessage : undefined,
         updatedAt: new Date().toISOString(),
-      };
+      });
       tx.set(outboxRef, updated);
       return updated;
     });
