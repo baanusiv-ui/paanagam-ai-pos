@@ -3,6 +3,7 @@ import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/aut
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
 import { clearApiSessionToken, establishApiSession, getApiAuthHeaders } from '../lib/apiClient';
 import {
+  Account,
   AlertTaskItem,
   AuditLog,
   BankAccount,
@@ -37,6 +38,7 @@ import {
   IntelligenceSyncQueueItem,
   InvestmentRecord,
   JournalEntry,
+  JournalLine,
   KdsStatus,
   Language,
   LoyaltyLedgerActivity,
@@ -86,12 +88,23 @@ import {
   SEED_SUPPLIERS,
 } from '../data/seedData';
 import {
+  DEFAULT_CHART_OF_ACCOUNTS,
   buildJournalEntriesForSale,
   buildJournalEntriesForSaleCancellation,
   buildJournalEntryForProductionBatch,
   buildJournalEntryForWastage,
   createBalancedJournalEntry,
 } from '../engines/accountingEngine';
+import { evaluateComplianceLicence } from '../engines/governanceAuditEngine';
+import {
+  analyzeMasterSopSheetLocally,
+  applyMasterSopSheetUpdates,
+  MasterSopApplyOptions,
+  MasterSopApplyResult,
+  ParsedMasterSopSheet,
+  parseMasterSopCsv,
+  SopSheetAiAnalysisReport,
+} from '../services/masterSopSheetImporter';
 import {
   calculateMultiLevelRecipeCosting,
   detectCircularBomReference,
@@ -266,6 +279,7 @@ interface BusinessOSContextValue {
   pettyCashExpenses: PettyCashExpense[];
   dailyExpenses: DailyExpense[];
   journalEntries: JournalEntry[];
+  chartOfAccounts: Account[];
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
   customers: Customer[];
@@ -444,6 +458,71 @@ interface BusinessOSContextValue {
     invoiceTotalPaise?: number;
   }) => { ok: boolean; error?: string };
   matchBankTransaction: (txId: string, ledgerRef: string) => void;
+  addChartAccount: (params: {
+    code: string;
+    name: string;
+    type: Account['type'];
+  }) => { ok: boolean; account?: Account; error?: string };
+  postManualJournalEntry: (params: {
+    referenceId: string;
+    narration: string;
+    date?: string;
+    lines: JournalLine[];
+  }) => { ok: boolean; entry?: JournalEntry; error?: string };
+  addInvestmentRecord: (params: {
+    investorName: string;
+    type: InvestmentRecord['type'];
+    ownershipPercent: number;
+    principalPaise: number;
+    recoveredPaise?: number;
+    interestRatePercent: number;
+    fundingAccountCode?: '1010' | '1030';
+  }) => { ok: boolean; record?: InvestmentRecord; error?: string };
+  addFixedAsset: (params: {
+    name: string;
+    qrLabel?: string;
+    category: string;
+    purchaseDate: string;
+    purchaseCostPaise: number;
+    usefulLifeYears: number;
+    depreciationMethod: 'SLM' | 'WDV';
+    warrantyUntil: string;
+    fundingAccountCode?: '1010' | '1030' | '2200';
+  }) => { ok: boolean; asset?: FixedAsset; error?: string };
+  addBankAccount: (params: {
+    bankName: string;
+    accountMasked: string;
+    openingBalancePaise: number;
+  }) => { ok: boolean; account?: BankAccount; error?: string };
+  addBankTransaction: (params: {
+    bankAccountId: string;
+    date: string;
+    utr: string;
+    description: string;
+    amountPaise: number;
+    direction: 'CREDIT' | 'DEBIT';
+  }) => { ok: boolean; transaction?: BankTransaction; error?: string };
+  addComplianceLicence: (params: {
+    name: string;
+    licenceNumber: string;
+    authority: string;
+    expiryDate: string;
+    renewalFeePaise: number;
+  }) => { ok: boolean; licence?: ComplianceLicence; error?: string };
+  renewComplianceLicence: (params: {
+    licenceId: string;
+    newExpiryDate: string;
+    renewalFeePaise?: number;
+  }) => { ok: boolean; error?: string };
+  removeComplianceLicence: (licenceId: string) => { ok: boolean; error?: string };
+  analyzeMasterSopSheet: (
+    csvText: string
+  ) => Promise<{ parsed: ParsedMasterSopSheet; aiReport: SopSheetAiAnalysisReport }>;
+  applyMasterSopSheetImport: (params: {
+    parsed: ParsedMasterSopSheet;
+    aiReport?: SopSheetAiAnalysisReport | null;
+    options: MasterSopApplyOptions;
+  }) => MasterSopApplyResult;
   updateHousekeepingStatus: (taskId: string, status: HousekeepingTask['status']) => void;
   syncOfflineOutboxNow: () => Promise<number>;
   runSelfHealingCheck: () => void;
@@ -940,15 +1019,87 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     return [];
   });
-  const [assets] = useState<FixedAsset[]>([]);
-  const [investments] = useState<InvestmentRecord[]>([]);
-  const [bankAccounts] = useState<BankAccount[]>([]);
-  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>([]);
+  const [chartOfAccounts, setChartOfAccounts] = useState<Account[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_chart_of_accounts_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return DEFAULT_CHART_OF_ACCOUNTS;
+  });
+  const [assets, setAssets] = useState<FixedAsset[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_fixed_assets_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+  const [investments, setInvestments] = useState<InvestmentRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_investments_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_bank_accounts_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+  const [bankTransactions, setBankTransactions] = useState<BankTransaction[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_bank_transactions_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
   const [employees] = useState<Employee[]>(SEED_EMPLOYEES);
   const [energyDevices] = useState<EnergyDevice[]>([]);
   const [housekeepingTasks, setHousekeepingTasks] =
     useState<HousekeepingTask[]>([]);
-  const [licences] = useState<ComplianceLicence[]>([]);
+  const [licences, setLicences] = useState<ComplianceLicence[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_compliance_licences_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return parsed.map((l: ComplianceLicence) => ({
+            ...l,
+            status: evaluateComplianceLicence ? evaluateComplianceLicence(l).computedStatus : l.status,
+          }));
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [healthIncidents, setHealthIncidents] =
     useState<HealthIncident[]>([]);
@@ -1382,7 +1533,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     });
     if (opts.role === 'CASHIER') setActiveModuleState('pos_billing');
     else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('orders_kitchen');
-    else if (opts.role === 'CUSTOMER') setActiveModuleState('customer_website');
+    else if (opts.role === 'CUSTOMER') setActiveModuleState('customers_loyalty');
     else if (opts.role === 'ACCOUNTANT') setActiveModuleState('finance_accounting');
     else if (opts.role === 'INVENTORY_MANAGER') setActiveModuleState('inventory');
     else setActiveModuleState('executive_dashboard');
@@ -3412,6 +3563,408 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     return { ok: true };
+  };
+
+  const addChartAccount: BusinessOSContextValue['addChartAccount'] = (params) => {
+    const code = params.code.trim();
+    const name = params.name.trim();
+    if (!/^\d{4}$/.test(code)) {
+      return { ok: false, error: 'Account code must be a 4-digit number (e.g. 6700).' };
+    }
+    if (!name) {
+      return { ok: false, error: 'Account head name is required.' };
+    }
+    if (chartOfAccounts.some((a) => a.code === code)) {
+      return { ok: false, error: `Account code ${code} already exists.` };
+    }
+    const account: Account = { code, name, type: params.type };
+    setChartOfAccounts((prev) => {
+      const next = [...prev, account].sort((a, b) => a.code.localeCompare(b.code));
+      try {
+        localStorage.setItem('paanagam_chart_of_accounts_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('COA_HEAD_ADDED', `Added account head ${code} · ${name} (${params.type})`);
+    return { ok: true, account };
+  };
+
+  const postManualJournalEntry: BusinessOSContextValue['postManualJournalEntry'] = (params) => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const referenceId = params.referenceId.trim();
+    const narration = params.narration.trim();
+    if (!referenceId || !narration) {
+      return { ok: false, error: 'Voucher reference and narration are required.' };
+    }
+    const cleanLines = params.lines.filter((l) => l.debitPaise > 0 || l.creditPaise > 0);
+    if (cleanLines.length < 2) {
+      return { ok: false, error: 'At least two accounting lines (debit & credit) are required.' };
+    }
+    try {
+      const built = createBalancedJournalEntry({
+        id: `je_manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        branchId,
+        referenceId,
+        narration,
+        lines: cleanLines,
+        postedBy: sessionUser?.name || 'Accountant',
+      });
+      const entry: JournalEntry = {
+        ...built,
+        date: params.date ? new Date(params.date).toISOString() : built.date,
+      };
+      setJournalEntries((prev) => {
+        const next = [entry, ...prev];
+        try {
+          localStorage.setItem('paanagam_journal_entries_v1', JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      recordAudit('MANUAL_JOURNAL_POSTED', `${referenceId}: ${narration} (₹${(entry.totalDebitPaise / 100).toFixed(2)})`);
+      return { ok: true, entry };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Journal entry must balance.' };
+    }
+  };
+
+  const addInvestmentRecord: BusinessOSContextValue['addInvestmentRecord'] = (params) => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const investorName = params.investorName.trim();
+    if (!investorName || params.principalPaise <= 0) {
+      return { ok: false, error: 'Investor/lender name and positive principal amount are required.' };
+    }
+    const now = new Date().toISOString();
+    const record: InvestmentRecord = {
+      id: `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      investorName,
+      type: params.type,
+      ownershipPercent: Math.max(0, Math.min(100, params.ownershipPercent)),
+      principalPaise: params.principalPaise,
+      recoveredPaise: Math.max(0, params.recoveredPaise || 0),
+      interestRatePercent: Math.max(0, params.interestRatePercent),
+      branchId,
+      createdAt: now,
+    };
+    setInvestments((prev) => {
+      const next = [record, ...prev];
+      try {
+        localStorage.setItem('paanagam_investments_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    const fundingCode = params.fundingAccountCode === '1010' ? '1010' : '1030';
+    const fundingName = chartOfAccounts.find((a) => a.code === fundingCode)?.name || 'HDFC Business Bank Account';
+    const lines =
+      params.type === 'RENTAL_DEPOSIT'
+        ? [
+            {
+              accountCode: '1300',
+              accountName: chartOfAccounts.find((a) => a.code === '1300')?.name || 'Security & Rental Deposits',
+              debitPaise: params.principalPaise,
+              creditPaise: 0,
+            },
+            {
+              accountCode: fundingCode,
+              accountName: fundingName,
+              debitPaise: 0,
+              creditPaise: params.principalPaise,
+            },
+          ]
+        : (() => {
+            const creditCode = params.type === 'BUSINESS_LOAN' ? '2300' : '3000';
+            const creditName = chartOfAccounts.find((a) => a.code === creditCode)?.name || 'Owner & Partner Capital';
+            return [
+              {
+                accountCode: fundingCode,
+                accountName: fundingName,
+                debitPaise: params.principalPaise,
+                creditPaise: 0,
+              },
+              {
+                accountCode: creditCode,
+                accountName: creditName,
+                debitPaise: 0,
+                creditPaise: params.principalPaise,
+              },
+            ];
+          })();
+    const je = createBalancedJournalEntry({
+      id: `je_inv_${record.id}`,
+      branchId,
+      referenceId: record.id.toUpperCase(),
+      narration: `${params.type.replace('_', ' ')} — ${investorName}`,
+      lines,
+      postedBy: sessionUser?.name || 'Admin',
+    });
+    setJournalEntries((prev) => {
+      const next = [je, ...prev];
+      try {
+        localStorage.setItem('paanagam_journal_entries_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('INVESTMENT_RECORDED', `${investorName}: ₹${(params.principalPaise / 100).toFixed(2)}`);
+    return { ok: true, record };
+  };
+
+  const addFixedAsset: BusinessOSContextValue['addFixedAsset'] = (params) => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const name = params.name.trim();
+    if (!name || params.purchaseCostPaise <= 0) {
+      return { ok: false, error: 'Asset name and positive purchase cost are required.' };
+    }
+    const asset: FixedAsset = {
+      id: `ast_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      branchId,
+      qrLabel: (params.qrLabel || '').trim() || `PNG-AST-${Math.floor(100 + Math.random() * 900)}`,
+      name,
+      category: params.category.trim() || 'Equipment',
+      purchaseDate: params.purchaseDate || new Date().toISOString().slice(0, 10),
+      purchaseCostPaise: params.purchaseCostPaise,
+      usefulLifeYears: Math.max(1, params.usefulLifeYears || 5),
+      depreciationMethod: params.depreciationMethod,
+      accumulatedDepreciationPaise: 0,
+      warrantyUntil: params.warrantyUntil || new Date().toISOString().slice(0, 10),
+      status: 'OPERATIONAL',
+    };
+    setAssets((prev) => {
+      const next = [asset, ...prev];
+      try {
+        localStorage.setItem('paanagam_fixed_assets_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    const creditCode = params.fundingAccountCode || '1030';
+    const creditName = chartOfAccounts.find((a) => a.code === creditCode)?.name || 'HDFC Business Bank Account';
+    const assetAccName = chartOfAccounts.find((a) => a.code === '1500')?.name || 'Fixed Assets & Equipment';
+    const je = createBalancedJournalEntry({
+      id: `je_ast_${asset.id}`,
+      branchId,
+      referenceId: asset.qrLabel,
+      narration: `Fixed Asset Purchase: ${name}`,
+      lines: [
+        { accountCode: '1500', accountName: assetAccName, debitPaise: params.purchaseCostPaise, creditPaise: 0 },
+        { accountCode: creditCode, accountName: creditName, debitPaise: 0, creditPaise: params.purchaseCostPaise },
+      ],
+      postedBy: sessionUser?.name || 'Admin',
+    });
+    setJournalEntries((prev) => {
+      const next = [je, ...prev];
+      try {
+        localStorage.setItem('paanagam_journal_entries_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('FIXED_ASSET_ADDED', `${name} (${asset.qrLabel})`);
+    return { ok: true, asset };
+  };
+
+  const addBankAccount: BusinessOSContextValue['addBankAccount'] = (params) => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const bankName = params.bankName.trim();
+    const accountMasked = params.accountMasked.trim();
+    if (!bankName || !accountMasked) {
+      return { ok: false, error: 'Bank name and masked account number are required.' };
+    }
+    const account: BankAccount = {
+      id: `bnk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      branchId,
+      bankName,
+      accountMasked,
+      balancePaise: Math.max(0, params.openingBalancePaise),
+    };
+    setBankAccounts((prev) => {
+      const next = [account, ...prev];
+      try {
+        localStorage.setItem('paanagam_bank_accounts_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('BANK_ACCOUNT_ADDED', `${bankName} (${accountMasked})`);
+    return { ok: true, account };
+  };
+
+  const addBankTransaction: BusinessOSContextValue['addBankTransaction'] = (params) => {
+    if (!params.bankAccountId || !params.utr.trim() || params.amountPaise <= 0) {
+      return { ok: false, error: 'Bank account, UTR/reference, and positive amount are required.' };
+    }
+    const tx: BankTransaction = {
+      id: `btx_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      bankAccountId: params.bankAccountId,
+      date: params.date || new Date().toISOString().slice(0, 10),
+      utr: params.utr.trim(),
+      description: params.description.trim() || 'Bank Statement Entry',
+      amountPaise: params.amountPaise,
+      direction: params.direction,
+      status: 'UNMATCHED',
+    };
+    setBankTransactions((prev) => {
+      const next = [tx, ...prev];
+      try {
+        localStorage.setItem('paanagam_bank_transactions_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setBankAccounts((prev) => {
+      const next = prev.map((b) =>
+        b.id === params.bankAccountId
+          ? {
+              ...b,
+              balancePaise:
+                params.direction === 'CREDIT'
+                  ? b.balancePaise + params.amountPaise
+                  : Math.max(0, b.balancePaise - params.amountPaise),
+            }
+          : b
+      );
+      try {
+        localStorage.setItem('paanagam_bank_accounts_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('BANK_TX_ADDED', `${tx.direction} ${tx.utr}`);
+    return { ok: true, transaction: tx };
+  };
+
+  const addComplianceLicence: BusinessOSContextValue['addComplianceLicence'] = (params) => {
+    const name = params.name.trim();
+    const licenceNumber = params.licenceNumber.trim();
+    const authority = params.authority.trim();
+    if (!name || !licenceNumber || !params.expiryDate) {
+      return { ok: false, error: 'Licence name, registration number, and expiry date are required.' };
+    }
+    const base: ComplianceLicence = {
+      id: `lic_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+      name,
+      licenceNumber,
+      authority: authority || 'Government of Tamil Nadu',
+      expiryDate: params.expiryDate.slice(0, 10),
+      renewalFeePaise: Math.max(0, Math.round(params.renewalFeePaise)),
+      applicable: true,
+      status: 'ACTIVE',
+    };
+    const evaluated = evaluateComplianceLicence ? evaluateComplianceLicence(base) : { computedStatus: 'ACTIVE' as const };
+    const created: ComplianceLicence = { ...base, status: evaluated.computedStatus };
+    setLicences((prev) => {
+      const next = [created, ...prev];
+      try {
+        localStorage.setItem('paanagam_compliance_licences_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('COMPLIANCE_LICENCE_REGISTERED', `${created.name} (${created.licenceNumber})`);
+    return { ok: true, licence: created };
+  };
+
+  const renewComplianceLicence: BusinessOSContextValue['renewComplianceLicence'] = ({
+    licenceId,
+    newExpiryDate,
+    renewalFeePaise,
+  }) => {
+    const cleanDate = newExpiryDate.trim().slice(0, 10);
+    if (!cleanDate) {
+      return { ok: false, error: 'New expiry date is required.' };
+    }
+    const existing = licences.find((l) => l.id === licenceId);
+    if (!existing) {
+      return { ok: false, error: 'Compliance licence not found.' };
+    }
+    setLicences((prev) => {
+      const next = prev.map((l) => {
+        if (l.id !== licenceId) return l;
+        const updatedBase: ComplianceLicence = {
+          ...l,
+          expiryDate: cleanDate,
+          renewalFeePaise: renewalFeePaise !== undefined ? Math.max(0, Math.round(renewalFeePaise)) : l.renewalFeePaise,
+        };
+        return {
+          ...updatedBase,
+          status: evaluateComplianceLicence ? evaluateComplianceLicence(updatedBase).computedStatus : updatedBase.status,
+        };
+      });
+      try {
+        localStorage.setItem('paanagam_compliance_licences_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('COMPLIANCE_LICENCE_RENEWED', `${existing.name} renewed until ${cleanDate}`);
+    return { ok: true };
+  };
+
+  const removeComplianceLicence: BusinessOSContextValue['removeComplianceLicence'] = (licenceId) => {
+    const existing = licences.find((l) => l.id === licenceId);
+    if (!existing) {
+      return { ok: false, error: 'Compliance licence not found.' };
+    }
+    setLicences((prev) => {
+      const next = prev.filter((l) => l.id !== licenceId);
+      try {
+        localStorage.setItem('paanagam_compliance_licences_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    recordAudit('COMPLIANCE_LICENCE_REMOVED', `Removed ${existing.name}`);
+    return { ok: true };
+  };
+
+  const analyzeMasterSopSheet = async (
+    csvText: string
+  ): Promise<{ parsed: ParsedMasterSopSheet; aiReport: SopSheetAiAnalysisReport }> => {
+    const parsed = parseMasterSopCsv(csvText);
+    const localReport = analyzeMasterSopSheetLocally(parsed, ingredients, products, recipes);
+    return { parsed, aiReport: localReport };
+  };
+
+  const applyMasterSopSheetImport = (params: {
+    parsed: ParsedMasterSopSheet;
+    aiReport?: SopSheetAiAnalysisReport | null;
+    options: MasterSopApplyOptions;
+  }): MasterSopApplyResult => {
+    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const result = applyMasterSopSheetUpdates({
+      parsed: params.parsed,
+      aiReport: params.aiReport,
+      currentIngredients: ingredients,
+      currentRecipes: recipes,
+      currentProducts: products,
+      currentBatches: batchesRef.current,
+      currentExceptions: mappingExceptions,
+      branchId,
+      options: params.options,
+    });
+    setIngredients(result.nextIngredients);
+    setRecipes(result.nextRecipes);
+    setProducts(result.nextProducts);
+    setMappingExceptions(result.nextExceptions);
+    setSyncedSopRecipes(result.remoteSopRecipes);
+    setLastSyncedSopAt(new Date().toISOString());
+    recordAudit('MASTER_SOP_SHEET_IMPORTED', `Applied SOP sheet import: ${result.summary.ingredientsCreated} ingredients created.`);
+    return result;
   };
 
   const matchBankTransaction = (txId: string, ledgerRef: string) => {
@@ -5506,6 +6059,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         pettyCashExpenses,
         dailyExpenses,
         journalEntries,
+        chartOfAccounts,
         suppliers,
         purchaseOrders,
         customers,
@@ -5569,6 +6123,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         addDailyExpense,
         receiveIngredientBatch,
         matchBankTransaction,
+        addChartAccount,
+        postManualJournalEntry,
+        addInvestmentRecord,
+        addFixedAsset,
+        addBankAccount,
+        addBankTransaction,
+        addComplianceLicence,
+        renewComplianceLicence,
+        removeComplianceLicence,
+        analyzeMasterSopSheet,
+        applyMasterSopSheetImport,
         updateHousekeepingStatus,
         syncOfflineOutboxNow,
         runSelfHealingCheck,

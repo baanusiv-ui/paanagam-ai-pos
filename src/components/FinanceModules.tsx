@@ -129,7 +129,7 @@ export const FinanceAccountingModule: React.FC = () => {
     e.preventDefault();
     setJvFeedback(null);
     const lines = jvLines.map((l) => {
-      const acc = chartOfAccounts.find((a) => a.code === l.accountCode);
+      const acc = chartOfAccounts.find((a: Account) => a.code === l.accountCode);
       return {
         accountCode: l.accountCode,
         accountName: acc?.name || l.accountCode,
@@ -298,7 +298,7 @@ export const FinanceAccountingModule: React.FC = () => {
                   }
                   className="sm:col-span-6 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2"
                 >
-                  {chartOfAccounts.map((acc) => (
+                  {chartOfAccounts.map((acc: Account) => (
                     <option key={acc.code} value={acc.code}>
                       {acc.code} · {acc.name} ({acc.type})
                     </option>
@@ -822,7 +822,7 @@ export const FinanceAccountingModule: React.FC = () => {
           )}
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {chartOfAccounts.map((acc) => {
+            {chartOfAccounts.map((acc: Account) => {
               const tbRow = trial.rows.find((r) => r.code === acc.code);
               const bal = tbRow
                 ? acc.type === 'ASSET' || acc.type === 'COGS' || acc.type === 'EXPENSE'

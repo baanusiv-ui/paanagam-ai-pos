@@ -182,8 +182,8 @@ describe('Paanagam Business OS — Login & Authentication Logic Suite', () => {
       expect(canAccessModule(role, defaultMod)).toBe(true);
     }
 
-    // Customer can only access storefront
-    expect(getAllowedModules('CUSTOMER')).toEqual(['customer_website']);
+    // Customer can only access storefront / customer loyalty
+    expect(getAllowedModules('CUSTOMER')).toEqual(['customers_loyalty']);
     expect(canAccessModule('CUSTOMER', 'executive_dashboard')).toBe(false);
     expect(canAccessModule('CUSTOMER', 'pos_billing')).toBe(false);
   });
