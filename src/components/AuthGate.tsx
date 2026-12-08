@@ -235,7 +235,7 @@ export const AuthGate: React.FC = () => {
               {language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Role-Based Access Gate'}
             </h2>
             <p className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">
-              Sign in with Firebase Google Authentication or test granular permissions using the instant role switcher.
+              {import.meta.env.PROD ? 'Sign in using your authorized staff Google account.' : 'Sign in with Firebase Google Authentication or test granular permissions using the instant role switcher.'}
             </p>
           </div>
 
@@ -245,9 +245,11 @@ export const AuthGate: React.FC = () => {
             className="w-full py-2.5 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4" />
-            {googleLoading ? 'Connecting to Firebase Auth...' : 'Admin Login with Google (Firebase Auth)'}
+            {googleLoading ? 'Connecting to Firebase Auth...' : 'Staff Login with Google (Firebase Auth)'}
           </button>
 
+          {import.meta.env.PROD && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {!import.meta.env.PROD && <>
           <form
             onSubmit={handleStaffCredentialLogin}
             className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5"
@@ -423,6 +425,7 @@ export const AuthGate: React.FC = () => {
             <CheckCircle2 className="w-4 h-4" />
             Enter Workspace as {selectedRole.replace('_', ' ')}
           </button>
+          </>}
         </div>
       </main>
     </div>

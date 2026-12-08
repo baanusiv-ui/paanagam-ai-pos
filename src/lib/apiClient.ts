@@ -46,7 +46,7 @@ export async function establishApiSession(params: {
   demoRole?: string;
   demoUid?: string;
   branchId?: string;
-}): Promise<{ ok: boolean; token?: string; role?: string; error?: string }> {
+}): Promise<{ ok: boolean; token?: string; role?: string; branchId?: string; error?: string }> {
   try {
     const resp = await fetch('/api/auth/session', {
       method: 'POST',
@@ -61,11 +61,12 @@ export async function establishApiSession(params: {
       token?: string;
       expiresInSeconds?: number;
       role?: string;
+      branchId?: string;
       error?: string;
     };
     if (resp.ok && data.ok && data.token) {
       setApiSessionToken(data.token, data.expiresInSeconds || 3600);
-      return { ok: true, token: data.token, role: data.role };
+      return { ok: true, token: data.token, role: data.role, branchId: data.branchId };
     }
     return { ok: false, error: data.error || `HTTP ${resp.status}` };
   } catch (err) {

@@ -721,6 +721,7 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
         token: issued.token,
         expiresInSeconds: issued.expiresInSeconds,
         role,
+        branchId: authorizedBranch,
         uid: fbUser.uid,
         authMode: 'FIREBASE_ID_TOKEN',
       });

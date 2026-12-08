@@ -1286,7 +1286,34 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     testFirestoreConnection().then((res) => setFirestoreStatus(res.message));
     loadEncryptedOutbox().then((items) => setOfflineOutbox(items));
 
-    const unsub = onAuthStateChanged(auth, (user) => {
+    let mounted = true;
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (import.meta.env.PROD) {
+        clearApiSessionToken();
+        setSessionUser(null);
+        setFirebaseUser(null);
+        if (!user?.emailVerified) return;
+        try {
+          const result = await establishApiSession({ idToken: await user.getIdToken() });
+          if (!mounted || auth.currentUser?.uid !== user.uid) return;
+          if (!result.ok || !result.role || !result.branchId) {
+            clearApiSessionToken();
+            setFirestoreStatus('Staff authorization required. Contact the owner.');
+            await signOut(auth);
+            return;
+          }
+          setSelectedBranchId(result.branchId);
+          setFirebaseUser(user);
+          setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
+        } catch {
+          if (mounted && auth.currentUser?.uid === user.uid) {
+            clearApiSessionToken();
+            setFirestoreStatus('Staff authorization unavailable. Sign in again.');
+            await signOut(auth).catch(() => undefined);
+          }
+        }
+        return;
+      }
       setFirebaseUser(user);
       if (user && user.emailVerified) {
         const isBootAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
@@ -1306,11 +1333,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         });
       }
     });
-    return () => unsub();
+    return () => { mounted = false; unsub(); };
   }, []);
 
   // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
   useEffect(() => {
+    if (import.meta.env.PROD) return;
     let active = true;
     if (!sessionUser) {
       clearApiSessionToken();
@@ -1487,6 +1515,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         'Email verification required. Please verify your email with Google before signing into Paanagam OS.'
       );
     }
+    if (import.meta.env.PROD) return; // Auth observer establishes verified server-side membership.
     const isAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
     const role: UserRole = isAdmin ? 'OWNER' : 'BRANCH_MANAGER';
     setSessionUser({
@@ -1509,6 +1538,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     geofenceDistanceMeters?: number;
     storeQrVerified: boolean;
   }) => {
+    if (import.meta.env.PROD) return; // Never create a browser-only privileged session in production.
     const names: Partial<Record<UserRole, string>> = {
       OWNER: 'Jothi Selvam (Owner)',
       SUPER_ADMIN: 'System Super Admin',
