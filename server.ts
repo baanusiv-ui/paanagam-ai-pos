@@ -7,6 +7,7 @@ import path from 'path';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
+import { SEED_PRODUCTS } from './src/data/seedData';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository } from './src/services/firestoreWhatsAppOutbox';
 
@@ -3800,6 +3801,39 @@ app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
     currency: 'INR',
     timezone: 'Asia/Kolkata',
     timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/v1/public-menu', (req: Request, res: Response) => {
+  const outletId = String(req.query.outletId || 'valayapatty-namakkal').trim();
+  if (outletId !== 'valayapatty-namakkal' && outletId !== 'branch_valayapatty') {
+    res.status(400).json({ error: 'Invalid outletId.' });
+    return;
+  }
+
+  const syncedAt = new Date().toISOString();
+  const menu = SEED_PRODUCTS.filter((p) => p.available !== false).map((p, idx) => ({
+    id: p.id,
+    name: p.name,
+    tamilName: p.tamilName || p.name,
+    hindiName: p.name,
+    category: p.category,
+    description: p.description || '',
+    imageUrl: p.imageUrl || '',
+    available: p.available !== false,
+    availability: p.available !== false ? 'in_stock' : 'sold_out',
+    dietary: 'veg',
+    displayOrder: idx + 1,
+    isPublic: true,
+    outletId: 'valayapatty-namakkal',
+  }));
+
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    status: 'ok',
+    outletId: 'valayapatty-namakkal',
+    syncedAt,
+    menu,
   });
 });
 
