@@ -15,6 +15,7 @@ export const DEFAULT_CHART_OF_ACCOUNTS: Account[] = [
   { code: '1040', name: 'UPI & Card Clearing Receivable', type: 'ASSET' },
   { code: '1200', name: 'Inventory (FIFO Stock)', type: 'ASSET' },
   { code: '1210', name: 'Semi-Finished Production Inventory', type: 'ASSET' },
+  { code: '1300', name: 'Security & Rental Deposits', type: 'ASSET' },
   { code: '1500', name: 'Fixed Assets & Equipment', type: 'ASSET' },
   { code: '1590', name: 'Accumulated Depreciation', type: 'ASSET' },
   { code: '2100', name: 'GST Output Tax Payable', type: 'LIABILITY' },
@@ -30,10 +31,27 @@ export const DEFAULT_CHART_OF_ACCOUNTS: Account[] = [
   { code: '6300', name: 'Electricity, Water & Gas', type: 'EXPENSE' },
   { code: '6350', name: 'Production Labour & Utility Absorption', type: 'EXPENSE' },
   { code: '6400', name: 'Housekeeping & Maintenance', type: 'EXPENSE' },
-  { code: '6500', name: 'Marketing & Delivery Commissions', type: 'EXPENSE' },
+  { code: '6500', name: 'Marketing & Promotions', type: 'EXPENSE' },
   { code: '6600', name: 'Depreciation Expense', type: 'EXPENSE' },
   { code: '6900', name: 'Cash Shortage / Variance', type: 'EXPENSE' },
 ];
+
+export function mapExpenseCategoryToAccountCode(category: DailyExpense['category']): string {
+  switch (category) {
+    case 'SALARIES':
+      return '6100';
+    case 'RENT':
+      return '6200';
+    case 'ELECTRICITY':
+    case 'WATER':
+    case 'GAS':
+      return '6300';
+    case 'MARKETING':
+      return '6500';
+    default:
+      return '6400';
+  }
+}
 
 export function createBalancedJournalEntry(params: {
   id: string;
@@ -353,8 +371,10 @@ export function buildProfitAndLoss(params: {
   expenses: DailyExpense[];
   assets: FixedAsset[];
   branchId?: string;
+  journalEntries?: JournalEntry[];
+  chartOfAccounts?: Account[];
 }) {
-  const { sales, expenses, assets, branchId } = params;
+  const { sales, expenses, assets, branchId, journalEntries = [], chartOfAccounts = DEFAULT_CHART_OF_ACCOUNTS } = params;
   const scopedSales = sales.filter(
     (s) => (!branchId || branchId === 'ALL' || s.branchId === branchId) && s.paymentStatus !== 'REFUNDED'
   );
@@ -365,23 +385,45 @@ export function buildProfitAndLoss(params: {
     (a) => !branchId || branchId === 'ALL' || a.branchId === branchId
   );
 
+  // Include manual journal entries (je_manual_*) so direct accounting adjustments flow into P&L without double-counting automated POS/expense entries
+  const accountTypeMap = new Map(chartOfAccounts.map((a) => [a.code, a.type]));
+  let manualRevenuePaise = 0;
+  let manualCogsPaise = 0;
+  let manualExpensePaise = 0;
+  for (const je of journalEntries) {
+    if (!je.id.startsWith('je_manual_')) continue;
+    if (branchId && branchId !== 'ALL' && je.branchId !== branchId) continue;
+    for (const line of je.lines) {
+      const acctType = accountTypeMap.get(line.accountCode);
+      if (acctType === 'REVENUE' || line.accountCode.startsWith('4')) {
+        manualRevenuePaise += line.creditPaise - line.debitPaise;
+      } else if (acctType === 'COGS' || line.accountCode.startsWith('5')) {
+        manualCogsPaise += line.debitPaise - line.creditPaise;
+      } else if (
+        (acctType === 'EXPENSE' || line.accountCode.startsWith('6')) &&
+        line.accountCode !== '6600'
+      ) {
+        manualExpensePaise += line.debitPaise - line.creditPaise;
+      }
+    }
+  }
+
   const grossSalesPaise = scopedSales.reduce(
     (s, x) => s + x.subtotalPaise + x.taxPaise,
     0
   );
   const discountsPaise = scopedSales.reduce((s, x) => s + x.discountPaise, 0);
   const gstCollectedPaise = scopedSales.reduce((s, x) => s + x.taxPaise, 0);
-  const netSalesExclGstPaise = scopedSales.reduce(
-    (s, x) => s + (x.totalPaise - x.taxPaise),
-    0
-  );
+  const netSalesExclGstPaise =
+    scopedSales.reduce((s, x) => s + (x.totalPaise - x.taxPaise), 0) + manualRevenuePaise;
 
-  const cogsPaise = scopedSales.reduce((s, x) => s + x.cogsPaise, 0);
+  const cogsPaise = scopedSales.reduce((s, x) => s + x.cogsPaise, 0) + manualCogsPaise;
   const grossProfitPaise = netSalesExclGstPaise - cogsPaise;
 
-  const operatingExpensesPaise = scopedExpenses
-    .filter((e) => e.category !== 'PETTY_CASH_TRANSFER')
-    .reduce((s, x) => s + x.amountPaise, 0);
+  const operatingExpensesPaise =
+    scopedExpenses
+      .filter((e) => e.category !== 'PETTY_CASH_TRANSFER')
+      .reduce((s, x) => s + x.amountPaise, 0) + manualExpensePaise;
 
   const ebitdaPaise = grossProfitPaise - operatingExpensesPaise;
 
@@ -449,6 +491,265 @@ export function computeTrialBalance(entries: JournalEntry[]) {
     totalDebitPaise,
     totalCreditPaise,
     balanced: totalDebitPaise === totalCreditPaise,
+  };
+}
+
+export function isCashEquivalentAccount(accountCode: string): boolean {
+  return accountCode.startsWith('10');
+}
+
+export interface CashFlowMovementItem {
+  journalId: string;
+  date: string;
+  referenceId: string;
+  narration: string;
+  category: 'OPERATING' | 'INVESTING' | 'FINANCING' | 'CONTRA';
+  amountPaise: number;
+  transferAmountPaise?: number;
+}
+
+export interface CashFlowStatement {
+  cashReceiptsFromSalesPaise: number;
+  operatingExpensesPaidPaise: number;
+  payrollPaidPaise: number;
+  supplierAndInventoryPaidPaise: number;
+  otherOperatingCashPaise: number;
+  operatingCashFlowPaise: number;
+  fixedAssetsCashPaise: number;
+  securityDepositsCashPaise: number;
+  investingCashFlowPaise: number;
+  capitalInjectionsCashPaise: number;
+  loansNetCashPaise: number;
+  financingCashFlowPaise: number;
+  netCashChangePaise: number;
+  internalTransfersPaise: number;
+  cashInHandLedgerPaise: number;
+  pettyCashLedgerPaise: number;
+  bankLedgerPaise: number;
+  upiClearingLedgerPaise: number;
+  closingLedgerCashPaise: number;
+  registeredBankBalancePaise: number;
+  movements: CashFlowMovementItem[];
+}
+
+export function buildCashFlowStatement(params: {
+  journalEntries: JournalEntry[];
+  chartOfAccounts?: Account[];
+  bankAccounts?: { branchId: string; balancePaise: number }[];
+  branchId?: string;
+}): CashFlowStatement {
+  const {
+    journalEntries,
+    chartOfAccounts = DEFAULT_CHART_OF_ACCOUNTS,
+    bankAccounts = [],
+    branchId,
+  } = params;
+
+  const accountTypeMap = new Map(chartOfAccounts.map((a) => [a.code, a.type]));
+  const scopedEntries = journalEntries.filter(
+    (je) => !branchId || branchId === 'ALL' || je.branchId === branchId
+  );
+
+  let cashReceiptsFromSalesPaise = 0;
+  let operatingExpensesPaidPaise = 0;
+  let payrollPaidPaise = 0;
+  let supplierAndInventoryPaidPaise = 0;
+  let otherOperatingCashPaise = 0;
+  let operatingCashFlowPaise = 0;
+
+  let fixedAssetsCashPaise = 0;
+  let securityDepositsCashPaise = 0;
+  let investingCashFlowPaise = 0;
+
+  let capitalInjectionsCashPaise = 0;
+  let loansNetCashPaise = 0;
+  let financingCashFlowPaise = 0;
+
+  let internalTransfersPaise = 0;
+  let cashInHandLedgerPaise = 0;
+  let pettyCashLedgerPaise = 0;
+  let bankLedgerPaise = 0;
+  let upiClearingLedgerPaise = 0;
+  let otherCashLedgerPaise = 0;
+
+  const movements: CashFlowMovementItem[] = [];
+
+  for (const je of scopedEntries) {
+    const cashLines = je.lines.filter((l) => isCashEquivalentAccount(l.accountCode));
+    if (cashLines.length === 0) continue;
+
+    let entryCashDelta = 0;
+    for (const cl of cashLines) {
+      const delta = cl.debitPaise - cl.creditPaise;
+      entryCashDelta += delta;
+      if (cl.accountCode === '1010') {
+        cashInHandLedgerPaise += delta;
+      } else if (cl.accountCode === '1020') {
+        pettyCashLedgerPaise += delta;
+      } else if (cl.accountCode === '1040') {
+        upiClearingLedgerPaise += delta;
+      } else if (cl.accountCode === '1030') {
+        bankLedgerPaise += delta;
+      } else {
+        otherCashLedgerPaise += delta;
+      }
+    }
+
+    const nonCashLines = je.lines.filter((l) => !isCashEquivalentAccount(l.accountCode));
+
+    if (nonCashLines.length === 0) {
+      const transferAmountPaise = cashLines.reduce((s, l) => s + l.debitPaise, 0);
+      internalTransfersPaise += transferAmountPaise;
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'CONTRA',
+        amountPaise: 0,
+        transferAmountPaise,
+      });
+      continue;
+    }
+
+    if (entryCashDelta === 0) continue;
+
+    const isFixedAsset = nonCashLines.some(
+      (l) => l.accountCode.startsWith('15') && l.accountCode !== '1590'
+    );
+    const isSecurityDeposit = nonCashLines.some((l) => l.accountCode.startsWith('13'));
+    const isEquity = nonCashLines.some(
+      (l) => l.accountCode.startsWith('3') || accountTypeMap.get(l.accountCode) === 'EQUITY'
+    );
+    const isLoan = nonCashLines.some((l) => l.accountCode === '2300');
+
+    if (isFixedAsset) {
+      fixedAssetsCashPaise += entryCashDelta;
+      investingCashFlowPaise += entryCashDelta;
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'INVESTING',
+        amountPaise: entryCashDelta,
+      });
+    } else if (isSecurityDeposit) {
+      securityDepositsCashPaise += entryCashDelta;
+      investingCashFlowPaise += entryCashDelta;
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'INVESTING',
+        amountPaise: entryCashDelta,
+      });
+    } else if (isEquity) {
+      capitalInjectionsCashPaise += entryCashDelta;
+      financingCashFlowPaise += entryCashDelta;
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'FINANCING',
+        amountPaise: entryCashDelta,
+      });
+    } else if (isLoan) {
+      loansNetCashPaise += entryCashDelta;
+      financingCashFlowPaise += entryCashDelta;
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'FINANCING',
+        amountPaise: entryCashDelta,
+      });
+    } else {
+      operatingCashFlowPaise += entryCashDelta;
+      const isSalesReceipt =
+        je.id.startsWith('je_sale_') ||
+        je.id.startsWith('je_cancel_') ||
+        nonCashLines.some(
+          (l) =>
+            l.accountCode.startsWith('4') || accountTypeMap.get(l.accountCode) === 'REVENUE'
+        );
+      const isPayroll =
+        je.id.startsWith('je_pay_') || nonCashLines.some((l) => l.accountCode === '6100');
+      const isSupplierOrInventory = nonCashLines.some(
+        (l) =>
+          l.accountCode === '2200' ||
+          l.accountCode.startsWith('12') ||
+          l.accountCode.startsWith('5') ||
+          accountTypeMap.get(l.accountCode) === 'COGS'
+      );
+      const isOperatingExpense =
+        je.id.startsWith('je_exp_') ||
+        nonCashLines.some(
+          (l) =>
+            l.accountCode.startsWith('6') || accountTypeMap.get(l.accountCode) === 'EXPENSE'
+        );
+
+      if (isSalesReceipt) {
+        cashReceiptsFromSalesPaise += entryCashDelta;
+      } else if (isPayroll) {
+        payrollPaidPaise += -entryCashDelta;
+      } else if (isSupplierOrInventory) {
+        supplierAndInventoryPaidPaise += -entryCashDelta;
+      } else if (isOperatingExpense) {
+        operatingExpensesPaidPaise += -entryCashDelta;
+      } else {
+        otherOperatingCashPaise += entryCashDelta;
+      }
+
+      movements.push({
+        journalId: je.id,
+        date: je.date,
+        referenceId: je.referenceId,
+        narration: je.narration,
+        category: 'OPERATING',
+        amountPaise: entryCashDelta,
+      });
+    }
+  }
+
+  const netCashChangePaise =
+    operatingCashFlowPaise + investingCashFlowPaise + financingCashFlowPaise;
+  const closingLedgerCashPaise =
+    cashInHandLedgerPaise +
+    pettyCashLedgerPaise +
+    bankLedgerPaise +
+    upiClearingLedgerPaise +
+    otherCashLedgerPaise;
+
+  const registeredBankBalancePaise = bankAccounts
+    .filter((b) => !branchId || branchId === 'ALL' || b.branchId === branchId)
+    .reduce((s, b) => s + b.balancePaise, 0);
+
+  return {
+    cashReceiptsFromSalesPaise,
+    operatingExpensesPaidPaise,
+    payrollPaidPaise,
+    supplierAndInventoryPaidPaise,
+    otherOperatingCashPaise,
+    operatingCashFlowPaise,
+    fixedAssetsCashPaise,
+    securityDepositsCashPaise,
+    investingCashFlowPaise,
+    capitalInjectionsCashPaise,
+    loansNetCashPaise,
+    financingCashFlowPaise,
+    netCashChangePaise,
+    internalTransfersPaise,
+    cashInHandLedgerPaise,
+    pettyCashLedgerPaise,
+    bankLedgerPaise: bankLedgerPaise + otherCashLedgerPaise,
+    upiClearingLedgerPaise,
+    closingLedgerCashPaise,
+    registeredBankBalancePaise,
+    movements,
   };
 }
 

@@ -1,11 +1,15 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   Banknote,
+  Camera,
   CheckCircle2,
+  Clock,
   CreditCard,
   Download,
   History,
+  Lock,
   MessageSquare,
   Minus,
   PauseCircle,
@@ -20,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { BarcodeScannerModal } from './BarcodeScannerModal';
 import {
   buildReceiptPdfDocument,
   calculatePosTotals,
@@ -63,9 +68,15 @@ export const PosBillingModule: React.FC = () => {
     resolveRecipeImage,
     receiptPrinterConfig,
     updateReceiptPrinterConfig,
+    activeShift,
+    branches,
+    openNewShift,
+    sessionUser,
   } = useBusinessOS();
 
   const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const activeBranch = branches.find((b) => b.id === branchId) || branches[0];
+  const isShiftOpen = Boolean(activeShift && activeShift.status === 'OPEN');
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -82,7 +93,7 @@ export const PosBillingModule: React.FC = () => {
     }
     return products.slice(0, 4).map((p) => p.id);
   });
-  const [orderType, setOrderType] = useState<OrderType>('DINE_IN');
+  const [orderType, setOrderType] = useState<'DINE_IN' | 'TAKEAWAY'>('DINE_IN');
   const [tableNumber, setTableNumber] = useState('T-04');
   const [lines, setLines] = useState<CartLineInput[]>([]);
   const [discountPercent, setDiscountPercent] = useState(0);
@@ -111,6 +122,52 @@ export const PosBillingModule: React.FC = () => {
   // Completed Sale & Receipt Completion State
   const [completedSale, setCompletedSale] = useState<Sale | null>(null);
   const [billQrUrl, setBillQrUrl] = useState<string | null>(null);
+  const [showScanner, setShowScanner] = useState(false);
+  const [lowStockThreshold, setLowStockThreshold] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('paanagam_pos_low_stock_threshold_v1');
+      if (raw) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+    } catch {
+      // ignore
+    }
+    return 1500; // default 1500g / ml / nos threshold
+  });
+
+  // Cashier Shift Gate State
+  const [showOpenShiftModal, setShowOpenShiftModal] = useState(false);
+  const [shiftOpeningCashRupees, setShiftOpeningCashRupees] = useState('5000');
+  const [shiftOpeningPettyRupees, setShiftOpeningPettyRupees] = useState(() =>
+    String(Math.round((activeBranch?.pettyCashFloatPaise || 200000) / 100))
+  );
+  const [shiftFeedback, setShiftFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeBranch?.pettyCashFloatPaise) {
+      setShiftOpeningPettyRupees(String(Math.round(activeBranch.pettyCashFloatPaise / 100)));
+    }
+  }, [activeBranch?.pettyCashFloatPaise]);
+
+  const handleOpenShiftSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cashPaise = Math.round((Number(shiftOpeningCashRupees) || 0) * 100);
+    const pettyPaise = Math.round((Number(shiftOpeningPettyRupees) || 0) * 100);
+
+    if (cashPaise <= 0) {
+      setError('Please specify a valid opening cash drawer float (minimum ₹1).');
+      return;
+    }
+
+    openNewShift(cashPaise, pettyPaise);
+    setShowOpenShiftModal(false);
+    setError('');
+    setShiftFeedback(
+      `Cashier shift opened successfully for ${activeBranch?.name || 'Valayapatty'}. POS Register is now active!`
+    );
+    setTimeout(() => setShiftFeedback(null), 6000);
+  };
 
   useEffect(() => {
     if (completedSale) {
@@ -204,6 +261,16 @@ export const PosBillingModule: React.FC = () => {
     return map;
   }, [products, recipes, batches, branchId]);
 
+  const ingredientRemainingStockMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const b of batches) {
+      if (b.branchId === branchId && b.remainingQty > 0) {
+        map.set(b.ingredientId, (map.get(b.ingredientId) || 0) + b.remainingQty);
+      }
+    }
+    return map;
+  }, [batches, branchId]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -226,11 +293,35 @@ export const PosBillingModule: React.FC = () => {
     [lines, discountPercent]
   );
 
+  const dineInQty = useMemo(
+    () =>
+      lines
+        .filter((l) => (l.orderType || orderType) === 'DINE_IN')
+        .reduce((s, l) => s + l.qty, 0),
+    [lines, orderType]
+  );
+  const takeawayQty = useMemo(
+    () =>
+      lines
+        .filter((l) => (l.orderType || orderType) === 'TAKEAWAY')
+        .reduce((s, l) => s + l.qty, 0),
+    [lines, orderType]
+  );
+  const isCombinedOrder = dineInQty > 0 && takeawayQty > 0;
+  const effectiveOrderType: OrderType = isCombinedOrder
+    ? 'DINE_IN_TAKEAWAY'
+    : takeawayQty > 0 && dineInQty === 0
+    ? 'TAKEAWAY'
+    : dineInQty > 0 && takeawayQty === 0
+    ? 'DINE_IN'
+    : orderType;
+
   const addToCart = (
     product: Product,
     mods: ProductModifier[] = [],
     sizeVariant: ProductSizeVariant = 'REGULAR',
-    substitutionOverrides: Record<string, string> = {}
+    substitutionOverrides: Record<string, string> = {},
+    lineOrderType: 'DINE_IN' | 'TAKEAWAY' = orderType
   ) => {
     setError('');
     setLines((prev) => {
@@ -242,6 +333,7 @@ export const PosBillingModule: React.FC = () => {
       const idx = prev.findIndex(
         (l) =>
           l.product.id === product.id &&
+          (l.orderType || orderType) === lineOrderType &&
           (l.sizeVariant || 'REGULAR') === sizeVariant &&
           l.selectedModifiers.map((m) => m.id).sort().join(',') === modKey &&
           Object.entries(l.substitutionOverrides || {})
@@ -260,8 +352,41 @@ export const PosBillingModule: React.FC = () => {
           selectedModifiers: mods,
           sizeVariant,
           substitutionOverrides,
+          orderType: lineOrderType,
         },
       ];
+    });
+  };
+
+  const toggleLineOrderType = (idx: number) => {
+    setLines((prev) => {
+      const current = prev[idx];
+      if (!current) return prev;
+      const nextType: 'DINE_IN' | 'TAKEAWAY' =
+        (current.orderType || orderType) === 'DINE_IN' ? 'TAKEAWAY' : 'DINE_IN';
+      const modKey = current.selectedModifiers.map((m) => m.id).sort().join(',');
+      const subsKey = Object.entries(current.substitutionOverrides || {})
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${v}`)
+        .join(',');
+      const matchIdx = prev.findIndex(
+        (l, i) =>
+          i !== idx &&
+          l.product.id === current.product.id &&
+          (l.orderType || orderType) === nextType &&
+          (l.sizeVariant || 'REGULAR') === (current.sizeVariant || 'REGULAR') &&
+          l.selectedModifiers.map((m) => m.id).sort().join(',') === modKey &&
+          Object.entries(l.substitutionOverrides || {})
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(',') === subsKey
+      );
+      if (matchIdx >= 0) {
+        return prev
+          .map((l, i) => (i === matchIdx ? { ...l, qty: l.qty + current.qty } : l))
+          .filter((_, i) => i !== idx);
+      }
+      return prev.map((l, i) => (i === idx ? { ...l, orderType: nextType } : l));
     });
   };
 
@@ -281,7 +406,7 @@ export const PosBillingModule: React.FC = () => {
       );
       setSelectedSubs({});
     } else {
-      addToCart(product, [], 'REGULAR', {});
+      addToCart(product, [], 'REGULAR', {}, orderType);
     }
   };
 
@@ -296,9 +421,14 @@ export const PosBillingModule: React.FC = () => {
   const handleHoldCart = () => {
     if (lines.length === 0) return;
     holdPosCart({
-      label: orderType === 'DINE_IN' ? `Table ${tableNumber}` : orderType,
-      orderType,
-      tableNumber: orderType === 'DINE_IN' ? tableNumber : undefined,
+      label:
+        effectiveOrderType === 'DINE_IN_TAKEAWAY'
+          ? `Dine In + Takeaway (${tableNumber})`
+          : effectiveOrderType === 'DINE_IN'
+          ? `Table ${tableNumber}`
+          : 'Takeaway',
+      orderType: effectiveOrderType,
+      tableNumber: dineInQty > 0 ? tableNumber : undefined,
       discountPercent,
       lines,
     });
@@ -310,6 +440,8 @@ export const PosBillingModule: React.FC = () => {
     const restored = resumeHeldBill(held.id);
     const target = restored || held;
     const restoredLines: CartLineInput[] = [];
+    const fallbackType: 'DINE_IN' | 'TAKEAWAY' =
+      target.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN';
     for (const hl of target.lines) {
       const product = products.find((p) => p.id === hl.productId);
       if (!product) continue;
@@ -320,15 +452,21 @@ export const PosBillingModule: React.FC = () => {
         selectedModifiers,
         sizeVariant: hl.sizeVariant || 'REGULAR',
         substitutionOverrides: hl.substitutionOverrides || {},
+        orderType: hl.orderType || fallbackType,
       });
     }
     setLines(restoredLines);
-    setOrderType(target.orderType);
+    setOrderType(target.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN');
     setTableNumber(target.tableNumber || 'T-04');
     setDiscountPercent(target.discountPercent || 0);
   };
 
   const handleCompleteSale = async (opts?: { forceCash?: boolean; autoPrint?: boolean }) => {
+    if (!isShiftOpen) {
+      setError('Shift check failed: An active cashier shift must be opened before billing.');
+      setShowOpenShiftModal(true);
+      return;
+    }
     if (lines.length === 0) {
       setError('Add at least one menu item before billing.');
       return;
@@ -354,10 +492,14 @@ export const PosBillingModule: React.FC = () => {
     }
 
     const txId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const normalizedLines = lines.map((l) => ({
+      ...l,
+      orderType: l.orderType || orderType,
+    }));
     const res = await completePosSale({
-      lines,
-      orderType,
-      tableNumber: orderType === 'DINE_IN' ? tableNumber : undefined,
+      lines: normalizedLines,
+      orderType: effectiveOrderType,
+      tableNumber: dineInQty > 0 ? tableNumber : undefined,
       discountPercent,
       splits,
       txId,
@@ -519,10 +661,88 @@ export const PosBillingModule: React.FC = () => {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-20 lg:pb-0">
+      {/* Cashier Shift Status Banner & Gate */}
+      <div className="lg:col-span-12">
+        {!isShiftOpen || !activeShift ? (
+          <div className="p-4 rounded-2xl bg-gradient-to-r from-amber-500/15 via-rose-500/10 to-amber-500/15 border-2 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-start sm:items-center gap-3.5">
+              <div className="w-11 h-11 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                <Lock className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                    Shift Closed · Register Gated
+                  </span>
+                  <span className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                    Branch: <strong>{activeBranch?.name || 'Valayapatty Outlet'}</strong>
+                  </span>
+                </div>
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-1 font-medium">
+                  SOP Governance: Cashier shift must be opened with verified opening cash drawer float before billing or taking payment.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowOpenShiftModal(true)}
+              className="self-start sm:self-auto min-h-[42px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs flex items-center gap-2 shadow-sm shrink-0 transition-colors"
+            >
+              <Clock className="w-4 h-4" />
+              <span>Open Cashier Shift Now</span>
+            </button>
+          </div>
+        ) : (
+          <div className="px-4 py-2.5 rounded-xl bg-[#1E4D3B]/10 border border-[#1E4D3B]/20 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 flex-wrap text-[#1E4D3B] dark:text-[#6EE7B7]">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold">Register Active</span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2]">·</span>
+              <span className="font-mono-tabular">Shift #{activeShift.id.slice(-8)}</span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2]">·</span>
+              <span>Cashier: <strong className="font-semibold">{activeShift.cashierName}</strong></span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2]">·</span>
+              <span>Opening Drawer: <strong className="font-semibold font-mono-tabular">{formatINR(activeShift.openingCashPaise)}</strong></span>
+              <span className="text-[#6B5D57] dark:text-[#B6A9A2]">·</span>
+              <span>Opened {new Date(activeShift.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2] font-mono-tabular">
+                {activeShift.deviceId || 'POS-TERM-VLP-01'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowOpenShiftModal(true)}
+                className="px-2 py-0.5 rounded text-[10px] font-semibold border border-[#1E4D3B]/30 hover:bg-[#1E4D3B]/10"
+                title="Switch shift or adjust drawer float"
+              >
+                New Shift
+              </button>
+            </div>
+          </div>
+        )}
+
+        {shiftFeedback && (
+          <div className="mt-2.5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{shiftFeedback}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShiftFeedback(null)}
+              className="text-xs opacity-75 hover:opacity-100"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Left: Touch Catalog */}
       <div className="lg:col-span-7 space-y-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative flex-1 min-w-[180px]">
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#6B5D57]" />
             <input
               value={search}
@@ -535,6 +755,15 @@ export const PosBillingModule: React.FC = () => {
               className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-sm"
             />
           </div>
+          <button
+            type="button"
+            onClick={() => setShowScanner(true)}
+            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#1E4D3B] text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:opacity-90"
+            title="Scan item barcode with camera or manual code"
+          >
+            <Camera className="w-4 h-4" />
+            <span className="hidden sm:inline">Scan Barcode</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -721,11 +950,42 @@ export const PosBillingModule: React.FC = () => {
       >
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-bold">Current Order</h2>
-            <div className="flex items-center gap-1">
-              {(['DINE_IN', 'TAKEAWAY', 'DELIVERY'] as OrderType[]).map((t) => (
+            <div>
+              <h2 className="text-lg font-bold">Current Order</h2>
+              {isCombinedOrder && (
+                <p className="text-[11px] font-semibold text-[#1E4D3B] dark:text-[#6EE7B7]">
+                  Combined Single Payment · {dineInQty} Dine In + {takeawayQty} Takeaway
+                </p>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 text-[11px] bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] px-2 py-1 rounded-lg">
+                <span className="text-[#6B5D57]">Low Stock Alert Threshold:</span>
+                <input
+                  type="number"
+                  min={100}
+                  step={100}
+                  value={lowStockThreshold}
+                  onChange={(e) => {
+                    const val = Number(e.target.value) || 1500;
+                    setLowStockThreshold(val);
+                    try {
+                      localStorage.setItem('paanagam_pos_low_stock_threshold_v1', String(val));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="w-16 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-1.5 py-0.5 text-right font-mono-tabular"
+                  title="Flag cart items when underlying ingredient remaining quantity is below this threshold"
+                />
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+              {(['DINE_IN', 'TAKEAWAY'] as const).map((t) => (
                 <button
                   key={t}
+                  type="button"
                   onClick={() => setOrderType(t)}
                   className={`px-2.5 py-1 rounded text-xs font-medium ${
                     orderType === t
@@ -733,18 +993,18 @@ export const PosBillingModule: React.FC = () => {
                       : 'bg-[#FAF6F0] dark:bg-[#261E1D]'
                   }`}
                 >
-                  {t.replace('_', ' ')}
+                  {t === 'DINE_IN' ? 'Dine In' : 'Takeaway'}
                 </button>
               ))}
             </div>
-          </div>
 
-          {orderType === 'DINE_IN' && (
+          {(orderType === 'DINE_IN' || dineInQty > 0) && (
             <div className="flex items-center gap-2 text-xs">
               <span className="text-[#6B5D57]">Table:</span>
               {['T-01', 'T-02', 'T-03', 'T-04', 'T-05'].map((tbl) => (
                 <button
                   key={tbl}
+                  type="button"
                   onClick={() => setTableNumber(tbl)}
                   className={`px-2.5 py-1 rounded border font-mono-tabular ${
                     tableNumber === tbl
@@ -761,21 +1021,63 @@ export const PosBillingModule: React.FC = () => {
           <div className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422] max-h-64 overflow-y-auto">
             {lines.length === 0 ? (
               <p className="py-8 text-center text-sm text-[#6B5D57] dark:text-[#B6A9A2]">
-                Tap menu items on the left to start billing.
+                Tap menu items on the left to start billing. Switch Dine In / Takeaway anytime to combine both in one bill.
               </p>
             ) : (
               lines.map((line, idx) => {
                 const baseUnitPaise = resolveUnitPriceForSize(line.product, line.sizeVariant);
                 const subEntries = Object.entries(line.substitutionOverrides || {});
+                const lineMode = line.orderType || orderType;
+
+                // Check if any ingredient in product recipe falls below threshold
+                const prodRecipe = recipes.find((r) => r.id === line.product.recipeId);
+                let isLowStock = false;
+                let lowStockIngredientName = '';
+                let remainingQtyForLow = 0;
+                if (prodRecipe) {
+                  for (const ingLine of prodRecipe.ingredients) {
+                    const rem = ingredientRemainingStockMap.get(ingLine.ingredientId) ?? 999999;
+                    if (rem <= lowStockThreshold) {
+                      isLowStock = true;
+                      const ingObj = ingredients.find((i) => i.id === ingLine.ingredientId);
+                      lowStockIngredientName = ingObj?.name || ingLine.ingredientId;
+                      remainingQtyForLow = rem;
+                      break;
+                    }
+                  }
+                }
+
                 return (
                   <div key={idx} className="py-2.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">
-                        {line.product.name}
-                        {line.sizeVariant && line.sizeVariant !== 'REGULAR'
-                          ? ` (${line.sizeVariant})`
-                          : ''}
-                      </p>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-medium truncate">
+                          {line.product.name}
+                          {line.sizeVariant && line.sizeVariant !== 'REGULAR'
+                            ? ` (${line.sizeVariant})`
+                            : ''}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => toggleLineOrderType(idx)}
+                          title="Click to switch item between Dine In and Takeaway"
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                            lineMode === 'TAKEAWAY'
+                              ? 'border-[#D99B26]/50 bg-[#D99B26]/10 text-[#8A5A00] dark:text-[#EAB344]'
+                              : 'border-[#1E4D3B]/40 bg-[#1E4D3B]/10 text-[#1E4D3B] dark:text-[#6EE7B7]'
+                          }`}
+                        >
+                          {lineMode === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
+                        </button>
+                        {isLowStock && (
+                          <span
+                            className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/40 animate-pulse"
+                            title={`Low Stock Flag: ${lowStockIngredientName} remaining stock (${remainingQtyForLow}) is at or below threshold (${lowStockThreshold})`}
+                          >
+                            ⚠️ Low Stock ({lowStockIngredientName}: {remainingQtyForLow})
+                          </span>
+                        )}
+                      </div>
                       {line.selectedModifiers.length > 0 && (
                         <p className="text-xs text-[#6B5D57]">
                           + {line.selectedModifiers.map((m) => m.name).join(', ')}
@@ -891,6 +1193,22 @@ export const PosBillingModule: React.FC = () => {
 
           {error && <p className="text-xs text-red-600">{error}</p>}
 
+          {!isShiftOpen && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-medium">
+                <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                <span>Shift closed: Open cashier shift to complete billing</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOpenShiftModal(true)}
+                className="underline font-bold text-amber-700 dark:text-amber-300 hover:opacity-80"
+              >
+                Open Shift
+              </button>
+            </div>
+          )}
+
           <div className="space-y-2">
             <div className="flex gap-2">
               <button
@@ -912,25 +1230,61 @@ export const PosBillingModule: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => handleCompleteSale()}
+                onClick={() => {
+                  if (!isShiftOpen) {
+                    setError('Shift check failed: An active cashier shift must be opened before billing.');
+                    setShowOpenShiftModal(true);
+                    return;
+                  }
+                  handleCompleteSale();
+                }}
                 disabled={submitting || lines.length === 0}
-                className="min-h-[44px] flex-1 py-2.5 rounded-xl bg-[#1E4D3B] text-white font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+                className={`min-h-[44px] flex-1 py-2.5 rounded-xl font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 ${
+                  !isShiftOpen ? 'bg-amber-600 text-white' : 'bg-[#1E4D3B] text-white'
+                }`}
               >
-                <CreditCard className="w-4 h-4" />
-                {submitting ? 'Posting...' : `Collect ${formatINR(totals.totalPaise)}`}
+                {!isShiftOpen ? (
+                  <>
+                    <Lock className="w-4 h-4" />
+                    <span>Open Shift to Bill</span>
+                  </>
+                ) : (
+                  <>
+                    <CreditCard className="w-4 h-4" />
+                    <span>{submitting ? 'Posting...' : `Collect ${formatINR(totals.totalPaise)}`}</span>
+                  </>
+                )}
               </button>
             </div>
             <button
               type="button"
-              onClick={() => handleCompleteSale({ forceCash: true, autoPrint: true })}
+              onClick={() => {
+                if (!isShiftOpen) {
+                  setError('Shift check failed: An active cashier shift must be opened before processing cash.');
+                  setShowOpenShiftModal(true);
+                  return;
+                }
+                handleCompleteSale({ forceCash: true, autoPrint: true });
+              }}
               disabled={submitting || lines.length === 0}
-              className="min-h-[44px] w-full py-2.5 px-3 rounded-xl bg-[#6B1D2F] text-white font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2"
+              className={`min-h-[44px] w-full py-2.5 px-3 rounded-xl font-semibold text-sm hover:opacity-95 disabled:opacity-50 flex items-center justify-center gap-2 ${
+                !isShiftOpen ? 'bg-amber-700 text-white' : 'bg-[#6B1D2F] text-white'
+              }`}
             >
-              <Banknote className="w-4 h-4" />
-              <span>
-                {submitting ? 'Processing Cash...' : `Quick Pay · Cash & Print ${formatINR(totals.totalPaise)}`}
-              </span>
-              <Printer className="w-3.5 h-3.5 opacity-85" />
+              {!isShiftOpen ? (
+                <>
+                  <Lock className="w-4 h-4" />
+                  <span>Open Shift Required for Cash Bill</span>
+                </>
+              ) : (
+                <>
+                  <Banknote className="w-4 h-4" />
+                  <span>
+                    {submitting ? 'Processing Cash...' : `Quick Pay · Cash & Print ${formatINR(totals.totalPaise)}`}
+                  </span>
+                  <Printer className="w-3.5 h-3.5 opacity-85" />
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -1305,6 +1659,16 @@ export const PosBillingModule: React.FC = () => {
         </div>
       )}
 
+      {/* Barcode Scanner Modal */}
+      {showScanner && (
+        <BarcodeScannerModal
+          onClose={() => setShowScanner(false)}
+          onScanProduct={(product) => {
+            handleProductTap(product);
+          }}
+        />
+      )}
+
       {/* Thermal Printer Config Modal */}
       {showPrinterModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
@@ -1429,6 +1793,114 @@ export const PosBillingModule: React.FC = () => {
         </div>
       )}
 
+      {/* Quick Open Cashier Shift Modal */}
+      {showOpenShiftModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 overflow-y-auto">
+          <div className="max-w-md w-full rounded-2xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] p-6 space-y-5 shadow-2xl">
+            <div className="flex items-start justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#1E4D3B]/10 text-[#1E4D3B] dark:text-[#6EE7B7] flex items-center justify-center">
+                  <Clock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold">Open Cashier Shift</h3>
+                  <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                    {activeBranch?.name || 'Valayapatty Outlet'} · {sessionUser?.name || 'Cashier'} ({sessionUser?.role || 'CASHIER'})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOpenShiftModal(false)}
+                className="p-1 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-[#6B5D57]"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-xs text-[#6B5D57] dark:text-[#B6A9A2] space-y-1.5">
+              <div className="flex items-center gap-1.5 font-bold text-[#1E4D3B] dark:text-[#6EE7B7]">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>SOP Cash Management & Drawer Control</span>
+              </div>
+              <p>
+                Physically count and verify the opening cash drawer float and petty cash imprest before opening the register. All subsequent bills and physical collections will be tied to this cashier shift session.
+              </p>
+            </div>
+
+            <form onSubmit={handleOpenShiftSubmit} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-[#6B5D57] dark:text-[#B6A9A2] mb-1">
+                  Opening Cash Drawer Float (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  required
+                  value={shiftOpeningCashRupees}
+                  onChange={(e) => setShiftOpeningCashRupees(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] font-mono-tabular text-sm font-semibold"
+                  placeholder="5000"
+                />
+                <div className="flex items-center gap-1.5 mt-2 flex-wrap">
+                  <span className="text-[11px] text-[#6B5D57]">Presets:</span>
+                  {[2000, 3000, 5000, 10000].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() => setShiftOpeningCashRupees(String(amt))}
+                      className={`px-2 py-0.5 rounded text-[11px] font-semibold border transition-colors ${
+                        shiftOpeningCashRupees === String(amt)
+                          ? 'border-[#1E4D3B] bg-[#1E4D3B]/10 text-[#1E4D3B] dark:text-[#6EE7B7]'
+                          : 'border-[#E6DDD0] dark:border-[#2E2422] hover:bg-[#FAF6F0] dark:hover:bg-[#261E1D]'
+                      }`}
+                    >
+                      ₹{amt.toLocaleString('en-IN')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-[#6B5D57] dark:text-[#B6A9A2] mb-1">
+                  Opening Petty Cash Float (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  value={shiftOpeningPettyRupees}
+                  onChange={(e) => setShiftOpeningPettyRupees(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] font-mono-tabular text-sm font-semibold"
+                  placeholder="2000"
+                />
+                <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2] mt-1">
+                  Branch Imprest Target: {formatINR(activeBranch?.pettyCashFloatPaise || 200000)}
+                </p>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowOpenShiftModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#1E4D3B] hover:bg-[#16382b] text-white text-xs font-bold flex items-center gap-2 shadow-md transition-colors"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Verify Float & Open Shift</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Mobile Sticky Cart Summary Bar */}
       {lines.length > 0 && (
         <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#1D1716] text-white border-t border-[#D99B26]/40 px-4 py-2.5 flex items-center justify-between gap-3">
@@ -1441,18 +1913,33 @@ export const PosBillingModule: React.FC = () => {
                   {formatINR(totals.totalPaise)}
                 </span>
               </p>
-              <p className="text-[11px] text-white/70">{orderType.replace('_', ' ')}</p>
+              <p className="text-[11px] text-white/70">
+                {effectiveOrderType === 'DINE_IN_TAKEAWAY'
+                  ? 'Dine In + Takeaway'
+                  : effectiveOrderType === 'TAKEAWAY'
+                  ? 'Takeaway'
+                  : 'Dine In'}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => handleCompleteSale({ forceCash: true, autoPrint: true })}
+              onClick={() => {
+                if (!isShiftOpen) {
+                  setError('Shift check failed: An active cashier shift must be opened before billing.');
+                  setShowOpenShiftModal(true);
+                  return;
+                }
+                handleCompleteSale({ forceCash: true, autoPrint: true });
+              }}
               disabled={submitting || lines.length === 0}
-              className="min-h-[44px] px-3 py-2 rounded-xl bg-[#6B1D2F] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50"
+              className={`min-h-[44px] px-3 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 ${
+                !isShiftOpen ? 'bg-amber-700' : 'bg-[#6B1D2F]'
+              }`}
             >
               <Banknote className="w-4 h-4" />
-              Quick Pay
+              {!isShiftOpen ? 'Open Shift' : 'Quick Pay'}
             </button>
             <button
               type="button"

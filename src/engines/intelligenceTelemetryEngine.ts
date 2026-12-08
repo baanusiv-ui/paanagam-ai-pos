@@ -150,7 +150,10 @@ export function buildPosDailySalesSummaries(sales: Sale[], branchId: string): Po
       net += s.totalPaise;
       if (s.orderType === 'DINE_IN') split.DINE_IN += 1;
       else if (s.orderType === 'TAKEAWAY') split.TAKEAWAY += 1;
-      else if (s.orderType === 'ONLINE') split.WEBSITE += 1;
+      else if (s.orderType === 'DINE_IN_TAKEAWAY') {
+        split.DINE_IN += 1;
+        split.TAKEAWAY += 1;
+      } else if (s.orderType === 'ONLINE') split.WEBSITE += 1;
       else if (s.orderType === 'DELIVERY') split.DELIVERY += 1;
       else if (s.orderType === 'QR_TABLE') split.QR_TABLE += 1;
     });

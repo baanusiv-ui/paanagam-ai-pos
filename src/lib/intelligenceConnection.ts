@@ -1,6 +1,6 @@
 import { doc, setDoc } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { db } from '../services/firebase';
+import { auth, db } from '../services/firebase';
 import {
   EcosystemProjectId,
   IntelligenceConnectionRecord,
@@ -464,56 +464,118 @@ export function exportDatasetToText(params: {
 // (intelligenceConnection, intelligenceSyncQueue, intelligenceLogs)
 // =====================================================================
 
+export type FirestoreHubDataset =
+  | 'MENU_CATALOG'
+  | 'ONLINE_ORDERS'
+  | 'SOP_RECIPES'
+  | 'RECIPE_IMAGES'
+  | 'WHATSAPP_RECEIPTS';
+
+export type FirestoreHubActionType =
+  | 'MENU_CATALOG_PUSH'
+  | 'ORDER_STATUS_PUSH'
+  | 'ORDER_PULL'
+  | 'SOP_PULL'
+  | 'SOP_IMAGE_PROPOSAL_PUSH'
+  | 'WHATSAPP_RECEIPT_DISPATCH';
+
+export function normalizeDatasetForFirestore(
+  dataset?: IntelligenceSyncDataset | string
+): FirestoreHubDataset {
+  switch (dataset) {
+    case 'ONLINE_ORDERS':
+    case 'WEBSITE_ORDERS':
+      return 'ONLINE_ORDERS';
+    case 'SOP_RECIPES':
+    case 'SOP_APPROVED_RECIPES':
+      return 'SOP_RECIPES';
+    case 'RECIPE_IMAGES':
+      return 'RECIPE_IMAGES';
+    case 'WHATSAPP_RECEIPTS':
+    case 'WHATSAPP_OUTBOX':
+      return 'WHATSAPP_RECEIPTS';
+    case 'MENU_CATALOG':
+    default:
+      return 'MENU_CATALOG';
+  }
+}
+
+export function normalizeActionTypeForFirestore(
+  actionType?: string
+): FirestoreHubActionType {
+  switch (actionType) {
+    case 'ORDER_STATUS_PUSH':
+    case 'ORDER_PULL':
+    case 'SOP_PULL':
+    case 'SOP_IMAGE_PROPOSAL_PUSH':
+    case 'WHATSAPP_RECEIPT_DISPATCH':
+    case 'MENU_CATALOG_PUSH':
+      return actionType;
+    default:
+      return 'MENU_CATALOG_PUSH';
+  }
+}
+
+function sanitizeFirestoreId(rawId: string, fallbackPrefix: string): string {
+  const cleaned = String(rawId || '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .slice(0, 128);
+  return cleaned || `${fallbackPrefix}_${Date.now()}`;
+}
+
 export async function saveIntelligenceConnectionToFirestore(
   conn: IntelligenceConnectionRecord
 ): Promise<void> {
+  const effectiveUid = auth.currentUser?.uid || conn.updatedByUid || 'system';
   await setDoc(doc(db, 'intelligenceConnection', 'default'), {
     id: 'default',
     hubProjectId: 'paanagam-intelligence',
-    hubAiStudioAppId: conn.hubAiStudioAppId,
+    hubAiStudioAppId: conn.hubAiStudioAppId.slice(0, 64),
     endpointUrl: conn.endpointUrl.slice(0, 512),
     posOriginUri: conn.posOriginUri.slice(0, 512),
-    posInstanceId: conn.posInstanceId.slice(0, 128),
+    posInstanceId: sanitizeFirestoreId(conn.posInstanceId, 'pos'),
     firebaseProjectId: conn.firebaseProjectId.slice(0, 128),
     firestoreDatabaseId: conn.firestoreDatabaseId.slice(0, 128),
     connectionMethod: conn.connectionMethod,
     status: conn.status,
     autoReconnect: conn.autoReconnect,
-    lastVerifiedAt: conn.lastVerifiedAt || '',
-    lastSyncedAt: conn.lastSyncedAt || '',
-    updatedAt: conn.updatedAt,
-    updatedByUid: conn.updatedByUid.slice(0, 128),
+    lastVerifiedAt: (conn.lastVerifiedAt || '').slice(0, 64),
+    lastSyncedAt: (conn.lastSyncedAt || '').slice(0, 64),
+    updatedAt: conn.updatedAt.slice(0, 64),
+    updatedByUid: effectiveUid.slice(0, 128),
   });
 }
 
 export async function enqueueIntelligenceSyncToFirestore(
   item: IntelligenceSyncQueueItem
 ): Promise<void> {
-  await setDoc(doc(db, 'intelligenceSyncQueue', item.id), {
-    id: item.id.slice(0, 128),
-    idempotencyKey: item.idempotencyKey.slice(0, 180),
-    actionType: item.actionType,
-    dataset: item.dataset,
+  await setDoc(doc(db, 'intelligenceSyncQueue', sanitizeFirestoreId(item.id, 'q')), {
+    id: sanitizeFirestoreId(item.id, 'q'),
+    idempotencyKey: item.idempotencyKey.slice(0, 180) || 'default_key',
+    actionType: normalizeActionTypeForFirestore(item.actionType),
+    dataset: normalizeDatasetForFirestore(item.dataset),
     status: item.status,
-    attempts: item.attempts,
-    requiresManualAction: item.requiresManualAction,
+    attempts: Math.max(0, Math.floor(item.attempts)),
+    requiresManualAction: Boolean(item.requiresManualAction),
     payloadSummary: item.payloadSummary.slice(0, 512),
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
+    createdAt: item.createdAt.slice(0, 64),
+    updatedAt: item.updatedAt.slice(0, 64),
   });
 }
 
 export async function appendIntelligenceLogToFirestore(
   entry: IntelligenceSyncLogEntry
 ): Promise<void> {
-  await setDoc(doc(db, 'intelligenceLogs', entry.id), {
-    id: entry.id.slice(0, 128),
-    action: entry.action.slice(0, 128),
-    dataset: entry.dataset || 'MENU_CATALOG',
+  const effectiveUid = auth.currentUser?.uid || entry.createdByUid || 'system';
+  const safeId = sanitizeFirestoreId(entry.id, 'log');
+  await setDoc(doc(db, 'intelligenceLogs', safeId), {
+    id: safeId,
+    action: (entry.action || 'HUB_EVENT').slice(0, 128),
+    dataset: normalizeDatasetForFirestore(entry.dataset),
     outcome: entry.outcome,
     details: entry.details.slice(0, 512),
-    createdByUid: entry.createdByUid.slice(0, 128),
-    createdAt: entry.createdAt,
+    createdByUid: effectiveUid.slice(0, 128),
+    createdAt: entry.createdAt.slice(0, 64),
   });
 }
 

@@ -50,8 +50,7 @@ export type ModuleId =
   | 'integration_control'
   | 'backup_recovery'
   | 'self_healing'
-  | 'system_admin'
-  | 'customer_website';
+  | 'system_admin';
 
 export type UnitOfMeasure = 'kg' | 'g' | 'l' | 'ml' | 'nos' | 'pkt' | 'box' | 'tray' | 'portion';
 export type LegacyUnitOfMeasure = UnitOfMeasure | 'pcs' | 'piece';
@@ -476,7 +475,7 @@ export interface BomAiRecommendation {
   createdAt: string;
 }
 
-export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DELIVERY' | 'QR_TABLE' | 'ONLINE';
+export type OrderType = 'DINE_IN' | 'TAKEAWAY' | 'DINE_IN_TAKEAWAY' | 'DELIVERY' | 'QR_TABLE' | 'ONLINE';
 export type PaymentMethod = 'CASH' | 'UPI' | 'CARD' | 'ONLINE' | 'SPLIT' | 'CREDIT';
 export type PaymentStatus = 'PAID' | 'PARTIAL' | 'CREDIT' | 'REFUNDED';
 export type KdsStatus = 'NEW' | 'PREPARING' | 'READY' | 'SERVED' | 'CANCELLED';
@@ -501,6 +500,7 @@ export interface SaleItem {
   historicalOverheadPaise?: number;
   historicalGrossProfitPaise?: number;
   department: 'BEVERAGE' | 'KITCHEN' | 'BAKERY';
+  orderType?: 'DINE_IN' | 'TAKEAWAY';
 }
 
 export interface PaymentSplit {
@@ -843,6 +843,9 @@ export interface AuditLog {
   action: string;
   details: string;
   createdAt: string;
+  sequenceNumber?: number;
+  checksum?: string;
+  prevChecksum?: string;
 }
 
 export interface HealthIncident {
@@ -854,6 +857,7 @@ export interface HealthIncident {
   requiresAdminApproval: boolean;
   resolved: boolean;
   createdAt: string;
+  recommendedModule?: ModuleId;
 }
 
 // =====================================================================
@@ -1256,6 +1260,7 @@ export interface HeldBillCartLine {
   sizeVariant?: ProductSizeVariant;
   modifierIds: string[];
   substitutionOverrides?: Record<string, string>;
+  orderType?: 'DINE_IN' | 'TAKEAWAY';
 }
 
 export interface HeldBill {

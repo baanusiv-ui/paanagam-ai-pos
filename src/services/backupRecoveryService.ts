@@ -340,6 +340,7 @@ export function applyRestoreSnapshotNonDestructive(params: {
     products: unknown[];
     ingredients: unknown[];
     recipes: unknown[];
+    batches: unknown[];
     customers: unknown[];
   };
 } {
@@ -358,6 +359,7 @@ export function applyRestoreSnapshotNonDestructive(params: {
         products: parsed.products,
         ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients : [],
         recipes: parsed.recipes,
+        batches: Array.isArray(parsed.batches) ? parsed.batches : [],
         customers: Array.isArray(parsed.customers) ? parsed.customers : [],
       },
     };

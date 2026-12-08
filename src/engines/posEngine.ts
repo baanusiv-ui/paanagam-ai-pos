@@ -17,6 +17,7 @@ export interface CartLineInput {
   selectedModifiers: ProductModifier[];
   sizeVariant?: ProductSizeVariant;
   substitutionOverrides?: Record<string, string>;
+  orderType?: 'DINE_IN' | 'TAKEAWAY';
 }
 
 export interface CalculatedTotals {
@@ -47,7 +48,7 @@ export function calculatePosTotals(
   let totalTaxPaise = 0;
 
   const computedItems: SaleItem[] = lines.map(
-    ({ product, qty, selectedModifiers, sizeVariant }) => {
+    ({ product, qty, selectedModifiers, sizeVariant, orderType }) => {
       const basePrice = resolveUnitPriceForSize(product, sizeVariant);
       const modifierTotalPaise = selectedModifiers.reduce((acc, m) => acc + m.pricePaise, 0);
       const grossUnitPaise = basePrice + modifierTotalPaise;
@@ -88,6 +89,7 @@ export function calculatePosTotals(
         lineTotalPaise: netLinePaise + taxPaise,
         fifoCostPaise: 0,
         department: product.department,
+        ...(orderType ? { orderType } : {}),
       };
     }
   );
@@ -146,6 +148,19 @@ function rupeesStr(paise: number): string {
   return (paise / 100).toFixed(2);
 }
 
+function formatOrderTypeLabel(orderType: Sale['orderType'], lang: 'en' | 'ta' = 'en'): string {
+  if (orderType === 'DINE_IN_TAKEAWAY') {
+    return lang === 'ta' ? 'உள்ளே + பார்சல் (Dine In + Takeaway)' : 'Dine In + Takeaway';
+  }
+  if (orderType === 'DINE_IN' || orderType === 'QR_TABLE') {
+    return lang === 'ta' ? 'உள்ளே உணவு (Dine In)' : 'Dine In';
+  }
+  if (orderType === 'TAKEAWAY') {
+    return lang === 'ta' ? 'பார்சல் (Takeaway)' : 'Takeaway';
+  }
+  return orderType.replace(/_/g, ' ');
+}
+
 export function formatWhatsAppReceiptText(
   sale: Sale,
   language: ReceiptLanguage = 'bilingual'
@@ -161,7 +176,11 @@ export function formatWhatsAppReceiptText(
           : language === 'en'
           ? item.name
           : `${item.name} / ${item.tamilName}`;
-      return `• ${label} × ${item.qty}  —  ₹${rupeesStr(item.lineTotalPaise)}`;
+      const modeTag =
+        sale.orderType === 'DINE_IN_TAKEAWAY' && item.orderType
+          ? ` [${item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway'}]`
+          : '';
+      return `• ${label}${modeTag} × ${item.qty}  —  ₹${rupeesStr(item.lineTotalPaise)}`;
     })
     .join('\n');
 
@@ -265,13 +284,17 @@ export function buildReceiptPdfDocument(
   y += 4;
   doc.text(`Date: ${formatISTDate(sale.createdAt)}  ${formatISTTime(sale.createdAt)}`, 6, y);
   y += 4;
-  doc.text(`Order: ${sale.orderType}`, 6, y);
+  doc.text(`Order: ${formatOrderTypeLabel(sale.orderType, 'en')}`, 6, y);
   y += 5;
   doc.line(5, y, 75, y);
   y += 5;
 
   for (const item of sale.items) {
-    doc.text(`${item.name} x${item.qty}`, 6, y);
+    const modeTag =
+      sale.orderType === 'DINE_IN_TAKEAWAY' && item.orderType
+        ? ` [${item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway'}]`
+        : '';
+    doc.text(`${item.name}${modeTag} x${item.qty}`, 6, y);
     doc.text(`Rs.${rupeesStr(item.lineTotalPaise)}`, 74, y, { align: 'right' });
     y += 4.5;
   }

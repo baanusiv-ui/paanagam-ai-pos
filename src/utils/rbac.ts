@@ -33,7 +33,6 @@ const ALL_MODULES: ModuleId[] = [
   'backup_recovery',
   'self_healing',
   'system_admin',
-  'customer_website',
 ];
 
 const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
@@ -59,7 +58,6 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
     'compliance_licences',
     'franchise_management',
     'reports',
-    'customer_website',
   ],
   BRANCH_MANAGER: [
     'executive_dashboard',
@@ -83,7 +81,6 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
     'housekeeping',
     'compliance_licences',
     'reports',
-    'customer_website',
   ],
   ACCOUNTANT: [
     'executive_dashboard',
@@ -114,7 +111,6 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
     'marketing_intelligence',
     'google_analytics',
     'menu_engineering',
-    'customer_website',
     'ai_advisor',
   ],
   CASHIER: [
@@ -122,7 +118,6 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
     'orders_kitchen',
     'shift_cash',
     'petty_cash',
-    'customer_website',
   ],
   KITCHEN_STAFF: ['orders_kitchen', 'recipes_production', 'housekeeping'],
   HOUSEKEEPING_STAFF: ['housekeeping', 'employees_attendance'],
@@ -135,8 +130,10 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
     'compliance_licences',
     'reports',
     'backup_recovery',
+    'self_healing',
+    'system_admin',
   ],
-  CUSTOMER: ['customer_website'],
+  CUSTOMER: ['customers_loyalty'],
 };
 
 export function canAccessModule(role: UserRole, moduleId: ModuleId): boolean {
@@ -144,7 +141,7 @@ export function canAccessModule(role: UserRole, moduleId: ModuleId): boolean {
 }
 
 export function getAllowedModules(role: UserRole): ModuleId[] {
-  return ROLE_MODULES[role] ?? ['customer_website'];
+  return ROLE_MODULES[role] ?? ['customers_loyalty'];
 }
 
 export function canViewFinancialSecrets(role: UserRole): boolean {
@@ -200,6 +197,14 @@ export function canSendOperationalWhatsApp(role: UserRole): boolean {
 
 export function canSendCustomerReceiptWhatsApp(role: UserRole): boolean {
   return ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'BRANCH_MANAGER', 'CASHIER'].includes(role);
+}
+
+export function canRestoreBackups(role: UserRole): boolean {
+  return ['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(role);
+}
+
+export function canManageCompliance(role: UserRole): boolean {
+  return ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'BRANCH_MANAGER', 'ACCOUNTANT'].includes(role);
 }
 
 export function requiresGeofence(role: UserRole): boolean {

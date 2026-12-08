@@ -41,6 +41,8 @@ export const ExecutiveDashboard: React.FC = () => {
     sales,
     dailyExpenses,
     assets,
+    journalEntries,
+    chartOfAccounts,
     batches,
     recipes,
     ingredients,
@@ -95,8 +97,10 @@ export const ExecutiveDashboard: React.FC = () => {
         expenses: dailyExpenses,
         assets,
         branchId: selectedBranchId,
+        journalEntries,
+        chartOfAccounts,
       }),
-    [sales, dailyExpenses, assets, selectedBranchId]
+    [sales, dailyExpenses, assets, selectedBranchId, journalEntries, chartOfAccounts]
   );
 
   const invMetrics = useMemo(
@@ -247,7 +251,7 @@ export const ExecutiveDashboard: React.FC = () => {
             {language === 'ta' ? 'நிர்வாக முகப்பு' : 'Executive Business Cockpit'}
           </h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5">
-            Live authorized business records · Valayapatty, Salem & Madurai Pilot · IST
+            Live authorized business records · Valayapatty, Namakkal · IST
           </p>
         </div>
 
@@ -268,18 +272,24 @@ export const ExecutiveDashboard: React.FC = () => {
             ))}
           </div>
 
-          <select
-            value={selectedBranchId}
-            onChange={(e) => setSelectedBranchId(e.target.value)}
-            className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-1.5 text-xs font-medium"
-          >
-            <option value="ALL">All Branches (Consolidated)</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
+          {branches.length > 1 ? (
+            <select
+              value={selectedBranchId}
+              onChange={(e) => setSelectedBranchId(e.target.value)}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-1.5 text-xs font-medium"
+            >
+              <option value="ALL">All Branches (Consolidated)</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-1.5 text-xs font-medium">
+              {branches[0]?.name || 'Valayapatty'}
+            </div>
+          )}
 
           <button
             onClick={handleGenerateAiSummary}
@@ -415,7 +425,7 @@ export const ExecutiveDashboard: React.FC = () => {
                 : 'Year-over-Year Revenue Growth (FY 2025-26 vs FY 2026-27)'}
             </h3>
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] mt-0.5">
-              Net revenue excl. GST · {selectedBranchId === 'ALL' ? 'All Branches Consolidated' : activeBranch.name} · Live POS linked
+              Net revenue excl. GST · {branches.length > 1 && selectedBranchId === 'ALL' ? 'All Branches Consolidated' : activeBranch.name} · Live POS linked
             </p>
           </div>
 

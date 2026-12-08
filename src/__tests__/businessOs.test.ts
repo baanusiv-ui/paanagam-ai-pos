@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCashFlowStatement,
   buildJournalEntriesForSale,
+  buildProfitAndLoss,
   buildYearOverYearRevenueSeries,
   computeTrialBalance,
   createBalancedJournalEntry,
+  mapExpenseCategoryToAccountCode,
 } from '../engines/accountingEngine';
 import { calculateRecipeCostBreakdown, consumeIngredientFIFO } from '../engines/fifoEngine';
 import { computeMenuEngineeringMatrix } from '../engines/menuEngineeringEngine';
@@ -58,6 +61,37 @@ describe('Paanagam Business OS — Core Financial & POS Engines', () => {
     expect(isDuplicateSaleTx(SEED_SALES, SEED_SALES[0].txId)).toBe(true);
     expect(isDuplicateSaleTx(SEED_SALES, 'unique_tx_999')).toBe(false);
     expect(formatINR(125000)).toBe('₹1,250.00');
+
+    // Combined Dine In + Takeaway items in a single payment
+    const combinedCalc = calculatePosTotals(
+      [
+        { product: SEED_PRODUCTS[0], qty: 1, selectedModifiers: [], orderType: 'DINE_IN' },
+        { product: SEED_PRODUCTS[1], qty: 1, selectedModifiers: [], orderType: 'TAKEAWAY' },
+      ],
+      0,
+      0
+    );
+    expect(combinedCalc.items[0].orderType).toBe('DINE_IN');
+    expect(combinedCalc.items[1].orderType).toBe('TAKEAWAY');
+    const singlePay = validateSplitPayments(combinedCalc.totalPaise, [
+      { method: 'UPI', amountPaise: combinedCalc.totalPaise },
+    ]);
+    expect(singlePay.valid).toBe(true);
+    expect(singlePay.paymentMethod).toBe('UPI');
+
+    const combinedReceipt = formatWhatsAppReceiptText(
+      {
+        ...SEED_SALES[0],
+        orderType: 'DINE_IN_TAKEAWAY',
+        items: combinedCalc.items,
+        subtotalPaise: combinedCalc.subtotalPaise,
+        taxPaise: combinedCalc.taxPaise,
+        totalPaise: combinedCalc.totalPaise,
+      },
+      'en'
+    );
+    expect(combinedReceipt).toContain('[Dine In]');
+    expect(combinedReceipt).toContain('[Takeaway]');
   });
 
   it('allocates FIFO inventory batches accurately across multiple GRN layers and costs recipes', () => {
@@ -220,6 +254,87 @@ describe('Paanagam Business OS — Core Financial & POS Engines', () => {
       paidPaise: 15000,
       paymentMethod: 'CASH',
     });
+
+    // Expense COA mapping routes each expense category to its proper ledger head
+    expect(mapExpenseCategoryToAccountCode('SALARIES')).toBe('6100');
+    expect(mapExpenseCategoryToAccountCode('RENT')).toBe('6200');
+    expect(mapExpenseCategoryToAccountCode('ELECTRICITY')).toBe('6300');
+    expect(mapExpenseCategoryToAccountCode('WATER')).toBe('6300');
+    expect(mapExpenseCategoryToAccountCode('GAS')).toBe('6300');
+    expect(mapExpenseCategoryToAccountCode('MARKETING')).toBe('6500');
+    expect(mapExpenseCategoryToAccountCode('HOUSEKEEPING')).toBe('6400');
+
+    // Manual journals (je_manual_*) flow into P&L while automated je_sale_* / je_exp_* do not double-count
+    const manualExpenseJe = createBalancedJournalEntry({
+      id: 'je_manual_test_1',
+      branchId: 'branch_valayapatty',
+      referenceId: 'JV-001',
+      narration: 'Manual audit fee accrual',
+      lines: [
+        { accountCode: '6400', accountName: 'Housekeeping & Maintenance', debitPaise: 25000, creditPaise: 0 },
+        { accountCode: '1030', accountName: 'HDFC Business Bank Account', debitPaise: 0, creditPaise: 25000 },
+      ],
+      postedBy: 'Accountant',
+    });
+    const basePnl = buildProfitAndLoss({
+      sales: [],
+      expenses: [],
+      assets: [],
+      branchId: 'branch_valayapatty',
+      journalEntries: [...entries, manualExpenseJe],
+    });
+    expect(basePnl.operatingExpensesPaise).toBe(25000);
+    expect(basePnl.netProfitPaise).toBe(-25000);
+
+    // Cash Flow Statement reconciles CFO, CFI, CFF, and internal contra transfers to Closing Ledger Cash
+    const capJe = createBalancedJournalEntry({
+      id: 'je_inv_1',
+      branchId: 'branch_valayapatty',
+      referenceId: 'CAP-01',
+      narration: 'Owner capital introduced',
+      lines: [
+        { accountCode: '1030', accountName: 'HDFC Business Bank Account', debitPaise: 500000, creditPaise: 0 },
+        { accountCode: '3000', accountName: 'Owner & Partner Capital', debitPaise: 0, creditPaise: 500000 },
+      ],
+      postedBy: 'Admin',
+    });
+    const assetJe = createBalancedJournalEntry({
+      id: 'je_ast_1',
+      branchId: 'branch_valayapatty',
+      referenceId: 'AST-01',
+      narration: 'Espresso unit purchased',
+      lines: [
+        { accountCode: '1500', accountName: 'Fixed Assets & Equipment', debitPaise: 150000, creditPaise: 0 },
+        { accountCode: '1030', accountName: 'HDFC Business Bank Account', debitPaise: 0, creditPaise: 150000 },
+      ],
+      postedBy: 'Admin',
+    });
+    const contraJe = createBalancedJournalEntry({
+      id: 'je_manual_contra',
+      branchId: 'branch_valayapatty',
+      referenceId: 'JV-CONTRA',
+      narration: 'Cash deposit to bank',
+      lines: [
+        { accountCode: '1030', accountName: 'HDFC Business Bank Account', debitPaise: 10000, creditPaise: 0 },
+        { accountCode: '1010', accountName: 'Cash in Hand (Sales Drawer)', debitPaise: 0, creditPaise: 10000 },
+      ],
+      postedBy: 'Accountant',
+    });
+
+    const cf = buildCashFlowStatement({
+      journalEntries: [...entries, manualExpenseJe, capJe, assetJe, contraJe],
+      branchId: 'branch_valayapatty',
+    });
+    expect(cf.cashReceiptsFromSalesPaise).toBe(SEED_SALES[0].totalPaise);
+    expect(cf.operatingExpensesPaidPaise).toBe(25000);
+    expect(cf.operatingCashFlowPaise).toBe(SEED_SALES[0].totalPaise - 25000);
+    expect(cf.investingCashFlowPaise).toBe(-150000);
+    expect(cf.financingCashFlowPaise).toBe(500000);
+    expect(cf.internalTransfersPaise).toBe(10000);
+    expect(cf.netCashChangePaise).toBe(
+      cf.operatingCashFlowPaise + cf.investingCashFlowPaise + cf.financingCashFlowPaise
+    );
+    expect(cf.closingLedgerCashPaise).toBe(cf.netCashChangePaise);
   });
 
   it('enforces Cashier financial & credential isolation across RBAC helpers', () => {

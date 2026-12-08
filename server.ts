@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
@@ -12,6 +12,7 @@ import { FirestoreWhatsAppOutboxRepository } from './src/services/firestoreWhats
 
 const app = express();
 app.set('trust proxy', 1);
+app.use('/api/ai/extract-document', express.json({ limit: '12mb' }));
 app.use(
   express.json({
     limit: '2mb',
@@ -3340,6 +3341,366 @@ app.post('/api/ai/bom-analyze', async (req: Request, res: Response) => {
       error: err instanceof Error ? err.message : 'BOM AI analysis failed.',
       offlineFallbackAvailable: true,
     });
+  }
+});
+
+app.post('/api/ai/analyze-sop-sheet', async (req: Request, res: Response) => {
+  const role = getCallerRole(req);
+  if (role === 'CASHIER' || role === 'CUSTOMER') {
+    res.status(403).json({
+      error: 'Role restriction: Cashiers and Customers cannot run Master SOP costing or AI import analysis.',
+    });
+    return;
+  }
+
+  const { auditPayload, language = 'en' } = req.body ?? {};
+  if (!auditPayload || typeof auditPayload !== 'object') {
+    res.status(400).json({ error: 'auditPayload object is required for SOP sheet analysis.' });
+    return;
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(503).json({
+      error: 'GEMINI_API_KEY not configured on server; deterministic local SOP audit available.',
+      offlineFallbackAvailable: true,
+    });
+    return;
+  }
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Audit this parsed Paanagam Master SOP & Inventory CSV snapshot (${
+        language === 'ta' ? 'Tamil summaries welcome alongside English names' : 'English'
+      }):\n${JSON.stringify(auditPayload)}\n\nIdentify ingredient segregation actions (especially combined items like CAPSICUM & CABBAGE), supplier rate anomalies (like DECOTION, EGG, COFFEE POWDER, ITALIAN SEASONING, LEMON), food-cost menu pricing recommendations (35% target FC + 5% GST rounded to ₹5), duplicate/conflict recipe resolutions, inventory par recommendations, and unit normalization notes.`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          'You are the Paanagam Culinary Director & Cost Accountant AI. Analyze only the numbers and items provided in auditPayload. Never invent stock levels or unverified rates. Keep recommendations concise, practical for a South Indian Chai & Cafe kitchen, and ready for direct ERP application.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            executiveSummary: { type: Type.STRING },
+            segregationActions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  ingCode: { type: Type.STRING },
+                  rawName: { type: Type.STRING },
+                  action: { type: Type.STRING },
+                  suggestedCanonicalNames: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  splitRatioNote: { type: Type.STRING },
+                  reason: { type: Type.STRING },
+                },
+                required: ['ingCode', 'rawName', 'action', 'suggestedCanonicalNames', 'splitRatioNote', 'reason'],
+              },
+            },
+            rateAnomalies: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  ingCode: { type: Type.STRING },
+                  ingredientName: { type: Type.STRING },
+                  rawRates: { type: Type.STRING },
+                  recommendedRateInr: { type: Type.NUMBER },
+                  recommendedUnit: { type: Type.STRING },
+                  reason: { type: Type.STRING },
+                },
+                required: ['ingCode', 'ingredientName', 'rawRates', 'recommendedRateInr', 'recommendedUnit', 'reason'],
+              },
+            },
+            menuPricingSuggestions: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sopId: { type: Type.STRING },
+                  itemName: { type: Type.STRING },
+                  currentPriceInr: { type: Type.NUMBER },
+                  suggestedPriceInr: { type: Type.NUMBER },
+                  estimatedFoodCostPct: { type: Type.NUMBER },
+                  rationale: { type: Type.STRING },
+                },
+                required: ['sopId', 'itemName', 'currentPriceInr', 'suggestedPriceInr', 'estimatedFoodCostPct', 'rationale'],
+              },
+            },
+            duplicateOrConflictRecipes: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  primarySopId: { type: Type.STRING },
+                  duplicateSopIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  resolution: { type: Type.STRING },
+                  note: { type: Type.STRING },
+                },
+                required: ['primarySopId', 'duplicateSopIds', 'resolution', 'note'],
+              },
+            },
+            inventoryParRecommendations: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  category: { type: Type.STRING },
+                  suggestion: { type: Type.STRING },
+                },
+                required: ['category', 'suggestion'],
+              },
+            },
+            unitNormalizationAudit: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+            },
+          },
+          required: [
+            'executiveSummary',
+            'segregationActions',
+            'rateAnomalies',
+            'menuPricingSuggestions',
+            'duplicateOrConflictRecipes',
+            'inventoryParRecommendations',
+            'unitNormalizationAudit',
+          ],
+        },
+      },
+    });
+
+    const parsedJson = JSON.parse((response.text ?? '{}').trim());
+    res.json({
+      ...parsedJson,
+      mode: 'GEMINI',
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Master SOP Gemini analysis failed.',
+      offlineFallbackAvailable: true,
+    });
+  }
+});
+
+const ALLOWED_DOC_EXTRACT_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/heic',
+  'text/csv',
+  'text/plain',
+]);
+
+app.post('/api/ai/extract-document', async (req: Request, res: Response) => {
+  const role = getCallerRole(req);
+  if (role === 'CASHIER' || role === 'CUSTOMER') {
+    res.status(403).json({
+      error: 'Role restriction: Cashiers and Customers cannot run financial or compliance document extraction.',
+    });
+    return;
+  }
+
+  const {
+    fileName = 'document',
+    mimeType = '',
+    base64Data = '',
+    textContent = '',
+    documentType = 'AUTO',
+  } = req.body ?? {};
+
+  const normalizedMime = String(mimeType || '').trim().toLowerCase();
+  if (!ALLOWED_DOC_EXTRACT_MIME_TYPES.has(normalizedMime)) {
+    res.status(400).json({
+      error: `Unsupported file type "${normalizedMime || 'unknown'}". Upload a PDF, PNG/JPG/WEBP scan, or CSV/TXT statement.`,
+    });
+    return;
+  }
+
+  const isTextDoc = normalizedMime === 'text/csv' || normalizedMime === 'text/plain';
+  if (isTextDoc && (!textContent || typeof textContent !== 'string' || textContent.trim().length === 0)) {
+    res.status(400).json({ error: 'textContent is required for CSV/TXT files.' });
+    return;
+  }
+  if (!isTextDoc) {
+    if (!base64Data || typeof base64Data !== 'string') {
+      res.status(400).json({ error: 'base64Data is required for PDF or image scans.' });
+      return;
+    }
+    const cleanedB64 = base64Data.trim();
+    if (!/^[A-Za-z0-9+/=]+$/.test(cleanedB64)) {
+      res.status(400).json({ error: 'Invalid base64 payload encoding.' });
+      return;
+    }
+    const approxBytes = Math.floor((cleanedB64.length * 3) / 4);
+    if (approxBytes > 9 * 1024 * 1024) {
+      res.status(413).json({ error: 'File exceeds the 9 MB scan upload limit.' });
+      return;
+    }
+  }
+
+  const ai = getGeminiClient();
+  if (!ai) {
+    res.status(503).json({
+      error:
+        'GEMINI_API_KEY is not configured in Settings > Secrets. Add your Gemini API key to extract PDFs and scanned images.',
+    });
+    return;
+  }
+
+  const promptText = `Extract structured South Indian Cafe / Hospitality ERP data from this uploaded file ("${String(
+    fileName
+  ).slice(0, 120)}"). Requested category hint: ${String(documentType)}.
+If category is AUTO, determine which type matches best among:
+1. BANK_STATEMENT (Bank name, masked account no, period, opening/closing balance in INR, and every transaction row with ISO YYYY-MM-DD date, UTR/Ref, description, amountInr positive float, direction CREDIT or DEBIT).
+2. COMPLIANCE_LICENCE (FSSAI, GSTIN, TN Shops & Establishments, Fire NOC, Municipal Trade Licence, Legal Metrology — extract name, licenceNumber, authority, issueDate YYYY-MM-DD, expiryDate YYYY-MM-DD, renewalFeeInr, holderGstinOrAddress).
+3. SUPPLIER_INVOICE_GRN (Vendor purchase bill/tax invoice — supplierName, supplierGstin, invoiceNumber, invoiceDate YYYY-MM-DD, totalAmountInr, line items with itemName, qty, unit in kg/g/l/ml/nos/pkt/box, rateInr, lineTotalInr, expiryDate).
+4. EXPENSE_BILL (Electricity TNEB, Commercial LPG cylinder bill, Rent, Water, Repairs, Housekeeping, Marketing, Licences, Admin — extract category matching DAILY EXPENSE enum, payee, description, billNumber, billDate YYYY-MM-DD, amountInr).
+5. FIXED_ASSET_INVOICE (Equipment, Kitchen machinery, Refrigeration, POS hardware invoice — name, category, qrLabel/serial, purchaseDate YYYY-MM-DD, purchaseCostInr, usefulLifeYears, depreciationMethod SLM or WDV, warrantyUntil YYYY-MM-DD).
+Always convert Indian dates (DD/MM/YYYY or DD-MM-YYYY) cleanly to YYYY-MM-DD, strip currency commas/symbols so amounts are pure numbers in INR, and extract only facts clearly visible in the document without guessing missing values.`;
+
+  const geminiMime = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+  const parts = isTextDoc
+    ? [{ text: `${promptText}\n\nDocument text content:\n${String(textContent).slice(0, 120000)}` }]
+    : [
+        {
+          inlineData: {
+            mimeType: geminiMime,
+            data: String(base64Data).trim(),
+          },
+        },
+        { text: promptText },
+      ];
+
+  try {
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: { parts },
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          'You are an accurate Indian Chartered Accountant & Operations OCR extraction engine for Paanagam Cafe ERP. Extract ONLY clearly legible numbers, dates (YYYY-MM-DD), GSTINs, UTR references, and line items. Leave unprinted optional fields empty rather than fabricating.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            detectedType: { type: Type.STRING },
+            confidence: { type: Type.NUMBER },
+            summary: { type: Type.STRING },
+            bankStatement: {
+              type: Type.OBJECT,
+              properties: {
+                bankName: { type: Type.STRING },
+                accountMasked: { type: Type.STRING },
+                statementPeriod: { type: Type.STRING },
+                openingBalanceInr: { type: Type.NUMBER },
+                closingBalanceInr: { type: Type.NUMBER },
+                transactions: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      date: { type: Type.STRING },
+                      utr: { type: Type.STRING },
+                      description: { type: Type.STRING },
+                      amountInr: { type: Type.NUMBER },
+                      direction: { type: Type.STRING },
+                    },
+                    required: ['date', 'utr', 'description', 'amountInr', 'direction'],
+                  },
+                },
+              },
+            },
+            licence: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                licenceNumber: { type: Type.STRING },
+                authority: { type: Type.STRING },
+                issueDate: { type: Type.STRING },
+                expiryDate: { type: Type.STRING },
+                renewalFeeInr: { type: Type.NUMBER },
+                holderGstinOrAddress: { type: Type.STRING },
+              },
+            },
+            supplierInvoice: {
+              type: Type.OBJECT,
+              properties: {
+                supplierName: { type: Type.STRING },
+                supplierGstin: { type: Type.STRING },
+                invoiceNumber: { type: Type.STRING },
+                invoiceDate: { type: Type.STRING },
+                totalAmountInr: { type: Type.NUMBER },
+                items: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      itemName: { type: Type.STRING },
+                      qty: { type: Type.NUMBER },
+                      unit: { type: Type.STRING },
+                      rateInr: { type: Type.NUMBER },
+                      lineTotalInr: { type: Type.NUMBER },
+                      expiryDate: { type: Type.STRING },
+                    },
+                    required: ['itemName', 'qty', 'unit', 'rateInr', 'lineTotalInr'],
+                  },
+                },
+              },
+            },
+            expenseBill: {
+              type: Type.OBJECT,
+              properties: {
+                category: { type: Type.STRING },
+                payee: { type: Type.STRING },
+                description: { type: Type.STRING },
+                billNumber: { type: Type.STRING },
+                billDate: { type: Type.STRING },
+                amountInr: { type: Type.NUMBER },
+              },
+            },
+            fixedAsset: {
+              type: Type.OBJECT,
+              properties: {
+                name: { type: Type.STRING },
+                category: { type: Type.STRING },
+                qrLabel: { type: Type.STRING },
+                purchaseDate: { type: Type.STRING },
+                purchaseCostInr: { type: Type.NUMBER },
+                usefulLifeYears: { type: Type.NUMBER },
+                depreciationMethod: { type: Type.STRING },
+                warrantyUntil: { type: Type.STRING },
+              },
+            },
+          },
+          required: ['detectedType', 'confidence', 'summary'],
+        },
+      },
+    });
+
+    const parsedJson = JSON.parse((response.text ?? '{}').trim());
+    res.json({
+      ...parsedJson,
+      fileName: String(fileName),
+      extractedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    const errObj = err as { status?: number };
+    const statusCode =
+      typeof errObj?.status === 'number' && errObj.status >= 400 && errObj.status < 600
+        ? errObj.status
+        : 502;
+    const rawMsg = err instanceof Error ? err.message : 'Document AI extraction failed.';
+    const friendlyMsg =
+      statusCode === 400 || statusCode === 401 || statusCode === 403
+        ? `Gemini API key/request issue (${statusCode}): Check GEMINI_API_KEY in Settings > Secrets. (${rawMsg})`
+        : statusCode === 429
+        ? `Gemini API quota or rate limit reached (429): ${rawMsg}`
+        : rawMsg;
+    res.status(statusCode).json({ error: friendlyMsg });
   }
 });
 

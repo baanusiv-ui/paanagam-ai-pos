@@ -23,6 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { MasterSopImporterPanel } from './MasterSopImporterPanel';
+import { DocumentScannerButton } from './DocumentScannerModal';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import {
   calculateMultiLevelRecipeCosting,
@@ -618,6 +620,8 @@ export const InventoryModule: React.FC = () => {
             </div>
           </div>
 
+          <MasterSopImporterPanel defaultExpanded={false} />
+
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -1001,6 +1005,19 @@ export const InventoryModule: React.FC = () => {
               onSubmit={handleGrn}
               className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3"
             >
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E6DDD0]/70 dark:border-[#2E2422]">
+                <div>
+                  <h2 className="text-sm font-semibold">Record FIFO Goods Receipt (GRN)</h2>
+                  <p className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">
+                    Enter batch manually or scan/upload a supplier GST tax invoice to auto-match SKUs
+                  </p>
+                </div>
+                <DocumentScannerButton
+                  defaultType="SUPPLIER_INVOICE_GRN"
+                  buttonLabel="Scan Supplier Invoice / Tax Bill (PDF/Photo)"
+                  onSuccessNotice={setGrnMsg}
+                />
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-8 gap-3 items-end">
                 <div className="sm:col-span-2">
                   <label className="block text-xs text-[#6B5D57] mb-1">Active Ingredient (GRN)</label>
@@ -2428,6 +2445,9 @@ export const RecipesProductionModule: React.FC = () => {
       {/* TAB 1: MULTI-LEVEL RECIPE & BOM EDITOR */}
       {subTab === 'bom' && (
         <div className="space-y-5">
+          {/* Master SOP Sheet Fetcher, Gemini AI Analyzer & Auto-Updater */}
+          <MasterSopImporterPanel defaultExpanded={true} />
+
           {/* ChefCost & SOP Cloud Sync Bar (Auto-applies to Recipe & BOM + Ingredient Master) */}
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
@@ -2637,7 +2657,7 @@ export const RecipesProductionModule: React.FC = () => {
               <div className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center gap-3 text-xs">
                 <div className="flex items-center gap-1.5">
                   <span className="text-[#6B5D57]">Channel:</span>
-                  {(['DINE_IN', 'TAKEAWAY', 'DELIVERY'] as OrderType[]).map((o) => (
+                  {(['DINE_IN', 'TAKEAWAY'] as OrderType[]).map((o) => (
                     <button
                       key={o}
                       onClick={() => setPreviewOrderType(o)}

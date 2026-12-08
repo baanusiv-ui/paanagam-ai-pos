@@ -62,7 +62,6 @@ import {
 import {
   AIAdvisorModule,
   CustomersMarketingGAModule,
-  CustomerStorefrontModule,
 } from './components/GrowthAIModules';
 import {
   DailyExpensesModule,
@@ -108,7 +107,6 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   marketing_intelligence: Megaphone,
   google_analytics: Activity,
   ai_advisor: Bot,
-  customer_website: ShoppingBag,
   employees_attendance: Users,
   cctv_vision: Camera,
   workforce_intelligence: Sparkles,
@@ -166,8 +164,6 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
       return <InvestmentAssetsModule />;
     case 'bank_reconciliation':
       return <BankReconciliationModule />;
-    case 'customer_website':
-      return <CustomerStorefrontModule />;
     case 'customers_loyalty':
       return <CustomersMarketingGAModule mode="customers_loyalty" />;
     case 'marketing_intelligence':
@@ -395,7 +391,7 @@ export default function App() {
 
       {/* Branch Scope + Global Quick Search */}
       <div className="px-3 pt-3 pb-2.5 border-b border-[#E6DDD0]/60 dark:border-[#2E2422] space-y-2">
-        {canMultiBranch ? (
+        {canMultiBranch && branches.length > 1 ? (
           <select
             aria-label="Active Branch Scope"
             value={selectedBranchId}
@@ -411,7 +407,7 @@ export default function App() {
           </select>
         ) : (
           <div className="px-2.5 py-1.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] text-xs font-medium truncate">
-            {branches.find((b) => b.id === selectedBranchId)?.name || 'Valayapatty Flagship'}
+            {branches.find((b) => b.id === selectedBranchId)?.name || 'Valayapatty'}
           </div>
         )}
 

@@ -1,19 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   Download,
   HardDrive,
   KeyRound,
   Lock,
   MessageSquare,
+  Plus,
   RefreshCw,
+  Search,
   Send,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { BomReportKey, buildAll13BomReports } from '../engines/bomEngine';
+import { evaluateComplianceLicence, verifyAuditLogChain } from '../engines/governanceAuditEngine';
 import { DEFAULT_WHATSAPP_TEMPLATES } from '../engines/whatsappEngine';
 import {
   ReceiptLanguage,
@@ -23,8 +29,12 @@ import {
 } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime, normalizeIndianPhone } from '../utils/formatters';
 import {
+  canAccessModule,
   canConfigureWhatsApp,
   canManageBomAndCosting,
+  canManageCompliance,
+  canRestoreBackups,
+  canSendOperationalWhatsApp,
   canViewFinancialSecrets,
 } from '../utils/rbac';
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
@@ -32,52 +42,296 @@ import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
 import { IntegrationCentre } from './IntegrationCentre';
 import { BackupRestorePreview } from '../services/backupRecoveryService';
 import { getApiAuthHeaders } from '../lib/apiClient';
+import { DocumentScannerButton } from './DocumentScannerModal';
+
+const LICENCE_PRESETS = [
+  { name: 'FSSAI Food Business Licence', authority: 'FSSAI Tamil Nadu', defaultFeeInr: 2000 },
+  { name: 'GSTIN Registration Certificate', authority: 'CBIC / GST Council', defaultFeeInr: 0 },
+  { name: 'TN Shops & Establishments Registration', authority: 'Labour Dept, Govt of TN', defaultFeeInr: 500 },
+  { name: 'Fire & Rescue Safety NOC', authority: 'TN Fire & Rescue Services', defaultFeeInr: 1500 },
+  { name: 'Panchayat / Municipal Trade Licence', authority: 'Local Body · Valayapatty', defaultFeeInr: 2500 },
+  { name: 'Legal Metrology Weighing Scale Stamping', authority: 'TN Labour & Weights Dept', defaultFeeInr: 800 },
+];
 
 export const ComplianceBranchesFranchiseModule: React.FC<{
   mode: 'compliance_licences' | 'branch_management' | 'franchise_management';
 }> = ({ mode }) => {
-  const { licences, branches, sales } = useBusinessOS();
+  const {
+    sessionUser,
+    licences,
+    branches,
+    sales,
+    addComplianceLicence,
+    renewComplianceLicence,
+    removeComplianceLicence,
+  } = useBusinessOS();
+
+  const canManage = sessionUser ? canManageCompliance(sessionUser.role) : false;
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newName, setNewName] = useState(LICENCE_PRESETS[0].name);
+  const [newNumber, setNewNumber] = useState('');
+  const [newAuthority, setNewAuthority] = useState(LICENCE_PRESETS[0].authority);
+  const [newExpiry, setNewExpiry] = useState(() => {
+    const d = new Date();
+    d.setFullYear(d.getFullYear() + 1);
+    return d.toISOString().slice(0, 10);
+  });
+  const [newFeeInr, setNewFeeInr] = useState('2000');
+  const [complianceNotice, setComplianceNotice] = useState<string | null>(null);
 
   if (mode === 'compliance_licences') {
+    const evaluated = licences.map((l) => ({
+      licence: l,
+      evalResult: evaluateComplianceLicence(l),
+    }));
+    const expiredCount = evaluated.filter((x) => x.evalResult.computedStatus === 'EXPIRED').length;
+    const expiringCount = evaluated.filter((x) => x.evalResult.computedStatus === 'EXPIRING_SOON').length;
+    const activeCount = evaluated.filter((x) => x.evalResult.computedStatus === 'ACTIVE').length;
+    const totalFeePaise = licences.reduce((s, l) => s + (l.renewalFeePaise || 0), 0);
+
+    const handleRegisterLicence = (e: React.FormEvent) => {
+      e.preventDefault();
+      const feePaise = Math.round((Number(newFeeInr) || 0) * 100);
+      const res = addComplianceLicence({
+        name: newName,
+        licenceNumber: newNumber,
+        authority: newAuthority,
+        expiryDate: newExpiry,
+        renewalFeePaise: feePaise,
+      });
+      if (!res.ok) {
+        setComplianceNotice(`Error: ${res.error}`);
+        return;
+      }
+      setComplianceNotice(`Registered ${res.licence?.name} (${res.licence?.licenceNumber}).`);
+      setNewNumber('');
+      setShowAddForm(false);
+    };
+
     return (
       <div className="space-y-6">
-        <div>
-          <h1 className="text-xl font-bold">Statutory Compliance & Licences Register</h1>
-          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            India & Tamil Nadu regulatory tracker · 90/60/30/15/7/3/1-day automated alerts
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold">Statutory Compliance &amp; Licences Register</h1>
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+              India &amp; Tamil Nadu regulatory tracker · 90/60/30/15/7/3/1-day automated countdown alerts
+            </p>
+          </div>
+          {canManage && (
+            <div className="flex flex-wrap items-center gap-2">
+              <DocumentScannerButton
+                defaultType="COMPLIANCE_LICENCE"
+                buttonLabel="Scan / Upload Licence (PDF/Photo)"
+                onSuccessNotice={setComplianceNotice}
+              />
+              <button
+                type="button"
+                onClick={() => setShowAddForm((s) => !s)}
+                className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {showAddForm ? 'Cancel' : 'Register Statutory Licence'}
+              </button>
+            </div>
+          )}
         </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+            <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Expired</p>
+            <p className={`text-xl font-bold font-mono-tabular mt-0.5 ${expiredCount > 0 ? 'text-red-600' : ''}`}>
+              {expiredCount}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+            <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Expiring &le; 30 Days</p>
+            <p className={`text-xl font-bold font-mono-tabular mt-0.5 ${expiringCount > 0 ? 'text-amber-600' : ''}`}>
+              {expiringCount}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+            <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Active / Compliant</p>
+            <p className="text-xl font-bold font-mono-tabular mt-0.5 text-[#1E4D3B] dark:text-[#6EE7B7]">
+              {activeCount}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+            <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Annual Renewal Budget</p>
+            <p className="text-xl font-bold font-mono-tabular mt-0.5">{formatINR(totalFeePaise)}</p>
+          </div>
+        </div>
+
+        {complianceNotice && (
+          <div className="p-3 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-medium">
+            {complianceNotice}
+          </div>
+        )}
+
+        {showAddForm && canManage && (
+          <form
+            onSubmit={handleRegisterLicence}
+            className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-bold text-sm">Add Statutory Licence / Registration</h2>
+              <div className="flex flex-wrap gap-1.5">
+                {LICENCE_PRESETS.map((p) => (
+                  <button
+                    key={p.name}
+                    type="button"
+                    onClick={() => {
+                      setNewName(p.name);
+                      setNewAuthority(p.authority);
+                      setNewFeeInr(String(p.defaultFeeInr));
+                    }}
+                    className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:border-[#6B1D2F] text-[11px]"
+                  >
+                    {p.name.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+              <div className="md:col-span-2">
+                <label className="block text-[#6B5D57] mb-1">Licence / Registration Name</label>
+                <input
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="FSSAI Food Business Licence"
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Registration Number</label>
+                <input
+                  required
+                  value={newNumber}
+                  onChange={(e) => setNewNumber(e.target.value)}
+                  placeholder="12426001000123"
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+                />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Issuing Authority</label>
+                <input
+                  required
+                  value={newAuthority}
+                  onChange={(e) => setNewAuthority(e.target.value)}
+                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[#6B5D57] mb-1">Expiry Date &amp; Fee (INR)</label>
+                <div className="flex gap-2">
+                  <input
+                    required
+                    type="date"
+                    value={newExpiry}
+                    onChange={(e) => setNewExpiry(e.target.value)}
+                    className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-2 font-mono-tabular"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    value={newFeeInr}
+                    onChange={(e) => setNewFeeInr(e.target.value)}
+                    placeholder="Fee ₹"
+                    className="w-24 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-2 font-mono-tabular"
+                  />
+                </div>
+              </div>
+            </div>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-[#1E4D3B] text-white font-semibold"
+            >
+              Save Licence to Register
+            </button>
+          </form>
+        )}
+
         <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
-                <th className="py-2">Licence / Registration</th>
-                <th className="py-2">Number</th>
-                <th className="py-2">Authority</th>
-                <th className="py-2">Expiry</th>
-                <th className="py-2 text-right">Renewal Fee</th>
-                <th className="py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {licences.map((l) => (
-                <tr key={l.id}>
-                  <td className="py-2.5 text-xs font-semibold">{l.name}</td>
-                  <td className="py-2.5 font-mono-tabular text-xs">{l.licenceNumber}</td>
-                  <td className="py-2.5 text-xs text-[#6B5D57]">{l.authority}</td>
-                  <td className="py-2.5 font-mono-tabular text-xs">{l.expiryDate}</td>
-                  <td className="py-2.5 text-right font-mono-tabular text-xs">
-                    {formatINR(l.renewalFeePaise)}
-                  </td>
-                  <td className="py-2.5 text-xs font-semibold">{l.status}</td>
+          {evaluated.length === 0 ? (
+            <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] py-6 text-center">
+              No statutory licences registered yet. Click &ldquo;Register Statutory Licence&rdquo; to track FSSAI, GSTIN, TN Shops &amp; Establishments, Fire NOC, and Weighing Scale renewals.
+            </p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
+                  <th className="py-2">Licence / Registration</th>
+                  <th className="py-2">Number</th>
+                  <th className="py-2">Authority</th>
+                  <th className="py-2">Expiry</th>
+                  <th className="py-2 text-right">Renewal Fee</th>
+                  <th className="py-2">Countdown &amp; Status</th>
+                  {canManage && <th className="py-2 text-right">Actions</th>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+                {evaluated.map(({ licence: l, evalResult }) => {
+                  const statusColor =
+                    evalResult.computedStatus === 'EXPIRED'
+                      ? 'text-red-600 dark:text-red-400'
+                      : evalResult.computedStatus === 'EXPIRING_SOON'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-[#1E4D3B] dark:text-[#6EE7B7]';
+                  return (
+                    <tr key={l.id}>
+                      <td className="py-2.5 text-xs font-semibold">{l.name}</td>
+                      <td className="py-2.5 font-mono-tabular text-xs">{l.licenceNumber}</td>
+                      <td className="py-2.5 text-xs text-[#6B5D57]">{l.authority}</td>
+                      <td className="py-2.5 font-mono-tabular text-xs">{l.expiryDate}</td>
+                      <td className="py-2.5 text-right font-mono-tabular text-xs">
+                        {formatINR(l.renewalFeePaise)}
+                      </td>
+                      <td className={`py-2.5 text-xs font-semibold ${statusColor}`}>
+                        {evalResult.computedStatus} · {evalResult.alertLabel}
+                      </td>
+                      {canManage && (
+                        <td className="py-2.5 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const base = Date.parse(`${l.expiryDate}T00:00:00Z`);
+                              const anchor = !Number.isNaN(base) && base > Date.now() ? new Date(base) : new Date();
+                              anchor.setFullYear(anchor.getFullYear() + 1);
+                              const nextExp = anchor.toISOString().slice(0, 10);
+                              const res = renewComplianceLicence({ licenceId: l.id, newExpiryDate: nextExp });
+                              setComplianceNotice(
+                                res.ok
+                                  ? `Renewed ${l.name} through ${nextExp}.`
+                                  : `Error: ${res.error}`
+                              );
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#1E4D3B] text-white text-[11px] font-semibold"
+                          >
+                            Renew +1 Yr
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeComplianceLicence(l.id)}
+                            aria-label={`Remove ${l.name}`}
+                            className="p-1.5 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[#6B5D57] hover:text-red-600 align-middle"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     );
   }
+
+  const visibleBranches =
+    mode === 'franchise_management' ? branches.filter((b) => b.isFranchise) : branches;
 
   return (
     <div className="space-y-6">
@@ -85,42 +339,49 @@ export const ComplianceBranchesFranchiseModule: React.FC<{
         <h1 className="text-xl font-bold">
           {mode === 'franchise_management'
             ? 'Franchise Governance & Royalty Engine'
-            : 'Multi-Branch Network & Geofencing'}
+            : 'Branch Network & Geofencing (Valayapatty)'}
         </h1>
         <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Tenant-isolated branch accounts, 50m GPS store coordinates & franchise royalty benchmarking
+          Tenant-isolated branch accounts, 50m GPS store coordinates &amp; franchise royalty benchmarking
         </p>
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {branches.map((b) => {
-          const bSales = sales
-            .filter((s) => s.branchId === b.id)
-            .reduce((sum, s) => sum + s.totalPaise, 0);
-          const royaltyDue = b.isFranchise ? Math.round((bSales * b.royaltyPercent) / 100) : 0;
-          return (
-            <div
-              key={b.id}
-              className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2"
-            >
-              <div className="flex justify-between text-xs text-[#6B5D57]">
-                <span className="font-mono-tabular">{b.code}</span>
-                <span>{b.isFranchise ? 'Franchise' : 'Owned'}</span>
+      {visibleBranches.length === 0 ? (
+        <div className="p-6 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+          Only company-owned outlet ({branches[0]?.name || 'Paanagam · Valayapatty'}) is active; no third-party franchise outlets onboarded yet.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {visibleBranches.map((b) => {
+            const bSales = sales
+              .filter((s) => s.branchId === b.id)
+              .reduce((sum, s) => sum + s.totalPaise, 0);
+            const royaltyDue = b.isFranchise ? Math.round((bSales * b.royaltyPercent) / 100) : 0;
+            return (
+              <div
+                key={b.id}
+                className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2"
+              >
+                <div className="flex justify-between text-xs text-[#6B5D57]">
+                  <span className="font-mono-tabular">{b.code}</span>
+                  <span>{b.isFranchise ? 'Franchise' : 'Owned'}</span>
+                </div>
+                <h3 className="font-bold text-base">{b.name}</h3>
+                <p className="text-xs text-[#6B5D57]">{b.address}</p>
+                <div className="pt-2 border-t border-[#E6DDD0]/60 dark:border-[#2E2422] text-xs space-y-1 font-mono-tabular">
+                  <p>GPS: {b.lat}, {b.lng} ({b.geofenceRadiusMeters}m)</p>
+                  <p>Petty Float: {formatINR(b.pettyCashFloatPaise)}</p>
+                  <p>Cumulative Outlet Sales: {formatINR(bSales)}</p>
+                  {b.isFranchise && (
+                    <p className="text-[#6B1D2F] dark:text-[#EAB344]">
+                      Royalty ({b.royaltyPercent}%): {formatINR(royaltyDue)}
+                    </p>
+                  )}
+                </div>
               </div>
-              <h3 className="font-bold text-base">{b.name}</h3>
-              <p className="text-xs text-[#6B5D57]">{b.address}</p>
-              <div className="pt-2 border-t border-[#E6DDD0]/60 dark:border-[#2E2422] text-xs space-y-1 font-mono-tabular">
-                <p>GPS: {b.lat}, {b.lng} ({b.geofenceRadiusMeters}m)</p>
-                <p>Petty Float: {formatINR(b.pettyCashFloatPaise)}</p>
-                {b.isFranchise && (
-                  <p className="text-[#6B1D2F] dark:text-[#EAB344]">
-                    Royalty ({b.royaltyPercent}%): {formatINR(royaltyDue)}
-                  </p>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };
@@ -391,6 +652,19 @@ interface ServerVaultStatus {
   };
 }
 
+interface SystemHealthProbe {
+  status: string;
+  environment?: string;
+  firebaseProjectId?: string;
+  firestoreDatabaseId?: string;
+  hubStatus?: string;
+  geminiConfigured?: boolean;
+  whatsappEnabled?: boolean;
+  whatsappMockMode?: boolean;
+  intelligenceGatewayConfigured?: boolean;
+  timestampIST?: string;
+}
+
 export const IntegrationControlModule: React.FC = () => {
   const {
     isOnline,
@@ -400,6 +674,7 @@ export const IntegrationControlModule: React.FC = () => {
     branches,
     intelligenceConnection,
     intelligenceSyncQueue,
+    ownFirebaseStatus,
     realtimeSyncState,
     retryRealtimeAnalysisSync,
     retryFailedIntelligenceSync,
@@ -422,6 +697,8 @@ export const IntegrationControlModule: React.FC = () => {
   >('ECOSYSTEM_HUB');
   const [testResult, setTestResult] = useState<string | null>(null);
   const [serverStatus, setServerStatus] = useState<ServerVaultStatus | null>(null);
+  const [healthProbe, setHealthProbe] = useState<SystemHealthProbe | null>(null);
+  const [probingHealth, setProbingHealth] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'ALL' | WhatsAppOutboxStatus>('ALL');
   const [billFilter, setBillFilter] = useState('');
   const [branchFilter, setBranchFilter] = useState('ALL');
@@ -432,18 +709,29 @@ export const IntegrationControlModule: React.FC = () => {
   const [testSendFeedback, setTestSendFeedback] = useState<string | null>(null);
 
   const isAdmin = sessionUser ? canConfigureWhatsApp(sessionUser.role) : false;
+  const canSendOps = sessionUser ? canSendOperationalWhatsApp(sessionUser.role) : false;
 
   const refreshServerStatus = async () => {
+    setProbingHealth(true);
     try {
-      const resp = await fetch('/api/integrations/whatsapp/status', {
-        headers: getApiAuthHeaders({ 'x-paanagam-role': sessionUser?.role || 'CASHIER' }),
-      });
-      if (resp.ok) {
-        const data = (await resp.json()) as ServerVaultStatus;
+      const [waResp, healthResp] = await Promise.all([
+        fetch('/api/integrations/whatsapp/status', {
+          headers: getApiAuthHeaders({ 'x-paanagam-role': sessionUser?.role || 'CASHIER' }),
+        }),
+        fetch('/api/health'),
+      ]);
+      if (waResp.ok) {
+        const data = (await waResp.json()) as ServerVaultStatus;
         setServerStatus(data);
+      }
+      if (healthResp.ok) {
+        const h = (await healthResp.json()) as SystemHealthProbe;
+        setHealthProbe(h);
       }
     } catch {
       // Offline / unreachable
+    } finally {
+      setProbingHealth(false);
     }
   };
 
@@ -1066,18 +1354,20 @@ export const IntegrationControlModule: React.FC = () => {
               placeholder="Filter by Bill No or +91 phone..."
               className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs"
             />
-            <select
-              value={branchFilter}
-              onChange={(e) => setBranchFilter(e.target.value)}
-              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs"
-            >
-              <option value="ALL">All Branches</option>
-              {branches.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
+            {branches.length > 1 && (
+              <select
+                value={branchFilter}
+                onChange={(e) => setBranchFilter(e.target.value)}
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs"
+              >
+                <option value="ALL">All Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
             <select
               value={statusFilter}
               onChange={(e) =>
@@ -1138,29 +1428,35 @@ export const IntegrationControlModule: React.FC = () => {
                       </td>
                       <td className="py-2.5 font-semibold">{m.status}</td>
                       <td className="py-2.5">
-                        {m.status === 'FAILED' && (
+                        {m.status === 'FAILED' && canSendOps && (
                           <button
+                            type="button"
                             onClick={() => retryWhatsAppMessage(m.id)}
                             className="px-2.5 py-1 rounded bg-[#6B1D2F] text-white font-semibold"
                           >
                             Retry
                           </button>
                         )}
-                        {m.status === 'UNKNOWN' && (
+                        {m.status === 'UNKNOWN' && canSendOps && (
                           <div className="flex gap-1.5">
                             <button
+                              type="button"
                               onClick={() => reconcileUnknownWhatsApp(m.id, 'DELIVERED')}
                               className="px-2 py-1 rounded bg-[#1E4D3B] text-white"
                             >
                               Confirm Delivered
                             </button>
                             <button
+                              type="button"
                               onClick={() => reconcileUnknownWhatsApp(m.id, 'FAILED')}
                               className="px-2 py-1 rounded bg-red-700 text-white"
                             >
                               Mark Failed
                             </button>
                           </div>
+                        )}
+                        {(m.status === 'FAILED' || m.status === 'UNKNOWN') && !canSendOps && (
+                          <span className="text-[11px] text-[#6B5D57]">Manager/Admin required</span>
                         )}
                       </td>
                     </tr>
@@ -1208,29 +1504,77 @@ export const IntegrationControlModule: React.FC = () => {
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() => syncRemoteSops()}
-              disabled={isSyncingSops}
-              className="px-4 py-2 rounded-lg bg-[#6B1D2F] hover:bg-[#521523] text-white text-xs font-semibold transition disabled:opacity-50 shrink-0"
-            >
-              {isSyncingSops ? 'Fetching from server...' : 'Sync SOPs Now'}
-            </button>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => refreshServerStatus()}
+                disabled={probingHealth}
+                className="px-3.5 py-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${probingHealth ? 'animate-spin' : ''}`} />
+                Probe Health
+              </button>
+              <button
+                type="button"
+                onClick={() => syncRemoteSops()}
+                disabled={isSyncingSops}
+                className="px-4 py-2 rounded-lg bg-[#6B1D2F] hover:bg-[#521523] text-white text-xs font-semibold transition disabled:opacity-50"
+              >
+                {isSyncingSops ? 'Fetching from server...' : 'Sync SOPs Now'}
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {[
-              { name: 'Firebase Auth & Cloud Firestore', status: 'Provisioned & Connected (Enterprise Edition)' },
-              { name: 'Google Gemini AI (gemini-4-hydrogen)', status: 'Server-side Express Proxy Active (process.env.GEMINI_API_KEY)' },
-              { name: 'Thermal Printer / Cash Drawer / Weighing Scale', status: 'Requires Authenticated Local Hardware Gateway' },
-              { name: 'External SSD / NAS Physical Backup', status: 'Requires Local Backup Gateway Mounting' },
+              {
+                name: 'Firebase Auth & Cloud Firestore',
+                ok: ownFirebaseStatus.connected,
+                status: ownFirebaseStatus.connected
+                  ? `Connected · Project ${ownFirebaseStatus.projectId} · DB ${ownFirebaseStatus.firestoreDatabaseId}`
+                  : ownFirebaseStatus.diagnosticSummary,
+              },
+              {
+                name: 'Google Gemini AI Server Proxy',
+                ok: Boolean(healthProbe?.geminiConfigured),
+                status: !healthProbe
+                  ? 'Probing /api/health...'
+                  : healthProbe.geminiConfigured
+                  ? `Active Server-Side Key (${healthProbe.environment || 'runtime'}) · SOP & Advisor AI Ready`
+                  : 'GEMINI_API_KEY not set in runtime environment (SOP fallback heuristics active)',
+              },
+              {
+                name: 'Central Hub & WhatsApp Outbox Gateway',
+                ok: Boolean(healthProbe?.intelligenceGatewayConfigured) || intelligenceConnection.status === 'CONNECTED',
+                status: !healthProbe
+                  ? 'Probing /api/health...'
+                  : `Hub: ${intelligenceConnection.status} · Gateway Vault: ${
+                      healthProbe.intelligenceGatewayConfigured ? 'Sealed & Ready' : healthProbe.whatsappMockMode ? 'Sandbox Mock Mode' : 'Awaiting Pairing'
+                    }`,
+              },
+              {
+                name: 'Local POS Peripherals (Thermal Printer / Scale / Drawer)',
+                ok: false,
+                status: 'Browser WebPrint active · Hardware ESC/POS serial bridge requires local agent',
+              },
             ].map((item) => (
               <div
                 key={item.name}
-                className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1"
+                className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1.5"
               >
-                <p className="font-semibold text-sm">{item.name}</p>
-                <p className="text-[#6B5D57]">{item.status}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-sm">{item.name}</p>
+                  <span
+                    className={`px-2 py-0.5 rounded font-mono text-[10px] font-semibold ${
+                      item.ok
+                        ? 'bg-[#1E4D3B]/10 text-[#1E4D3B] dark:text-[#6EE7B7]'
+                        : 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {item.ok ? 'LIVE' : 'CONFIG / STANDBY'}
+                  </span>
+                </div>
+                <p className="text-[#6B5D57] dark:text-[#B6A9A2]">{item.status}</p>
               </div>
             ))}
           </div>
@@ -1244,6 +1588,8 @@ export const BackupSelfHealingAdminModule: React.FC<{
   mode: 'backup_recovery' | 'self_healing' | 'system_admin';
 }> = ({ mode }) => {
   const {
+    sessionUser,
+    setActiveModule,
     healthIncidents,
     auditLogs,
     offlineOutbox,
@@ -1257,7 +1603,12 @@ export const BackupSelfHealingAdminModule: React.FC<{
 
   const [restorePreview, setRestorePreview] = useState<BackupRestorePreview | null>(null);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
-  const [adminView, setAdminView] = useState<'AUDIT_TRAIL' | 'INTEGRATION_CENTRE'>('AUDIT_TRAIL');
+  const [adminView, setAdminView] = useState<'AUDIT_TRAIL' | 'GOVERNANCE_POLICY' | 'INTEGRATION_CENTRE'>('AUDIT_TRAIL');
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditRoleFilter, setAuditRoleFilter] = useState('ALL');
+
+  const canRestore = sessionUser ? canRestoreBackups(sessionUser.role) : false;
+  const canIntegrate = sessionUser ? canConfigureWhatsApp(sessionUser.role) : false;
 
   if (mode === 'backup_recovery') {
     return (
@@ -1266,7 +1617,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
               <HardDrive className="w-5 h-5 text-[#1E4D3B]" />
-              Independent Encrypted Backup & Disaster Recovery
+              Independent Encrypted Backup &amp; Disaster Recovery
             </h1>
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
               Pre-upgrade recovery guard · Checksummed JSON snapshots · Non-destructive restore preview
@@ -1274,15 +1625,25 @@ export const BackupSelfHealingAdminModule: React.FC<{
           </div>
           <button
             type="button"
+            disabled={!canRestore}
             onClick={() => {
               const snap = createBackupSnapshotNow('Manual Enterprise Recovery Checkpoint');
               setBackupNotice(`Created verified snapshot ${snap.backupId} (checksum: ${snap.checksum})`);
             }}
-            className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
+            className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
             <HardDrive className="w-3.5 h-3.5" /> Create Backup Snapshot Now
           </button>
         </div>
+
+        {!canRestore && (
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <span>
+              Read-Only Auditor Access: You can inspect checksums, preview snapshot deltas, and export recovery archives. Only Owner, Admin, or Super Admin can execute a restore.
+            </span>
+          </div>
+        )}
 
         {backupNotice && (
           <div className="p-3 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-medium">
@@ -1295,10 +1656,11 @@ export const BackupSelfHealingAdminModule: React.FC<{
             <p className="font-semibold text-sm">1. Browser Encrypted Local Outbox</p>
             <p className="text-[#6B5D57]">AES-GCM 256 encrypted · {offlineOutbox.length} event(s)</p>
             <button
+              type="button"
               onClick={() => syncOfflineOutboxNow()}
               className="mt-2 px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
             >
-              Verify & Sync Outbox
+              Verify &amp; Sync Outbox
             </button>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
@@ -1306,7 +1668,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
             <p className="text-[#1E4D3B] font-semibold">
               {backupSnapshots.length} Snapshot(s) Stored
             </p>
-            <p className="text-[#6B5D57]">Pre-upgrade & manual snapshots with FNV-1a verification.</p>
+            <p className="text-[#6B5D57]">Pre-upgrade &amp; manual snapshots with FNV-1a verification.</p>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
             <p className="font-semibold text-sm">3. Cloud Firestore Persistence</p>
@@ -1329,7 +1691,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
                     {snap.label} · v{snap.version}
                   </p>
                   <p className="text-[11px] font-mono text-[#6B5D57]">
-                    {snap.checksum} · Products: {snap.recordCounts.products} · Ingredients: {snap.recordCounts.ingredients} · Recipes: {snap.recordCounts.recipes} · Sales: {snap.recordCounts.sales}
+                    {snap.checksum} · Products: {snap.recordCounts.products} · Ingredients: {snap.recordCounts.ingredients} · Recipes: {snap.recordCounts.recipes} · Batches: {snap.recordCounts.batches} · Sales: {snap.recordCounts.sales}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -1381,7 +1743,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
                     <div key={d.entity} className="p-2 rounded bg-white dark:bg-[#1D1716]">
                       <p className="font-semibold capitalize">{d.entity}</p>
                       <p className="font-mono text-[11px]">
-                        {d.currentCount} → {d.backupCount} ({delta >= 0 ? `+${delta}` : delta})
+                        {d.currentCount} &rarr; {d.backupCount} ({delta >= 0 ? `+${delta}` : delta})
                       </p>
                     </div>
                   );
@@ -1394,20 +1756,22 @@ export const BackupSelfHealingAdminModule: React.FC<{
               )}
               <button
                 type="button"
-                disabled={!restorePreview.valid || !restorePreview.snapshot}
+                disabled={!canRestore || !restorePreview.valid || !restorePreview.snapshot}
                 onClick={() => {
                   if (!restorePreview.snapshot) return;
                   const res = applyApprovedBackupRestore(restorePreview.snapshot.backupId);
                   setBackupNotice(
                     res.ok
-                      ? 'Approved snapshot restored cleanly while preserving live POS sales.'
+                      ? 'Approved snapshot restored cleanly (Products, Ingredients, Recipes, FIFO Batches, Customers) while preserving live POS sales.'
                       : `Error: ${res.error}`
                   );
                   setRestorePreview(null);
                 }}
                 className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold disabled:opacity-50"
               >
-                Apply Approved Non-Destructive Restore
+                {canRestore
+                  ? 'Apply Approved Non-Destructive Restore'
+                  : 'Admin Required to Apply Restore'}
               </button>
             </div>
           )}
@@ -1417,19 +1781,24 @@ export const BackupSelfHealingAdminModule: React.FC<{
   }
 
   if (mode === 'self_healing') {
+    const totalChecks = healthIncidents.length;
+    const passedChecks = healthIncidents.filter((h) => h.resolved).length;
+    const score = totalChecks > 0 ? Math.round((passedChecks / totalChecks) * 100) : null;
+
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
               <Activity className="w-5 h-5 text-[#6B1D2F]" />
-              Paanagam Self-Healing AI Centre
+              Paanagam Self-Healing &amp; 6-Pillar Integrity Diagnostics
             </h1>
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
               Never alters approved financial records, submitted cash counts, or protected equipment power
             </p>
           </div>
           <button
+            type="button"
             onClick={runSelfHealingCheck}
             className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5"
           >
@@ -1437,35 +1806,134 @@ export const BackupSelfHealingAdminModule: React.FC<{
           </button>
         </div>
 
-        <div className="space-y-3">
-          {healthIncidents.map((inc) => (
-            <div
-              key={inc.id}
-              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex items-start justify-between gap-4 text-xs"
-            >
-              <div className="space-y-1">
-                <div className="flex items-center gap-2 font-semibold">
-                  {inc.severity === 'CRITICAL' ? (
-                    <ShieldAlert className="w-4 h-4 text-red-600" />
-                  ) : inc.resolved ? (
-                    <CheckCircle2 className="w-4 h-4 text-[#1E4D3B]" />
-                  ) : (
-                    <ShieldCheck className="w-4 h-4 text-amber-600" />
-                  )}
-                  <span>{inc.component}</span>
-                </div>
-                <p>{inc.message}</p>
-                <p className="text-[#6B5D57]">Action: {inc.autoActionTaken}</p>
-              </div>
-              <span className="font-mono-tabular text-[#6B5D57] whitespace-nowrap">
-                {formatISTTime(inc.createdAt)}
-              </span>
+        {totalChecks > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Integrity Health Score</p>
+              <p
+                className={`text-xl font-bold font-mono-tabular mt-0.5 ${
+                  score === 100
+                    ? 'text-[#1E4D3B] dark:text-[#6EE7B7]'
+                    : (score || 0) >= 70
+                    ? 'text-amber-600'
+                    : 'text-red-600'
+                }`}
+              >
+                {score}%
+              </p>
             </div>
-          ))}
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Pillars Passed</p>
+              <p className="text-xl font-bold font-mono-tabular mt-0.5">
+                {passedChecks} / {totalChecks}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
+              <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Attention Required</p>
+              <p className="text-xl font-bold font-mono-tabular mt-0.5 text-amber-700 dark:text-amber-400">
+                {totalChecks - passedChecks}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-3">
+          {healthIncidents.length === 0 ? (
+            <div className="p-6 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+              Click &ldquo;Run Integrity Diagnostics&rdquo; to audit Double-Entry Journals, Multi-Level BOM Graphs, FIFO Batches, Statutory Licences, Integration Queues, and Audit Checksums.
+            </div>
+          ) : (
+            healthIncidents.map((inc) => {
+              const canJump =
+                inc.recommendedModule &&
+                sessionUser &&
+                canAccessModule(sessionUser.role, inc.recommendedModule);
+              return (
+                <div
+                  key={inc.id}
+                  className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-start justify-between gap-4 text-xs"
+                >
+                  <div className="space-y-1 flex-1 min-w-[240px]">
+                    <div className="flex items-center gap-2 font-semibold">
+                      {inc.severity === 'CRITICAL' ? (
+                        <ShieldAlert className="w-4 h-4 text-red-600 shrink-0" />
+                      ) : inc.resolved ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#1E4D3B] shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      )}
+                      <span>{inc.component}</span>
+                    </div>
+                    <p>{inc.message}</p>
+                    <p className="text-[#6B5D57] dark:text-[#B6A9A2]">Action: {inc.autoActionTaken}</p>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {canJump && inc.recommendedModule && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveModule(inc.recommendedModule!)}
+                        className="px-2.5 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] font-semibold flex items-center gap-1 hover:border-[#6B1D2F]"
+                      >
+                        Inspect <ArrowRight className="w-3 h-3" />
+                      </button>
+                    )}
+                    <span className="font-mono-tabular text-[#6B5D57] whitespace-nowrap">
+                      {formatISTTime(inc.createdAt)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </div>
     );
   }
+
+  const chainVerification = useMemo(() => verifyAuditLogChain(auditLogs), [auditLogs]);
+
+  const distinctRoles = useMemo(
+    () => Array.from(new Set(auditLogs.map((a) => a.actorRole))),
+    [auditLogs]
+  );
+
+  const filteredAuditLogs = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((a) => {
+      const roleOk = auditRoleFilter === 'ALL' || a.actorRole === auditRoleFilter;
+      const queryOk =
+        !q ||
+        a.action.toLowerCase().includes(q) ||
+        a.details.toLowerCase().includes(q) ||
+        a.actorName.toLowerCase().includes(q);
+      return roleOk && queryOk;
+    });
+  }, [auditLogs, auditSearch, auditRoleFilter]);
+
+  const exportAuditCsv = () => {
+    const rows = [
+      ['Sequence', 'Timestamp', 'Actor', 'Role', 'Action', 'Details', 'Checksum'],
+      ...filteredAuditLogs.map((a) => [
+        String(a.sequenceNumber ?? ''),
+        a.createdAt,
+        a.actorName,
+        a.actorRole,
+        a.action,
+        a.details,
+        a.checksum ?? 'LEGACY',
+      ]),
+    ];
+    const csv = rows
+      .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `paanagam_audit_trail_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
@@ -1473,10 +1941,10 @@ export const BackupSelfHealingAdminModule: React.FC<{
         <div>
           <h1 className="text-xl font-bold">System Administration &amp; Ecosystem Control</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Role governance, financial year settings (Apr–Mar · INR · Asia/Kolkata), audit trail &amp; Integration Centre
+            Role governance, financial year settings (Apr&ndash;Mar &middot; INR &middot; Asia/Kolkata), hash-chained audit trail &amp; Integration Centre
           </p>
         </div>
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
           <button
             type="button"
             onClick={() => setAdminView('AUDIT_TRAIL')}
@@ -1490,46 +1958,146 @@ export const BackupSelfHealingAdminModule: React.FC<{
           </button>
           <button
             type="button"
-            onClick={() => setAdminView('INTEGRATION_CENTRE')}
+            onClick={() => setAdminView('GOVERNANCE_POLICY')}
             className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
-              adminView === 'INTEGRATION_CENTRE'
+              adminView === 'GOVERNANCE_POLICY'
                 ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
                 : 'text-[#6B5D57] dark:text-[#B6A9A2]'
             }`}
           >
-            Integration Centre
+            Governance Policies &amp; RBAC
           </button>
+          {canIntegrate && (
+            <button
+              type="button"
+              onClick={() => setAdminView('INTEGRATION_CENTRE')}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap ${
+                adminView === 'INTEGRATION_CENTRE'
+                  ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm'
+                  : 'text-[#6B5D57] dark:text-[#B6A9A2]'
+              }`}
+            >
+              Integration Centre
+            </button>
+          )}
         </div>
       </div>
 
-      {adminView === 'INTEGRATION_CENTRE' ? (
+      {adminView === 'INTEGRATION_CENTRE' && canIntegrate ? (
         <IntegrationCentre />
+      ) : adminView === 'GOVERNANCE_POLICY' ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5">
+            <h2 className="font-bold text-sm">India Statutory &amp; Accounting Defaults</h2>
+            <ul className="space-y-1.5 text-[#6B5D57] dark:text-[#B6A9A2]">
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Fiscal Year:</strong> April 1 &ndash; March 31 (Asia/Kolkata IST)</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Base Currency:</strong> INR (&rupee;) &middot; Integer Paise precision (0 floating rounding error)</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Outlet Scope:</strong> Paanagam · Valayapatty (Single Active Store)</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">POS Modes:</strong> Dine-In &amp; Takeaway only (Mixed payment splits allowed)</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Financial Ledger Rule:</strong> Double-entry vouchers &amp; blind shift cash counts are append-only &amp; protected against self-healing overwrite.</li>
+            </ul>
+          </div>
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5">
+            <h2 className="font-bold text-sm">Role-Based Access Control (RBAC) Enforcement</h2>
+            <ul className="space-y-1.5 text-[#6B5D57] dark:text-[#B6A9A2]">
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Owner / Super Admin / Admin:</strong> Full ERP, BOM Costing, Backup Restore, WhatsApp/Hub Credentials</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Auditor:</strong> Read-only access to Financial Ledgers, Compliance, Backup Previews, Diagnostics &amp; Chained Audit Trail</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Branch Manager / Accountant:</strong> Operational Compliance Register, Shifts, Expenses, Financial Registers</li>
+              <li><strong className="text-[#231917] dark:text-[#F5EFEA]">Cashier:</strong> 50m GPS Geofence + Store QR required · Recipe costs, P&amp;L, and margins redacted server &amp; client-side</li>
+            </ul>
+          </div>
+        </div>
       ) : (
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57] dark:text-[#B6A9A2]">
-                <th className="py-2">Time (IST)</th>
-                <th className="py-2">Actor</th>
-                <th className="py-2">Action</th>
-                <th className="py-2">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {auditLogs.map((a) => (
-                <tr key={a.id}>
-                  <td className="py-2 font-mono-tabular whitespace-nowrap">
-                    {formatISTTime(a.createdAt)}
-                  </td>
-                  <td className="py-2">
-                    {a.actorName} ({a.actorRole})
-                  </td>
-                  <td className="py-2 font-mono-tabular font-semibold">{a.action}</td>
-                  <td className="py-2 text-[#6B5D57] dark:text-[#B6A9A2]">{a.details}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className={`px-2.5 py-1 rounded font-mono font-semibold text-[11px] flex items-center gap-1.5 ${
+                  chainVerification.intact
+                    ? 'bg-[#1E4D3B]/10 text-[#1E4D3B] dark:text-[#6EE7B7]'
+                    : 'bg-red-500/15 text-red-700 dark:text-red-300'
+                }`}
+              >
+                {chainVerification.intact ? (
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                )}
+                {chainVerification.intact
+                  ? `Chain Verified (${chainVerification.verifiedCount}/${chainVerification.totalChecked} signed)`
+                  : `Tamper Alert (${chainVerification.brokenIds.length} mismatch)`}
+              </span>
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#6B5D57] absolute left-2.5 top-2" />
+                <input
+                  value={auditSearch}
+                  onChange={(e) => setAuditSearch(e.target.value)}
+                  placeholder="Filter action, actor, or details..."
+                  className="pl-8 pr-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D]"
+                />
+              </div>
+              <select
+                value={auditRoleFilter}
+                onChange={(e) => setAuditRoleFilter(e.target.value)}
+                className="px-3 py-1.5 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D]"
+              >
+                <option value="ALL">All Roles</option>
+                {distinctRoles.map((role) => (
+                  <option key={role} value={role}>
+                    {role}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={exportAuditCsv}
+              className="px-3.5 py-1.5 rounded-lg bg-[#1E4D3B] text-white font-semibold flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" /> Export Audit CSV
+            </button>
+          </div>
+
+          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
+            {filteredAuditLogs.length === 0 ? (
+              <p className="text-xs text-[#6B5D57] py-6 text-center">
+                No audit log entries match your filter yet. Governance, compliance, BOM, and POS events are automatically hash-chained here.
+              </p>
+            ) : (
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-[#6B5D57] dark:text-[#B6A9A2]">
+                    <th className="py-2">Seq</th>
+                    <th className="py-2">Time (IST)</th>
+                    <th className="py-2">Actor</th>
+                    <th className="py-2">Action</th>
+                    <th className="py-2">Details</th>
+                    <th className="py-2">Checksum</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
+                  {filteredAuditLogs.map((a) => (
+                    <tr key={a.id}>
+                      <td className="py-2 font-mono-tabular text-[#6B5D57]">
+                        {a.sequenceNumber ? `#${a.sequenceNumber}` : '-'}
+                      </td>
+                      <td className="py-2 font-mono-tabular whitespace-nowrap">
+                        {formatISTTime(a.createdAt)}
+                      </td>
+                      <td className="py-2">
+                        {a.actorName} ({a.actorRole})
+                      </td>
+                      <td className="py-2 font-mono-tabular font-semibold">{a.action}</td>
+                      <td className="py-2 text-[#6B5D57] dark:text-[#B6A9A2]">{a.details}</td>
+                      <td className="py-2 font-mono-tabular text-[11px] text-[#6B5D57]">
+                        {a.checksum || 'LEGACY'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       )}
     </div>

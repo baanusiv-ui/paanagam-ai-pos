@@ -56,9 +56,9 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'customers_store',
-    en: 'Customers & Storefront',
-    ta: 'வாடிக்கையாளர் & தளம்',
-    items: ['customers_loyalty', 'customer_website'],
+    en: 'Customers & Loyalty',
+    ta: 'வாடிக்கையாளர் & விசுவாசம்',
+    items: ['customers_loyalty'],
   },
   {
     id: 'workforce',
@@ -122,7 +122,6 @@ export const MODULE_LABELS: Record<ModuleId, { en: string; ta: string }> = {
   backup_recovery: { en: 'Backup & Recovery', ta: 'காப்புப்பிரதி' },
   self_healing: { en: 'Self-Healing Centre', ta: 'சுய-சீரமைப்பு' },
   system_admin: { en: 'System Admin', ta: 'அமைப்பு நிர்வாகம்' },
-  customer_website: { en: 'Customer Storefront', ta: 'வாடிக்கையாளர் தளம்' },
 };
 
 export const UI_COPY: Record<Language, Record<string, string>> = {

@@ -5,6 +5,7 @@ import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngin
 import { DailyExpense, DenominationCount, FoodSafetyChecklistItem, KdsStatus } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
 import { canViewFinancialSecrets } from '../utils/rbac';
+import { DocumentScannerButton } from './DocumentScannerModal';
 
 export const OrdersKitchenModule: React.FC = () => {
   const {
@@ -201,7 +202,14 @@ export const OrdersKitchenModule: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                      {ticket.orderType} {ticket.tableNumber ? `· Table ${ticket.tableNumber}` : ''} ·{' '}
+                      {ticket.orderType === 'DINE_IN_TAKEAWAY'
+                        ? 'Dine In + Takeaway'
+                        : ticket.orderType === 'DINE_IN'
+                        ? 'Dine In'
+                        : ticket.orderType === 'TAKEAWAY'
+                        ? 'Takeaway'
+                        : ticket.orderType}{' '}
+                      {ticket.tableNumber ? `· Table ${ticket.tableNumber}` : ''} ·{' '}
                       <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
                         {ticket.kdsStatus}
                       </span>
@@ -216,9 +224,14 @@ export const OrdersKitchenModule: React.FC = () => {
                     )}
                     <ul className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422] text-sm pt-1">
                       {ticket.items.map((item, idx) => (
-                        <li key={idx} className="py-1.5 flex justify-between">
+                        <li key={idx} className="py-1.5 flex justify-between gap-2">
                           <span>
                             {item.qty}× {item.name}
+                            {item.orderType && (
+                              <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FAF6F0] dark:bg-[#261E1D] text-[#6B5D57]">
+                                {item.orderType === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
+                              </span>
+                            )}
                           </span>
                           <span className="text-xs text-[#6B5D57]">{item.department}</span>
                         </li>
@@ -902,11 +915,13 @@ export const PettyCashModule: React.FC = () => {
 };
 
 export const DailyExpensesModule: React.FC = () => {
-  const { dailyExpenses, addDailyExpense } = useBusinessOS();
+  const { sessionUser, dailyExpenses, addDailyExpense } = useBusinessOS();
+  const canEdit = sessionUser?.role !== 'AUDITOR';
   const [category, setCategory] = useState<DailyExpense['category']>('ELECTRICITY');
   const [payee, setPayee] = useState('');
   const [description, setDescription] = useState('');
   const [amountRupees, setAmountRupees] = useState('');
+  const [scanNotice, setScanNotice] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -920,12 +935,27 @@ export const DailyExpensesModule: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold">Daily Operating Expenses</h1>
-        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Auto-posts balanced General Ledger entries · Excludes inventory purchases & petty cash replenishment transfers
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold">Daily Operating Expenses</h1>
+          <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+            Auto-posts balanced General Ledger entries · Excludes inventory purchases & petty cash replenishment transfers
+          </p>
+        </div>
+        {canEdit && (
+          <DocumentScannerButton
+            defaultType="EXPENSE_BILL"
+            buttonLabel="Scan Utility / Expense Bill (PDF/Photo)"
+            onSuccessNotice={setScanNotice}
+          />
+        )}
       </div>
+
+      {scanNotice && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200">
+          {scanNotice}
+        </div>
+      )}
 
       <form
         onSubmit={handleSubmit}
