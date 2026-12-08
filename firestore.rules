@@ -37,7 +37,17 @@ service cloud.firestore {
     function hasRole(roleList) {
       return isVerified() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in roleList;
+    }
+
+    function hasBranchRole(branchId, roleList) {
+      return hasRole(roleList) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.branchId == branchId;
+    }
+
+    function canOperateCashier(branchId) {
+      return isAdmin() || hasBranchRole(branchId, ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER', 'CASHIER']);
     }
 
     function isValidBranch(data) {
@@ -406,7 +416,7 @@ service cloud.firestore {
     }
 
     match /test/connection {
-      allow get: if true;
+      allow get: if isVerified();
     }
 
     match /branches/{branchId} {
@@ -443,21 +453,23 @@ service cloud.firestore {
     match /sales/{saleId} {
       allow get: if isValidId(saleId) && isVerified() && (
         isAdmin() ||
-        hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR', 'KITCHEN_STAFF']) ||
-        existing().cashierUid == request.auth.uid
+        hasBranchRole(existing().branchId, ['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR', 'KITCHEN_STAFF']) ||
+        (existing().cashierUid == request.auth.uid && canOperateCashier(existing().branchId))
       );
       allow list: if isVerified() && (
         isAdmin() ||
-        resource.data.cashierUid == request.auth.uid
+        (resource.data.cashierUid == request.auth.uid && canOperateCashier(resource.data.branchId))
       );
       allow create: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
         incoming().cashierUid == request.auth.uid &&
+        canOperateCashier(incoming().branchId) &&
         exists(/databases/$(database)/documents/branches/$(incoming().branchId));
       allow update: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
         incoming().cashierUid == existing().cashierUid &&
+        incoming().branchId == existing().branchId &&
         incoming().createdAt == existing().createdAt && (
           isAdmin() ||
-          (hasRole(['KITCHEN_STAFF', 'BRANCH_MANAGER']) && incoming().diff(existing()).affectedKeys().hasOnly(['kdsStatus']))
+          (hasBranchRole(existing().branchId, ['KITCHEN_STAFF', 'BRANCH_MANAGER']) && incoming().diff(existing()).affectedKeys().hasOnly(['kdsStatus']))
         );
       allow delete: if false;
     }
@@ -465,21 +477,24 @@ service cloud.firestore {
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId) && isVerified() && (
         isAdmin() ||
-        existing().cashierUid == request.auth.uid ||
-        hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT'])
+        (existing().cashierUid == request.auth.uid && canOperateCashier(existing().branchId)) ||
+        hasBranchRole(existing().branchId, ['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT'])
       );
       allow list: if isVerified() && (
         isAdmin() ||
-        resource.data.cashierUid == request.auth.uid
+        (resource.data.cashierUid == request.auth.uid && canOperateCashier(resource.data.branchId))
       );
       allow create: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
         incoming().cashierUid == request.auth.uid &&
+        canOperateCashier(incoming().branchId) &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId)) &&
         incoming().status == 'OPEN';
       allow update: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
         incoming().cashierUid == existing().cashierUid &&
+        incoming().branchId == existing().branchId &&
         incoming().openedAt == existing().openedAt && (
           isAdmin() ||
-          (existing().status == 'OPEN' && existing().cashierUid == request.auth.uid &&
+          (canOperateCashier(existing().branchId) && existing().status == 'OPEN' && existing().cashierUid == request.auth.uid &&
            incoming().status == 'CLOSED' &&
            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'countedSalesCashPaise', 'countedPettyCashPaise', 'cashVariancePaise', 'pettyCashVariancePaise', 'replenishmentPaise', 'closedAt']))
         );
