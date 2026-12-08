@@ -3804,15 +3804,30 @@ app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
   });
 });
 
-app.get('/api/v1/public-menu', (req: Request, res: Response) => {
+app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   const outletId = String(req.query.outletId || 'valayapatty-namakkal').trim();
   if (outletId !== 'valayapatty-namakkal' && outletId !== 'branch_valayapatty') {
     res.status(400).json({ error: 'Invalid outletId.' });
     return;
   }
 
+  let sourceProducts = SEED_PRODUCTS;
+  if (firestoreOutboxRepo) {
+    try {
+      const db = (firestoreOutboxRepo as unknown as { db?: { collection: (n: string) => { get: () => Promise<{ docs: { data: () => Record<string, unknown> }[] }> } } }).db;
+      if (db) {
+        const snap = await db.collection('products').get();
+        if (snap.docs.length > 0) {
+          sourceProducts = snap.docs.map((d) => d.data() as (typeof SEED_PRODUCTS)[number]);
+        }
+      }
+    } catch {
+      // Fallback to SEED_PRODUCTS if Firestore products collection is unavailable
+    }
+  }
+
   const syncedAt = new Date().toISOString();
-  const menu = SEED_PRODUCTS.filter((p) => p.available !== false).map((p, idx) => ({
+  const menu = sourceProducts.filter((p) => p.available !== false).map((p, idx) => ({
     id: p.id,
     name: p.name,
     tamilName: p.tamilName || p.name,
