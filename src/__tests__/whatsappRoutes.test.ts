@@ -41,6 +41,10 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   it('1. rejects unauthenticated requests to /api/integrations/whatsapp/messages with 401', async () => {
     const res = await fetch(`${baseUrl}/api/integrations/whatsapp/messages`);
     expect(res.status).toBe(401);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('x-powered-by')).toBeNull();
   });
 
   it('2. denies cross-branch access on GET /api/integrations/whatsapp/messages/:id with 403', async () => {
