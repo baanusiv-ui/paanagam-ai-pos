@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { clearApiSessionToken, establishApiSession, getApiAuthHeaders } from '../lib/apiClient';
+import { clearApiSessionToken, establishApiSession, getApiAuthHeaders, setApiSessionToken } from '../lib/apiClient';
 import {
   Account,
   AlertTaskItem,
@@ -1294,14 +1294,15 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         setFirebaseUser(null);
         if (!user?.emailVerified) return;
         try {
-          const result = await establishApiSession({ idToken: await user.getIdToken() });
+          const result = await establishApiSession({ idToken: await user.getIdToken() }, false);
           if (!mounted || auth.currentUser?.uid !== user.uid) return;
-          if (!result.ok || !result.role || !result.branchId) {
+          if (!result.ok || !result.token || !result.role || !result.branchId) {
             clearApiSessionToken();
             setFirestoreStatus('Staff authorization required. Contact the owner.');
             await signOut(auth);
             return;
           }
+          setApiSessionToken(result.token, result.expiresInSeconds);
           setSelectedBranchId(result.branchId);
           setFirebaseUser(user);
           setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
@@ -1338,7 +1339,31 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
   useEffect(() => {
-    if (import.meta.env.PROD) return;
+    if (import.meta.env.PROD) {
+      if (!firebaseUser || !sessionUser?.isFirebaseUser) return;
+      let active = true;
+      let refreshing = false;
+      const refresh = async () => {
+        if (!active || refreshing || !navigator.onLine) return;
+        refreshing = true;
+        try {
+          const result = await establishApiSession({ idToken: await firebaseUser.getIdToken() }, false);
+          if (!active || auth.currentUser?.uid !== firebaseUser.uid) return;
+          if (!result.ok || !result.token || !result.role || !result.branchId) {
+            clearApiSessionToken();
+            await signOut(auth);
+            return;
+          }
+          setApiSessionToken(result.token, result.expiresInSeconds);
+          const role = result.role as UserRole;
+          const branchId = result.branchId;
+          setSessionUser(prev => prev && (prev.role !== role || prev.branchId !== branchId) ? { ...prev, role, branchId } : prev);
+        } finally { refreshing = false; }
+      };
+      const timer = window.setInterval(() => { void refresh().catch(() => undefined); }, 15 * 60 * 1000);
+      window.addEventListener('online', refresh);
+      return () => { active = false; window.clearInterval(timer); window.removeEventListener('online', refresh); };
+    }
     let active = true;
     if (!sessionUser) {
       clearApiSessionToken();
