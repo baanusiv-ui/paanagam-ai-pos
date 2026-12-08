@@ -3811,19 +3811,28 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
     return;
   }
 
-  let sourceProducts = SEED_PRODUCTS;
+  let sourceProducts = IS_PRODUCTION ? [] : SEED_PRODUCTS;
   if (firestoreOutboxRepo) {
     try {
       const db = (firestoreOutboxRepo as unknown as { db?: { collection: (n: string) => { get: () => Promise<{ docs: { data: () => Record<string, unknown> }[] }> } } }).db;
-      if (db) {
-        const snap = await db.collection('products').get();
-        if (snap.docs.length > 0) {
-          sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
+      if (!db) {
+        if (IS_PRODUCTION) {
+          res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
+          return;
         }
+      } else {
+        const snap = await db.collection('products').get();
+        sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
       }
     } catch {
-      // Fallback to SEED_PRODUCTS if Firestore products collection is unavailable
+      if (IS_PRODUCTION) {
+        res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
+        return;
+      }
     }
+  } else if (IS_PRODUCTION) {
+    res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
+    return;
   }
 
   const syncedAt = new Date().toISOString();
