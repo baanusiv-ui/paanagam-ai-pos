@@ -94,7 +94,7 @@ describe('Phase 5E — Firestore Transactional WhatsApp Outbox', () => {
     ]);
 
     expect(r1.deduplicated !== r2.deduplicated).toBe(true);
-  });
+  }, process.env.FIRESTORE_EMULATOR_HOST ? 30000 : 5000);
 
   it('2. blocks UNKNOWN retry (409), enforces backoff (429), and prevents out-of-order downgrade', async () => {
     const repo = getRepo();
