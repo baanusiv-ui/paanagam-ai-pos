@@ -3818,7 +3818,7 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
       if (db) {
         const snap = await db.collection('products').get();
         if (snap.docs.length > 0) {
-          sourceProducts = snap.docs.map((d) => d.data() as (typeof SEED_PRODUCTS)[number]);
+          sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
         }
       }
     } catch {
