@@ -12,6 +12,29 @@ import { FirestoreWhatsAppOutboxRepository } from './src/services/firestoreWhats
 
 const app = express();
 app.set('trust proxy', 1);
+
+const ALLOWED_WEB_ORIGINS = new Set([
+  'https://96degree.co.in',
+  'https://www.96degree.co.in',
+  'https://pos.96degree.co.in',
+  'http://localhost:3000',
+  'http://localhost:5173',
+]);
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = String(req.headers.origin || '').trim();
+  if (origin && ALLOWED_WEB_ORIGINS.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-signature, x-timestamp, x-nonce, x-key-id, x-tenant-scope');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 app.use('/api/ai/extract-document', express.json({ limit: '12mb' }));
 app.use(
   express.json({
@@ -3766,6 +3789,19 @@ function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFun
 
   next();
 }
+
+app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
+  res.json({
+    status: 'ok',
+    service: 'paanagam-ai-pos',
+    webDomain: '96degree.co.in',
+    posDomain: 'pos.96degree.co.in',
+    outletId: 'valayapatty-namakkal',
+    currency: 'INR',
+    timezone: 'Asia/Kolkata',
+    timestamp: new Date().toISOString(),
+  });
+});
 
 app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
   res.json({
