@@ -1,11 +1,11 @@
-# Keep the full default ruleset. Only exact reviewed non-secret strings in the named files are excluded.
-# Real Firebase client API keys remain flagged until cloud API restrictions are verified.
+# Preserve default rules. Exceptions are exact reviewed non-secret source lines, only in the specified paths.
+# Firebase API key restrictions remain unverified; those findings are not excluded.
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Reviewed non-secret storage identifier or idempotency test fixture"
+description = "Reviewed exact non-secret declaration or idempotency fixture"
 condition = "AND"
-regexTarget = "secret"
+regexTarget = "line"
 paths = ['''(?:^|/)src/lib/intelligenceConnection\.ts$''']
-regexes = ['''^paanagam_pos_instance_id_v2$''']
+regexes = ['''^\s*const LOCAL_INSTANCE_STORAGE_KEY = 'paanagam_pos_instance_id_v2';\s*$''']
