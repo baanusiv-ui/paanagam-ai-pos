@@ -12,7 +12,15 @@ import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use((req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
 const ALLOWED_WEB_ORIGINS = new Set([
   'https://96degree.co.in',
@@ -48,6 +56,11 @@ app.use(
 
 const PORT = Number(process.env.PORT || 3000);
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+// Provider exceptions may contain secrets, request bodies or customer data.
+function safeProviderError(err: unknown, fallback: string): string {
+  return !IS_PRODUCTION && err instanceof Error ? err.message : fallback;
+}
 
 function loadFirebaseAppletMetadata(): { projectId: string; firestoreDatabaseId: string } {
   try {
@@ -905,7 +918,7 @@ app.post('/api/ai/advise', async (req: Request, res: Response) => {
       roleScope: role,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Gemini AI request failed.';
+    const message = safeProviderError(err, 'Gemini AI request failed.');
     res.status(502).json({ error: message });
   }
 });
@@ -977,7 +990,7 @@ app.post('/api/demo-chat', async (req: Request, res: Response) => {
       model: 'gemini-4-hydrogen',
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Demo chat request failed.';
+    const message = safeProviderError(err, 'Demo chat request failed.');
     res.status(502).json({ error: message });
   }
 });
@@ -1120,8 +1133,8 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
       typeof errObj?.status === 'number' && errObj.status >= 400 && errObj.status < 600
         ? errObj.status
         : 502;
-    const rawMsg = err instanceof Error ? err.message : 'Gemini chat request failed.';
-    const friendlyMsg =
+    const rawMsg = safeProviderError(err, 'Gemini chat request failed.');
+    const friendlyMsg = IS_PRODUCTION ? 'AI service request failed. Contact an administrator if the problem persists.' :
       statusCode === 400 || statusCode === 401 || statusCode === 403
         ? `Gemini API authentication/request error (${statusCode}): Check GEMINI_API_KEY in Settings > Secrets. (${rawMsg})`
         : statusCode === 429
@@ -1642,7 +1655,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
   } catch (err) {
     record.status = 'UNKNOWN';
     record.errorMessage =
-      err instanceof Error ? err.message : 'Network ambiguity — reconcile before retry.';
+      safeProviderError(err, 'Network ambiguity — reconcile before retry.');
     serverWhatsAppState.outbox.unshift(record);
     res.status(202).json({ message: record });
   }
@@ -1801,7 +1814,7 @@ app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response)
       }
     } catch (err) {
       msg.status = 'FAILED';
-      msg.errorMessage = err instanceof Error ? err.message : 'Retry dispatch failed.';
+      msg.errorMessage = safeProviderError(err, 'Retry dispatch failed.');
     }
     msg.updatedAt = new Date().toISOString();
   } else {
@@ -2149,7 +2162,7 @@ async function registerWithIntelligenceHub(overrideEndpoint?: string): Promise<{
     saveCachedIntelligenceMetadata(serverIntelligenceState);
     return { ok: false, registeredRemote: false, endpointUrl: originUri, message: msg };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Unable to reach Paanagam Intelligence for registration.';
+    const msg = safeProviderError(err, 'Unable to reach Paanagam Intelligence for registration.');
     serverIntelligenceState.registrationError = msg;
     saveCachedIntelligenceMetadata(serverIntelligenceState);
     return { ok: false, registeredRemote: false, endpointUrl: originUri, message: msg };
@@ -2538,7 +2551,7 @@ app.post('/api/intelligence/sync', async (req: Request, res: Response) => {
     res.status(503).json({
       ok: false,
       queued: true,
-      error: err instanceof Error ? err.message : 'Intelligence hub temporarily unreachable; queued for retry.',
+      error: safeProviderError(err, 'Intelligence hub temporarily unreachable; queued for retry.'),
     });
   }
 });
@@ -2583,7 +2596,7 @@ app.post('/api/intelligence/retry', async (req: Request, res: Response) => {
   } catch (err) {
     res.status(503).json({
       ok: false,
-      error: err instanceof Error ? err.message : 'Retry network failure.',
+      error: safeProviderError(err, 'Retry network failure.'),
     });
   }
 });
@@ -2770,7 +2783,7 @@ app.post('/api/intelligence/images/generate', async (req: Request, res: Response
     res.status(502).json({ error: 'Image model returned no image part.' });
   } catch (err) {
     res.status(502).json({
-      error: err instanceof Error ? err.message : 'Recipe image generation failed.',
+      error: safeProviderError(err, 'Recipe image generation failed.'),
     });
   }
 });
@@ -3275,7 +3288,7 @@ app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response
       }
     } catch (err) {
       outboxItem.status = 'UNKNOWN';
-      outboxItem.errorMessage = err instanceof Error ? err.message : 'Network ambiguity reaching Intelligence outbox.';
+      outboxItem.errorMessage = safeProviderError(err, 'Network ambiguity reaching Intelligence outbox.');
     }
   }
 
@@ -3394,7 +3407,7 @@ app.post('/api/ai/bom-analyze', async (req: Request, res: Response) => {
     });
   } catch (err) {
     res.status(502).json({
-      error: err instanceof Error ? err.message : 'BOM AI analysis failed.',
+      error: safeProviderError(err, 'BOM AI analysis failed.'),
       offlineFallbackAvailable: true,
     });
   }
@@ -3534,7 +3547,7 @@ app.post('/api/ai/analyze-sop-sheet', async (req: Request, res: Response) => {
     });
   } catch (err) {
     res.status(502).json({
-      error: err instanceof Error ? err.message : 'Master SOP Gemini analysis failed.',
+      error: safeProviderError(err, 'Master SOP Gemini analysis failed.'),
       offlineFallbackAvailable: true,
     });
   }
@@ -3749,8 +3762,8 @@ Always convert Indian dates (DD/MM/YYYY or DD-MM-YYYY) cleanly to YYYY-MM-DD, st
       typeof errObj?.status === 'number' && errObj.status >= 400 && errObj.status < 600
         ? errObj.status
         : 502;
-    const rawMsg = err instanceof Error ? err.message : 'Document AI extraction failed.';
-    const friendlyMsg =
+    const rawMsg = safeProviderError(err, 'Document AI extraction failed.');
+    const friendlyMsg = IS_PRODUCTION ? 'AI service request failed. Contact an administrator if the problem persists.' :
       statusCode === 400 || statusCode === 401 || statusCode === 403
         ? `Gemini API key/request issue (${statusCode}): Check GEMINI_API_KEY in Settings > Secrets. (${rawMsg})`
         : statusCode === 429
