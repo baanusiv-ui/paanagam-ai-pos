@@ -3822,7 +3822,9 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
         }
       } else {
         const snap = await db.collection('products').get();
-        sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
+        if (snap.docs.length > 0 || IS_PRODUCTION) {
+          sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
+        }
       }
     } catch {
       if (IS_PRODUCTION) {
