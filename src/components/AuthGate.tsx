@@ -25,6 +25,8 @@ export const AuthGate: React.FC = () => {
   const [distanceM, setDistanceM] = useState<number | undefined>(undefined);
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [staffUsername, setStaffUsername] = useState('');
+  const [staffPinInput, setStaffPinInput] = useState('');
 
   const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];
   const needsGps = requiresGeofence(selectedRole);
@@ -105,6 +107,39 @@ export const AuthGate: React.FC = () => {
       geofenceVerified: !needsGps || gpsStatus === 'VERIFIED' || overrideGps,
       geofenceDistanceMeters: distanceM ?? (overrideGps ? 0 : 14),
       storeQrVerified: !needsQrAndPin || qrToken.startsWith('PNG-QR-'),
+    });
+  };
+
+  const handleStaffCredentialLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const q = staffUsername.trim().toLowerCase();
+    const p = staffPinInput.trim();
+    if (!q || !p) {
+      setError('Enter both staff username and PIN.');
+      return;
+    }
+    let customStaff: { id: string; name: string; role: UserRole; branchId: string; pin: string }[] = [];
+    try {
+      const raw = localStorage.getItem('paanagam_custom_staff_v1');
+      if (raw) customStaff = JSON.parse(raw);
+    } catch {
+      // ignore
+    }
+    const allStaff = [...employees, ...customStaff];
+    const matched = allStaff.find(
+      (emp) => (emp.name.toLowerCase() === q || emp.id.toLowerCase() === q) && emp.pin === p
+    );
+    if (!matched) {
+      setError('Invalid staff username or PIN.');
+      return;
+    }
+    loginDemoRole({
+      role: matched.role,
+      branchId: matched.branchId,
+      geofenceVerified: true,
+      geofenceDistanceMeters: 0,
+      storeQrVerified: true,
     });
   };
 
@@ -210,8 +245,39 @@ export const AuthGate: React.FC = () => {
             className="w-full py-2.5 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4" />
-            {googleLoading ? 'Connecting to Firebase Auth...' : 'Sign in with Google (Firebase Auth)'}
+            {googleLoading ? 'Connecting to Firebase Auth...' : 'Admin Login with Google (Firebase Auth)'}
           </button>
+
+          <form
+            onSubmit={handleStaffCredentialLogin}
+            className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5"
+          >
+            <p className="text-xs font-semibold text-[#6B1D2F] dark:text-[#EAB344]">
+              Staff Login (Admin-Configured Username & PIN)
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                value={staffUsername}
+                onChange={(e) => setStaffUsername(e.target.value)}
+                placeholder="Staff Username / Name"
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs"
+              />
+              <input
+                type="password"
+                value={staffPinInput}
+                onChange={(e) => setStaffPinInput(e.target.value)}
+                placeholder="PIN"
+                maxLength={8}
+                className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-3 py-2 text-xs font-mono-tabular"
+              />
+              <button
+                type="submit"
+                className="py-2 px-3 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold hover:opacity-95"
+              >
+                Staff Sign In
+              </button>
+            </div>
+          </form>
 
           <div className="relative flex items-center py-1">
             <div className="flex-grow border-t border-[#E6DDD0] dark:border-[#2E2422]" />
