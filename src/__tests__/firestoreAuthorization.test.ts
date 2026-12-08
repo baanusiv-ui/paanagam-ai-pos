@@ -1,0 +1,79 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
+import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, terminate, type Firestore } from 'firebase/firestore';
+import { createFirestoreOutboxClient } from '../services/firestoreWhatsAppOutbox';
+
+const emulator = process.env.FIRESTORE_EMULATOR_HOST;
+const projectId = 'demo-paanagam-pos';
+
+describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => {
+  const prefix = 'sec_' + randomUUID().replace(/-/g, '');
+  const branchA = prefix + '_a';
+  const branchB = prefix + '_b';
+  const cashier = prefix + '_cashier';
+  const manager = prefix + '_manager';
+  const customer = prefix + '_customer';
+  const inactive = prefix + '_inactive';
+  const apps: { app: FirebaseApp; db: Firestore }[] = [];
+  const now = '2026-01-01T00:00:00.000Z';
+  const sale = (id: string, branchId: string, cashierUid: string) => ({
+    id, branchId, cashierUid, billNumber: id, shiftId: prefix + '_shift',
+    orderType: 'DINE_IN', subtotalPaise: 1000, discountPaise: 0, taxPaise: 0,
+    totalPaise: 1000, paymentMethod: 'CASH', paymentStatus: 'PAID', kdsStatus: 'NEW',
+    createdAt: now,
+  });
+  function client(uid?: string) {
+    const app = initializeApp({ projectId, apiKey: 'demo-key' }, randomUUID());
+    const db = getFirestore(app);
+    const url = new URL('http://' + emulator);
+    connectFirestoreEmulator(db, url.hostname, Number(url.port), uid ? {
+      mockUserToken: { sub: uid, email_verified: true },
+    } : undefined);
+    apps.push({ app, db });
+    return db;
+  }
+
+  beforeAll(async () => {
+    const db = createFirestoreOutboxClient(projectId, '(default)');
+    const batch = db.batch();
+    for (const branch of [branchA, branchB]) {
+      batch.set(db.collection('branches').doc(branch), { id: branch });
+    }
+    for (const [uid, role, active] of [
+      [cashier, 'CASHIER', true], [manager, 'BRANCH_MANAGER', true],
+      [customer, 'CUSTOMER', true], [inactive, 'CASHIER', false],
+    ] as const) {
+      batch.set(db.collection('users').doc(uid), { uid, role, active, branchId: branchA });
+    }
+    batch.set(db.collection('sales').doc(prefix + '_existingA'), sale(prefix + '_existingA', branchA, cashier));
+    batch.set(db.collection('sales').doc(prefix + '_existingB'), sale(prefix + '_existingB', branchB, cashier));
+    await batch.commit();
+  }, 20000);
+
+  afterAll(async () => {
+    await Promise.all(apps.map(async ({ app, db }) => { await terminate(db); await deleteApp(app); }));
+  }, 20000);
+
+  it('permits an assigned active cashier to create a sale', async () => {
+    const id = prefix + '_allowed';
+    await expect(setDoc(doc(client(cashier), 'sales', id), sale(id, branchA, cashier))).resolves.toBeUndefined();
+  }, 20000);
+
+  it('denies customer, inactive staff, and cross-branch sale creation', async () => {
+    for (const [uid, branch] of [[customer, branchA], [inactive, branchA], [cashier, branchB]]) {
+      const id = prefix + '_' + randomUUID();
+      await expect(setDoc(doc(client(uid), 'sales', id), sale(id, branch, uid))).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+  }, 20000);
+
+  it('denies cross-branch reads while allowing same-branch manager access', async () => {
+    const db = client(manager);
+    await expect(getDoc(doc(db, 'sales', prefix + '_existingA'))).resolves.toMatchObject({ id: prefix + '_existingA' });
+    await expect(getDoc(doc(db, 'sales', prefix + '_existingB'))).rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
+  it('denies anonymous access to the connection test document', async () => {
+    await expect(getDoc(doc(client(), 'test', 'connection'))).rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+});
