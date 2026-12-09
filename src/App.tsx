@@ -200,7 +200,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
     case 'system_admin':
       return <BackupSelfHealingAdminModule mode="system_admin" />;
     default:
-      return <ExecutiveDashboard />;
+      return <PosBillingModule />;
   }
 }
 
