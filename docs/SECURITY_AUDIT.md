@@ -1,0 +1,18 @@
+# Paanagam POS — SECURITY AUDIT
+
+> Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
+
+## Mandatory coverage (all initially NOT VERIFIED for this baseline)
+| Check | Evidence required |
+|---|---|
+| Exposed DB credentials, .env, hardcoded keys | Secret scan of working tree, build output and Git history; rotate confirmed exposed secrets |
+| Weak auth, unprotected admin and debug routes | Negative unauthenticated and role tests |
+| Client-only authorization, cross-user access, open database or storage | Server/tenant negative tests and deployed rules/policy review |
+| Logs, errors and frontend bundles | Redaction and artifact scan; no stack traces or private tokens |
+| SQL/NoSQL injection and missing validation | Parameterization and invalid payload regression |
+| Webhooks, uploads, SSRF, replay and rate limits | Negative security and concurrency tests |
+| Dependencies and supply chain | Dependency audit and CI review |
+
+Track each finding with severity, file/route, reproduction in authorized test environment, fix, regression, evidence SHA, status and owner. Never label all vulnerabilities sealed without evidence.
+
+The security specification and rules must be compared before claiming enforcement. Existing owner bootstrap and legacy integration naming need review; no changes made.

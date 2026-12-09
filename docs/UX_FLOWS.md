@@ -1,0 +1,9 @@
+# Paanagam POS — UX FLOWS
+
+> Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
+
+## Critical journeys
+Authenticated cashier → bill → validate totals and tender → persist sale → receipt outbox → delivery status. Offline interruption → recover queue without double billing. Manager → authorized refund/shift close → auditable result.
+
+## States and acceptance
+Every flow must specify loading, empty, success, validation error, forbidden, timeout and retry behavior where relevant. Keep interrupted work recoverable; avoid duplicate side effects. Exact screens and UI actions must be verified against components before edits.
