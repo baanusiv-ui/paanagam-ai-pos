@@ -47,7 +47,6 @@ import {
   Zap,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
-import { ExecutiveDashboard } from './components/ExecutiveDashboard';
 import {
   FinanceAccountingModule,
   InvestmentAssetsModule,
@@ -137,7 +136,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
   }
   switch (activeModule) {
     case 'executive_dashboard':
-      return <ExecutiveDashboard />;
+      return <PosBillingModule />;
     case 'pos_billing':
       return <PosBillingModule />;
     case 'orders_kitchen':
