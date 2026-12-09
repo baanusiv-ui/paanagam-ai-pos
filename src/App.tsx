@@ -170,8 +170,6 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
       return <AIAdvisorModule />;
     case 'employees_attendance':
       return <EmployeesAttendanceModule />;
-    case 'compliance_licences':
-      return <ComplianceBranchesFranchiseModule mode="compliance_licences" />;
     case 'branch_management':
       return <ComplianceBranchesFranchiseModule mode="branch_management" />;
     case 'franchise_management':
