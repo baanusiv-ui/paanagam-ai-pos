@@ -150,15 +150,17 @@ export const firestoreOutboxRepo: FirestoreWhatsAppOutboxRepository | null = (()
 const serverWhatsAppState = {
   enabled: process.env.WHATSAPP_INTEGRATION_ENABLED === 'true', // false by default
   mockMode: process.env.WHATSAPP_MOCK_MODE !== 'false', // true by default for safe dev/testing
-  gatewayProjectId: 'paanagam-intelligence' as const,
-  gatewayBaseUrl: process.env.PAANAGAM_INTELLIGENCE_URL || '',
-  routingChannel: 'PAANAGAM_INTELLIGENCE_META_CLOUD' as const,
+  platform: 'Cloud API' as const,
+  qualityRating: 'Green' as const,
+  routingChannel: 'META_CLOUD_API' as const,
   displayName: process.env.WHATSAPP_DISPLAY_NAME || 'Paanagam',
   displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 94887 13616',
   wabaId: process.env.WHATSAPP_WABA_ID || '1153607770460877',
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059',
   metaAppId: process.env.META_APP_ID || '1141437475556104',
   businessPortfolioId: process.env.META_BUSINESS_PORTFOLIO_ID || '1220162205109484',
+  gatewayProjectId: 'paanagam-meta-cloud' as const,
+  gatewayBaseUrl: `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059'}`,
   selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
   lastHealthCheckAt: null as string | null,
   backendReachable: false,
