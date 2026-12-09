@@ -1713,8 +1713,9 @@ async function dispatchMetaCloudReceipt(params: {
   if (!accessToken) {
     return { ok: false, statusCode: 503, errorMessage: 'WHATSAPP_ACCESS_TOKEN not configured.' };
   }
+  const graphVersion = (process.env.META_GRAPH_API_VERSION || 'v21.0').trim();
   const to = params.recipientPhone.replace(/[^0-9]/g, '');
-  const endpoint = `https://graph.facebook.com/v21.0/${serverWhatsAppState.phoneNumberId}/messages`;
+  const endpoint = `https://graph.facebook.com/${graphVersion}/${serverWhatsAppState.phoneNumberId}/messages`;
   const payload = params.templateName
     ? {
         messaging_product: 'whatsapp',
@@ -3996,6 +3997,75 @@ app.get('/api/v1/intelligence-export/inventory', verifyIntelligenceExportHmac, (
     closingStock: [],
     wastage: [],
   });
+});
+
+// =====================================================================
+// META WHATSAPP CLOUD API WEBHOOKS (GET challenge + POST signature-verified)
+// =====================================================================
+const processedWebhookEventIds = new Set<string>();
+
+app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
+  const mode = String(req.query['hub.mode'] || '');
+  const token = String(req.query['hub.verify_token'] || '');
+  const challenge = String(req.query['hub.challenge'] || '');
+  const expectedToken = (process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || '').trim();
+
+  if (!expectedToken) {
+    res.status(503).json({ error: 'WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured.' });
+    return;
+  }
+  if (mode === 'subscribe' && constantTimeMatch(token, expectedToken)) {
+    res.status(200).send(challenge);
+    return;
+  }
+  res.status(403).json({ error: 'Webhook verification failed.' });
+});
+
+app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
+  const appSecret = (process.env.META_APP_SECRET || '').trim();
+  if (!appSecret) {
+    res.status(503).json({ error: 'META_APP_SECRET is not configured.' });
+    return;
+  }
+  const sigHeader = String(req.headers['x-hub-signature-256'] || '').trim();
+  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
+  const expectedSig = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
+  if (!sigHeader || !constantTimeMatch(sigHeader, expectedSig)) {
+    res.status(401).json({ error: 'Invalid Meta webhook signature.' });
+    return;
+  }
+
+  const entries = Array.isArray((req.body as { entry?: unknown[] })?.entry)
+    ? ((req.body as { entry: Record<string, unknown>[] }).entry)
+    : [];
+  for (const entry of entries) {
+    const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
+    for (const change of changes) {
+      const value = change.value as { statuses?: { id?: string; status?: string }[] } | undefined;
+      const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
+      for (const st of statuses) {
+        if (!st.id || !st.status) continue;
+        const dedupKey = `${st.id}:${st.status}`;
+        if (processedWebhookEventIds.has(dedupKey)) continue;
+        processedWebhookEventIds.add(dedupKey);
+
+        const mapped =
+          st.status === 'delivered'
+            ? 'DELIVERED'
+            : st.status === 'read'
+              ? 'READ'
+              : st.status === 'failed'
+                ? 'FAILED'
+                : st.status === 'sent'
+                  ? 'SENT'
+                  : null;
+        if (mapped && firestoreOutboxRepo) {
+          await firestoreOutboxRepo.reconcileStatus(st.id, mapped, st.id).catch(() => {});
+        }
+      }
+    }
+  }
+  res.status(200).json({ ok: true });
 });
 
 async function startServer() {
