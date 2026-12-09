@@ -1104,6 +1104,87 @@ export const InvestmentAssetsModule: React.FC = () => {
           </div>
 
           {canEdit && showAssetForm && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <span className="text-[#6B5D57] self-center font-medium">Quick Presets:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Teak Wood Café Table & Chairs Set');
+                    setAssetCategory('Furniture & Seating');
+                    setAssetLifeYears('7');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Furniture & Seating
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Brass Filter & Extraction Instrument Set');
+                    setAssetCategory('Bar & Brewing Instruments');
+                    setAssetLifeYears('5');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Bar/Brewing Instruments
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Commercial Espresso & Grinder Machine');
+                    setAssetCategory('Kitchen Heavy Machinery');
+                    setAssetLifeYears('5');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Kitchen Machinery
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Touch POS Terminal & Receipt Printer');
+                    setAssetCategory('IT & POS Electronics');
+                    setAssetLifeYears('3');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  POS Electronics
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Electrical Wiring & Power Panel Installation');
+                    setAssetCategory('Leasehold Improvements (Electrical)');
+                    setAssetLifeYears('10');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Electricals & Power
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Plumbing, Drainage & Water Supply Fitout');
+                    setAssetCategory('Leasehold Improvements (Plumbing)');
+                    setAssetLifeYears('10');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Plumbing & Drainage
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssetName('Initial Setup Contractor & Installation Labor');
+                    setAssetCategory('Capitalized Setup & Labor');
+                    setAssetLifeYears('10');
+                  }}
+                  className="px-2 py-1 rounded bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] hover:opacity-80"
+                >
+                  Initial Setup Labor
+                </button>
+              </div>
             <form onSubmit={handleSaveAsset} className="p-3 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] space-y-2 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
@@ -1187,6 +1268,7 @@ export const InvestmentAssetsModule: React.FC = () => {
               </div>
               {assetMsg && <p className="text-red-600">{assetMsg}</p>}
             </form>
+            </div>
           )}
 
           {assets.length === 0 ? (

@@ -222,6 +222,7 @@ import {
   canAccessModule,
   canApproveAiBomChanges,
   canManageBomAndCosting,
+  canManageStaff,
   canManageWastageAndStock,
   canExecuteProduction,
 } from '../utils/rbac';
@@ -515,6 +516,25 @@ interface BusinessOSContextValue {
     renewalFeePaise?: number;
   }) => { ok: boolean; error?: string };
   removeComplianceLicence: (licenceId: string) => { ok: boolean; error?: string };
+  createEmployee: (params: {
+    name: string;
+    role: UserRole;
+    branchId: string;
+    pin: string;
+    monthlySalaryPaise: number;
+    fostacExpiry?: string;
+    deviceId?: string;
+  }) => { ok: boolean; employee?: Employee; error?: string };
+  updateEmployee: (
+    employeeId: string,
+    patch: Partial<
+      Pick<
+        Employee,
+        'name' | 'role' | 'branchId' | 'pin' | 'monthlySalaryPaise' | 'fostacExpiry' | 'deviceId' | 'checkedIn'
+      >
+    >
+  ) => { ok: boolean; error?: string };
+  removeEmployee: (employeeId: string) => { ok: boolean; error?: string };
   analyzeMasterSopSheet: (
     csvText: string
   ) => Promise<{ parsed: ParsedMasterSopSheet; aiReport: SopSheetAiAnalysisReport }>;
@@ -1079,7 +1099,25 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     return [];
   });
-  const [employees] = useState<Employee[]>(SEED_EMPLOYEES);
+  const [employees, setEmployees] = useState<Employee[]>(() => {
+    try {
+      const saved = localStorage.getItem('paanagam_employees_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed as Employee[];
+      }
+      const legacyCustom = localStorage.getItem('paanagam_custom_staff_v1');
+      if (legacyCustom) {
+        const parsedLegacy = JSON.parse(legacyCustom);
+        if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+          return [...SEED_EMPLOYEES, ...(parsedLegacy as Employee[])];
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return SEED_EMPLOYEES;
+  });
   const [energyDevices] = useState<EnergyDevice[]>([]);
   const [housekeepingTasks, setHousekeepingTasks] =
     useState<HousekeepingTask[]>([]);
@@ -5931,6 +5969,100 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     recordAudit('EQUIPMENT_MAINTENANCE_COMPLETED', `Task ${id} completed${notes ? `: ${notes}` : ''}`);
   };
 
+  const persistEmployees = (next: Employee[]) => {
+    setEmployees(next);
+    try {
+      localStorage.setItem('paanagam_employees_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const createEmployee: BusinessOSContextValue['createEmployee'] = (params) => {
+    if (!sessionUser || !canManageStaff(sessionUser.role)) {
+      return { ok: false, error: 'Insufficient RBAC permission to create staff.' };
+    }
+    const cleanName = params.name.trim();
+    if (!cleanName) {
+      return { ok: false, error: 'Staff full name is required.' };
+    }
+    const cleanPin = (params.pin || '1234').trim();
+    if (!/^\d{4,8}$/.test(cleanPin)) {
+      return { ok: false, error: 'Staff PIN must be 4 to 8 digits.' };
+    }
+    const newEmp: Employee = {
+      id: `emp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: cleanName,
+      role: params.role,
+      branchId: params.branchId || 'branch_valayapatty',
+      pin: cleanPin,
+      deviceId: params.deviceId?.trim() || `POS-${params.role.slice(0, 4)}`,
+      checkedIn: false,
+      fostacExpiry: params.fostacExpiry?.trim() || undefined,
+      monthlySalaryPaise: Math.max(0, Math.round(params.monthlySalaryPaise || 0)),
+    };
+    persistEmployees([...employees, newEmp]);
+    recordAudit('STAFF_CREATED', `Created staff ${newEmp.name} with RBAC role ${newEmp.role} (${newEmp.branchId})`);
+    return { ok: true, employee: newEmp };
+  };
+
+  const updateEmployee: BusinessOSContextValue['updateEmployee'] = (employeeId, patch) => {
+    if (!sessionUser || !canManageStaff(sessionUser.role)) {
+      return { ok: false, error: 'Insufficient RBAC permission to update staff.' };
+    }
+    const target = employees.find((e) => e.id === employeeId);
+    if (!target) {
+      return { ok: false, error: 'Staff record not found.' };
+    }
+    if (patch.name !== undefined && !patch.name.trim()) {
+      return { ok: false, error: 'Staff full name cannot be empty.' };
+    }
+    if (patch.pin !== undefined && !/^\d{4,8}$/.test(patch.pin.trim())) {
+      return { ok: false, error: 'Staff PIN must be 4 to 8 digits.' };
+    }
+    if (target.role === 'OWNER' && patch.role && patch.role !== 'OWNER') {
+      const otherOwners = employees.filter((e) => e.id !== employeeId && e.role === 'OWNER');
+      if (otherOwners.length === 0) {
+        return { ok: false, error: 'At least one OWNER role must remain assigned.' };
+      }
+    }
+    const updated: Employee = {
+      ...target,
+      ...patch,
+      name: patch.name !== undefined ? patch.name.trim() : target.name,
+      pin: patch.pin !== undefined ? patch.pin.trim() : target.pin,
+      deviceId: patch.deviceId !== undefined ? patch.deviceId.trim() || target.deviceId : target.deviceId,
+      fostacExpiry:
+        patch.fostacExpiry !== undefined ? patch.fostacExpiry.trim() || undefined : target.fostacExpiry,
+      monthlySalaryPaise:
+        patch.monthlySalaryPaise !== undefined
+          ? Math.max(0, Math.round(patch.monthlySalaryPaise))
+          : target.monthlySalaryPaise,
+    };
+    persistEmployees(employees.map((e) => (e.id === employeeId ? updated : e)));
+    recordAudit('STAFF_UPDATED', `Updated staff ${updated.name} (role: ${updated.role}, branch: ${updated.branchId})`);
+    return { ok: true };
+  };
+
+  const removeEmployee: BusinessOSContextValue['removeEmployee'] = (employeeId) => {
+    if (!sessionUser || !canManageStaff(sessionUser.role)) {
+      return { ok: false, error: 'Insufficient RBAC permission to remove staff.' };
+    }
+    const target = employees.find((e) => e.id === employeeId);
+    if (!target) {
+      return { ok: false, error: 'Staff record not found.' };
+    }
+    if (target.role === 'OWNER') {
+      const otherOwners = employees.filter((e) => e.id !== employeeId && e.role === 'OWNER');
+      if (otherOwners.length === 0) {
+        return { ok: false, error: 'Cannot remove the only OWNER account.' };
+      }
+    }
+    persistEmployees(employees.filter((e) => e.id !== employeeId));
+    recordAudit('STAFF_REMOVED', `Removed staff ${target.name} (${target.role})`);
+    return { ok: true };
+  };
+
   const generateMonthlyPayroll = (monthLabel: string): PayrollRun[] => {
     const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
     const now = new Date().toISOString();
@@ -6249,6 +6381,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         scheduleMaintenanceTask,
         completeMaintenanceTask,
         payrollRuns,
+        createEmployee,
+        updateEmployee,
+        removeEmployee,
         generateMonthlyPayroll,
         approveAndPayPayroll,
         dailyChecklists,

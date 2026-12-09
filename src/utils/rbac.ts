@@ -207,6 +207,10 @@ export function canManageCompliance(role: UserRole): boolean {
   return ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'BRANCH_MANAGER', 'ACCOUNTANT'].includes(role);
 }
 
+export function canManageStaff(role: UserRole): boolean {
+  return ['SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER'].includes(role);
+}
+
 export function requiresGeofence(role: UserRole): boolean {
   return ['BRANCH_MANAGER', 'CASHIER'].includes(role);
 }

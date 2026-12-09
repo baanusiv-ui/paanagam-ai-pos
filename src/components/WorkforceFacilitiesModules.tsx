@@ -1,10 +1,26 @@
 import React, { useState } from 'react';
-import { Camera, CheckCircle2, Lock, ShieldCheck, UserPlus, Wrench, Zap } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  Lock,
+  Pencil,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { Employee, UserRole } from '../types/domain';
 import { formatINR } from '../utils/formatters';
+import { canManageStaff } from '../utils/rbac';
 
 const STAFF_ROLE_OPTIONS: UserRole[] = [
+  'OWNER',
+  'ADMIN',
+  'FRANCHISE_OWNER',
   'BRANCH_MANAGER',
   'CASHIER',
   'KITCHEN_STAFF',
@@ -19,59 +35,111 @@ const STAFF_ROLE_OPTIONS: UserRole[] = [
 
 export const EmployeesAttendanceModule: React.FC = () => {
   const {
+    sessionUser,
     branches,
     employees,
     recipes,
     staffSopAcknowledgements,
     acknowledgeSopTraining,
     payrollRuns,
+    createEmployee,
+    updateEmployee,
+    removeEmployee,
     generateMonthlyPayroll,
     approveAndPayPayroll,
   } = useBusinessOS();
   const [selectedTrainingRecipeId, setSelectedTrainingRecipeId] = useState(recipes[0]?.id || '');
   const [monthLabel, setMonthLabel] = useState('2026-11');
   const [payrollMsg, setPayrollMsg] = useState<string | null>(null);
-  const [customStaff, setCustomStaff] = useState<Employee[]>(() => {
-    try {
-      const raw = localStorage.getItem('paanagam_custom_staff_v1');
-      return raw ? (JSON.parse(raw) as Employee[]) : [];
-    } catch {
-      return [];
-    }
-  });
+
+  // Create Staff state
   const [staffName, setStaffName] = useState('');
   const [staffRole, setStaffRole] = useState<UserRole>('CASHIER');
   const [staffBranchId, setStaffBranchId] = useState(branches[0]?.id || 'branch_valayapatty');
   const [staffPin, setStaffPin] = useState('1234');
   const [staffSalaryRupees, setStaffSalaryRupees] = useState('15000');
-  const [staffMsg, setStaffMsg] = useState('');
+  const [staffFostacExpiry, setStaffFostacExpiry] = useState('');
+  const [staffMsg, setStaffMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const canManageStaff = true;
+  // Inline Edit & Remove confirmation state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRole, setEditRole] = useState<UserRole>('CASHIER');
+  const [editBranchId, setEditBranchId] = useState('branch_valayapatty');
+  const [editPin, setEditPin] = useState('');
+  const [editSalaryRupees, setEditSalaryRupees] = useState('');
+  const [editFostacExpiry, setEditFostacExpiry] = useState('');
+  const [editCheckedIn, setEditCheckedIn] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
 
-  const allEmployees = [...employees, ...customStaff];
+  const canEditStaff = sessionUser ? canManageStaff(sessionUser.role) : false;
 
   const handleCreateStaff = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!staffName.trim()) return;
-    const newEmp: Employee = {
-      id: `emp_${Date.now()}`,
-      name: staffName.trim(),
+    setStaffMsg(null);
+    const res = createEmployee({
+      name: staffName,
       role: staffRole,
       branchId: staffBranchId,
-      pin: staffPin.trim() || '1234',
-      deviceId: `POS-${staffRole.slice(0, 4)}`,
-      checkedIn: false,
+      pin: staffPin,
       monthlySalaryPaise: Math.max(0, Math.round(Number(staffSalaryRupees || 0) * 100)),
-    };
-    const next = [...customStaff, newEmp];
-    setCustomStaff(next);
-    try {
-      localStorage.setItem('paanagam_custom_staff_v1', JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
+      fostacExpiry: staffFostacExpiry || undefined,
+    });
+    if (!res.ok || !res.employee) {
+      setStaffMsg({ type: 'err', text: res.error || 'Could not create staff.' });
+      return;
     }
     setStaffName('');
-    setStaffMsg(`Created ${newEmp.name} (${newEmp.role}) with PIN ${newEmp.pin}.`);
+    setStaffFostacExpiry('');
+    setStaffMsg({
+      type: 'ok',
+      text: `Created ${res.employee.name} (${res.employee.role}) with PIN ${res.employee.pin}.`,
+    });
+  };
+
+  const startEditStaff = (emp: Employee) => {
+    setConfirmRemoveId(null);
+    setStaffMsg(null);
+    setEditingId(emp.id);
+    setEditName(emp.name);
+    setEditRole(emp.role);
+    setEditBranchId(emp.branchId);
+    setEditPin(emp.pin);
+    setEditSalaryRupees(String(Math.round(emp.monthlySalaryPaise / 100)));
+    setEditFostacExpiry(emp.fostacExpiry || '');
+    setEditCheckedIn(emp.checkedIn);
+  };
+
+  const handleSaveEdit = (employeeId: string) => {
+    setStaffMsg(null);
+    const res = updateEmployee(employeeId, {
+      name: editName,
+      role: editRole,
+      branchId: editBranchId,
+      pin: editPin,
+      monthlySalaryPaise: Math.max(0, Math.round(Number(editSalaryRupees || 0) * 100)),
+      fostacExpiry: editFostacExpiry || undefined,
+      checkedIn: editCheckedIn,
+    });
+    if (!res.ok) {
+      setStaffMsg({ type: 'err', text: res.error || 'Could not update staff.' });
+      return;
+    }
+    setEditingId(null);
+    setStaffMsg({ type: 'ok', text: `Updated ${editName.trim()} (${editRole}).` });
+  };
+
+  const handleConfirmRemove = (emp: Employee) => {
+    setStaffMsg(null);
+    const res = removeEmployee(emp.id);
+    if (!res.ok) {
+      setStaffMsg({ type: 'err', text: res.error || 'Could not remove staff.' });
+      setConfirmRemoveId(null);
+      return;
+    }
+    setConfirmRemoveId(null);
+    if (editingId === emp.id) setEditingId(null);
+    setStaffMsg({ type: 'ok', text: `Removed ${emp.name} (${emp.role}) from staff directory.` });
   };
 
   return (
@@ -82,26 +150,34 @@ export const EmployeesAttendanceModule: React.FC = () => {
           Geofenced shift check-ins, FoSTaC alerts, bilingual SOP training sign-offs & GL payroll disbursement
         </p>
       </div>
-      {canManageStaff && (
+
+      {canEditStaff && (
         <form
           onSubmit={handleCreateStaff}
           className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3 text-xs"
         >
-          <div className="flex items-center gap-2">
-            <UserPlus className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
-            <h2 className="text-sm font-bold">Create Staff & Assign RBAC Role</h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#6B1D2F] dark:text-[#EAB344]" />
+              <h2 className="text-sm font-bold">Create Staff & Assign RBAC Role</h2>
+            </div>
+            <span className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">
+              RBAC-enforced directory
+            </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
             <input
               value={staffName}
               onChange={(e) => setStaffName(e.target.value)}
               placeholder="Staff Full Name"
+              aria-label="Staff Full Name"
               required
               className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
             />
             <select
               value={staffRole}
               onChange={(e) => setStaffRole(e.target.value as UserRole)}
+              aria-label="Staff RBAC Role"
               className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
             >
               {STAFF_ROLE_OPTIONS.map((r) => (
@@ -113,6 +189,7 @@ export const EmployeesAttendanceModule: React.FC = () => {
             <select
               value={staffBranchId}
               onChange={(e) => setStaffBranchId(e.target.value)}
+              aria-label="Staff Branch"
               className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
             >
               {branches.map((b) => (
@@ -125,55 +202,237 @@ export const EmployeesAttendanceModule: React.FC = () => {
               value={staffPin}
               onChange={(e) => setStaffPin(e.target.value)}
               placeholder="4-digit PIN"
+              aria-label="Staff PIN"
               maxLength={8}
+              className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
+            />
+            <input
+              type="date"
+              value={staffFostacExpiry}
+              onChange={(e) => setStaffFostacExpiry(e.target.value)}
+              aria-label="FoSTaC Expiry Date"
               className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
             />
             <div className="flex gap-2">
               <input
                 type="number"
+                min={0}
                 value={staffSalaryRupees}
                 onChange={(e) => setStaffSalaryRupees(e.target.value)}
                 placeholder="Salary ₹"
+                aria-label="Monthly Salary in Rupees"
                 className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold whitespace-nowrap"
+                className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white font-semibold whitespace-nowrap hover:opacity-95"
               >
                 Add Staff
               </button>
             </div>
           </div>
-          {staffMsg && <p className="text-xs text-[#1E4D3B] dark:text-[#6EE7B7] font-medium">{staffMsg}</p>}
+          {staffMsg && (
+            <p
+              className={`text-xs font-medium ${
+                staffMsg.type === 'ok'
+                  ? 'text-[#1E4D3B] dark:text-[#6EE7B7]'
+                  : 'text-red-700 dark:text-red-400'
+              }`}
+            >
+              {staffMsg.text}
+            </p>
+          )}
         </form>
       )}
+
+      {!canEditStaff && staffMsg && (
+        <p className="text-xs text-red-700 dark:text-red-400 font-medium">{staffMsg.text}</p>
+      )}
+
       <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-[#E6DDD0] dark:border-[#2E2422] text-left text-xs text-[#6B5D57]">
-              <th className="py-2">Employee</th>
-              <th className="py-2">Role & Device</th>
-              <th className="py-2">Attendance</th>
-              <th className="py-2">FoSTaC Expiry</th>
-              <th className="py-2 text-right">Monthly Salary</th>
+              <th className="py-2 pr-3">Employee</th>
+              <th className="py-2 pr-3">RBAC Role & Device</th>
+              <th className="py-2 pr-3">Attendance</th>
+              <th className="py-2 pr-3">FoSTaC Expiry</th>
+              <th className="py-2 pr-3 text-right">Monthly Salary</th>
+              {canEditStaff && <th className="py-2 text-right">Actions</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {allEmployees.map((e) => (
-              <tr key={e.id}>
-                <td className="py-2.5 text-xs font-semibold">{e.name}</td>
-                <td className="py-2.5 text-xs text-[#6B5D57]">
-                  {e.role} · {e.deviceId}
-                </td>
-                <td className="py-2.5 text-xs">
-                  {e.checkedIn ? 'Checked In (50m GPS OK)' : 'Off Shift'}
-                </td>
-                <td className="py-2.5 font-mono-tabular text-xs">{e.fostacExpiry || '—'}</td>
-                <td className="py-2.5 text-right font-mono-tabular text-xs">
-                  {e.monthlySalaryPaise > 0 ? formatINR(e.monthlySalaryPaise) : 'Owner Draw'}
-                </td>
-              </tr>
-            ))}
+            {employees.map((e) => {
+              const isEditing = editingId === e.id;
+              const isConfirmingRemove = confirmRemoveId === e.id;
+              const branchName = branches.find((b) => b.id === e.branchId)?.name || e.branchId;
+
+              if (isEditing && canEditStaff) {
+                return (
+                  <tr key={e.id} className="bg-[#FAF6F0]/70 dark:bg-[#261E1D]/60">
+                    <td className="py-2.5 pr-2 align-top space-y-1.5">
+                      <input
+                        value={editName}
+                        onChange={(ev) => setEditName(ev.target.value)}
+                        aria-label="Edit staff name"
+                        className="w-full min-w-[140px] rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-xs"
+                      />
+                      <select
+                        value={editBranchId}
+                        onChange={(ev) => setEditBranchId(ev.target.value)}
+                        aria-label="Edit staff branch"
+                        className="w-full rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-[11px]"
+                      >
+                        {branches.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="py-2.5 pr-2 align-top space-y-1.5">
+                      <select
+                        value={editRole}
+                        onChange={(ev) => setEditRole(ev.target.value as UserRole)}
+                        aria-label="Edit staff RBAC role"
+                        className="w-full min-w-[140px] rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-xs"
+                      >
+                        {STAFF_ROLE_OPTIONS.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        value={editPin}
+                        onChange={(ev) => setEditPin(ev.target.value)}
+                        placeholder="PIN (4-8 digits)"
+                        aria-label="Edit staff PIN"
+                        maxLength={8}
+                        className="w-full rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-[11px] font-mono-tabular"
+                      />
+                    </td>
+                    <td className="py-2.5 pr-2 align-top">
+                      <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editCheckedIn}
+                          onChange={(ev) => setEditCheckedIn(ev.target.checked)}
+                        />
+                        <span>{editCheckedIn ? 'Checked In' : 'Off Shift'}</span>
+                      </label>
+                    </td>
+                    <td className="py-2.5 pr-2 align-top">
+                      <input
+                        type="date"
+                        value={editFostacExpiry}
+                        onChange={(ev) => setEditFostacExpiry(ev.target.value)}
+                        aria-label="Edit FoSTaC expiry"
+                        className="rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-xs font-mono-tabular"
+                      />
+                    </td>
+                    <td className="py-2.5 pr-2 align-top text-right">
+                      <input
+                        type="number"
+                        min={0}
+                        value={editSalaryRupees}
+                        onChange={(ev) => setEditSalaryRupees(ev.target.value)}
+                        aria-label="Edit monthly salary in rupees"
+                        className="w-24 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1 text-xs font-mono-tabular text-right"
+                      />
+                    </td>
+                    <td className="py-2.5 align-top text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleSaveEdit(e.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#1E4D3B] text-white text-xs font-semibold hover:opacity-95"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] text-xs font-medium"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Cancel
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              }
+
+              return (
+                <tr key={e.id}>
+                  <td className="py-2.5 pr-3 text-xs">
+                    <div className="font-semibold">{e.name}</div>
+                    <div className="text-[11px] text-[#6B5D57] dark:text-[#B6A9A2]">{branchName}</div>
+                  </td>
+                  <td className="py-2.5 pr-3 text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
+                    <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">{e.role}</span> · {e.deviceId}
+                    {canEditStaff && (
+                      <span className="ml-1.5 font-mono-tabular text-[11px]">(PIN: {e.pin})</span>
+                    )}
+                  </td>
+                  <td className="py-2.5 pr-3 text-xs">
+                    {e.checkedIn ? 'Checked In (50m GPS OK)' : 'Off Shift'}
+                  </td>
+                  <td className="py-2.5 pr-3 font-mono-tabular text-xs">{e.fostacExpiry || '—'}</td>
+                  <td className="py-2.5 pr-3 text-right font-mono-tabular text-xs">
+                    {e.monthlySalaryPaise > 0 ? formatINR(e.monthlySalaryPaise) : 'Owner Draw'}
+                  </td>
+                  {canEditStaff && (
+                    <td className="py-2.5 text-right whitespace-nowrap">
+                      {isConfirmingRemove ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleConfirmRemove(e)}
+                            className="px-2.5 py-1 rounded bg-red-600 text-white text-xs font-semibold hover:opacity-95"
+                          >
+                            Confirm Remove
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRemoveId(null)}
+                            className="px-2 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-medium"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => startEditStaff(e)}
+                            aria-label={`Edit ${e.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[#E6DDD0] dark:border-[#2E2422] hover:bg-[#FAF6F0] dark:hover:bg-[#261E1D] text-xs font-medium"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setConfirmRemoveId(e.id);
+                            }}
+                            aria-label={`Remove ${e.name}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 text-xs font-medium"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

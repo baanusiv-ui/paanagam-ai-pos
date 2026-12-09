@@ -5,6 +5,7 @@ import { haversineMeters } from '../utils/formatters';
 import {
   canAccessModule,
   canConfigureWhatsApp,
+  canManageStaff,
   canViewFinancialSecrets,
   getAllowedModules,
   requiresGeofence,
@@ -186,5 +187,18 @@ describe('Paanagam Business OS — Login & Authentication Logic Suite', () => {
     expect(getAllowedModules('CUSTOMER')).toEqual(['customers_loyalty']);
     expect(canAccessModule('CUSTOMER', 'executive_dashboard')).toBe(false);
     expect(canAccessModule('CUSTOMER', 'pos_billing')).toBe(false);
+  });
+
+  it('restricts creating, editing, and removing staff to authorized management RBAC roles', () => {
+    expect(canManageStaff('OWNER')).toBe(true);
+    expect(canManageStaff('SUPER_ADMIN')).toBe(true);
+    expect(canManageStaff('ADMIN')).toBe(true);
+    expect(canManageStaff('FRANCHISE_OWNER')).toBe(true);
+    expect(canManageStaff('BRANCH_MANAGER')).toBe(true);
+    expect(canManageStaff('CASHIER')).toBe(false);
+    expect(canManageStaff('KITCHEN_STAFF')).toBe(false);
+    expect(canManageStaff('HOUSEKEEPING_STAFF')).toBe(false);
+    expect(canManageStaff('MAINTENANCE_STAFF')).toBe(false);
+    expect(canManageStaff('CUSTOMER')).toBe(false);
   });
 });
