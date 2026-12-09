@@ -73,6 +73,27 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     await expect(getDoc(doc(db, 'sales', prefix + '_existingB'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
 
+  it('prevents customer, inactive and cross-branch petty cash and journal writes', async () => {
+    for (const [uid, branch] of [[customer, branchA], [inactive, branchA], [cashier, branchB], [manager, branchB]]) {
+      const db = client(uid);
+      const id = prefix + '_' + randomUUID();
+      const expense = { id, branchId: branch, shiftId: prefix + '_shift', voucherNumber: 'TEST', category: 'supplies', payee: 'Fixture', amountPaise: 100, approvalStatus: 'PENDING', postedToDailyExpense: false, createdByUid: uid, createdAt: now };
+      const journal = { id, branchId: branch, referenceId: 'fixture', narration: 'Test journal', totalDebitPaise: 100, totalCreditPaise: 100, postedByUid: uid, createdAt: now };
+      await expect(setDoc(doc(db, 'pettyCashExpenses', id), expense)).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(setDoc(doc(db, 'journalEntries', id), journal)).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+  }, 20000);
+
+  it('permits an assigned cashier to create pending petty cash and balanced journal records', async () => {
+    const db = client(cashier);
+    const id = prefix + '_finance';
+    const expense = { id, branchId: branchA, shiftId: prefix + '_shift', voucherNumber: 'TEST', category: 'supplies', payee: 'Fixture', amountPaise: 100, approvalStatus: 'PENDING', postedToDailyExpense: false, createdByUid: cashier, createdAt: now };
+    const journal = { id, branchId: branchA, referenceId: 'fixture', narration: 'Test journal', totalDebitPaise: 100, totalCreditPaise: 100, postedByUid: cashier, createdAt: now };
+    await expect(setDoc(doc(db, 'pettyCashExpenses', id), expense)).resolves.toBeUndefined();
+    await expect(setDoc(doc(db, 'journalEntries', id), journal)).resolves.toBeUndefined();
+    await expect(setDoc(doc(db, 'pettyCashExpenses', id + '_forged'), { ...expense, id: id + '_forged', postedToDailyExpense: true })).rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
   it('denies anonymous access to the connection test document', async () => {
     await expect(getDoc(doc(client(), 'test', 'connection'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);

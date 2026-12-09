@@ -22,3 +22,6 @@ Added a fail-closed scan of browser-published assets after production builds. It
 
 ## 2026-12-09 — global dataset authorization
 Unpartitioned telemetry, analytics, and mediated snapshot endpoints now require an administrator; branch managers and cashiers may not access or overwrite global datasets until tenant-partitioned persistence is implemented. Order inbox reads are branch filtered; legacy integration writes are administrator-only. Receipt consent requires a boolean true. Added negative HTTP regression tests. Operational impact: existing non-admin clients that previously pushed global telemetry must use the authorized integration or a future partitioned API. No production deployment claimed.
+
+## 2026-12-09 — Firestore financial authorization
+Petty cash and journal creation now requires active assigned staff, same branch and authenticated creator/poster UID; pending petty cash cannot claim to be posted already. Financial reads/approvals use assigned branch scope except global administrators. Added emulator positive and negative tests. Client queries must include required branch scope for non-admin reads; live Firestore rules have not been deployed or verified. This does not replace trusted server-side journal generation or verify transaction provenance.

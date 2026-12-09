@@ -503,24 +503,30 @@ service cloud.firestore {
 
     match /pettyCashExpenses/{expenseId} {
       allow get: if isValidId(expenseId) && isVerified() && (
-        isAdmin() || existing().createdByUid == request.auth.uid || hasRole(['BRANCH_MANAGER', 'ACCOUNTANT'])
+        isAdmin() || (canOperateCashier(existing().branchId) && existing().createdByUid == request.auth.uid) ||
+        hasBranchRole(existing().branchId, ['BRANCH_MANAGER', 'ACCOUNTANT'])
       );
-      allow list: if isVerified() && (isAdmin() || resource.data.createdByUid == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() ||
+        (canOperateCashier(resource.data.branchId) && resource.data.createdByUid == request.auth.uid) ||
+        hasBranchRole(resource.data.branchId, ['BRANCH_MANAGER', 'ACCOUNTANT']));
       allow create: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) &&
+        canOperateCashier(incoming().branchId) &&
         incoming().createdByUid == request.auth.uid &&
-        incoming().approvalStatus == 'PENDING';
+        incoming().approvalStatus == 'PENDING' &&
+        incoming().postedToDailyExpense == false;
       allow update: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) && (
         isAdmin() ||
-        (hasRole(['BRANCH_MANAGER', 'ACCOUNTANT']) && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'postedToDailyExpense']))
+        (hasBranchRole(existing().branchId, ['BRANCH_MANAGER', 'ACCOUNTANT']) && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'postedToDailyExpense']))
       );
       allow delete: if false;
     }
 
     match /journalEntries/{entryId} {
-      allow get: if isValidId(entryId) && isVerified() && (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT', 'AUDITOR']));
-      allow list: if isVerified() && (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow get: if isValidId(entryId) && isVerified() && (isAdmin() || hasBranchRole(existing().branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow list: if isVerified() && (isAdmin() || hasBranchRole(resource.data.branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
       allow create: if isValidId(entryId) && isVerified() && isValidJournalEntry(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'ACCOUNTANT']) || incoming().postedByUid == request.auth.uid);
+        incoming().postedByUid == request.auth.uid &&
+        (isAdmin() || hasBranchRole(incoming().branchId, ['OWNER', 'ACCOUNTANT', 'BRANCH_MANAGER', 'CASHIER']));
       allow update, delete: if false;
     }
 
