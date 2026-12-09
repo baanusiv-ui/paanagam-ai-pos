@@ -47,6 +47,18 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     expect(res.headers.get('x-powered-by')).toBeNull();
   });
 
+  it('blocks cashier access to global analytics and privileged integration endpoints', async () => {
+    const headers = { Authorization: `Bearer ${cashierTokenBranchA}`, 'Content-Type': 'application/json' };
+    for (const path of ['/api/intelligence/analysis/all', '/api/intelligence/telemetry/pos_daily_sales_summaries', '/api/intelligence/whatsapp/status/nonexistent']) {
+      const res = await fetch(baseUrl + path, { headers });
+      expect(res.status).toBe(403);
+    }
+    for (const path of ['/api/intelligence/telemetry/push', '/api/intelligence/data/snapshot', '/api/intelligence/data/download', '/api/intelligence/orders/inbound', '/api/intelligence/whatsapp-inbound', '/api/intelligence/whatsapp/outbox']) {
+      const res = await fetch(baseUrl + path, { method: 'POST', headers, body: '{}' });
+      expect(res.status).toBe(403);
+    }
+  });
+
   it('2. denies cross-branch access on GET /api/integrations/whatsapp/messages/:id with 403', async () => {
     serverWhatsAppState.outbox.unshift({
       id: 'wa_other_branch',

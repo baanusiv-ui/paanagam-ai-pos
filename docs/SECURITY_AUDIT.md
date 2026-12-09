@@ -19,3 +19,6 @@ The security specification and rules must be compared before claiming enforcemen
 
 ## 2026-12-09 — public artifact security gate
 Added a fail-closed scan of browser-published assets after production builds. It checks high-confidence private credential formats and Supabase service-role JWT claims, without logging credential values. Public Firebase configuration and Supabase anon/publishable keys are not rejected by this gate. This supplements, not replaces, source/history scanning and runtime access verification. CI execution and results must be verified on the new commit.
+
+## 2026-12-09 — global dataset authorization
+Unpartitioned telemetry, analytics, and mediated snapshot endpoints now require an administrator; branch managers and cashiers may not access or overwrite global datasets until tenant-partitioned persistence is implemented. Order inbox reads are branch filtered; legacy integration writes are administrator-only. Receipt consent requires a boolean true. Added negative HTTP regression tests. Operational impact: existing non-admin clients that previously pushed global telemetry must use the authorized integration or a future partitioned API. No production deployment claimed.

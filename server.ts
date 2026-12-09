@@ -1308,7 +1308,7 @@ app.post('/api/integrations/whatsapp/send-test', (req: Request, res: Response) =
     return;
   }
   const { recipientPhone, consentVerified } = req.body ?? {};
-  if (!consentVerified) {
+  if (consentVerified !== true) {
     res.status(400).json({ error: 'Explicit recipient consent is required before sending a test message.' });
     return;
   }
@@ -1508,7 +1508,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
 
-  if (!consentVerified) {
+  if (consentVerified !== true) {
     res.status(400).json({ error: 'Customer WhatsApp consent is required.' });
     return;
   }
@@ -2602,6 +2602,10 @@ app.post('/api/intelligence/retry', async (req: Request, res: Response) => {
 });
 
 app.post('/api/intelligence/orders/inbound', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const {
     externalOrderId,
     websiteOrderId,
@@ -2661,14 +2665,23 @@ app.post('/api/intelligence/orders/inbound', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/intelligence/orders/inbound', (_req: Request, res: Response) => {
+app.get('/api/intelligence/orders/inbound', (req: Request, res: Response) => {
+  const role = getCallerRole(req);
+  if (!isAdminRole(role) && !['BRANCH_MANAGER', 'CASHIER'].includes(role)) {
+    res.status(403).json({ error: 'Order inbox access denied.' });
+    return;
+  }
   res.json({
     ok: true,
-    orders: serverIntelligenceState.inboundOrders,
+    orders: serverIntelligenceState.inboundOrders.filter(order => isAdminRole(role) || order.branchId === getCallerBranch(req)),
   });
 });
 
 app.post('/api/intelligence/whatsapp-inbound', async (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const body = req.body ?? {};
   const resolvedPhone = String(body.senderPhone || body.fromPhone || '').trim();
   const resolvedMsgId = String(body.providerMessageId || `wa_in_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`);
@@ -2789,6 +2802,10 @@ app.post('/api/intelligence/images/generate', async (req: Request, res: Response
 });
 
 app.post('/api/intelligence/data/snapshot', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const role = getCallerRole(req);
   if (!isAdminRole(role) && role !== 'BRANCH_MANAGER') {
     res.status(403).json({ error: 'Management role required to update mediated data snapshot.' });
@@ -2815,6 +2832,10 @@ app.post('/api/intelligence/data/snapshot', (req: Request, res: Response) => {
 });
 
 app.post('/api/intelligence/data/download', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const role = getCallerRole(req);
   if (!isAdminRole(role) && role !== 'BRANCH_MANAGER' && role !== 'AUDITOR') {
     res.status(403).json({ error: 'Management role required to download mediated datasets.' });
@@ -2900,6 +2921,10 @@ app.get('/api/intelligence/sop-recipes', async (_req: Request, res: Response) =>
 
 // 1. Feed the 6 Required POS Operational Telemetry Datasets to Intelligence (Read-Only Outbound)
 app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const role = getCallerRole(req);
   if (!isAdminRole(role) && role !== 'BRANCH_MANAGER' && role !== 'CASHIER') {
     res.status(403).json({ error: 'Role is not authorized to submit POS operational telemetry.' });
@@ -2997,6 +3022,10 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
 
 // Read-only outbound telemetry endpoints for Intelligence Central Hub (Paginated + Date Filtered)
 app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const dataset = req.params.dataset;
   const validKeys = [
     'pos_daily_sales_summaries',
@@ -3133,6 +3162,10 @@ app.post('/api/intelligence/events/retry', async (req: Request, res: Response) =
 
 // Read-only Deep Analysis Query Endpoint by Category (Paginated + Date Filtered)
 app.get('/api/intelligence/analysis/:category', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const category = String(req.params.category).toLowerCase();
   const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : 'ALL';
   const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
@@ -3204,6 +3237,10 @@ app.get('/api/intelligence/menu-stock', (_req: Request, res: Response) => {
 // 3. Route All POS WhatsApp Messages Exclusively Through Intelligence
 // Writes structured payload to Intelligence's intelligence_whatsapp_outbox queue
 app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const role = getCallerRole(req);
   const uid = getCallerUid(req);
   const callerBranch = getCallerBranch(req);
@@ -3219,8 +3256,8 @@ app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response
     paymentMode = 'CASH',
   } = req.body ?? {};
 
-  if (!messageId || !customerPhone) {
-    res.status(400).json({ error: 'messageId and customerPhone are required.' });
+  if (typeof messageId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(messageId) || typeof customerPhone !== 'string' || !/^\+91[6-9]\d{9}$/.test(customerPhone) || typeof messageType !== 'string' || messageType.length > 40 || !Array.isArray(lineItems) || lineItems.length > 200 || lineItems.some(item => !item || typeof item !== 'object')) {
+    res.status(400).json({ error: 'Invalid messageId, customerPhone or receipt details.' });
     return;
   }
 
@@ -3303,6 +3340,10 @@ app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response
 });
 
 app.get('/api/intelligence/whatsapp/status/:messageId', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Administrator or authorized integration required.' });
+    return;
+  }
   const item = serverWhatsAppState.outbox.find((m) => m.idempotencyKey === req.params.messageId || m.id === req.params.messageId);
   if (!item) {
     res.status(404).json({ error: 'Message not found in outbox.' });
