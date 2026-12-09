@@ -3,7 +3,13 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
+# Gitleaks 8.24.2 supports per-rule plural allowlists (since 8.21),
+# but global plural allowlists require 8.25. Restrict reviewed exceptions
+# to generic-api-key only; all GCP key findings remain active.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
 description = "Reviewed exact non-secret declaration or idempotency fixture"
 condition = "AND"
 regexTarget = "line"
