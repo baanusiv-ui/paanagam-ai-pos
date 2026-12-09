@@ -16,3 +16,6 @@
 Track each finding with severity, file/route, reproduction in authorized test environment, fix, regression, evidence SHA, status and owner. Never label all vulnerabilities sealed without evidence.
 
 The security specification and rules must be compared before claiming enforcement. Existing owner bootstrap and legacy integration naming need review; no changes made.
+
+## 2026-12-09 — public artifact security gate
+Added a fail-closed scan of browser-published assets after production builds. It checks high-confidence private credential formats and Supabase service-role JWT claims, without logging credential values. Public Firebase configuration and Supabase anon/publishable keys are not rejected by this gate. This supplements, not replaces, source/history scanning and runtime access verification. CI execution and results must be verified on the new commit.
