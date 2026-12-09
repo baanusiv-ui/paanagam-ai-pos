@@ -9,17 +9,6 @@ export interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   {
-    id: 'executive',
-    en: 'Executive & Intelligence',
-    ta: 'நிர்வாகம் & நுண்ணறிவு',
-    items: [
-      'executive_dashboard',
-      'ai_advisor',
-      'marketing_intelligence',
-      'google_analytics',
-    ],
-  },
-  {
     id: 'pos_cash',
     en: 'POS, Orders & Cash',
     ta: 'POS, ஆர்டர் & பணம்',
@@ -44,6 +33,12 @@ export const NAV_GROUPS: NavGroup[] = [
     items: ['inventory', 'procurement', 'suppliers'],
   },
   {
+    id: 'customers_store',
+    en: 'Customers & Loyalty',
+    ta: 'வாடிக்கையாளர் & விசுவாசம்',
+    items: ['customers_loyalty'],
+  },
+  {
     id: 'finance',
     en: 'Finance & Accounting',
     ta: 'நிதி & கணக்கியல்',
@@ -55,36 +50,32 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    id: 'customers_store',
-    en: 'Customers & Loyalty',
-    ta: 'வாடிக்கையாளர் & விசுவாசம்',
-    items: ['customers_loyalty'],
-  },
-  {
     id: 'workforce',
-    en: 'Workforce & Facilities',
-    ta: 'பணியாளர் & வசதிகள்',
-    items: [
-      'employees_attendance',
-      'cctv_vision',
-      'workforce_intelligence',
-      'energy_management',
-      'equipment_maintenance',
-      'housekeeping',
-    ],
+    en: 'Workforce & Staff',
+    ta: 'பணியாளர்',
+    items: ['employees_attendance'],
   },
   {
     id: 'governance',
     en: 'Governance & Integration',
     ta: 'நிர்வாகம் & இணைப்பு மையம்',
     items: [
-      'compliance_licences',
       'branch_management',
       'franchise_management',
       'integration_control',
       'backup_recovery',
       'self_healing',
       'system_admin',
+    ],
+  },
+  {
+    id: 'executive',
+    en: 'AI & Marketing',
+    ta: 'AI & சந்தைப்படுத்தல்',
+    items: [
+      'ai_advisor',
+      'marketing_intelligence',
+      'google_analytics',
     ],
   },
 ];
