@@ -78,6 +78,8 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    const refundKey='refund-'+suffix,refunds=await Promise.all([shared.refundPartial(managerActor,txId,refundKey,refund),other.refundPartial(managerActor,txId,refundKey,refund)]);
    expect(refunds.filter(x=>x.deduplicated)).toHaveLength(1);
    const sale=(await root.collection('sales').doc(txId).get()).data()!;
+   const refundView=await shared.refundContext(managerActor);expect(refundView.find(s=>s.id===txId)?.items[0].refundedQty).toBe(1);
+   await expect(shared.refundContext(cashier)).rejects.toThrow();
    expect(sale.sharedRefundSummary.taxPaise).toBe(50);expect(sale.sharedRefundSummary.cogsPaise).toBe(600);
    expect((await root.collection('journals').get()).size).toBe(7);
   }finally{

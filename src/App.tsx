@@ -70,6 +70,7 @@ import {
 import { LiveProcurementWorkspace } from './components/LiveProcurementWorkspace';
 import { LiveStockAuditWorkspace } from './components/LiveStockAuditWorkspace';
 import { SharedProductionRehearsal } from './components/SharedProductionRehearsal';
+import { SharedSalesReviewRehearsal } from './components/SharedSalesReviewRehearsal';
 import { SharedCheckoutRehearsal } from './components/SharedCheckoutRehearsal';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
@@ -139,6 +140,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
   if(import.meta.env.VITE_POS_SHARED_REHEARSAL==='true'){
     if(!import.meta.env.DEV)return <p>Shared checkout rehearsal is unavailable in production builds.</p>;
     if(activeModule==='pos_billing')return <SharedCheckoutRehearsal/>;
+    if(activeModule==='orders_kitchen')return <SharedSalesReviewRehearsal/>;
     if(activeModule==='procurement'||activeModule==='suppliers')return <LiveProcurementWorkspace mode={activeModule} rehearsal/>;
     if(activeModule==='inventory')return <LiveStockAuditWorkspace rehearsal/>;
     if(activeModule==='production')return <SharedProductionRehearsal/>;

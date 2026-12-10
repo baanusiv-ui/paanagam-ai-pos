@@ -2,7 +2,7 @@ import {getApiAuthHeaders} from '../lib/apiClient';
 import type {Product} from '../types/domain';
 import type {CheckoutRecoveryTransport,OfflineCheckoutCommand,OfflineAck,OfflineScope,RecoveryResult} from './sharedOfflineCheckout';
 import {assertOfflineAck} from './sharedOfflineCheckout';
-async function request(branchId:string,action:string,input?:unknown){
+export async function request(branchId:string,action:string,input?:unknown){
  const r=await fetch('/api/pos/rehearsal',{method:'POST',cache:'no-store',headers:getApiAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({branchId,action,...(input?{input}:{})})});
  const d=await r.json().catch(()=>null);
  if(!r.ok||!d)throw Error(d?.error||'No server acknowledgement received.');

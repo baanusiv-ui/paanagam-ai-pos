@@ -919,6 +919,14 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='ADJUSTMENT_CONTEXT'){res.json({ok:true,reviews:await repo.adjustmentContext(actor)});return;}
+  if(action==='REFUND_CONTEXT'){res.json({ok:true,sales:await repo.refundContext(actor)});return;}
+  if(['SUBMIT_ADJUSTMENT','REVIEW_ADJUSTMENT','REFUND_PARTIAL'].includes(action)){
+   if(!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>32000){res.status(400).json({error:'Invalid adjustment or refund command.'});return;}
+   if(action==='SUBMIT_ADJUSTMENT'){res.json(await repo.submitAdjustment(actor,input.key,input.cart,input.adjustment));return;}
+   if(action==='REVIEW_ADJUSTMENT'){res.json(await repo.reviewAdjustment(actor,input.reviewId,input.decision,input.note));return;}
+   res.json(await repo.refundPartial(actor,input.saleId,input.key,input.refund));return;
+  }
   if(action==='PRODUCTION_CONTEXT'){res.json({ok:true,...await repo.productionContext(actor)});return;}
   if(action==='PRODUCE'||action==='PACK'){
    const key=req.body?.idempotencyKey;

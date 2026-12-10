@@ -5,6 +5,8 @@ import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDige
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
 import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
 import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine';
+import {canApproveAdjustment} from '../engines/billAdjustmentEngine';
+import {canApprovePurchase} from '../engines/procurementEngine';
 import {submitSharedAdjustment,reviewSharedAdjustment} from '../engines/sharedAdjustmentApproval';
 import type {AdjustmentCart,SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
 import type {BillAdjustment} from '../engines/billAdjustmentEngine';
@@ -170,6 +172,26 @@ export class PosSharedCheckoutRepository{
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
   });
  }
+ async adjustmentContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canAccessModule(a.role,'pos_billing')&&!canApproveAdjustment(a.role))throw Error('Bill adjustment permission required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),docs=await tx.get(root.collection('adjustmentReviews').limit(501));
+   if(docs.size>500)throw Error('Adjustment review capacity exceeded.');
+   const reviews=docs.docs.map(d=>d.data() as SharedAdjustmentReview).filter(r=>r.requester.branchId===a.branchId&&(r.requester.uid===a.uid||canApproveAdjustment(a.role))).sort((x,y)=>y.createdAt.localeCompare(x.createdAt));
+   return reviews.map(r=>({id:r.id,requesterUid:r.requester.uid,cart:r.cart,adjustment:r.adjustment,status:r.status,createdAt:r.createdAt,reviewedAt:r.reviewedAt??null,quote:r.quote}));
+  });
+ }
+ async refundContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canApprovePurchase(a.role))throw Error('Manager refund permission required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),docs=await tx.get(root.collection('sales').orderBy('createdAt','desc').limit(100));
+   return docs.docs.map(d=>d.data() as Sale).filter(s=>s.branchId===a.branchId).map(s=>({id:s.id,billNumber:s.billNumber,createdAt:s.createdAt,paymentStatus:s.paymentStatus,totalPaise:s.totalPaise,items:s.items.map((l,i)=>({index:i,name:l.name,qty:l.qty,netPaise:l.lineTotalPaise-l.taxPaise,taxPaise:l.taxPaise,refundedQty:s.sharedRefundSummary?.quantities[i]??0})),tenders:s.paymentSplits.filter(t=>['CASH','UPI','CARD'].includes(t.method)).map(t=>({method:t.method,remainingPaise:t.amountPaise-(s.sharedRefundSummary?.tenders[t.method as 'CASH'|'UPI'|'CARD']??0)}))}));
+  });
+ }
  async submitAdjustment(a:CheckoutActor,key:string,cart:AdjustmentCart,adjustment:BillAdjustment){
   this.assertRehearsal();
   if(!id(key)||!id(cart.shiftId)||!id(cart.txId)||!Array.isArray(cart.lines)||cart.lines.length>50||!adjustment||typeof adjustment.reason!=='string'||adjustment.reason.length>500||!['FIXED','COMPLIMENTARY'].includes(adjustment.kind)||Buffer.byteLength(JSON.stringify([cart,adjustment]),'utf8')>32000)throw Error('Invalid adjustment request.');
@@ -195,6 +217,8 @@ export class PosSharedCheckoutRepository{
    if(!snap.exists)throw Error('Adjustment review missing.');
    const review=snap.data() as SharedAdjustmentReview;
    await this.auth(tx,review.requester);
+   // Same reviewer retry after an ambiguous response returns the original decision.
+   if(review.status!=='SUBMITTED'&&review.reviewer?.uid===a.uid&&review.reviewNote===note.trim()&&((decision==='REJECT'&&review.status==='REJECTED')||(decision==='APPROVE'&&['APPROVED','TAX_REVIEW_REQUIRED','CONSUMED'].includes(review.status))))return {ok:true,reviewId,status:review.status};
    const next=reviewSharedAdjustment(review,a,decision,note,now);
    tx.set(ref,next,{merge:true});
    return {ok:true,reviewId,status:next.status};

@@ -61,3 +61,5 @@ Explicit emulator-only checkout HTTP transport and isolated development workspac
 Reuse shared purchase and stock review interfaces in development-only emulator rehearsal. Add guarded receipt and audit posting routes and original-reviewer posting controls with stable server command IDs. Preserve production review-only endpoints.
 
 Connect shared production and packing rehearsal through existing authenticated transport and one tabbed workspace, server context and history, recipe version validation and same-tab retry persistence. No live activation.
+
+Wire cashier adjustment requests and approved-cart checkout, manager sales review and partial refund UI through isolated emulator transport. Add scoped summaries, cumulative refund preview tests and same-tab retry. Complimentary posting remains tax-gated.
