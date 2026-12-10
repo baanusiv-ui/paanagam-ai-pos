@@ -919,6 +919,9 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='DAILY_REPORT'){res.json({ok:true,report:await repo.dailyReport(actor,String(input?.day??''))});return;}
+  if(action==='SHIFT_REVIEW_CONTEXT'){res.json({ok:true,shifts:await repo.shiftReviewContext(actor)});return;}
+  if(action==='SUBMIT_BLIND_COUNT'){res.json(await repo.submitBlindShiftCount(actor,input?.shiftId,input?.countedSalesCashPaise));return;}
   if(action==='ADJUSTMENT_CONTEXT'){res.json({ok:true,reviews:await repo.adjustmentContext(actor)});return;}
   if(action==='REFUND_CONTEXT'){res.json({ok:true,sales:await repo.refundContext(actor)});return;}
   if(['SUBMIT_ADJUSTMENT','REVIEW_ADJUSTMENT','REFUND_PARTIAL'].includes(action)){

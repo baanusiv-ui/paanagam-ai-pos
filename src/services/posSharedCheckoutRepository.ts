@@ -18,7 +18,9 @@ import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
 import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
 import {normalizeUnit} from '../engines/unitConversionEngine';
-import {canAccessModule,canExecuteProduction} from '../utils/rbac';
+import {dailySharedReport,reconcileSharedLedger,shiftSharedReview} from '../engines/sharedLedgerReport';
+import type {LedgerRefund} from '../engines/sharedLedgerReport';
+import {canViewFinancialSecrets,canAccessModule,canExecuteProduction} from '../utils/rbac';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
@@ -170,6 +172,46 @@ export class PosSharedCheckoutRepository{
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
+  });
+ }
+ private async reportingLedger(tx:Transaction,branchId:string){
+  const root=this.db.collection('posInventory').doc(branchId),sales=await tx.get(root.collection('sales').limit(1001)),refunds=await tx.get(root.collection('refundRecords').limit(1001)),journals=await tx.get(root.collection('journals').limit(5001));
+  if(sales.size>1000||refunds.size>1000||journals.size>5000)throw Error('Report capacity exceeded; paginated reconciliation required.');
+  const s=sales.docs.map(d=>({...d.data(),id:d.id} as Sale)),r=refunds.docs.map(d=>({...d.data(),id:d.id} as LedgerRefund)),j=journals.docs.map(d=>({...d.data(),id:d.id} as JournalEntry));
+  return {sales:s,refunds:r,journals:j};
+ }
+ async dailyReport(a:CheckoutActor,day:string){
+  this.assertRehearsal();
+  if(!canViewFinancialSecrets(a.role)||!canAccessModule(a.role,'reports'))throw Error('Financial report permission required.');
+  return this.db.runTransaction(async tx=>{await this.auth(tx,a);const l=await this.reportingLedger(tx,a.branchId);return dailySharedReport(a.branchId,day,l.sales,l.refunds,l.journals);});
+ }
+ async shiftReviewContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canAccessModule(a.role,'shift_cash'))throw Error('Shift review permission required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const manager=canViewFinancialSecrets(a.role),q=this.db.collection('shifts').where('branchId','==',a.branchId),docs=await tx.get((manager?q:q.where('cashierUid','==',a.uid)).limit(201));
+   if(docs.size>200)throw Error('Shift context capacity exceeded.');
+   const root=this.db.collection('posInventory').doc(a.branchId),counts=await tx.get(root.collection('blindShiftCounts').limit(201));if(counts.size>200)throw Error('Count history capacity exceeded.');
+   const ledger=manager?await this.reportingLedger(tx,a.branchId):null;
+   if(ledger)reconcileSharedLedger(a.branchId,ledger.sales,ledger.refunds,ledger.journals);
+   return docs.docs.map(d=>({...d.data(),id:d.id} as Shift)).filter(s=>manager||s.cashierUid===a.uid).map(s=>{
+    const c=counts.docs.find(d=>d.id===s.id)?.data();
+    return {id:s.id,status:s.status,openedAt:s.openedAt,cashierUid:s.cashierUid,submitted:!!c,...(manager&&ledger?{review:shiftSharedReview(s,ledger.sales,ledger.refunds),countedSalesCashPaise:c?.countedSalesCashPaise??null,countedAt:c?.createdAt??null}:{})};
+   });
+  });
+ }
+ async submitBlindShiftCount(a:CheckoutActor,shiftId:string,countedSalesCashPaise:number){
+  this.assertRehearsal();
+  if(!id(shiftId)||!canAccessModule(a.role,'shift_cash')||!Number.isSafeInteger(countedSalesCashPaise)||countedSalesCashPaise<0)throw Error('Valid blind count required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('blindShiftCounts').doc(shiftId),prior=await tx.get(ref),shift=await tx.get(this.db.collection('shifts').doc(shiftId)),s=shift.data() as Shift|undefined;
+   if(!s||s.branchId!==a.branchId||s.cashierUid!==a.uid)throw Error('Assigned cashier shift required.');
+   if(prior.exists){if(prior.data()?.actorUid!==a.uid||prior.data()?.countedSalesCashPaise!==countedSalesCashPaise)throw Error('Count already submitted; independent review required.');return {ok:true,shiftId,deduplicated:true};}
+   if(s.status!=='OPEN')throw Error('Open shift required.');
+   tx.create(ref,{shiftId,branchId:a.branchId,actorUid:a.uid,countedSalesCashPaise,createdAt:new Date().toISOString(),status:'REVIEW_REQUIRED'});
+   return {ok:true,shiftId,deduplicated:false};
   });
  }
  async adjustmentContext(a:CheckoutActor){

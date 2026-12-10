@@ -14,7 +14,7 @@ function totalsFor(sale:Sale,quantities:number[]){
   return {netPaise:a.netPaise+allocated(l.lineTotalPaise-l.taxPaise,quantities[i],l.qty),taxPaise:a.taxPaise+allocated(l.taxPaise,quantities[i],l.qty),cogsPaise:a.cogsPaise+allocated(l.fifoCostPaise,quantities[i],l.qty)};
  },{netPaise:0,taxPaise:0,cogsPaise:0});
 }
-function checkOriginal(sale:Sale,journals:JournalEntry[]){
+export function checkOriginal(sale:Sale,journals:JournalEntry[]){
  const totals=totalsFor(sale,sale.items.map(i=>i.qty));
  if(!money(sale.totalPaise)||sale.totalPaise<=0||totals.netPaise+totals.taxPaise!==sale.totalPaise||totals.taxPaise!==sale.taxPaise||totals.cogsPaise!==sale.cogsPaise||!sale.paymentSplits.length||sale.paymentSplits.some(s=>!methods.includes(s.method as RefundTender)||!money(s.amountPaise)||s.amountPaise<=0)||new Set(sale.paymentSplits.map(s=>s.method)).size!==sale.paymentSplits.length||sale.paymentSplits.reduce((n,s)=>n+s.amountPaise,0)!==sale.totalPaise)throw Error('Original sale does not reconcile.');
  const revenue=journals.find(j=>j.id==='je_sale_'+sale.id);

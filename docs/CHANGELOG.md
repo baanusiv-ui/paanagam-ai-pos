@@ -63,3 +63,5 @@ Reuse shared purchase and stock review interfaces in development-only emulator r
 Connect shared production and packing rehearsal through existing authenticated transport and one tabbed workspace, server context and history, recipe version validation and same-tab retry persistence. No live activation.
 
 Wire cashier adjustment requests and approved-cart checkout, manager sales review and partial refund UI through isolated emulator transport. Add scoped summaries, cumulative refund preview tests and same-tab retry. Complimentary posting remains tax-gated.
+
+Shared daily refund-date financial report and scoped blind-count shift review with journal reconciliation, role guards, original tender summaries and final settlement gate. No live closure or statutory reporting.

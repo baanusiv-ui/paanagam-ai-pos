@@ -82,6 +82,13 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    await expect(shared.refundContext(cashier)).rejects.toThrow();
    expect(sale.sharedRefundSummary.taxPaise).toBe(50);expect(sale.sharedRefundSummary.cogsPaise).toBe(600);
    expect((await root.collection('journals').get()).size).toBe(7);
+   const daily=await shared.dailyReport(managerActor,day);
+   expect(daily.grossCollectedPaise).toBe(2100);expect(daily.refundPaise).toBe(1050);expect(daily.netCollectionsPaise).toBe(1050);expect(daily.netTaxPaise).toBe(50);expect(daily.netRevenuePaise).toBe(1000);expect(daily.discardedCostPaise).toBe(600);
+   await expect(shared.dailyReport(cashier,day)).rejects.toThrow();
+   const counts=await shared.shiftReviewContext(cashier);expect(counts.find(s=>s.id===shiftId)?.review).toBeUndefined();
+   const blind=await Promise.all([shared.submitBlindShiftCount(cashier,shiftId,500),other.submitBlindShiftCount(cashier,shiftId,500)]);expect(blind.filter(x=>x.deduplicated)).toHaveLength(1);
+   const review=(await shared.shiftReviewContext(managerActor)).find(s=>s.id===shiftId);expect(review?.countedSalesCashPaise).toBe(500);expect(review?.review?.cashRefundsRequiringAttributionPaise).toBe(500);expect(review?.review?.finalSettlementAllowed).toBe(false);
+   expect((await db.collection('shifts').doc(shiftId).get()).data()?.status).toBe('OPEN');
   }finally{
    await db.recursiveDelete(root);await db.recursiveDelete(pr);
    for(const a of [buyer,manager,receiver,cashier,staff])await db.collection('users').doc(a.uid).delete();
