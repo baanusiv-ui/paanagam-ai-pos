@@ -1,4 +1,6 @@
 import {describe,it,expect} from 'vitest';
+import {planSharedPacking} from '../engines/sharedPackingEngine';
+import {finishedInventoryDigest,assertFinishedInventoryDigest} from '../services/posInventoryBaseline';
 import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
 import type {CheckoutInput} from '../engines/sharedCheckoutEngine';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
@@ -49,5 +51,33 @@ describe('Resale and valued finished goods',()=>{
   expect(result.journals.find(j=>j.id==='je_cogs_t')?.lines.find(l=>l.accountCode==='1210')?.creditPaise).toBe(200);
   expect(()=>planSharedCheckout({...a,productionJournals:[]})).toThrow();
   expect(()=>planSharedCheckout({...a,finishedLots:[{...fg,qtyAvailable:1,remainingValuePaise:100}]})).toThrow();
+ });
+});
+
+describe('Packing capitalization and checkout conservation',()=>{
+ const fg={id:'fg',branchId:'b',productId:'p',recipeId:'r',batchNumber:'FG1',initialQty:5,qtyAvailable:5,unitCostPaise:100,expiryDate:'2026-12-11',producedAt:now,productionBatchId:'prod',originalValuePaise:500,remainingValuePaise:500};
+ const prod={id:'prod',batchNumber:'FG1',branchId:'b',targetType:'FINISHED_PRODUCT' as const,productId:'p',semiFinishedRecipeId:'r',semiFinishedIngredientId:'',recipeVersion:1,plannedQtyBase:5,actualYieldQtyBase:5,wastageQtyBase:0,unit:'nos' as const,rawMaterialCostPaise:500,overheadCostPaise:0,actualTotalCostPaise:500,unitCostPaise:100,wastageCostPaise:0,expiryDate:fg.expiryDate,status:'COMPLETED' as const,createdByUid:'staff',createdByName:'Staff',createdAt:now};
+ const journal={id:'je_prod_prod',branchId:'b',date:now,referenceId:'FG1',narration:'Production',postedBy:'staff',createdAt:now,totalDebitPaise:500,totalCreditPaise:500,lines:[{accountCode:'1210',accountName:'Production',debitPaise:500,creditPaise:0},{accountCode:'1200',accountName:'Raw stock',debitPaise:0,creditPaise:500}]};
+ const box:Ingredient={...i,id:'box',name:'Box',unit:'nos',defaultClassification:'PACKAGING'};
+ const boxLot:PurchaseBatch={...lot,id:'boxLot',ingredientId:'box',unitCostPaise:3,initialQty:10,remainingQty:10,originalInvoiceTotalPaise:30,remainingInvoiceValuePaise:30};
+ const packedProduct={...product,sharedPackingPolicy:{recipeVersion:1,materials:[{ingredientId:'box',qtyPerPack:1}]}};
+ const packing={id:'pk',input:{batchId:'fg',packs:5,unitsPerPack:1,materials:[{ingredientId:'box',qtyPerPack:1}],notes:''},actor:{...actor,role:'KITCHEN_STAFF' as const},ingredients:[i,box],batches:[lot,boxLot],finished:[fg],production:[prod],journals:[journal],products:[packedProduct],recipes:[recipe],day,now};
+ it('capitalizes extra packaging exactly once and includes it in subsequent finished-stock COGS',()=>{
+ const p=planSharedPacking(packing);expect(p.finishedLots[0].qtyAvailable).toBe(5);expect(p.finishedLots[0].remainingValuePaise).toBe(515);expect(p.batches[1].remainingQty).toBe(5);expect(p.journal.totalDebitPaise).toBe(15);expect(boxLot.remainingQty).toBe(10);
+ const s=planSharedCheckout({...args,products:[packedProduct],ingredients:[i,box],batches:p.batches,finishedStockPresent:true,finishedLots:p.finishedLots,production:[prod],productionJournals:[journal,p.journal]});
+ expect(s.sale.cogsPaise).toBe(206);expect(s.finishedLots[0].remainingValuePaise).toBe(309);expect(s.batches[1].remainingQty).toBe(5);
+ expect(()=>planSharedCheckout({...args,finishedStockPresent:true,finishedLots:p.finishedLots,production:[prod],productionJournals:[journal]})).toThrow();
+ expect(()=>planSharedPacking({...packing,finished:p.finishedLots,journals:[journal,p.journal]})).toThrow();
+ });
+ it('blocks shortages, partial/multipack conversion, mismatched policy and missing source version',()=>{
+ expect(()=>planSharedPacking({...packing,input:{...packing.input,packs:2}})).toThrow();
+ expect(()=>planSharedPacking({...packing,input:{...packing.input,unitsPerPack:2}})).toThrow();
+ expect(()=>planSharedPacking({...packing,batches:[lot,{...boxLot,remainingQty:1,remainingInvoiceValuePaise:3}]})).toThrow();
+ expect(()=>planSharedPacking({...packing,production:[{...prod,recipeVersion:undefined}]})).toThrow();
+ expect(()=>planSharedPacking({...packing,input:{...packing.input,materials:[{ingredientId:'box',qtyPerPack:2}]}})).toThrow();
+ expect(()=>assertFinishedInventoryDigest(undefined,[fg])).toThrow();
+ const manifest={branchId:'b',state:'RECONCILED_READ_ONLY' as const,sourceRevision:'test',digest:'test',lotCount:1,valuePaise:200,preparedBy:'a',verifiedBy:'b',legacyWritesFrozen:true,finishedDigest:finishedInventoryDigest([fg])};
+ expect(()=>assertFinishedInventoryDigest(manifest,[fg])).not.toThrow();
+ expect(()=>assertFinishedInventoryDigest(manifest,[{...fg,qtyAvailable:4}])).toThrow();
  });
 });

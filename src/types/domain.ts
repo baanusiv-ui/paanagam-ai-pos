@@ -116,6 +116,7 @@ export interface Product {
   resaleIngredientId?: string;
   resaleSupplierId?: string;
   resaleStorageQtyPerSale?: number;
+  sharedPackingPolicy?: {recipeVersion:number;materials:{ingredientId:string;qtyPerPack:number}[]};
   sku: string;
   barcode: string;
   name: string;
@@ -235,6 +236,7 @@ export type StockMovementType =
   | 'GRN_IN'
   | 'PRODUCTION_CONSUME'
   | 'PRODUCTION_OUTPUT'
+  | 'PACKING_CONSUME'
   | 'POS_CONSUME'
   | 'POS_REVERSAL'
   | 'WASTAGE'
@@ -388,6 +390,7 @@ export interface Recipe {
 
 export interface ProductionBatch {
   id: string;
+  recipeVersion?: number;
   batchNumber: string;
   branchId: string;
   targetType?: 'SEMI_FINISHED' | 'FINISHED_PRODUCT';

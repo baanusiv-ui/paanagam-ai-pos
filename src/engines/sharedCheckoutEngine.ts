@@ -61,7 +61,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
    if(item.sizeVariant!=='REGULAR'||product.packagingCostPaise!==0||recipe.packagingCostPaise!==0||recipe.orderTypePackaging?.[input.orderType]?.length||finishedLots.some(l=>l.productId===product.id&&l.recipeId!==recipe.id))throw Error('Finished goods require verified regular-size and packaging mapping.');
    const a=consumeFinishedStock(finishedLots,actor.branchId,product.id,item.qty,day);
    finishedLots=a.lots;finishedCost+=a.costPaise;
-   movements.push(...a.allocations.map((l,j):StockMovement=>({id:input.txId+'-'+i+'-'+j,idempotencyKey:'FINISHED:'+input.txId+':'+i+':'+j,branchId:actor.branchId,ingredientId:product.id,batchId:l.lot.id,movementType:'POS_CONSUME',qtyDeltaBase:-l.qty,unitCostPaise:l.lot.unitCostPaise,totalCostPaise:l.costPaise,referenceId:p.billNumber,actorUid:actor.uid,createdAt:now,notes:'Finished production lot'})));
+   movements.push(...a.allocations.map((l,j):StockMovement=>({id:input.txId+'-'+i+'-'+j,idempotencyKey:'FINISHED:'+input.txId+':'+i+':'+j,branchId:actor.branchId,ingredientId:product.id,batchId:l.lot.id,movementType:'POS_CONSUME',qtyDeltaBase:-l.qty,unitCostPaise:l.costPaise/l.qty,totalCostPaise:l.costPaise,referenceId:p.billNumber,actorUid:actor.uid,createdAt:now,notes:'Finished production lot'})));
    return {...adjusted,fifoCostPaise:a.costPaise,costed:true};
   }
   const relevant=[...recipe.ingredients,...(recipe.orderTypePackaging?.[input.orderType]??[])];

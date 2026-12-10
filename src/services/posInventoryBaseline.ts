@@ -1,8 +1,9 @@
 import {createHash} from 'node:crypto';
 import type {Ingredient,PurchaseBatch} from '../types/domain';
+import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {normalizeUnit} from '../engines/unitConversionEngine';
 export interface InventoryBaselineManifest {
- branchId:string;state:'RECONCILED_READ_ONLY';sourceRevision:string;digest:string;lotCount:number;valuePaise:number;preparedBy:string;verifiedBy:string;legacyWritesFrozen:boolean;
+ branchId:string;state:'RECONCILED_READ_ONLY';sourceRevision:string;digest:string;lotCount:number;valuePaise:number;preparedBy:string;verifiedBy:string;legacyWritesFrozen:boolean;finishedDigest?:string;
 }
 const safeId=(s:unknown)=>typeof s==='string'&&s.length>0&&s.length<=200&&!s.includes('/');
 const qty=(n:number)=>Number.isFinite(n)&&n>=0&&Number(n.toFixed(6))===n;
@@ -27,4 +28,12 @@ export function assertInventoryBaseline(manifest:InventoryBaselineManifest|undef
  const actual=reconcileInventoryBaseline(branchId,ingredients,lots);
  if(actual.digest!==manifest.digest||actual.lotCount!==manifest.lotCount||actual.valuePaise!==manifest.valuePaise)throw Error('Inventory baseline no longer matches the verified reconciliation.');
  return actual;
+}
+
+export function finishedInventoryDigest(lots:ValuedFinishedLot[]){
+ const rows=lots.slice().sort((a,b)=>a.id.localeCompare(b.id)).map(l=>[l.id,l.branchId,l.productId,l.recipeId,l.batchNumber,l.productionBatchId??null,l.initialQty,l.qtyAvailable,l.unitCostPaise,l.originalValuePaise,l.remainingValuePaise,l.expiryDate,l.producedAt,l.status??'ACTIVE',l.packing?[l.packing.id,l.packing.costPaise,l.packing.packedUnits]:null]);
+ return createHash('sha256').update(JSON.stringify(rows)).digest('hex');
+}
+export function assertFinishedInventoryDigest(manifest:InventoryBaselineManifest|undefined,lots:ValuedFinishedLot[]){
+ if((lots.length||manifest?.finishedDigest!==undefined)&&manifest?.finishedDigest!==finishedInventoryDigest(lots))throw Error('Finished stock reconciliation digest missing or changed.');
 }

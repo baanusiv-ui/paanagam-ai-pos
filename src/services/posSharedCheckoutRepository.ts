@@ -1,10 +1,13 @@
 import {createHash} from 'node:crypto';
 import type {Firestore,Transaction} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,Sale,JournalEntry,ProductionBatch,Supplier} from '../types/domain';
-import {assertInventoryBaseline,reconcileInventoryBaseline} from './posInventoryBaseline';
+import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDigest,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
 import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
 import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine';
+import {planSharedPacking} from '../engines/sharedPackingEngine';
+import type {PackingPlanInput} from '../engines/packingEngine';
+import {canExecuteProduction} from '../utils/rbac';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
@@ -35,15 +38,19 @@ export class PosSharedCheckoutRepository{
    const m=manifest.data() as InventoryBaselineManifest|undefined;
    assertInventoryBaseline(m,a.branchId,ingredients,batches);
    const finishedLots=finished.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot));
+   assertFinishedInventoryDigest(m,finishedLots);
    // Rehearsal-only exact provenance. Legacy finished inventory is not imported automatically.
    const sourceIds=[...new Set(finishedLots.map(l=>l.productionBatchId))];
    if(sourceIds.some(i=>!id(i)))throw Error('Finished production source missing.');
    const sourceDocs=sourceIds.length?await tx.getAll(...sourceIds.map(i=>this.db.collection('productionBatches').doc(i!))):[];
    const journalDocs=sourceIds.length?await tx.getAll(...sourceIds.map(i=>root.collection('journals').doc('je_prod_'+i))):[];
+   const packingIds=finishedLots.flatMap(l=>l.packing?[l.packing.id]:[]);
+   if(packingIds.some(i=>!id(i)))throw Error('Invalid packing provenance.');
+   const packingJournals=packingIds.length?await tx.getAll(...packingIds.map(i=>root.collection('journals').doc('je_pack_'+i))):[];
    const supplierState=await tx.get(this.db.collection('posProcurement').doc(a.branchId));
    const suppliers=(supplierState.data()?.suppliers??[]) as Supplier[];
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
-   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:journalDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,billNumber,day,now});
+   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
    if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+3>450)throw Error('Transaction exceeds safe write limit.');
@@ -54,9 +61,42 @@ export class PosSharedCheckoutRepository{
    for(const m of plan.movements)tx.create(root.collection('movements').doc(m.id),m);
    for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
    tx.create(root.collection('sales').doc(plan.sale.id),plan.sale);
-   tx.set(root,{...m,...next});
+   tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
+  });
+ }
+ async pack(a:CheckoutActor,key:string,input:PackingPlanInput){
+  this.assertRehearsal();
+  if(!id(key)||!canExecuteProduction(a.role)||!id(input.batchId)||typeof input.notes!=='string'||input.notes.length>500||!Array.isArray(input.materials)||!input.materials.length||input.materials.length>100)throw Error('Invalid packing command.');
+  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('packingCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Packing command conflict.');return {ok:true,packingId:key,deduplicated:true};}
+   const manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),raw=await tx.get(root.collection('lots').limit(1001)),fg=await tx.get(root.collection('finishedGoods').limit(501));
+   if(master.size>500||raw.size>1000||fg.size>500)throw Error('Inventory exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=raw.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),finished=fg.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot)),m=manifest.data() as InventoryBaselineManifest|undefined;
+   assertInventoryBaseline(m,a.branchId,ingredients,batches);assertFinishedInventoryDigest(m,finished);
+   const target=finished.find(l=>l.id===input.batchId);
+   if(!target||!id(target.productId)||!id(target.recipeId))throw Error('Finished batch not found.');
+   const sources=[...new Set(finished.map(l=>l.productionBatchId))],packed=finished.flatMap(l=>l.packing?[l.packing.id]:[]);
+   if(sources.some(i=>!id(i))||packed.some(i=>!id(i)))throw Error('Missing production or packing provenance.');
+   const production=await tx.getAll(...sources.map(i=>this.db.collection('productionBatches').doc(i!)));
+   const journalDocs=await tx.getAll(...sources.map(i=>root.collection('journals').doc('je_prod_'+i)),...packed.map(i=>root.collection('journals').doc('je_pack_'+i)));
+   const product=await tx.get(this.db.collection('products').doc(target.productId)),recipe=await tx.get(this.db.collection('bomRecipes').doc(target.recipeId));
+   const plan=planSharedPacking({id:key,input,actor:a,ingredients,batches,finished,production:production.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),journals:journalDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),products:product.exists?[{...product.data(),id:product.id} as Product]:[],recipes:recipe.exists?[{...recipe.data(),id:recipe.id} as Recipe]:[],day,now});
+   const changes=plan.batches.filter(l=>{const old=batches.find(x=>x.id===l.id);return old?.remainingQty!==l.remainingQty||old?.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
+   if(changes.length+plan.movements.length+5>450)throw Error('Packing exceeds safe transaction write limit.');
+   const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches);
+   for(const l of changes)tx.set(root.collection('lots').doc(l.id),l);
+   tx.set(root.collection('finishedGoods').doc(target.id),plan.finishedLots.find(l=>l.id===target.id)!);
+   for(const movement of plan.movements)tx.create(root.collection('movements').doc(movement.id),movement);
+   tx.create(root.collection('journals').doc(plan.journal.id),plan.journal);
+   tx.create(root.collection('packingRecords').doc(key),plan.record);
+   tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
+   tx.create(ackRef,{actorUid:a.uid,hash,packingId:key,createdAt:now});
+   return {ok:true,packingId:key,deduplicated:false};
   });
  }
  async refundPrepared(a:CheckoutActor,saleId:string,key:string,reason:string){
