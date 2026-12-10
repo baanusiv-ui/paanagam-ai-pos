@@ -4,12 +4,15 @@ import { useBusinessOS } from '../store/BusinessOSContext';
 import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngine';
 import { DailyExpense, DenominationCount, FoodSafetyChecklistItem } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
+import { visibleSales } from '../utils/navigation';
 import { canViewFinancialSecrets } from '../utils/rbac';
 import { DocumentScannerButton } from './DocumentScannerModal';
 
-export const SalesRecordsModule: React.FC = () => {
+export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?: boolean }> = ({ initialBillId, openOnline }) => {
   const {
     activeShift,
+    sales,
+    sessionUser,
     selectedBranchId,
     onlineOrderRequests,
     acceptOnlineOrderRequest,
@@ -21,8 +24,12 @@ export const SalesRecordsModule: React.FC = () => {
 
   const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
 
-  const [subTab, setSubTab] = useState<'online' | 'refunds' | 'safety'>('refunds');
+  const [subTab, setSubTab] = useState<'bills' | 'online' | 'refunds' | 'safety'>(openOnline ? 'online' : 'bills');
   const [onlineMsg, setOnlineMsg] = useState('');
+  const [billQuery, setBillQuery] = useState('');
+  const [selectedBillId, setSelectedBillId] = useState(initialBillId || '');
+  const records = sessionUser ? visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid) : [];
+  const selectedBill = records.find(s => s.id === selectedBillId);
 
   // Food Safety Form State
   const [chillerTemp, setChillerTemp] = useState('');
@@ -80,12 +87,13 @@ export const SalesRecordsModule: React.FC = () => {
         <div>
           <h1 className="text-xl font-bold">Sales Records & Food Safety</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Incoming order review · Returns & Refunds · FSSAI CCP Checklists
+            Bill history · Incoming order review · Returns & Refunds · FSSAI CCP Checklists
           </p>
         </div>
         <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
           {(
             [
+              { id: 'bills', label: 'Bill History' },
               { id: 'online', label: `Online Orders (${pendingOnlineCount})` },
               { id: 'refunds', label: `Refunds Ledger (${returnRefunds.length})` },
               { id: 'safety', label: `Food Safety (${foodSafetyChecklists.length})` },
@@ -105,6 +113,24 @@ export const SalesRecordsModule: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {subTab === 'bills' && (
+        <div className="space-y-3">
+          <input type="search" aria-label="Search bill number" placeholder="Search bill number" value={billQuery} onChange={e => setBillQuery(e.target.value)} className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] p-2 bg-transparent" />
+          {selectedBill && <section className="rounded-xl border border-[#6B1D2F] p-4 space-y-2">
+            <div className="flex justify-between"><strong>{selectedBill.billNumber}</strong><span>{formatINR(selectedBill.totalPaise)}</span></div>
+            <p className="text-xs">{formatISTDate(selectedBill.createdAt)} · {selectedBill.paymentStatus}</p>
+            {selectedBill.items.map((item, index) => <p key={index} className="text-sm">{item.qty} × {item.name}</p>)}
+            <button type="button" onClick={() => setSelectedBillId('')} className="text-xs underline">Close bill details</button>
+          </section>}
+          <div className="space-y-2">{records.filter(s => s.billNumber.toLowerCase().includes(billQuery.trim().toLowerCase())).slice().sort((a,b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(s =>
+            <button key={s.id} type="button" onClick={() => setSelectedBillId(s.id)} className="w-full flex justify-between gap-2 rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] p-3 text-sm text-left">
+              <span>{s.billNumber} · {formatISTDate(s.createdAt)}</span><span>{formatINR(s.totalPaise)} · {s.paymentStatus}</span>
+            </button>)}</div>
+          {records.length === 0 && <p className="text-xs opacity-70">No accessible bills recorded.</p>}
+          <p className="text-xs opacity-70">Showing up to 100 latest matching bills. Search by bill number for older records.</p>
+        </div>
+      )}
 
       {subTab === 'online' && (
         <div className="space-y-4">

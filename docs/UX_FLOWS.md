@@ -10,3 +10,6 @@ Every flow must specify loading, empty, success, validation error, forbidden, ti
 
 ## Counter-only navigation scope (2026-12-10)
 Kitchen display, delivery management and service counter are excluded. The legacy `orders_kitchen` module key remains for compatibility but presents sales records, incoming-order review and food safety only. Existing refund and food safety records remain. A refund must explicitly confirm preparation never began and stock is usable before restoring NEW-state ingredient consumption; otherwise log wastage. No schema or deployment changes.
+
+## Navigation wiring follow-up
+Active screens grouped into ten current workspaces; recipes and production remain combined until separate production screens exist. Mobile shortcuts are permission-filtered. Home uses a compact branch-scoped IST sales overview; the existing advanced executive dashboard remains offline pending financial validation. Bill search selects the actual bill, and online-order alert opens the appropriate tab. Unsupported module IDs do not fall back to billing.

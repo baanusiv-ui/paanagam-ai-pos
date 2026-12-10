@@ -18,7 +18,6 @@ import {
   FileSpreadsheet,
   Globe,
   HardDrive,
-  Home,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -39,13 +38,14 @@ import {
   Sun,
   Truck,
   Users,
-  UtensilsCrossed,
   Wallet,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { DashboardOverview } from './components/DashboardOverview';
+import { getQuickModules, isNavigableModule, NAVIGABLE_MODULES, visibleSales } from './utils/navigation';
 import {
   FinanceAccountingModule,
   InvestmentAssetsModule,
@@ -81,7 +81,7 @@ import {
 import { labelModule, NAV_GROUPS, UI_COPY } from './i18n/translations';
 import { useBusinessOS } from './store/BusinessOSContext';
 import { ModuleId, UserRole } from './types/domain';
-import { canAccessModule, getAllowedModules } from './utils/rbac';
+import { canAccessModule } from './utils/rbac';
 
 const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   executive_dashboard: LayoutDashboard,
@@ -118,7 +118,7 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   system_admin: Settings,
 };
 
-function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.ReactNode {
+function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?: { billId?: string; online?: boolean; revision: number }): React.ReactNode {
   if (role && !canAccessModule(role, activeModule)) {
     return (
       <div className="p-8 text-center bg-white dark:bg-[#1D1716] rounded-2xl border border-red-200 dark:border-red-900 shadow-sm space-y-2">
@@ -132,11 +132,11 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
   }
   switch (activeModule) {
     case 'executive_dashboard':
-      return <PosBillingModule />;
+      return <DashboardOverview />;
     case 'pos_billing':
       return <PosBillingModule />;
     case 'orders_kitchen':
-      return <SalesRecordsModule />;
+      return <SalesRecordsModule key={salesFocus?.revision ?? 0} initialBillId={salesFocus?.billId} openOnline={salesFocus?.online} />;
     case 'shift_cash':
       return <ShiftCashModule />;
     case 'petty_cash':
@@ -184,7 +184,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
     case 'system_admin':
       return <BackupSelfHealingAdminModule mode="system_admin" />;
     default:
-      return <PosBillingModule />;
+      return <div role="status" className="p-6">This workspace is not available in the current navigation.</div>;
   }
 }
 
@@ -211,11 +211,15 @@ export default function App() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
-  const [expandedGroupId, setExpandedGroupId] = useState<string>('executive');
+  const [salesFocus, setSalesFocus] = useState<{ billId?: string; online?: boolean; revision: number }>({ revision: 0 });
+  const [expandedGroupId, setExpandedGroupId] = useState<string>('dashboard');
   const [pinnedModules, setPinnedModules] = useState<ModuleId[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_pinned_modules');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) return [...new Set(parsed.filter((id): id is ModuleId => typeof id === 'string' && NAVIGABLE_MODULES.has(id as ModuleId) && id !== 'orders_kitchen'))].slice(0, 6);
+      }
     } catch {
       // ignore
     }
@@ -232,8 +236,8 @@ export default function App() {
 
   // Ensure activeModule is authorized for the current user role
   useEffect(() => {
-    if (sessionUser && !canAccessModule(sessionUser.role, activeModule)) {
-      const allowed = getAllowedModules(sessionUser.role);
+    if (sessionUser && !isNavigableModule(sessionUser.role, activeModule)) {
+      const allowed = getQuickModules(sessionUser.role);
       if (allowed.length > 0) {
         setActiveModule(allowed[0]);
       }
@@ -288,7 +292,7 @@ export default function App() {
         })
       );
 
-    sales
+    visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid)
       .filter((s) => s.billNumber.toLowerCase().includes(q))
       .slice(0, 3)
       .forEach((s) =>
@@ -325,7 +329,7 @@ export default function App() {
       );
 
     return hits.filter((h) => canAccessModule(sessionUser.role, h.target)).slice(0, 6);
-  }, [globalQuery, sessionUser, products, sales, customers, recipes]);
+  }, [globalQuery, sessionUser, products, sales, customers, recipes, selectedBranchId]);
 
   if (!sessionUser) {
     return <AuthGate />;
@@ -342,7 +346,8 @@ export default function App() {
   const canOpenPos = canAccessModule(sessionUser.role, 'pos_billing');
   const pendingOnlineCount = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
 
-  const visiblePinned = pinnedModules.filter((m) => canAccessModule(sessionUser.role, m));
+  const visiblePinned = pinnedModules.filter((m) => isNavigableModule(sessionUser.role, m));
+  const quickModules = getQuickModules(sessionUser.role);
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white dark:bg-[#1D1716] border-r border-[#E6DDD0] dark:border-[#2E2422]">
@@ -416,6 +421,7 @@ export default function App() {
                 key={hit.id}
                 type="button"
                 onClick={() => {
+                  if (hit.target === 'orders_kitchen' && hit.id.startsWith('bill_')) setSalesFocus(prev => ({ billId: hit.id.slice(5), revision: prev.revision + 1 }));
                   setActiveModule(hit.target);
                   setGlobalQuery('');
                   setMobileNavOpen(false);
@@ -600,7 +606,7 @@ export default function App() {
             {pendingOnlineCount > 0 && canAccessModule(sessionUser.role, 'orders_kitchen') && (
               <button
                 type="button"
-                onClick={() => setActiveModule('orders_kitchen')}
+                onClick={() => { setSalesFocus(prev => ({ online: true, revision: prev.revision + 1 })); setActiveModule('orders_kitchen'); }}
                 className="hidden sm:flex items-center gap-1.5 rounded-lg bg-[#D99B26]/15 border border-[#D99B26]/40 px-2.5 py-1.5 text-xs font-semibold text-[#231917] dark:text-[#F7F1E8]"
               >
                 {pendingOnlineCount} Online Order(s)
@@ -623,30 +629,25 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {renderActiveModule(activeModule, sessionUser?.role)}
+          {renderActiveModule(activeModule, sessionUser?.role, salesFocus)}
         </main>
       </div>
 
       {/* Fixed Mobile Bottom Navigation Bar (44px+ touch targets) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white dark:bg-[#1D1716] border-t border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-5 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white dark:bg-[#1D1716] border-t border-[#E6DDD0] dark:border-[#2E2422] grid items-center px-1"
+        style={{ gridTemplateColumns: `repeat(${quickModules.length + 1}, minmax(0, 1fr))` }}
       >
-        {[
-          { id: 'executive_dashboard' as ModuleId, label: 'Home', icon: Home },
-          { id: 'pos_billing' as ModuleId, label: 'Billing', icon: CreditCard },
-          { id: 'shift_cash' as ModuleId, label: 'Cash', icon: Coins },
-          { id: 'recipes_production' as ModuleId, label: 'Recipes', icon: UtensilsCrossed },
-        ].map((item) => {
-          const allowed = canAccessModule(sessionUser.role, item.id);
-          const active = activeModule === item.id;
-          const Icon = item.icon;
+        {quickModules.map((id) => {
+          const active = activeModule === id;
+          const Icon = MODULE_ICONS[id] || Cpu;
           return (
             <button
-              key={item.id}
+              key={id}
               type="button"
-              disabled={!allowed}
-              onClick={() => setActiveModule(item.id)}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setActiveModule(id)}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium disabled:opacity-30 ${
                 active
                   ? 'text-[#6B1D2F] dark:text-[#EAB344] font-semibold'
@@ -654,7 +655,7 @@ export default function App() {
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
+              <span className="max-w-full truncate">{labelModule(id, language)}</span>
             </button>
           );
         })}

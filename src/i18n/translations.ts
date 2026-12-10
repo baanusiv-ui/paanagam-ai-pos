@@ -8,76 +8,16 @@ export interface NavGroup {
 }
 
 export const NAV_GROUPS: NavGroup[] = [
-  {
-    id: 'pos_cash',
-    en: 'Sales & Cash',
-    ta: 'விற்பனை & பணம்',
-    items: [
-      'pos_billing',
-      'orders_kitchen',
-      'shift_cash',
-      'petty_cash',
-      'daily_expenses',
-    ],
-  },
-  {
-    id: 'kitchen_sop',
-    en: 'Kitchen, Recipes & SOPs',
-    ta: 'சமையலறை & செய்முறை SOP',
-    items: ['recipes_production', 'menu_engineering'],
-  },
-  {
-    id: 'inventory',
-    en: 'Inventory & Procurement',
-    ta: 'சரக்கு & கொள்முதல்',
-    items: ['inventory', 'procurement', 'suppliers'],
-  },
-  {
-    id: 'customers_store',
-    en: 'Customers & Loyalty',
-    ta: 'வாடிக்கையாளர் & விசுவாசம்',
-    items: ['customers_loyalty'],
-  },
-  {
-    id: 'finance',
-    en: 'Finance & Accounting',
-    ta: 'நிதி & கணக்கியல்',
-    items: [
-      'finance_accounting',
-      'investment_assets',
-      'bank_reconciliation',
-      'reports',
-    ],
-  },
-  {
-    id: 'workforce',
-    en: 'Workforce & Staff',
-    ta: 'பணியாளர்',
-    items: ['employees_attendance'],
-  },
-  {
-    id: 'governance',
-    en: 'Governance & Integration',
-    ta: 'நிர்வாகம் & இணைப்பு மையம்',
-    items: [
-      'branch_management',
-      'franchise_management',
-      'integration_control',
-      'backup_recovery',
-      'self_healing',
-      'system_admin',
-    ],
-  },
-  {
-    id: 'executive',
-    en: 'AI & Marketing',
-    ta: 'AI & சந்தைப்படுத்தல்',
-    items: [
-      'ai_advisor',
-      'marketing_intelligence',
-      'google_analytics',
-    ],
-  },
+  { id: 'dashboard', en: 'Dashboard', ta: 'முகப்பு', items: ['executive_dashboard'] },
+  { id: 'sales', en: 'Sales & Billing', ta: 'விற்பனை & பில்லிங்', items: ['pos_billing', 'orders_kitchen', 'shift_cash'] },
+  { id: 'inventory', en: 'Inventory', ta: 'சரக்கு இருப்பு', items: ['inventory'] },
+  { id: 'purchases', en: 'Purchases', ta: 'கொள்முதல்', items: ['procurement', 'suppliers'] },
+  { id: 'recipes', en: 'Menu, Recipes & Production', ta: 'மெனு, செய்முறை & தயாரிப்பு', items: ['menu_engineering', 'recipes_production'] },
+  { id: 'customers', en: 'Customers', ta: 'வாடிக்கையாளர்கள்', items: ['customers_loyalty'] },
+  { id: 'finance', en: 'Finance', ta: 'நிதி', items: ['daily_expenses', 'petty_cash', 'finance_accounting', 'investment_assets', 'bank_reconciliation'] },
+  { id: 'operations', en: 'Operations', ta: 'செயல்பாடுகள்', items: ['employees_attendance'] },
+  { id: 'reports', en: 'Reports', ta: 'அறிக்கைகள்', items: ['reports'] },
+  { id: 'settings', en: 'Settings & Integrations', ta: 'அமைப்புகள் & இணைப்புகள்', items: ['branch_management', 'franchise_management', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin', 'ai_advisor', 'marketing_intelligence', 'google_analytics'] },
 ];
 
 export const MODULE_LABELS: Record<ModuleId, { en: string; ta: string }> = {

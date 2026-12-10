@@ -1,0 +1,30 @@
+import { describe, it, expect } from 'vitest';
+import { getQuickModules, isNavigableModule, istDateKey, NAVIGABLE_MODULES, visibleSales } from '../utils/navigation';
+import { UserRole, Sale } from '../types/domain';
+
+describe('POS navigation wiring', () => {
+  it('only offers active authorized workspaces for every role', () => {
+    const roles: UserRole[] = ['SUPER_ADMIN','OWNER','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER','ACCOUNTANT','INVENTORY_MANAGER','PURCHASE_MANAGER','MARKETING_MANAGER','CASHIER','KITCHEN_STAFF','HOUSEKEEPING_STAFF','MAINTENANCE_STAFF','AUDITOR','CUSTOMER'];
+    for (const role of roles) {
+      const ids = getQuickModules(role);
+      expect(ids.length).toBeLessThanOrEqual(4);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.every(id => isNavigableModule(role, id))).toBe(true);
+    }
+    expect(getQuickModules('CASHIER')[0]).toBe('pos_billing');
+    expect(getQuickModules('CASHIER')).not.toContain('executive_dashboard');
+    expect(getQuickModules('CUSTOMER')).toEqual(['customers_loyalty']);
+    expect(NAVIGABLE_MODULES.has('executive_dashboard')).toBe(true);
+  });
+  it('uses IST calendar dates across midnight', () => {
+    expect(istDateKey('2026-12-09T18:29:59Z')).toBe('2026-12-09');
+    expect(istDateKey('2026-12-09T18:30:00Z')).toBe('2026-12-10');
+    expect(istDateKey('invalid')).toBe('');
+  });
+  it('limits bill lookup to the branch and cashier', () => {
+    const rows = [{ id:'a', branchId:'b1', cashierUid:'u1' }, { id:'b', branchId:'b1', cashierUid:'u2' }, { id:'c', branchId:'b2', cashierUid:'u1' }] as Sale[];
+    expect(visibleSales(rows,'CASHIER','b1','ALL','u1').map(s=>s.id)).toEqual(['a']);
+    expect(visibleSales(rows,'BRANCH_MANAGER','b1','ALL','u1').map(s=>s.id)).toEqual(['a','b']);
+    expect(visibleSales(rows,'OWNER','b1','ALL','u1')).toHaveLength(3);
+  });
+});
