@@ -2801,11 +2801,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }
+    if (!params.lines.length || !Number.isFinite(params.discountPercent ?? 0) || (params.discountPercent ?? 0)<0 || (params.discountPercent ?? 0)>50 || !Number.isSafeInteger(params.loyaltyRedeemPaise ?? 0) || (params.loyaltyRedeemPaise ?? 0)<0) return {ok:false,error:'Invalid cart or discount. Percentage discount must be 0–50%.'};
     const calc = calculatePosTotals(
       params.lines,
       params.discountPercent ?? 0,
       params.loyaltyRedeemPaise ?? 0
     );
+    if(!Number.isSafeInteger(calc.totalPaise)||calc.totalPaise<=0) return {ok:false,error:'Zero-value or invalid bills require a separate reviewed complimentary workflow.'};
+    if(params.splits.some(s=>!Number.isSafeInteger(s.amountPaise)||s.amountPaise<=0)) return {ok:false,error:'Payment splits must contain positive integer paise.'};
     const splitCheck = validateSplitPayments(calc.totalPaise, params.splits);
     if (!splitCheck.valid) {
       return { ok: false, error: splitCheck.error };

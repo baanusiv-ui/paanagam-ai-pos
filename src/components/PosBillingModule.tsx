@@ -45,6 +45,7 @@ import {
   WhatsAppOutboxItem,
 } from '../types/domain';
 import { visibleSales } from '../utils/navigation';
+import { BillAdjustmentPanel } from './BillAdjustmentPanel';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
 
 export const PosBillingModule: React.FC = () => {
@@ -1140,6 +1141,7 @@ export const PosBillingModule: React.FC = () => {
               className="w-20 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-1 text-right font-mono-tabular"
             />
           </div>
+          {lines.length>0&&<BillAdjustmentPanel lines={lines}/>}
           <div className="space-y-1 text-sm">
             <div className="flex justify-between text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
               <span>Taxable Subtotal</span>

@@ -21,3 +21,5 @@ PO-linked GRN: demo partial/final receipt and invoice reconciliation, duplicate/
 Resale and pricing: demo product drafts, canonical supplier/ingredient validation, FEFO cost/availability preview, billing/public availability gate, branch-scoped purchase price history and regression tests. No live catalog or inventory mutation.
 
 Recipe planning: quantity scaling, branch stock shortfalls, guarded BOM costing and one-row versioned CSV worksheet import/export, regression tests and safer Master SOP import defaults. Native XLSX pending; no dependency or Firebase changes.
+
+Billing: fixed taxable discount and complimentary review planner, exact line allocation, independent approval validator, zero/invalid bill and split safeguards before stock mutation, regression tests. New modes are preview-only; persistent approval, tax treatment and posting pending.
