@@ -16,3 +16,6 @@ Active screens grouped into ten current workspaces; recipes and production remai
 
 ## Phase 0 workspace and access follow-up
 Eleven workspaces: separate Recipes and Production views reuse the existing BOM component and storage. One-item sidebar groups open directly. Sales tabs are role filtered; bill/refund lookups and incoming orders are branch filtered. Production staff retain food safety, not billing data. Delivery acceptance is disabled; historical records remain. Browser-side guards are not a substitute for Firebase/server authorization. Unverified workforce/facilities screens remain outside active navigation.
+
+## Consolidated physical stock review
+The prior direct shortage mutation is removed. Count eligible lots from a fixed branch snapshot, require reasons for variance, prepare an in-memory review package, and simulate independent approval without changing live stock. The pure planner rejects self-approval, stale lot fingerprints, surplus without verified source, and unknown cost; it produces lot-specific adjustments and balanced journal plans. Real draft persistence, submission, approval, authorization, idempotency and atomic posting remain gated on shared backend/Firebase integration. Historical counts remain readable. No live stock or configuration modified.

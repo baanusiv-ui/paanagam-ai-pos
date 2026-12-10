@@ -393,10 +393,6 @@ interface BusinessOSContextValue {
     reason: string;
     deductFromStock?: boolean;
   }) => Promise<{ ok: boolean; record?: WastageRecord; error?: string }>;
-  recordPhysicalStockCount: (params: {
-    ingredientId: string;
-    countedQtyBase: number;
-  }) => { ok: boolean; record?: PhysicalStockCount; error?: string };
   createDraftPurchaseOrder: (params: {
     supplierId: string;
     items: { ingredientId: string; qty: number; unitCostPaise: number }[];
@@ -2624,70 +2620,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     return { ok: true, record };
   });
-
-  const recordPhysicalStockCount: BusinessOSContextValue['recordPhysicalStockCount'] = ({
-    ingredientId,
-    countedQtyBase,
-  }) => {
-    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
-      return { ok: false, error: 'Unauthorized to record physical stock audit.' };
-    }
-    const ing = ingredients.find((i) => i.id === ingredientId);
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const refDay = new Date().toISOString().slice(0, 10);
-    const ingBatches = batches.filter(
-      (b) =>
-        b.branchId === branchId &&
-        b.ingredientId === ingredientId &&
-        isBatchEligibleForConsumption(b, branchId, refDay)
-    );
-    const systemQtyBase = Number(ingBatches.reduce((s, b) => s + b.remainingQty, 0).toFixed(4));
-    const varianceQtyBase = Number((countedQtyBase - systemQtyBase).toFixed(4));
-    const unitInfo = getIngredientUnitCostInfoFIFO(batches, branchId, ingredientId, refDay, ing);
-    const unitCost = unitInfo.unitCostPaise ?? 0;
-    const varianceCostPaise =
-      unitInfo.costed && unitInfo.unitCostPaise !== null
-        ? Math.round(Math.abs(varianceQtyBase) * unitCost)
-        : 0;
-
-    const count: PhysicalStockCount = {
-      id: `phy_${Date.now()}`,
-      branchId,
-      ingredientId,
-      systemQtyBase,
-      countedQtyBase,
-      varianceQtyBase,
-      varianceCostPaise,
-      countedByUid: sessionUser.uid,
-      countedAt: new Date().toISOString(),
-    };
-    setPhysicalCounts((prev) => [count, ...prev]);
-
-    if (varianceQtyBase < 0) {
-      const shortage = Math.abs(varianceQtyBase);
-      const consumed = consumeIngredientFIFO(batches, branchId, ingredientId, shortage, count.id, true, refDay);
-      setBatches(consumed.updatedBatches);
-      setStockMovements((prev) => [
-        {
-          id: `sm_adj_${Date.now()}`,
-          idempotencyKey: `AUDIT_ADJUST:${count.id}`,
-          branchId,
-          ingredientId,
-          movementType: 'ADJUSTMENT',
-          qtyDeltaBase: -shortage,
-          unitCostPaise: unitCost,
-          totalCostPaise: consumed.totalCostPaise || varianceCostPaise,
-          referenceId: count.id,
-          notes: 'Physical audit shrinkage adjustment',
-          actorUid: sessionUser.uid,
-          createdAt: count.countedAt,
-        },
-        ...prev,
-      ]);
-    }
-    recordAudit('PHYSICAL_STOCK_AUDIT', `Counted ${ingredientId}: sys=${systemQtyBase}, phys=${countedQtyBase}`);
-    return { ok: true, record: count };
-  };
 
   const createDraftPurchaseOrder: BusinessOSContextValue['createDraftPurchaseOrder'] = (params) => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
@@ -6298,8 +6230,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         updateBatchMetadata,
         expireBatchToWastage,
         recordWastage,
-        recordPhysicalStockCount,
-        createDraftPurchaseOrder,
+          createDraftPurchaseOrder,
         runBomAiAnalysis,
         resolveBomAiRecommendation,
         completePosSale,

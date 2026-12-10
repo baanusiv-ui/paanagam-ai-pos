@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { StockAuditWorkspace } from './StockAuditWorkspace';
 import { MasterSopImporterPanel } from './MasterSopImporterPanel';
 import { DocumentScannerButton } from './DocumentScannerModal';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -119,7 +120,6 @@ export const InventoryModule: React.FC = () => {
     softDeactivateIngredient,
     updateBatchStatus,
     expireBatchToWastage,
-    recordPhysicalStockCount,
     resolveMappingException,
     runDryRunMigration,
     applyInventoryMigration,
@@ -166,11 +166,6 @@ export const InventoryModule: React.FC = () => {
   // Migration UI State
   const [confirmMarkExpired, setConfirmMarkExpired] = useState(true);
   const [migrationStatusMsg, setMigrationStatusMsg] = useState('');
-
-  // Physical Audit State
-  const [auditIngId, setAuditIngId] = useState(ingredients[0]?.id || '');
-  const [countedQty, setCountedQty] = useState('');
-  const [auditFeedback, setAuditFeedback] = useState('');
 
   const referenceDateIso = useMemo(() => new Date().toISOString(), []);
 
@@ -503,23 +498,6 @@ export const InventoryModule: React.FC = () => {
       `CSV import completed: ${imported} added.${errors.length > 0 ? ` ${errors.length} rejected: ${errors.slice(0, 3).join(' | ')}` : ''}`
     );
     e.target.value = '';
-  };
-
-  const handleAuditSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = Number(countedQty);
-    if (Number.isNaN(val) || val < 0) return;
-    const res = recordPhysicalStockCount({ ingredientId: auditIngId, countedQtyBase: val });
-    if (!res.ok) {
-      setAuditFeedback(res.error || 'Failed to record count.');
-      return;
-    }
-    setAuditFeedback(
-      `Audit logged. Variance: ${res.record?.varianceQtyBase} units (${
-        canFinancial ? formatINR(res.record?.varianceCostPaise || 0) : 'Recorded'
-      }).`
-    );
-    setCountedQty('');
   };
 
   const filteredBatches = useMemo(() => {
@@ -1402,52 +1380,7 @@ export const InventoryModule: React.FC = () => {
       {/* 6. PHYSICAL AUDIT */}
       {tab === 'audit' && (
         <div className="space-y-5">
-          {canEditStock && (
-            <form
-              onSubmit={handleAuditSubmit}
-              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
-            >
-              <div className="sm:col-span-2">
-                <label className="block text-xs text-[#6B5D57] mb-1">Ingredient to Count</label>
-                <select
-                  value={auditIngId}
-                  onChange={(e) => setAuditIngId(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
-                >
-                  {ingredients
-                    .filter((i) => i.active !== false)
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name} (Eligible System: {stockByIngredient.get(i.id) ?? 0}{' '}
-                        {normalizeUnit(i.storageUnit || i.unit)})
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Physical Count (Storage Unit)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={countedQty}
-                  onChange={(e) => setCountedQty(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
-                />
-              </div>
-              <button
-                type="submit"
-                className="py-2 px-3 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center justify-center gap-1"
-              >
-                <ClipboardCheck className="w-3.5 h-3.5" /> Record Physical Audit
-              </button>
-              {auditFeedback && (
-                <div className="sm:col-span-4 text-xs text-[#1E4D3B] dark:text-[#6EE7B7]">
-                  {auditFeedback}
-                </div>
-              )}
-            </form>
-          )}
+          <StockAuditWorkspace />
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
             <h3 className="text-sm font-semibold mb-3">Physical Closing Stock Audit Log</h3>
@@ -1463,14 +1396,14 @@ export const InventoryModule: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-                {physicalCounts.length === 0 ? (
+                {physicalCounts.filter(c => c.branchId === branchId).length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-6 text-center text-[#6B5D57]">
                       No physical counts recorded yet for this shift.
                     </td>
                   </tr>
                 ) : (
-                  physicalCounts.map((c) => {
+                  physicalCounts.filter(c => c.branchId === branchId).map((c) => {
                     const ing = ingredients.find((i) => i.id === c.ingredientId);
                     return (
                       <tr key={c.id}>

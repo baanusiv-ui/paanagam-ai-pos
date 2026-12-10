@@ -11,3 +11,5 @@ Remove live kitchen display, KDS actions and receipt copy; keep sales records, i
 Navigation follow-up: compact dashboard, exact bill lookup, permission-filtered mobile shortcuts, grouped active workspaces and IST date regression tests. Existing advanced dashboard retained but not activated. No DB changes.
 
 Phase 0 follow-up: eleven workspaces, direct navigation, production-specific landing, scoped refund/order review and food safety actions, excluded delivery acceptance, navigation tests. No Firebase, secrets, deployment, or business feature migrations.
+
+Inventory audit: remove immediate physical-count stock mutation; add consolidated local review workspace and pure FEFO approval planner with regression tests. Live posting intentionally unavailable pending authenticated transactional persistence.
