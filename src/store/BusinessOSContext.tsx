@@ -226,6 +226,7 @@ import {
   canExecuteProduction,
 } from '../utils/rbac';
 import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales, istDateKey } from '../utils/navigation';
+import { ReceiptInput, PurchaseReceiptPlan, planPurchaseReceipt } from '../engines/purchaseReceiptEngine';
 import { SupplierInput, canDraftPurchase, canManageSupplier, createPurchaseDraft, transitionPurchase, validateSupplier, assertSupplierDeactivatable } from '../engines/procurementEngine';
 
 interface SessionUser {
@@ -284,6 +285,8 @@ interface BusinessOSContextValue {
   chartOfAccounts: Account[];
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
+  purchaseReceiptPlans: PurchaseReceiptPlan[];
+  recordDemoPurchaseReceipt: (poId:string,input:ReceiptInput) => {ok:boolean;plan?:PurchaseReceiptPlan;error?:string};
   customers: Customer[];
   assets: FixedAsset[];
   investments: InvestmentRecord[];
@@ -1028,6 +1031,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<JournalEntry[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [purchaseReceiptPlans,setPurchaseReceiptPlans] = useState<PurchaseReceiptPlan[]>([]);
+  const receiptPlansRef=useRef<PurchaseReceiptPlan[]>([]);
   const [customers, setCustomers] = useState<Customer[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_loyalty_ledger');
@@ -2664,6 +2669,21 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       const updated=transitionPurchase(po,next,{uid:sessionUser.uid,role:sessionUser.role,branchId:effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId)},new Date().toISOString(),reason);
       setPurchaseOrders(prev=>prev.map(x=>x.id===id?updated:x));
       return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+
+  const recordDemoPurchaseReceipt: BusinessOSContextValue['recordDemoPurchaseReceipt'] = (poId,input) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser) return {ok:false,error:'Shared authorized receipt posting is not connected.'};
+    try {
+      const po=purchaseOrders.find(x=>x.id===poId);
+      if(!po) throw Error('Order not found.');
+      const now=new Date().toISOString();
+      const plan=planPurchaseReceipt({id:crypto.randomUUID(),po,input,suppliers,ingredients,prior:receiptPlansRef.current,actor:{uid:sessionUser.uid,role:sessionUser.role,branchId:effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId)},day:istDateKey(now),now});
+      receiptPlansRef.current=[plan,...receiptPlansRef.current];
+      setPurchaseReceiptPlans(receiptPlansRef.current);
+      setPurchaseOrders(prev=>prev.map(x=>x.id===poId?plan.updatedOrder:x));
+      // Plans are separate from live stock, payables, cost snapshots and telemetry until atomic backend integration.
+      return {ok:true,plan};
     } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
   };
 
@@ -6206,6 +6226,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         chartOfAccounts,
         suppliers,
         purchaseOrders,
+      purchaseReceiptPlans,
+      recordDemoPurchaseReceipt,
         customers,
         assets,
         investments,
