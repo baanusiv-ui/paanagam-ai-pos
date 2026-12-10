@@ -546,6 +546,7 @@ export interface Sale {
   offlinePendingSync?: boolean;
   bomConsumptionTxId?: string;
   refundedAt?: string;
+  sharedRefundSummary?: {quantities:number[];netPaise:number;taxPaise:number;cogsPaise:number;tenders:Partial<Record<'CASH'|'UPI'|'CARD',number>>;count:number};
   cancellationReason?: string;
   preparationStateAtCancel?: KdsStatus;
   stockReversalApplied?: 'STOCK_RESTORED' | 'WASTAGE_LOGGED';

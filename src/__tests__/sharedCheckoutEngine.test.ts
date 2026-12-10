@@ -1,4 +1,6 @@
 import {describe,it,expect} from 'vitest';
+import {planSharedPartialRefund} from '../engines/sharedPartialRefund';
+import type {PartialRefundInput} from '../engines/sharedPartialRefund';
 import {submitSharedAdjustment,reviewSharedAdjustment} from '../engines/sharedAdjustmentApproval';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import {finishedInventoryDigest,assertFinishedInventoryDigest} from '../services/posInventoryBaseline';
@@ -132,5 +134,29 @@ describe('Independent fixed discount and complimentary review',()=>{
   const reviewed=reviewSharedAdjustment(free,manager,'APPROVE','',now);
   expect(reviewed.status).toBe('TAX_REVIEW_REQUIRED');expect(reviewed.quote.totalPaise).toBeNull();
   expect(()=>planSharedCheckout({...args,input:{...cart,adjustmentApprovalId:'free',payments:[]},adjustmentReview:reviewed})).toThrow();
+ });
+});
+
+describe('Cumulative partial refund settlement',()=>{
+ const manager={uid:'m',role:'BRANCH_MANAGER' as const,branchId:'b',name:'Manager'};
+ const original=planSharedCheckout(args);
+ const first:PartialRefundInput={lines:[{index:0,qty:1}],settlements:[{method:'CASH',amountPaise:500,reference:'drawer-1'},{method:'UPI',amountPaise:445,reference:'upi-1'}],reason:'Discarded return',disposition:'DISCARDED_NO_RESTOCK'};
+ it('conserves original item values, payment methods and COGS across repeated refunds',()=>{
+  const a=planSharedPartialRefund('rf1',original.sale,original.journals,manager,first,now);
+  expect(a.record.totalPaise).toBe(945);expect(a.record.taxPaise).toBe(45);expect(a.record.cogsPaise).toBe(20);expect(a.sale.paymentStatus).toBe('PAID');expect(a.sale.sharedRefundSummary?.quantities).toEqual([1]);
+  const b=planSharedPartialRefund('rf2',a.sale,original.journals,manager,{...first,settlements:[{method:'CASH',amountPaise:500,reference:'drawer-2'},{method:'UPI',amountPaise:445,reference:'upi-2'}]},now);
+  expect(b.sale.paymentStatus).toBe('REFUNDED');expect(b.sale.sharedRefundSummary?.netPaise).toBe(1800);expect(b.sale.sharedRefundSummary?.taxPaise).toBe(90);expect(b.sale.sharedRefundSummary?.cogsPaise).toBe(40);expect(b.sale.sharedRefundSummary?.tenders).toEqual({CASH:1000,UPI:890});
+  expect([...a.journals,...b.journals].every(j=>j.totalDebitPaise===j.totalCreditPaise)).toBe(true);
+  expect(()=>planSharedPartialRefund('rf3',b.sale,original.journals,manager,first,now)).toThrow();
+  expect(()=>planSharedPreparedRefund(a.sale,original.journals,manager,'Duplicate full refund',now)).toThrow();
+ });
+ it('rejects over-quantity, unsupported tender, missing reference, incorrect settlement and unauthorized manager',()=>{
+  expect(()=>planSharedPartialRefund('r',original.sale,original.journals,manager,{...first,lines:[{index:0,qty:3}]},now)).toThrow();
+  expect(()=>planSharedPartialRefund('r',original.sale,original.journals,manager,{...first,settlements:[{method:'CARD',amountPaise:945,reference:'x'}]},now)).toThrow();
+  expect(()=>planSharedPartialRefund('r',original.sale,original.journals,manager,{...first,settlements:[{method:'CASH',amountPaise:945,reference:''}]},now)).toThrow();
+  expect(()=>planSharedPartialRefund('r',original.sale,original.journals,manager,{...first,settlements:[{method:'CASH',amountPaise:944,reference:'x'}]},now)).toThrow();
+  expect(()=>planSharedPartialRefund('r',original.sale,original.journals,actor,first,now)).toThrow();
+  const a=planSharedPartialRefund('r',original.sale,original.journals,manager,{...first,settlements:[{method:'CASH',amountPaise:945,reference:'x'}]},now);
+  expect(()=>planSharedPartialRefund('r2',a.sale,original.journals,manager,first,now)).toThrow();
  });
 });

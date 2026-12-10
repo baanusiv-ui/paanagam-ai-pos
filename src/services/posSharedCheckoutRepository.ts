@@ -8,6 +8,8 @@ import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine'
 import {submitSharedAdjustment,reviewSharedAdjustment} from '../engines/sharedAdjustmentApproval';
 import type {AdjustmentCart,SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
 import type {BillAdjustment} from '../engines/billAdjustmentEngine';
+import {planSharedPartialRefund} from '../engines/sharedPartialRefund';
+import type {PartialRefundInput} from '../engines/sharedPartialRefund';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
 import {canExecuteProduction} from '../utils/rbac';
@@ -135,6 +137,26 @@ export class PosSharedCheckoutRepository{
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    tx.create(ackRef,{actorUid:a.uid,hash,packingId:key,createdAt:now});
    return {ok:true,packingId:key,deduplicated:false};
+  });
+ }
+ async refundPartial(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput){
+  this.assertRehearsal();
+  if(!id(saleId)||!id(key)||!input||Buffer.byteLength(JSON.stringify(input),'utf8')>32000)throw Error('Invalid refund command.');
+  const hash=digest([saleId,input]),now=new Date().toISOString();
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Refund command conflict.');return {ok:true,saleId,refundId:key,deduplicated:true};}
+   const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
+   if(!snap.exists)throw Error('Sale not found.');
+   const sale=snap.data() as Sale;
+   const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
+   const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
+   tx.set(saleRef,plan.sale);
+   for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
+   tx.create(root.collection('refundRecords').doc(key),plan.record);
+   tx.create(ackRef,{actorUid:a.uid,hash,saleId,refundId:key,createdAt:now});
+   return {ok:true,saleId,refundId:key,deduplicated:false};
   });
  }
  async refundPrepared(a:CheckoutActor,saleId:string,key:string,reason:string){

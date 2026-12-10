@@ -47,3 +47,5 @@ Shared packing rehearsal: whole untouched lot, one pack per sale unit, approved 
 Shared checkout rehearsal: provenance-verified semi-finished lots, stocked-only BOM mode, fail-closed shortage and separate production inventory COGS credit. Legacy BOM fallback unchanged; no live activation.
 
 Emulator-only fixed adjustment request/review and single-use checkout posting with canonical cart and price binding, independent manager approval and expiry; complimentary review remains tax-gated.
+
+Partial refund rehearsal: original line and cumulative tender caps, exact integer GST/COGS allocation, discard-only disposition, persistent refund ledger record and atomic acknowledgement. No payment execution or production enablement.

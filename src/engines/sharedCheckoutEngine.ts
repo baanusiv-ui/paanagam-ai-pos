@@ -97,7 +97,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  return {sale,batches:next,movements,journals,finishedLots};
 }
 export function planSharedPreparedRefund(sale:Sale,originalJournals:JournalEntry[],actor:CheckoutActor,reason:string,now:string){
- if(!actor.uid||!canApprovePurchase(actor.role)||actor.branchId!==sale.branchId||sale.paymentStatus!=='PAID'||!reason.trim()||reason.length>500)throw Error('Authorized manager, paid bill and refund reason required.');
+ if(!actor.uid||!canApprovePurchase(actor.role)||actor.branchId!==sale.branchId||sale.paymentStatus!=='PAID'||sale.sharedRefundSummary||!reason.trim()||reason.length>500)throw Error('Authorized manager, paid bill and refund reason required.');
  const revenue=originalJournals.find(j=>j.id==='je_sale_'+sale.id);
  if(!revenue||revenue.branchId!==sale.branchId||revenue.referenceId!==sale.billNumber||revenue.totalDebitPaise!==sale.totalPaise||revenue.totalCreditPaise!==sale.totalPaise)throw Error('Original settled journal required.');
  const journal=createBalancedJournalEntry({id:'je_refund_'+sale.id,branchId:sale.branchId,referenceId:sale.billNumber,narration:'Full refund '+sale.billNumber,postedBy:actor.uid,lines:revenue.lines.map(l=>({...l,debitPaise:l.creditPaise,creditPaise:l.debitPaise}))});
