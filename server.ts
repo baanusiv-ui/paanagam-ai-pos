@@ -9,7 +9,7 @@ import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
 import { PosSharedCheckoutRepository } from './src/services/posSharedCheckoutRepository';
-import { sharedRehearsalEnabled, assertRehearsalSession } from './src/services/sharedRehearsalGate';
+import { sharedRehearsalEnabled, assertRehearsalSession, approvedPostingKey } from './src/services/sharedRehearsalGate';
 import { PosStockAuditRepository } from './src/services/posStockAuditRepository';
 import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
 import type { UserRole } from './src/types/domain';
@@ -867,6 +867,47 @@ app.post('/api/pos/stock-audit/commands',async(req:Request,res:Response)=>{
 
 // Explicit development-only transport. Never allow live writes through this route.
 app.use('/api/pos/rehearsal',requireProtectedAuth);
+// Dedicated rehearsal routes do not fall through to production procurement or audit routes.
+for(const resource of ['procurement','stock-audit'] as const){
+ const route='/api/pos/rehearsal/'+resource;
+ app.get(route,async(req:Request,res:Response)=>{
+  res.setHeader('Cache-Control','no-store');
+  if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+  let claims;
+  try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.query.branchId??''));}
+  catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+  try{
+   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId},db=createFirestoreOutboxClient();
+   const data=resource==='procurement'?await new PosProcurementRepository(db).read(actor):await new PosStockAuditRepository(db).read(actor);
+   res.json({ok:true,...data});
+  }catch(e){respondProcurementError(res,e);}
+ });
+ app.post(route+'/commands',async(req:Request,res:Response)=>{
+  res.setHeader('Cache-Control','no-store');
+  if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+  let claims;
+  try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.body?.branchId??''));}
+  catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+  const command=req.body?.command,key=req.body?.idempotencyKey;
+  if(!command||typeof command!=='object'||Array.isArray(command)||typeof key!=='string'||Buffer.byteLength(JSON.stringify(command),'utf8')>64000){res.status(400).json({error:'Invalid rehearsal command.'});return;}
+  try{
+   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId},db=createFirestoreOutboxClient();
+   if(resource==='procurement'){
+    const repo=new PosProcurementRepository(db);
+    if(command.kind==='POST_APPROVED'){
+     const ack=await repo.postApprovedReceipt(actor,approvedPostingKey('receipt',command.id),command.id);
+     res.json(ack);return;
+    }
+    res.json(await repo.execute(actor,key,command));return;
+   }
+   const repo=new PosStockAuditRepository(db);
+   if(command.kind==='POST_APPROVED'){
+    res.json(await repo.postApprovedAudit(actor,approvedPostingKey('audit',command.id),command.id));return;
+   }
+   res.json(await repo.execute(actor,key,command));
+  }catch(e){respondProcurementError(res,e);}
+ });
+}
 app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
  res.setHeader('Cache-Control','no-store');
  if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}

@@ -67,6 +67,8 @@ import {
   PettyCashModule,
   ShiftCashModule,
 } from './components/OperationsModules';
+import { LiveProcurementWorkspace } from './components/LiveProcurementWorkspace';
+import { LiveStockAuditWorkspace } from './components/LiveStockAuditWorkspace';
 import { SharedCheckoutRehearsal } from './components/SharedCheckoutRehearsal';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
@@ -135,7 +137,10 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
   // Rehearsal builds must not silently switch to the browser-local transaction writers.
   if(import.meta.env.VITE_POS_SHARED_REHEARSAL==='true'){
     if(!import.meta.env.DEV)return <p>Shared checkout rehearsal is unavailable in production builds.</p>;
-    return activeModule==='pos_billing'?<SharedCheckoutRehearsal/>:<p>Legacy module disabled in shared checkout rehearsal. Select Sales &amp; Billing.</p>;
+    if(activeModule==='pos_billing')return <SharedCheckoutRehearsal/>;
+    if(activeModule==='procurement'||activeModule==='suppliers')return <LiveProcurementWorkspace mode={activeModule} rehearsal/>;
+    if(activeModule==='inventory')return <LiveStockAuditWorkspace rehearsal/>;
+    return <p>Legacy module disabled in shared transaction rehearsal. Select Billing, Purchases, Suppliers or Inventory according to your role.</p>;
   }
   switch (activeModule) {
     case 'executive_dashboard':

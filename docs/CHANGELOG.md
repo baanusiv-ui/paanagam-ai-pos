@@ -57,3 +57,5 @@ Emulator-only direct BOM production posting, exact checkout acknowledgement reco
 Separate encrypted immutable offline checkout intent storage and scoped recovery/replay contract, explicit unacknowledged retry, price snapshot validation, emulator concurrency test and legacy-outbox warning. No live queue activation.
 
 Explicit emulator-only checkout HTTP transport and isolated development workspace using canonical server shift/catalog, persisted command before submit, manual recovery and fail-closed no legacy fallback. Gate tests; live activation prohibited.
+
+Reuse shared purchase and stock review interfaces in development-only emulator rehearsal. Add guarded receipt and audit posting routes and original-reviewer posting controls with stable server command IDs. Preserve production review-only endpoints.

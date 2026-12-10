@@ -5,3 +5,9 @@ export function assertRehearsalSession(claims:{kind:string;scopes:string[];sub:s
  if(!claims||claims.kind!=='SCOPED_SESSION'||!claims.scopes.includes('pos:human')||!claims.sub||!branchId||branchId==='ALL'||claims.branchId!==branchId)throw Error('Verified human staff session and assigned outlet required.');
  return claims;
 }
+
+// Posting targets already have a durable server identity. A refresh must not invent a new command ID.
+export function approvedPostingKey(kind:'receipt'|'audit',recordId:unknown){
+ if(typeof recordId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(recordId))throw Error('Invalid approved posting record.');
+ return 'post-'+kind+'-'+recordId;
+}

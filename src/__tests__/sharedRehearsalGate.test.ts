@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {sharedRehearsalEnabled,assertRehearsalSession} from '../services/sharedRehearsalGate';
+import {sharedRehearsalEnabled,assertRehearsalSession,approvedPostingKey} from '../services/sharedRehearsalGate';
 describe('Shared checkout HTTP rehearsal isolation',()=>{
  it('requires explicit flag and emulator and denies production regardless of flag',()=>{
   const env={NODE_ENV:'development',FIRESTORE_EMULATOR_HOST:'localhost:8080',POS_SHARED_REHEARSAL_ENABLED:'true'};
@@ -14,5 +14,15 @@ describe('Shared checkout HTTP rehearsal isolation',()=>{
   expect(()=>assertRehearsalSession({...c,scopes:['*']},'b')).toThrow();
   expect(()=>assertRehearsalSession(c,'other')).toThrow();
   expect(()=>assertRehearsalSession({...c,kind:'SERVICE_TOKEN'},'b')).toThrow();
+ });
+});
+
+describe('Approved posting identity',()=>{
+ it('uses deterministic distinct server keys and rejects invalid record IDs',()=>{
+  expect(approvedPostingKey('receipt','r-1')).toBe('post-receipt-r-1');
+  expect(approvedPostingKey('audit','r-1')).not.toBe(approvedPostingKey('receipt','r-1'));
+  expect(()=>approvedPostingKey('receipt','a/b')).toThrow();
+  expect(()=>approvedPostingKey('audit',undefined)).toThrow();
+  expect(()=>approvedPostingKey('receipt','x'.repeat(101))).toThrow();
  });
 });
