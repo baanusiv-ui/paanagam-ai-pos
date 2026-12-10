@@ -30,7 +30,8 @@ jobs:
         run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only firestore "npm test"
 
   browser-storage:
-    runs-on: ubuntu-latest
+    # Playwright 1.56.1 does not support the Ubuntu 26.04 hosted image.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read

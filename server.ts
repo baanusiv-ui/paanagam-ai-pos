@@ -920,6 +920,8 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
   if(action==='DAILY_REPORT'){res.json({ok:true,report:await repo.dailyReport(actor,String(input?.day??''))});return;}
+  if(action==='SETTLEMENT_CONTEXT'){res.json({ok:true,...await repo.settlementContext(actor)});return;}
+  if(action==='ATTRIBUTE_REFUND_DRAWER'){res.json(await repo.attributeDrawer(actor,input?.refundId,input?.shiftId,input?.evidenceRef));return;}
   if(action==='SHIFT_REVIEW_CONTEXT'){res.json({ok:true,shifts:await repo.shiftReviewContext(actor)});return;}
   if(action==='SUBMIT_BLIND_COUNT'){res.json(await repo.submitBlindShiftCount(actor,input?.shiftId,input?.countedSalesCashPaise));return;}
   if(action==='ADJUSTMENT_CONTEXT'){res.json({ok:true,reviews:await repo.adjustmentContext(actor)});return;}

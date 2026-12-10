@@ -18,6 +18,8 @@ import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
 import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
 import {normalizeUnit} from '../engines/unitConversionEngine';
+import {cashRefundAmount,refundWithinDrawer,planDrawerAttribution,validateDrawerAttributions,drawerReview} from '../engines/sharedSettlementReview';
+import type {DrawerAttribution} from '../engines/sharedSettlementReview';
 import {dailySharedReport,reconcileSharedLedger,shiftSharedReview} from '../engines/sharedLedgerReport';
 import type {LedgerRefund} from '../engines/sharedLedgerReport';
 import {canViewFinancialSecrets,canAccessModule,canExecuteProduction} from '../utils/rbac';
@@ -25,7 +27,7 @@ import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
-// Not wired to a public or private HTTP route. Only emulator rehearsal may mutate this ledger.
+// Exposed only by explicitly gated authenticated emulator rehearsal routes.
 // The read-only cutover manifest is never promoted or changed in a real project.
 export class PosSharedCheckoutRepository{
  constructor(private db:Firestore){}
@@ -184,6 +186,36 @@ export class PosSharedCheckoutRepository{
   this.assertRehearsal();
   if(!canViewFinancialSecrets(a.role)||!canAccessModule(a.role,'reports'))throw Error('Financial report permission required.');
   return this.db.runTransaction(async tx=>{await this.auth(tx,a);const l=await this.reportingLedger(tx,a.branchId);return dailySharedReport(a.branchId,day,l.sales,l.refunds,l.journals);});
+ }
+ async settlementContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canViewFinancialSecrets(a.role)||!canAccessModule(a.role,'shift_cash'))throw Error('Settlement review permission required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const ledger=await this.reportingLedger(tx,a.branchId);
+   reconcileSharedLedger(a.branchId,ledger.sales,ledger.refunds,ledger.journals);
+   const root=this.db.collection('posInventory').doc(a.branchId),snap=await tx.get(root.collection('drawerAttributions').limit(1001)),sd=await tx.get(this.db.collection('shifts').where('branchId','==',a.branchId).limit(201));
+   if(snap.size>1000||sd.size>200)throw Error('Settlement review capacity exceeded.');
+   const rows=snap.docs.map(d=>d.data() as DrawerAttribution),shifts=sd.docs.map(d=>({...d.data(),id:d.id} as Shift));
+   validateDrawerAttributions(a.branchId,ledger.refunds,shifts,rows);
+   return {pendingRefunds:ledger.refunds.filter(r=>cashRefundAmount(r)>0&&!rows.some(x=>x.refundId===r.id)).map(r=>({id:r.id,saleId:r.saleId,createdAt:r.createdAt,cashPaise:cashRefundAmount(r),eligibleShifts:shifts.filter(s=>refundWithinDrawer(r,s)).map(s=>({id:s.id,cashierUid:s.cashierUid,canReview:canApproveAdjustment(a.role)&&r.actorUid!==a.uid&&s.cashierUid!==a.uid}))})),attributions:rows,drawers:shifts.map(s=>({shiftId:s.id,...drawerReview(s,ledger.sales,ledger.refunds,rows)})),pettyCashStatus:'SOURCE_RECONCILIATION_REQUIRED',bankStatus:'STATEMENT_AND_PROVIDER_EVIDENCE_REQUIRED',finalSettlementAllowed:false};
+  });
+ }
+ async attributeDrawer(a:CheckoutActor,refundId:string,shiftId:string,evidenceRef:string){
+  this.assertRehearsal();
+  if(!id(refundId)||!id(shiftId)||!canApproveAdjustment(a.role)||typeof evidenceRef!=='string')throw Error('Invalid drawer review.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('drawerAttributions').doc(refundId),prior=await tx.get(ref);
+   if(prior.exists){const r=prior.data()!;if(r.reviewerUid!==a.uid||r.shiftId!==shiftId||r.evidenceRef!==evidenceRef.trim())throw Error('Refund drawer already attributed; independent correction required.');return {ok:true,refundId,deduplicated:true};}
+   const ledger=await this.reportingLedger(tx,a.branchId);reconcileSharedLedger(a.branchId,ledger.sales,ledger.refunds,ledger.journals);
+   const r=ledger.refunds.find(x=>x.id===refundId),sd=await tx.get(this.db.collection('shifts').doc(shiftId));
+   if(!r||!sd.exists)throw Error('Refund or paying shift not found.');
+   const row=planDrawerAttribution(a,r,{...sd.data(),id:sd.id} as Shift,evidenceRef,new Date().toISOString());
+   // Attribution links an existing cash reversal; it must never post a second financial journal.
+   tx.create(ref,row);
+   return {ok:true,refundId,deduplicated:false};
+  });
  }
  async shiftReviewContext(a:CheckoutActor){
   this.assertRehearsal();

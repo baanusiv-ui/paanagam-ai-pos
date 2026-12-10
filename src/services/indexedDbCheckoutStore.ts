@@ -15,7 +15,11 @@ async function openDb(){
 async function deviceKey(db:IDBDatabase,allowCreate:boolean){
  const found=await req(db.transaction('keys','readonly').objectStore('keys').get(KEY)) as CryptoKey|undefined;
  if(found){if(found.extractable||found.algorithm.name!=='AES-GCM'||!found.usages.includes('encrypt')||!found.usages.includes('decrypt'))throw Error('Invalid device key.');return found;}
- if(!allowCreate||await req(db.transaction('commands','readonly').objectStore('commands').count())>0)throw Error('Device key missing; preserve records for reconciliation.');
+ if(!allowCreate)throw Error('Device key missing; preserve records for reconciliation.');
+ if(await req(db.transaction('commands','readonly').objectStore('commands').count())>0){
+  // Another tab may have committed the key and its first command since our first read.
+  return deviceKey(db,false);
+ }
  const candidate=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
  const t=db.transaction('keys','readwrite'),completion=done(t);
  t.objectStore('keys').add(candidate,KEY);

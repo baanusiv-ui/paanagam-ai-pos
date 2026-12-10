@@ -67,3 +67,5 @@ Wire cashier adjustment requests and approved-cart checkout, manager sales revie
 Shared daily refund-date financial report and scoped blind-count shift review with journal reconciliation, role guards, original tender summaries and final settlement gate. No live closure or statutory reporting.
 
 Rehearsal navigation and legacy background isolation, verified-session-only mode, encrypted storage integrity checks and real Chromium IndexedDB recovery CI gate. No live changes.
+
+Pin browser CI runner to Ubuntu 24.04; harden concurrent device key recovery. Add independent emulator cash-refund drawer attribution and scoped settlement review, with closure and external settlement still gated.

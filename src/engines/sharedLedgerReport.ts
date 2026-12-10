@@ -1,7 +1,7 @@
 import type {Sale,JournalEntry,Shift} from '../types/domain';
 import {istDateKey} from '../utils/navigation';
 import {checkOriginal} from './sharedPartialRefund';
-export type LedgerRefund={id:string;saleId:string;branchId:string;createdAt:string;netPaise:number;taxPaise:number;totalPaise:number;cogsPaise:number;settlements:{method:'CASH'|'UPI'|'CARD';amountPaise:number}[]};
+export type LedgerRefund={id:string;saleId:string;branchId:string;createdAt:string;actorUid?:string;netPaise:number;taxPaise:number;totalPaise:number;cogsPaise:number;settlements:{method:'CASH'|'UPI'|'CARD';amountPaise:number}[]};
 const methods=['CASH','UPI','CARD'] as const;
 const money=(n:unknown)=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0;
 const sums=()=>({CASH:0,UPI:0,CARD:0});
