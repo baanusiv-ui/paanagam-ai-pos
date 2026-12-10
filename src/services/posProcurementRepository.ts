@@ -1,14 +1,16 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Firestore,Transaction} from 'firebase-admin/firestore';
-import type {Ingredient,PurchaseOrder,Supplier,UserRole} from '../types/domain';
+import type {Ingredient,PurchaseOrder,Supplier,UserRole,PurchaseBatch} from '../types/domain';
 import {canAccessModule,canManageWastageAndStock} from '../utils/rbac';
 import {assertSupplierDeactivatable,canDraftPurchase,canManageSupplier,canApprovePurchase,createPurchaseDraft,transitionPurchase,validateSupplier} from '../engines/procurementEngine';
 import {planPurchaseReceipt} from '../engines/purchaseReceiptEngine';
 import type {PurchaseReceiptPlan,ReceiptInput} from '../engines/purchaseReceiptEngine';
+import {assertInventoryBaseline,reconcileInventoryBaseline} from './posInventoryBaseline';
+import type {InventoryBaselineManifest} from './posInventoryBaseline';
 import {istDateKey} from '../utils/navigation';
 export class ProcurementError extends Error {constructor(public status:number,message:string){super(message);}}
 type Actor={uid:string;role:UserRole;branchId:string};
-export type ReceiptReview={id:string;poId:string;invoiceKey:string;invoiceNumber:string;totalPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED';reviewedBy?:string;reviewedAt?:string;reason?:string;plan:PurchaseReceiptPlan};
+export type ReceiptReview={id:string;poId:string;invoiceKey:string;invoiceNumber:string;totalPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED'|'POSTED';postedAt?:string;postedBy?:string;reviewedBy?:string;reviewedAt?:string;reason?:string;plan:PurchaseReceiptPlan};
 type State={suppliers:Supplier[];orders:PurchaseOrder[];revision:number;receiptReviews?:ReceiptReview[]};
 function parseReceipt(raw:unknown):ReceiptInput {
  const c=object(raw);
@@ -56,7 +58,7 @@ export function applyProcurementCommand(state:State,raw:unknown,actor:Actor,ingr
   const po=orders.find(o=>o.id===recordId);
   if(!po) return fail(404,'Order not found.');
   if(c.next!=='SUBMITTED'&&c.next!=='APPROVED'&&c.next!=='ORDERED'&&c.next!=='CANCELLED')return fail(400,'Unsupported transition.');
-  if(c.next==='CANCELLED'&&receiptReviews.some(r=>r.poId===po.id&&r.status!=='REJECTED'))fail(409,'Resolve receipt review before cancelling the PO.');
+  if(c.next==='CANCELLED'&&receiptReviews.some(r=>r.poId===po.id&&r.status!=='REJECTED'&&r.status!=='POSTED'))fail(409,'Resolve receipt review before cancelling the PO.');
   const updated=transitionPurchase(po,c.next,actor,now,str(c.reason??'',500));
   orders=orders.map(o=>o.id===recordId?updated:o);
  }else if(kind==='SUBMIT_RECEIPT_REVIEW'){
@@ -64,8 +66,8 @@ export function applyProcurementCommand(state:State,raw:unknown,actor:Actor,ingr
   const poId=validId(c.poId)?c.poId:fail(400,'Invalid purchase order ID.');
   const po=orders.find(o=>o.id===poId);
   if(!po)return fail(404,'Purchase order not found.');
-  if(receiptReviews.some(r=>r.poId===poId&&r.status!=='REJECTED'))fail(409,'This order already has an unposted receipt review.');
-  const plan=planPurchaseReceipt({id,po,input:parseReceipt(c.input),suppliers,ingredients,prior:[],actor,day:istDateKey(now),now});
+  if(receiptReviews.some(r=>r.poId===poId&&r.status!=='REJECTED'&&r.status!=='POSTED'))fail(409,'This order already has an unposted receipt review.');
+  const plan=planPurchaseReceipt({id,po,input:parseReceipt(c.input),suppliers,ingredients,prior:receiptReviews.filter(r=>r.status==='POSTED').map(r=>r.plan),actor,day:istDateKey(now),now});
   if(receiptReviews.some(r=>r.invoiceKey===plan.invoiceKey&&r.status!=='REJECTED'))fail(409,'Invoice already has an active receipt review.');
   receiptReviews=[{id,poId,invoiceKey:plan.invoiceKey,invoiceNumber:plan.invoiceNumber,totalPaise:plan.totalPaise,receivedBy:actor.uid,status:'SUBMITTED',plan},...receiptReviews];
  }else if(kind==='REVIEW_RECEIPT'){
@@ -103,6 +105,51 @@ export class PosProcurementRepository{
    const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)).filter(i=>i.active!==false).map(i=>({id:i.id,name:i.name,unit:i.unit,storageUnit:i.storageUnit??i.unit,perishable:i.perishable===true,active:i.active!==false}));
    const state=snap.exists?snap.data() as State:empty();
    return {...state,receiptReviews:(state.receiptReviews??[]).map(({plan,...r})=>({...r,netPaise:plan.netPaise,taxPaise:plan.taxPaise,lines:plan.lines})),ingredients};
+  });
+ }
+ // Not exposed by the procurement HTTP command route. Rehearsal only.
+ async postApprovedReceipt(actor:Actor,key:string,reviewId:string){
+  if(!process.env.FIRESTORE_EMULATOR_HOST||process.env.NODE_ENV==='production')fail(503,'Inventory posting requires emulator rehearsal.');
+  if(!validId(key)||!validId(reviewId)||!canApprovePurchase(actor.role))fail(403,'Authorized receipt posting required.');
+  const now=new Date().toISOString(),day=istDateKey(now);
+  return this.db.runTransaction(async tx=>{
+   await this.authorize(tx,actor);
+   const root=this.root(actor),inventory=this.db.collection('posInventory').doc(actor.branchId),ackRef=root.collection('receiptPostingCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const a=ack.data()!;if(a.actorUid!==actor.uid||a.reviewId!==reviewId)fail(409,'Receipt posting command conflict.');return {ok:true,reviewId,deduplicated:true};}
+   const s=await tx.get(root),state=s.data() as State|undefined;
+   if(!state)return fail(404,'Procurement records missing.');
+   const reviews=state.receiptReviews??[],review=reviews.find(r=>r.id===reviewId);
+   if(!review||review.status!=='APPROVED_PENDING_POSTING'||review.reviewedBy!==actor.uid||review.receivedBy===actor.uid||!review.reviewedAt)return fail(409,'Original independent reviewer and approved unposted receipt required.');
+   const receiver=await tx.get(this.db.collection('users').doc(review.receivedBy));
+   const ru=receiver.data();
+   if(!ru||ru.uid!==review.receivedBy||ru.active!==true||ru.branchId!==actor.branchId||!canAccessModule(ru.role as UserRole,'procurement')||!canManageWastageAndStock(ru.role as UserRole))return fail(403,'Original receiver authorization changed.');
+   const po=state.orders.find(o=>o.id===review.poId),supplier=state.suppliers.find(s=>s.id===po?.supplierId);
+   if(!po||!supplier||po.branchId!==actor.branchId)return fail(409,'Approved PO or supplier no longer available.');
+   const manifest=await tx.get(inventory),master=await tx.get(this.db.collection('ingredients').limit(501)),stock=await tx.get(inventory.collection('lots').limit(1001));
+   if(master.size>500||stock.size>1000)return fail(409,'Inventory exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=stock.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),m=manifest.data() as InventoryBaselineManifest|undefined;
+   assertInventoryBaseline(m,actor.branchId,ingredients,batches);
+   // Only ordinary purchased lots; intermediate output has a different accounting origin.
+   if(review.plan.lines.some(l=>{const i=ingredients.find(x=>x.id===l.ingredientId);return !i||i.defaultClassification==='SEMI_FINISHED'||!!i.semiFinishedRecipeId;}))return fail(409,'Semi-finished stock requires production posting.');
+   const old=review.plan;
+   const plan=planPurchaseReceipt({id:review.id,po,input:{invoiceNumber:old.invoiceNumber,invoiceDate:old.invoiceDate,invoiceTotalPaise:old.totalPaise,taxTreatment:'NON_RECOVERABLE',lines:old.lines},suppliers:state.suppliers,ingredients,prior:reviews.filter(r=>r.status==='POSTED').map(r=>r.plan),actor:{uid:review.receivedBy,role:ru.role as UserRole,branchId:actor.branchId},day,now});
+   if(plan.invoiceKey!==review.invoiceKey||plan.totalPaise!==review.totalPaise||plan.netPaise!==old.netPaise||plan.taxPaise!==old.taxPaise||JSON.stringify(plan.updatedOrder.items)!==JSON.stringify(old.updatedOrder.items)||plan.updatedOrder.status!==old.updatedOrder.status||plan.batches.some(l=>batches.some(b=>b.id===l.id)))return fail(409,'Receipt plan changed after approval.');
+   const invoiceRef=this.db.collection('posReceiptInvoiceClaims').doc(createHash('sha256').update(plan.invoiceKey).digest('hex')),invoice=await tx.get(invoiceRef);
+   if(invoice.exists)return fail(409,'Supplier invoice already posted.');
+   const next=reconcileInventoryBaseline(actor.branchId,ingredients,[...batches,...plan.batches]);
+   if(next.valuePaise-m!.valuePaise!==plan.totalPaise||plan.movements.reduce((n,l)=>n+l.totalCostPaise,0)!==plan.totalPaise||!Number.isSafeInteger(supplier.outstandingPaise)||supplier.outstandingPaise<0||!Number.isSafeInteger(supplier.outstandingPaise+plan.totalPaise))return fail(409,'Receipt valuation or payable does not reconcile.');
+   const posted:ReceiptReview={...review,status:'POSTED',postedAt:now,postedBy:actor.uid,plan};
+   const updated={...state,revision:state.revision+1,orders:state.orders.map(o=>o.id===po.id?plan.updatedOrder:o),suppliers:state.suppliers.map(s=>s.id===supplier.id?{...s,outstandingPaise:s.outstandingPaise+plan.totalPaise}:s),receiptReviews:reviews.map(r=>r.id===reviewId?posted:r)};
+   if(Buffer.byteLength(JSON.stringify(updated),'utf8')>400000||plan.batches.length+plan.movements.length+plan.costSnapshots.length+6>450)return fail(409,'Receipt exceeds safe transaction limits.');
+   for(const l of plan.batches)tx.create(inventory.collection('lots').doc(l.id),l);
+   for(const l of plan.movements)tx.create(inventory.collection('movements').doc(l.id),l);
+   for(const l of plan.costSnapshots)tx.create(inventory.collection('costSnapshots').doc(l.id),l);
+   tx.create(inventory.collection('journals').doc(plan.journal.id),plan.journal);
+   tx.create(invoiceRef,{branchId:actor.branchId,supplierId:supplier.id,reviewId,postedAt:now});
+   tx.set(inventory,{...m,...next});
+   tx.set(root,updated);
+   tx.create(ackRef,{actorUid:actor.uid,reviewId,createdAt:now});
+   return {ok:true,reviewId,deduplicated:false};
   });
  }
  async execute(actor:Actor,key:string,raw:unknown){

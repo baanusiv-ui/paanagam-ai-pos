@@ -2,14 +2,14 @@ import React,{useState} from 'react';
 import type {PurchaseOrder,Ingredient} from '../types/domain';
 import type {ReceiptInput,ReceiptLineInput} from '../engines/purchaseReceiptEngine';
 import {formatINR} from '../utils/formatters';
-export type ReceiptReviewSummary={id:string;poId:string;invoiceNumber:string;totalPaise:number;netPaise:number;taxPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED';reviewedBy?:string;reason?:string;lines:ReceiptLineInput[]};
+export type ReceiptReviewSummary={id:string;poId:string;invoiceNumber:string;totalPaise:number;netPaise:number;taxPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED'|'POSTED';reviewedBy?:string;reason?:string;lines:ReceiptLineInput[]};
 const field='w-full border rounded p-2 bg-transparent text-xs';
 const empty=()=>({qty:'',net:'',batchCode:'',expiryDate:'',cgst:'0',sgst:'0',igst:'0'});
 type Entry=ReturnType<typeof empty>;
 const money=(s:string)=>s.trim()!==''&&Number.isFinite(Number(s))&&Number(s)>=0&&Math.abs(Number(s)*100-Math.round(Number(s)*100))<1e-6?Math.round(Number(s)*100):NaN;
 export const LiveReceiptReviewPanel:React.FC<{po:PurchaseOrder;ingredients:Pick<Ingredient,'id'|'name'|'unit'|'storageUnit'|'perishable'>[];reviews:ReceiptReviewSummary[];canReceive:boolean;canReview:boolean;uid:string;busy:boolean;send:(command:Record<string,unknown>)=>Promise<boolean>}>=({po,ingredients,reviews,canReceive,canReview,uid,busy,send})=>{
  const [open,setOpen]=useState(false),[rows,setRows]=useState<Record<string,Entry>>({}),[invoice,setInvoice]=useState(''),[date,setDate]=useState(''),[total,setTotal]=useState(''),[tax,setTax]=useState<ReceiptInput['taxTreatment']|''>('');
- const blocked=reviews.some(r=>r.status!=='REJECTED');
+ const blocked=reviews.some(r=>r.status!=='REJECTED'&&r.status!=='POSTED');
  const outstanding=po.items.filter(l=>(l.receivedQty??0)<l.qty);
  const change=(id:string,k:keyof Entry,v:string)=>setRows(old=>({...old,[id]:{...(old[id]??empty()),[k]:v}}));
  const lines:ReceiptLineInput[]=outstanding.filter(l=>rows[l.ingredientId]?.qty?.trim()&&Number(rows[l.ingredientId].qty)!==0).map(l=>{const r=rows[l.ingredientId];return {ingredientId:l.ingredientId,qty:Number(r.qty),netPaise:money(r.net),cgstPaise:money(r.cgst),sgstPaise:money(r.sgst),igstPaise:money(r.igst),batchCode:r.batchCode,...(r.expiryDate?{expiryDate:r.expiryDate}:{})};});

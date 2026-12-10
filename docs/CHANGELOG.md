@@ -49,3 +49,5 @@ Shared checkout rehearsal: provenance-verified semi-finished lots, stocked-only 
 Emulator-only fixed adjustment request/review and single-use checkout posting with canonical cart and price binding, independent manager approval and expiry; complimentary review remains tax-gated.
 
 Partial refund rehearsal: original line and cumulative tender caps, exact integer GST/COGS allocation, discard-only disposition, persistent refund ledger record and atomic acknowledgement. No payment execution or production enablement.
+
+Atomic emulator-only GRN and physical count posting with independent approval, baseline and valuation conservation, invoice and command idempotency, and integrated emulator rehearsal test. No live route or deployment.
