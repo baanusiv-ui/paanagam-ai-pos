@@ -2,18 +2,22 @@ import {describe,it,expect} from 'vitest';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import {PosProcurementRepository,applyProcurementCommand} from '../services/posProcurementRepository';
+import {PosSharedCheckoutRepository} from '../services/posSharedCheckoutRepository';
+import type {CheckoutInput} from '../engines/sharedCheckoutEngine';
 import {PosStockAuditRepository} from '../services/posStockAuditRepository';
 import {reconcileInventoryBaseline} from '../services/posInventoryBaseline';
 import {istDateKey} from '../utils/navigation';
-import type {Ingredient,PurchaseBatch} from '../types/domain';
+import type {Ingredient,PurchaseBatch,Product,Recipe,Shift} from '../types/domain';
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic posting rehearsal',()=>{
- it('posts approved GRN and counted shortage once across repository instances',async()=>{
+ it('posts GRN, shortage, production, checkout and partial refund with exact acknowledgement',async()=>{
   const suffix=crypto.randomUUID(),app=initializeApp({projectId:'demo-pos-posting'},'posting-'+suffix),db=getFirestore(app);
   const branchId='b-'+suffix,buyer={uid:'buyer-'+suffix,role:'PURCHASE_MANAGER' as const,branchId},manager={uid:'manager-'+suffix,role:'BRANCH_MANAGER' as const,branchId},receiver={uid:'receiver-'+suffix,role:'INVENTORY_MANAGER' as const,branchId};
   const i:Ingredient={id:'i-'+suffix,name:'Bread',tamilName:'',unit:'nos',category:'food',perishable:false,reorderLevel:1,safetyStock:1};
+  const cashier={uid:'cashier-'+suffix,role:'CASHIER' as const,branchId,name:'Cashier'},staff={uid:'staff-'+suffix,role:'KITCHEN_STAFF' as const,branchId,name:'Staff'},managerActor={...manager,name:'Manager'};
+  const productId='product-'+suffix,recipeId='recipe-'+suffix,shiftId='shift-'+suffix,productionId='prod-'+suffix;
   const root=db.collection('posInventory').doc(branchId),pr=db.collection('posProcurement').doc(branchId),now=new Date().toISOString(),day=istDateKey(now);
   try{
-   for(const a of [buyer,manager,receiver])await db.collection('users').doc(a.uid).set({...a,active:true});
+   for(const a of [buyer,manager,receiver,cashier,staff])await db.collection('users').doc(a.uid).set({...a,active:true});
    await db.collection('branches').doc(branchId).set({active:true});
    await db.collection('ingredients').doc(i.id).set(i);
    const master=(await db.collection('ingredients').get()).docs.map(d=>({...d.data(),id:d.id} as Ingredient));
@@ -42,12 +46,36 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    expect(lot.remainingQty).toBe(4);expect((await root.collection('journals').get()).size).toBe(2);
    await expect(a.postApprovedReceipt(manager,crypto.randomUUID(),reviewId)).rejects.toThrow();
    await expect(audit.postApprovedAudit(manager,crypto.randomUUID(),draft.id)).rejects.toThrow();
+   const product:Product={id:productId,sku:productId,barcode:'',name:'Bread',tamilName:'',category:'food',pricePaise:1000,taxRatePercent:5,taxInclusive:false,recipeId,packagingCostPaise:0,description:'',allergens:[],isVeg:true,available:true,department:'BAKERY',modifiers:[]};
+   const recipe:Recipe={id:recipeId,productId,version:1,yieldPortions:1,approved:true,targetType:'FINISHED_PRODUCT',packagingCostPaise:0,energyAllocationPaise:0,ingredients:[{ingredientId:i.id,qtyPerBatch:1,unit:'nos',prepLossPercent:0,cookLossPercent:0}]};
+   const shift:Shift={id:shiftId,branchId,cashierUid:cashier.uid,cashierName:cashier.name,deviceId:'fixture',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:now};
+   await db.collection('products').doc(productId).set(product);await db.collection('bomRecipes').doc(recipeId).set(recipe);await db.collection('shifts').doc(shiftId).set(shift);
+   const shared=new PosSharedCheckoutRepository(db),other=new PosSharedCheckoutRepository(db);
+   const prod={recipeId,plannedQty:2,actualQty:2,expiryDate:day,notes:'Fixture'};
+   const prr=await Promise.all([shared.produce(staff,productionId,prod),other.produce(staff,productionId,prod)]);
+   expect(prr.filter(x=>x.deduplicated)).toHaveLength(1);
+   expect((await root.get()).data()?.valuePaise).toBe(1200);
+   const txId='sale-'+suffix,input:CheckoutInput={txId,shiftId,orderType:'DINE_IN',lines:[{productId,qty:2,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:1100}]};
+   expect((await shared.reconcileCheckout(cashier,input)).status).toBe('UNACKNOWLEDGED');
+   const checkout=await Promise.all([shared.checkout(cashier,input),other.checkout(cashier,input)]);
+   expect(checkout.filter(x=>x.deduplicated)).toHaveLength(1);
+   expect((await shared.reconcileCheckout(cashier,input)).status).toBe('ACKNOWLEDGED');
+   await expect(shared.reconcileCheckout(cashier,{...input,discountPercent:5})).rejects.toThrow();
+   expect((await root.collection('finishedGoods').get()).docs[0].data().qtyAvailable).toBe(0);
+   expect((await root.get()).data()?.valuePaise).toBe(1200);
+   const refund={lines:[{index:0,qty:1}],settlements:[{method:'CASH' as const,amountPaise:500,reference:'drawer-test'},{method:'UPI' as const,amountPaise:550,reference:'upi-test'}],reason:'Discarded test return',disposition:'DISCARDED_NO_RESTOCK' as const};
+   const refundKey='refund-'+suffix,refunds=await Promise.all([shared.refundPartial(managerActor,txId,refundKey,refund),other.refundPartial(managerActor,txId,refundKey,refund)]);
+   expect(refunds.filter(x=>x.deduplicated)).toHaveLength(1);
+   const sale=(await root.collection('sales').doc(txId).get()).data()!;
+   expect(sale.sharedRefundSummary.taxPaise).toBe(50);expect(sale.sharedRefundSummary.cogsPaise).toBe(600);
+   expect((await root.collection('journals').get()).size).toBe(7);
   }finally{
    await db.recursiveDelete(root);await db.recursiveDelete(pr);
-   for(const a of [buyer,manager,receiver])await db.collection('users').doc(a.uid).delete();
+   for(const a of [buyer,manager,receiver,cashier,staff])await db.collection('users').doc(a.uid).delete();
+   for(const [collection,id] of [['products',productId],['bomRecipes',recipeId],['shifts',shiftId],['productionBatches',productionId]])await db.collection(collection).doc(id).delete();
    await db.collection('branches').doc(branchId).delete();await db.collection('ingredients').doc(i.id).delete();
    const claims=await db.collection('posReceiptInvoiceClaims').where('branchId','==',branchId).get();
    for(const d of claims.docs)await d.ref.delete();await deleteApp(app);
   }
- },60000);
+ },90000);
 });

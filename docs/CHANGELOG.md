@@ -51,3 +51,5 @@ Emulator-only fixed adjustment request/review and single-use checkout posting wi
 Partial refund rehearsal: original line and cumulative tender caps, exact integer GST/COGS allocation, discard-only disposition, persistent refund ledger record and atomic acknowledgement. No payment execution or production enablement.
 
 Atomic emulator-only GRN and physical count posting with independent approval, baseline and valuation conservation, invoice and command idempotency, and integrated emulator rehearsal test. No live route or deployment.
+
+Emulator-only direct BOM production posting, exact checkout acknowledgement recovery and expanded stock-to-sale-to-refund concurrent integration test. Live replay and cutover not enabled.

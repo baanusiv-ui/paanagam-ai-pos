@@ -10,6 +10,8 @@ import type {AdjustmentCart,SharedAdjustmentReview} from '../engines/sharedAdjus
 import type {BillAdjustment} from '../engines/billAdjustmentEngine';
 import {planSharedPartialRefund} from '../engines/sharedPartialRefund';
 import type {PartialRefundInput} from '../engines/sharedPartialRefund';
+import {planSharedProduction} from '../engines/sharedProductionEngine';
+import type {SharedProductionInput} from '../engines/sharedProductionEngine';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
 import {canExecuteProduction} from '../utils/rbac';
@@ -28,6 +30,44 @@ export class PosSharedCheckoutRepository{
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
   const p=u.data();if(!p||p.uid!==a.uid||p.active!==true||p.role!==a.role||p.branchId!==a.branchId||b.data()?.active!==true)throw Error('Staff authorization changed.');
+ }
+ // Read-only recovery for an exact previously submitted checkout. Unknown is never marked synced.
+ async reconcileCheckout(a:CheckoutActor,input:CheckoutInput){
+  this.assertRehearsal();
+  if(!id(input.txId)||!id(input.shiftId))throw Error('Invalid checkout recovery command.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ack=await tx.get(root.collection('checkoutCommands').doc(input.txId)),sale=await tx.get(root.collection('sales').doc(input.txId));
+   if(!ack.exists&&!sale.exists)return {status:'UNACKNOWLEDGED' as const};
+   if(!ack.exists||!sale.exists||ack.data()?.actorUid!==a.uid||ack.data()?.hash!==digest(input)||sale.data()?.cashierUid!==a.uid||sale.data()?.shiftId!==input.shiftId||sale.data()?.branchId!==a.branchId)throw Error('Checkout recovery conflict.');
+   return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber:String(sale.data()?.billNumber)};
+  });
+ }
+ async produce(a:CheckoutActor,key:string,input:SharedProductionInput){
+  this.assertRehearsal();
+  if(!id(key)||!id(input.recipeId)||!canExecuteProduction(a.role))throw Error('Invalid production command.');
+  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('productionCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Production command conflict.');return {ok:true,productionId:key,deduplicated:true};}
+   const manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),raw=await tx.get(root.collection('lots').limit(1001)),fg=await tx.get(root.collection('finishedGoods').limit(501)),recipes=await tx.get(this.db.collection('bomRecipes').limit(501)),products=await tx.get(this.db.collection('products').limit(501));
+   if(master.size>500||raw.size>1000||fg.size>500||recipes.size>500||products.size>500)throw Error('Inventory exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=raw.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),finished=fg.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot)),m=manifest.data() as InventoryBaselineManifest|undefined;
+   assertInventoryBaseline(m,a.branchId,ingredients,batches);assertFinishedInventoryDigest(m,finished);
+   const plan=planSharedProduction({id:key,input,actor:a,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),day,now});
+   const changes=plan.batches.filter(l=>{const old=batches.find(x=>x.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
+   if(changes.length+plan.movements.length+5>450)throw Error('Production exceeds safe write limit.');
+   const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches),finishedNext=plan.finished?[...finished,plan.finished]:finished;
+   for(const l of changes)if(batches.some(x=>x.id===l.id))tx.set(root.collection('lots').doc(l.id),l);else tx.create(root.collection('lots').doc(l.id),l);
+   if(plan.finished)tx.create(root.collection('finishedGoods').doc(plan.finished.id),plan.finished);
+   for(const move of plan.movements)tx.create(root.collection('movements').doc(move.id),move);
+   tx.create(root.collection('journals').doc(plan.journal.id),plan.journal);
+   tx.create(this.db.collection('productionBatches').doc(key),plan.record);
+   tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(finishedNext)});
+   tx.create(ackRef,{actorUid:a.uid,hash,productionId:key,createdAt:now});
+   return {ok:true,productionId:key,deduplicated:false};
+  });
  }
  async checkout(a:CheckoutActor,input:CheckoutInput){
   this.assertRehearsal();
