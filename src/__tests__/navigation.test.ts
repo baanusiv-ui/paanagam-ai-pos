@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { getQuickModules, isNavigableModule, istDateKey, NAVIGABLE_MODULES, visibleSales, canReviewIncomingOrders, canRecordFoodSafety, branchRecords } from '../utils/navigation';
-import { UserRole, Sale } from '../types/domain';
+import { getQuickModules, isNavigableModule, istDateKey, NAVIGABLE_MODULES, visibleSales, canReviewIncomingOrders, canRecordFoodSafety, branchRecords, visibleHeldBills } from '../utils/navigation';
+import { UserRole, Sale, HeldBill } from '../types/domain';
 
 describe('POS navigation wiring', () => {
   it('only offers active authorized workspaces for every role', () => {
@@ -34,4 +34,14 @@ describe('POS navigation wiring', () => {
     expect(visibleSales(rows,'KITCHEN_STAFF','b1','ALL','u1')).toEqual([]);
     expect(branchRecords(rows,'CASHIER','b1','ALL')).toHaveLength(2);
   });
+});
+
+describe('held cart isolation',()=>{
+ it('does not expose another operator, outlet or legacy unscoped cart',()=>{
+ const rows=[{id:'a',branchId:'b1',createdByUid:'u1'},{id:'b',branchId:'b1',createdByUid:'u2'},{id:'c',branchId:'b2',createdByUid:'u1'},{id:'legacy',createdByUid:'u1'}] as HeldBill[];
+ expect(visibleHeldBills(rows,'CASHIER','b1','ALL','u1').map(h=>h.id)).toEqual(['a']);
+ expect(visibleHeldBills(rows,'OWNER','b1','ALL','u1')).toEqual([]);
+ expect(visibleHeldBills(rows,'OWNER','b1','b2','u1').map(h=>h.id)).toEqual(['c']);
+ expect(visibleHeldBills(rows,'KITCHEN_STAFF','b1','b1','u1')).toEqual([]);
+ });
 });

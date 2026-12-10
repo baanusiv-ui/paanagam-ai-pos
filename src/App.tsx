@@ -637,7 +637,7 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {renderActiveModule(activeModule, sessionUser?.role, salesFocus)}
+          <React.Fragment key={JSON.stringify([sessionUser?.uid,sessionUser?.role,sessionUser?.branchId,selectedBranchId])}>{renderActiveModule(activeModule, sessionUser?.role, salesFocus)}</React.Fragment>
         </main>
       </div>
 

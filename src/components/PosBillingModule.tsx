@@ -44,7 +44,7 @@ import {
   Sale,
   WhatsAppOutboxItem,
 } from '../types/domain';
-import { visibleSales } from '../utils/navigation';
+import { visibleSales, effectiveBranch, visibleHeldBills } from '../utils/navigation';
 import { BillAdjustmentPanel } from './BillAdjustmentPanel';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
 
@@ -76,9 +76,10 @@ export const PosBillingModule: React.FC = () => {
     sessionUser,
   } = useBusinessOS();
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
+  const scopedHeldBills=sessionUser?visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid):[];
   const activeBranch = branches.find((b) => b.id === branchId) || branches[0];
-  const isShiftOpen = Boolean(activeShift && activeShift.status === 'OPEN');
+  const isShiftOpen = Boolean(branchId && branchId!=='ALL' && activeShift && activeShift.branchId===branchId && activeShift.status === 'OPEN');
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -423,7 +424,7 @@ export const PosBillingModule: React.FC = () => {
 
   const handleHoldCart = () => {
     if (lines.length === 0) return;
-    holdPosCart({
+    const held=holdPosCart({
       label:
         effectiveOrderType === 'DINE_IN_TAKEAWAY'
           ? `Dine In + Takeaway (${tableNumber})`
@@ -435,13 +436,16 @@ export const PosBillingModule: React.FC = () => {
       discountPercent,
       lines,
     });
+    if(!held){setError('Select an authorized outlet before holding this cart.');return;}
     setLines([]);
     setDiscountPercent(0);
   };
 
   const handleResumeCart = (held: HeldBill) => {
-    const restored = resumeHeldBill(held.id);
-    const target = restored || held;
+    if(lines.length){setError('Hold or clear the current cart before resuming another.');return;}
+    if(held.lines.some(l=>!products.some(p=>p.id===l.productId&&p.available&&p.productType!=='RESALE'&&l.modifierIds.every(id=>p.modifiers.some(m=>m.id===id))))){setError('Held cart contains unavailable items or changed modifiers. Review it before resuming.');return;}
+    const target=resumeHeldBill(held.id);
+    if(!target){setError('Held cart is unavailable in this outlet or session.');return;}
     const restoredLines: CartLineInput[] = [];
     const fallbackType: 'DINE_IN' | 'TAKEAWAY' =
       target.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN';
@@ -796,12 +800,12 @@ export const PosBillingModule: React.FC = () => {
           </button>
         </div>
 
-        {heldBills.length > 0 && (
+        {scopedHeldBills.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#D99B26]/10 border border-[#D99B26]/30">
             <span className="text-[11px] font-semibold text-[#6B1D2F] dark:text-[#EAB344]">
-              Held Bills ({heldBills.length}):
+              Held Bills ({scopedHeldBills.length}):
             </span>
-            {heldBills.map((h) => (
+            {scopedHeldBills.map((h) => (
               <div
                 key={h.id}
                 className="flex items-center gap-1 rounded-lg bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] px-2.5 py-1 text-xs"
@@ -1228,7 +1232,7 @@ export const PosBillingModule: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setLines([])}
+                onClick={() => {setLines([]);setDiscountPercent(0);}}
                 disabled={lines.length === 0}
                 aria-label="Clear bill"
                 className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold disabled:opacity-40"

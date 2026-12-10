@@ -1277,6 +1277,7 @@ export interface HeldBillCartLine {
 
 export interface HeldBill {
   id: string;
+  branchId?: string; // Legacy carts without branch provenance remain quarantined.
   label: string;
   orderType: OrderType;
   tableNumber: string;

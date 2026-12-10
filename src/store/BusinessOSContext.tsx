@@ -225,7 +225,7 @@ import {
   canManageWastageAndStock,
   canExecuteProduction,
 } from '../utils/rbac';
-import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales, istDateKey } from '../utils/navigation';
+import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales, istDateKey, visibleHeldBills } from '../utils/navigation';
 import { ReceiptInput, PurchaseReceiptPlan, planPurchaseReceipt } from '../engines/purchaseReceiptEngine';
 import { SupplierInput, canDraftPurchase, canManageSupplier, createPurchaseDraft, transitionPurchase, validateSupplier, assertSupplierDeactivatable } from '../engines/procurementEngine';
 
@@ -644,7 +644,7 @@ interface BusinessOSContextValue {
     customerPhone?: string;
     discountPercent?: number;
     lines: CartLineInput[];
-  }) => HeldBill;
+  }) => HeldBill | undefined;
   resumeHeldBill: (heldBillId: string) => HeldBill | undefined;
   deleteHeldBill: (heldBillId: string) => void;
 
@@ -1647,13 +1647,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const activeShift = useMemo(() => {
-    const branchTarget =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    return (
-      shifts.find((s) => s.branchId === branchTarget && s.status === 'OPEN') ||
-      shifts.find((s) => s.branchId === branchTarget)
-    );
-  }, [shifts, selectedBranchId]);
+    if(!sessionUser)return undefined;
+    const branchTarget=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchTarget||branchTarget==='ALL')return undefined;
+    const scope=shifts.filter(s=>s.branchId===branchTarget&&(sessionUser.role!=='CASHIER'||s.cashierUid===sessionUser.uid));
+    return scope.find(s=>s.status==='OPEN')||scope[0];
+  }, [shifts, selectedBranchId,sessionUser]);
 
   const queueOfflineEvent = async (
     entityType: OfflineSyncEvent['entityType'],
@@ -2262,11 +2261,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
 
-    if (plannedQtyBase <= 0 || actualYieldQtyBase <= 0) {
+    if (!Number.isFinite(plannedQtyBase)||!Number.isFinite(actualYieldQtyBase)||plannedQtyBase <= 0 || actualYieldQtyBase <= 0) {
       return { ok: false, error: 'Planned quantity and actual yield must be positive.' };
     }
 
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return {ok:false,error:'Select an active specific outlet before production.'};
     const now = new Date().toISOString();
     const refDay = now.slice(0, 10);
     const batchId = `pb_${Date.now()}`;
@@ -2300,6 +2300,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       referenceDateIso: refDay,
     });
 
+    if(bomConsumed.shortfalls.length>0)return {ok:false,error:'Insufficient eligible raw materials for this production batch. Resolve BOM stock shortages first.'};
     let runningBatches = bomConsumed.updatedBatches;
     const newMovements: StockMovement[] = bomConsumed.movements.map((m) => ({
       ...m,
@@ -2796,7 +2797,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const completePosSale: BusinessOSContextValue['completePosSale'] = async (params) =>
     withInventoryTxLock(async () => {
-    if (!sessionUser) return { ok: false, error: 'Authentication required.' };
+    if (!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')) return { ok: false, error: 'Authorized billing session required.' };
     if (params.lines.some(line => line.product.productType === 'RESALE' || products.find(p=>p.id===line.product.id)?.productType === 'RESALE')) return {ok:false,error:'Resale billing requires verified shared stock posting and is not activated.'};
     if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
@@ -2814,15 +2815,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: splitCheck.error };
     }
 
-    const branchId =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const shiftId = activeShift?.id || 'unassigned_shift';
-    const refDay = new Date().toISOString().slice(0, 10);
-    const billNumber = `PNG-${new Date().getDate().toString().padStart(2, '0')}11-${(
-      sales.length + 1
-    )
-      .toString()
-      .padStart(3, '0')}`;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return {ok:false,error:'Select an active specific outlet before billing.'};
+    if(!activeShift||activeShift.status!=='OPEN'||activeShift.branchId!==branchId||(sessionUser.role==='CASHIER'&&activeShift.cashierUid!==sessionUser.uid))return {ok:false,error:'Open an authorized shift for this outlet before billing.'};
+    const shiftId=activeShift.id;
+    const refDay=istDateKey(new Date().toISOString());
+    const billNumber='PNG-'+refDay.slice(8,10)+refDay.slice(5,7)+'-'+String(sales.length+1).padStart(3,'0');
 
     let runningBatches = [...batchesRef.current];
     let runningFinishedBatches = [...finishedGoodsBatches];
@@ -3360,8 +3358,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const openNewShift = (openingCashPaise: number, openingPettyCashPaise: number) => {
-    const branchId =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    if(!sessionUser||!canAccessModule(sessionUser.role,'shift_cash')||!Number.isSafeInteger(openingCashPaise)||openingCashPaise<0||!Number.isSafeInteger(openingPettyCashPaise)||openingPettyCashPaise<0)return;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active)||shifts.some(s=>s.branchId===branchId&&s.cashierUid===sessionUser.uid&&s.status==='OPEN'))return;
     const nextShift: Shift = {
       id: `shift_${Date.now()}`,
       branchId,
@@ -4014,7 +4013,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     aiReport?: SopSheetAiAnalysisReport | null;
     options: MasterSopApplyOptions;
   }): MasterSopApplyResult => {
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    if(!sessionUser||!canManageBomAndCosting(sessionUser.role))throw Error('Authorized recipe administrator required.');
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL')throw Error('Select a specific outlet before applying SOP changes.');
     const result = applyMasterSopSheetUpdates({
       parsed: params.parsed,
       aiReport: params.aiReport,
@@ -5581,8 +5582,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const holdPosCart: BusinessOSContextValue['holdPosCart'] = (params) => {
+    if(!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')||!params.lines.length)return undefined;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return undefined;
     const item: HeldBill = {
-      id: `hold_${Date.now()}`,
+      branchId,
+      id: `hold_${crypto.randomUUID()}`,
       label: params.label.trim() || `${params.orderType} ${params.tableNumber || 'Counter'}`,
       orderType: params.orderType,
       tableNumber: params.tableNumber || '',
@@ -5594,8 +5599,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         sizeVariant: l.sizeVariant,
         modifierIds: l.selectedModifiers.map((m) => m.id),
         substitutionOverrides: l.substitutionOverrides,
+        orderType:l.orderType,
       })),
-      createdByUid: sessionUser?.uid || 'cashier',
+      createdByUid: sessionUser.uid,
       createdAt: new Date().toISOString(),
     };
     setHeldBills((prev) => {
@@ -5607,7 +5613,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const resumeHeldBill = (heldBillId: string) => {
-    const found = heldBills.find((h) => h.id === heldBillId);
+    if(!sessionUser)return undefined;
+    const found=visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).find(h=>h.id===heldBillId);
     if (found) {
       setHeldBills((prev) => {
         const next = prev.filter((h) => h.id !== heldBillId);
@@ -5619,6 +5626,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const deleteHeldBill = (heldBillId: string) => {
+    if(!sessionUser||!visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).some(h=>h.id===heldBillId))return;
     setHeldBills((prev) => {
       const next = prev.filter((h) => h.id !== heldBillId);
       persistHeldBills(next);

@@ -1,5 +1,5 @@
 import { NAV_GROUPS } from '../i18n/translations';
-import { ModuleId, Sale, UserRole } from '../types/domain';
+import { HeldBill, ModuleId, Sale, UserRole } from '../types/domain';
 import { canAccessModule } from './rbac';
 
 export const NAVIGABLE_MODULES = new Set<ModuleId>(NAV_GROUPS.flatMap(group => group.items));
@@ -37,4 +37,12 @@ export function istDateKey(iso: string): string {
   if (Number.isNaN(d.getTime())) return '';
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
   return ['year','month','day'].map(type => parts.find(p => p.type === type)?.value || '').join('-');
+}
+
+// Held carts are local to the original operator and concrete branch. Legacy carts without
+// provenance are preserved but cannot be silently resumed in a different outlet.
+export function visibleHeldBills(rows:HeldBill[],role:UserRole,userBranchId:string,selectedBranchId:string,uid:string):HeldBill[]{
+ const branch=effectiveBranch(role,userBranchId,selectedBranchId);
+ if(!uid||!branch||branch==='ALL'||!canAccessModule(role,'pos_billing'))return [];
+ return rows.filter(h=>h.branchId===branch&&h.createdByUid===uid);
 }

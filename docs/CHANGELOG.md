@@ -27,3 +27,5 @@ Billing: fixed taxable discount and complimentary review planner, exact line all
 Packing: Production workspace tab, traceable finished-lot planning, additional packaging quantity/cost preview, role/branch/expiry checks and regression tests. No live stock or accounting posting.
 
 Native Excel planning: XLSX template/export and bounded single-row import, literal cell handling and regression tests; reused pinned fflate dependency. Browser round-trip and bulk master XLSX remain pending.
+
+Consolidated wiring audit: branch/operator isolation for held carts, active workspace reset, checkout shift/outlet gates, branch history filters, one SOP importer and authorization, production shortage guard and held-cart regression tests. No Firebase changes.

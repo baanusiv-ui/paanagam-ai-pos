@@ -22,6 +22,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { effectiveBranch } from '../utils/navigation';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { PackingWorkspace } from './PackingWorkspace';
 import { RecipePlanningPanel } from './RecipePlanningPanel';
@@ -129,7 +130,7 @@ export const InventoryModule: React.FC = () => {
     applyInventoryMigration,
   } = useBusinessOS();
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
   const canEditStock = sessionUser ? canManageWastageAndStock(sessionUser.role) : false;
 
@@ -602,7 +603,7 @@ export const InventoryModule: React.FC = () => {
             </div>
           </div>
 
-          <MasterSopImporterPanel defaultExpanded={false} />
+          <p className="text-xs opacity-70">Master SOP import is managed in Menu &amp; Recipes → Recipes &amp; SOP.</p>
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1281,14 +1282,14 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {productionBatches.length === 0 ? (
+              {productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-[#6B5D57]">
                     No semi-finished production lots logged yet.
                   </td>
                 </tr>
               ) : (
-                productionBatches.map((pb) => {
+                productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).map((pb) => {
                   const sfIng = ingredients.find((i) => i.id === pb.semiFinishedIngredientId);
                   return (
                     <tr key={pb.id}>
@@ -1339,14 +1340,14 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {finishedGoodsBatches.length === 0 ? (
+              {finishedGoodsBatches.filter(fg=>branchId==='ALL'||fg.branchId===branchId).length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-[#6B5D57]">
                     No finished goods batch stock lots logged.
                   </td>
                 </tr>
               ) : (
-                finishedGoodsBatches.map((fg) => {
+                finishedGoodsBatches.filter(fg=>branchId==='ALL'||fg.branchId===branchId).map((fg) => {
                   const eligible = isBatchEligibleForConsumption(fg, fg.branchId, referenceDateIso);
                   return (
                     <tr key={fg.id} className={!eligible ? 'opacity-65 bg-red-500/5' : ''}>
@@ -1451,7 +1452,7 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {stockMovements.slice(0, 60).map((m) => {
+              {stockMovements.filter(m=>branchId==='ALL'||m.branchId===branchId).slice(0,60).map((m) => {
                 const ing = ingredients.find((i) => i.id === m.ingredientId);
                 return (
                   <tr key={m.id}>
@@ -1977,7 +1978,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
 
   const [forceReapplySop, setForceReapplySop] = useState(false);
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
   const canEditBom = sessionUser ? canManageBomAndCosting(sessionUser.role) : false;
   const canProduce = sessionUser ? canExecuteProduction(sessionUser.role) : false;
@@ -2315,7 +2316,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
       {subTab === 'bom' && (
         <div className="space-y-5">
           {/* Master SOP Sheet Fetcher, Gemini AI Analyzer & Auto-Updater */}
-          <MasterSopImporterPanel defaultExpanded={true} />
+          {canEditBom&&<MasterSopImporterPanel defaultExpanded={false} />}
 
           {/* ChefCost & SOP Cloud Sync Bar (Auto-applies to Recipe & BOM + Ingredient Master) */}
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
@@ -2952,7 +2953,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-                {productionBatches.map((pb) => {
+                {productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).map((pb) => {
                   const sfIng = ingredients.find((i) => i.id === pb.semiFinishedIngredientId);
                   return (
                     <tr key={pb.id}>
