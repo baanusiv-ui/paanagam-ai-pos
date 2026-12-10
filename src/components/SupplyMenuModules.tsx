@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { PackingWorkspace } from './PackingWorkspace';
 import { RecipePlanningPanel } from './RecipePlanningPanel';
 import { ResaleWorkspace } from './ResaleWorkspace';
 import { ProcurementWorkspace } from './ProcurementWorkspace';
@@ -1984,7 +1985,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
   const canApproveAi = sessionUser ? canApproveAiBomChanges(sessionUser.role) : false;
 
   const [subTab, setSubTab] = useState<
-    'bom' | 'production' | 'planning' | 'wastage' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
+    'bom' | 'production' | 'planning' | 'wastage' | 'packing' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
   >(workspace === 'production' ? 'production' : 'bom');
   const [sopApprovalMsg, setSopApprovalMsg] = useState('');
   const [imageFilter, setImageFilter] = useState<'ALL' | 'MISSING'>('ALL');
@@ -2283,6 +2284,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
             [
               { id: 'bom', label: '1. Recipe & BOM Editor' },
               { id: 'production', label: '2. Batch Production' },
+              { id: 'packing', label: 'Packing' },
               { id: 'planning', label: '3. Planning & Alerts' },
               { id: 'wastage', label: '4. Wastage & Variance' },
               { id: 'ai', label: '5. AI BOM Approvals' },
@@ -2293,7 +2295,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
               },
               { id: 'images_allergens', label: '8. Recipe Images & Allergens' },
             ] as const
-          ).filter(t => (['production','planning','wastage'].includes(t.id)) === (workspace === 'production')).map((t) => (
+          ).filter(t => (['production','planning','wastage','packing'].includes(t.id)) === (workspace === 'production')).map((t) => (
             <button
               key={t.id}
               onClick={() => setSubTab(t.id)}
@@ -2984,6 +2986,8 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
           </div>
         </div>
       )}
+
+      {subTab === 'packing' && <PackingWorkspace />}
 
       {/* TAB 3: INVENTORY PLANNING & ALERTS */}
       {subTab === 'planning' && (

@@ -23,3 +23,5 @@ Resale and pricing: demo product drafts, canonical supplier/ingredient validatio
 Recipe planning: quantity scaling, branch stock shortfalls, guarded BOM costing and one-row versioned CSV worksheet import/export, regression tests and safer Master SOP import defaults. Native XLSX pending; no dependency or Firebase changes.
 
 Billing: fixed taxable discount and complimentary review planner, exact line allocation, independent approval validator, zero/invalid bill and split safeguards before stock mutation, regression tests. New modes are preview-only; persistent approval, tax treatment and posting pending.
+
+Packing: Production workspace tab, traceable finished-lot planning, additional packaging quantity/cost preview, role/branch/expiry checks and regression tests. No live stock or accounting posting.
