@@ -37,3 +37,5 @@ Shared procurement: feature-gated server-backed supplier/PO lifecycle, explicit 
 Correct procurement TypeScript branch identifier; persist validated receipt review and independent manager decision through server command transaction, capture actual invoice net, prevent premature PO received/cancellation. No stock or accounting posting; activation disabled.
 
 Inventory baseline: strict reconciliation digest and read-only cutover contract, feature-gated persistent stock count snapshots and independent review with server acknowledgement, role-scoped values and baseline tests. No inventory posting or migration activation.
+
+Shared checkout rehearsal: direct approved BOM checkout planner with exact line tax/tender/FIFO conservation, prepared split-refund reversal, server-only emulator-gated atomic repository and planning regression tests. Not activated or routed in production.
