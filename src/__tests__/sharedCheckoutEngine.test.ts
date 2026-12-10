@@ -81,3 +81,29 @@ describe('Packing capitalization and checkout conservation',()=>{
  expect(()=>assertFinishedInventoryDigest(manifest,[{...fg,qtyAvailable:4}])).toThrow();
  });
 });
+
+describe('Verified stocked semi-finished checkout',()=>{
+ const semi:Ingredient={...i,id:'semi',name:'Prepared concentrate',defaultClassification:'SEMI_FINISHED',semiFinishedRecipeId:'sr'};
+ const sub:Recipe={...recipe,id:'sr',productId:'semi',targetType:'SEMI_FINISHED',semiFinishedIngredientId:'semi',version:2,ingredients:[{ingredientId:'i',qtyPerBatch:30,unit:'ml',prepLossPercent:0,cookLossPercent:0}]};
+ const saleRecipe:Recipe={...recipe,ingredients:[{ingredientId:'semi',qtyPerBatch:10,unit:'ml',prepLossPercent:0,cookLossPercent:0,lineType:'SEMI_FINISHED',semiFinishedRecipeId:'sr'},{ingredientId:'i',qtyPerBatch:5,unit:'ml',prepLossPercent:0,cookLossPercent:0}]};
+ const semiLot:PurchaseBatch={...lot,id:'sl',ingredientId:'semi',supplierId:'INTERNAL_KITCHEN',batchCode:'SF1',initialQty:100,remainingQty:100,unitCostPaise:5,originalInvoiceTotalPaise:500,remainingInvoiceValuePaise:500,sourceType:'PRODUCTION',productionBatchId:'sf',expiryDate:'2026-12-11'};
+ const source:import('../types/domain').ProductionBatch={id:'sf',batchNumber:'SF1',branchId:'b',targetType:'SEMI_FINISHED',semiFinishedRecipeId:'sr',semiFinishedIngredientId:'semi',recipeVersion:2,plannedQtyBase:100,actualYieldQtyBase:100,wastageQtyBase:0,unit:'ml',rawMaterialCostPaise:500,overheadCostPaise:0,actualTotalCostPaise:500,unitCostPaise:5,wastageCostPaise:0,expiryDate:'2026-12-11',status:'COMPLETED',createdByUid:'staff',createdByName:'Staff',createdAt:now};
+ const journal:import('../types/domain').JournalEntry={id:'je_prod_sf',branchId:'b',date:now,referenceId:'SF1',narration:'Production',postedBy:'staff',createdAt:now,totalDebitPaise:500,totalCreditPaise:500,lines:[{accountCode:'1210',accountName:'Production',debitPaise:500,creditPaise:0},{accountCode:'1200',accountName:'Raw inventory',debitPaise:0,creditPaise:500}]};
+ const a={...args,ingredients:[i,semi],recipes:[saleRecipe,sub],batches:[lot,semiLot],production:[source],productionJournals:[journal]};
+ it('deducts verified intermediate stock without exploding its raw recipe and credits 1210 separately',()=>{
+  const p=planSharedCheckout(a);
+  expect(p.batches[0].remainingQty).toBe(90);
+  expect(p.batches[1].remainingQty).toBe(80);
+  expect(p.sale.cogsPaise).toBe(120);
+  const lines=p.journals.find(j=>j.id==='je_cogs_t')?.lines;
+  expect(lines?.find(l=>l.accountCode==='1200')?.creditPaise).toBe(20);
+  expect(lines?.find(l=>l.accountCode==='1210')?.creditPaise).toBe(100);
+ });
+ it('blocks shortages without raw fallback, missing journal, wrong version and purchased substitutes',()=>{
+  expect(()=>planSharedCheckout({...a,batches:[lot,{...semiLot,remainingQty:1,remainingInvoiceValuePaise:5}]})).toThrow();
+  expect(()=>planSharedCheckout({...a,batches:[lot]})).toThrow();
+  expect(()=>planSharedCheckout({...a,productionJournals:[]})).toThrow();
+  expect(()=>planSharedCheckout({...a,production:[{...source,recipeVersion:1}]})).toThrow();
+  expect(()=>planSharedCheckout({...a,batches:[lot,{...semiLot,sourceType:'PURCHASE'}]})).toThrow();
+ });
+});

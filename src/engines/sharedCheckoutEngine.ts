@@ -6,6 +6,7 @@ import {explodeAndConsumeBomForOrder} from './bomEngine';
 import {buildJournalEntriesForSale,createBalancedJournalEntry} from './accountingEngine';
 import {canAccessModule} from '../utils/rbac';
 import {canApprovePurchase} from './procurementEngine';
+import {verifySemiFinishedStock,validateStockedRecipeLine} from './sharedSemiFinishedStock';
 import {verifyFinishedStock,consumeFinishedStock} from './sharedFinishedStock';
 import type {ValuedFinishedLot} from './sharedFinishedStock';
 import {getBatchRemainingValuePaise,consumeIngredientFIFO,isBatchEligibleForConsumption} from './fifoEngine';
@@ -22,7 +23,9 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  if(p.finishedStockPresent&&!p.finishedLots?.length)throw Error('Finished-goods stock requires shared production reconciliation.');
  let finishedLots=(p.finishedLots??[]).slice();
  verifyFinishedStock(finishedLots,p.production??[],p.productionJournals??[],actor.branchId);
- let finishedCost=0;
+ verifySemiFinishedStock(batches,ingredients,recipes,p.production??[],p.productionJournals??[],actor.branchId);
+ const productionLotIds=new Set(batches.filter(l=>l.sourceType==='PRODUCTION').map(l=>l.id));
+ let finishedCost=0,semiFinishedCost=0;
  if(!['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Number.isFinite(input.discountPercent)||input.discountPercent<0||input.discountPercent>50)throw Error('Unsupported channel or discount.');
  if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Provide 1–50 cart lines.');
  const lines:CartLineInput[]=validateCanonicalCart(input.lines.map(l=>{
@@ -65,12 +68,14 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
    return {...adjusted,fifoCostPaise:a.costPaise,costed:true};
   }
   const relevant=[...recipe.ingredients,...(recipe.orderTypePackaging?.[input.orderType]??[])];
-  if(!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0||!relevant.length||relevant.some(l=>!Number.isFinite(l.qtyPerBatch)||l.qtyPerBatch<=0||l.semiFinishedRecipeId||l.lineType==='SEMI_FINISHED'||l.roleInRecipe==='SEMI_FINISHED'||l.substitutes?.length||!ingredients.some(x=>x.id===l.ingredientId&&x.active!==false&&!x.semiFinishedRecipeId)))throw Error('Unsupported or unreconciled BOM for '+product.name);
+  if(!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0||!relevant.length)throw Error('Unsupported or unreconciled BOM for '+product.name);
+  relevant.forEach(l=>validateStockedRecipeLine(l,ingredients,recipes));
   const size=recipe.sizeVariantMultipliers?.[item.sizeVariant??'REGULAR']??1;if(!Number.isFinite(size)||size<=0)throw Error('Invalid recipe size multiplier.');
-  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:day});
+  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:day,stockedSemiFinishedOnly:true});
   if(r.shortfalls.length||!r.allocations.length||r.allocations.some(a=>a.qtyUsed<=0||!money(a.totalCostPaise)||a.unitCostPaise<=0))throw Error('Insufficient or unverified stock for '+product.name);
   const cost=r.ingredientCostPaise+r.packagingCostPaise+r.consumablesCostPaise;
   if(!money(cost)||cost<=0)throw Error('Invalid FIFO cost.');
+  semiFinishedCost+=r.allocations.filter(a=>productionLotIds.has(a.batchId)).reduce((s,a)=>s+a.totalCostPaise,0);
   next=r.updatedBatches;movements.push(...r.movements.map((m,j)=>({...m,id:input.txId+'-'+i+'-'+j,createdAt:now})));
   return {...item,taxPaise:adj?.lines[i].taxPaise??item.taxPaise,lineTotalPaise:adj?.lines[i].totalPaise??item.lineTotalPaise,fifoCostPaise:cost,costed:true};
  });
@@ -78,9 +83,10 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
  if(!money(cogs)||value(batches)-value(next)+(p.finishedLots??[]).reduce((s,l)=>s+l.remainingValuePaise,0)-finishedLots.reduce((s,l)=>s+l.remainingValuePaise,0)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
  const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
+ const productionCost=finishedCost+semiFinishedCost;
  const journals=buildJournalEntriesForSale(sale).map(j=>{
-  if(j.id==='je_cogs_'+sale.id&&finishedCost>0){
-   return {...createBalancedJournalEntry({id:j.id,branchId:sale.branchId,referenceId:sale.billNumber,narration:j.narration,postedBy:actor.uid,lines:[{accountCode:'5000',accountName:'Cost of Goods Sold (FIFO)',debitPaise:cogs,creditPaise:0},...(cogs>finishedCost?[{accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:cogs-finishedCost}]:[]),{accountCode:'1210',accountName:'Semi-Finished Production Inventory',debitPaise:0,creditPaise:finishedCost}]}),date:now,createdAt:now};
+  if(j.id==='je_cogs_'+sale.id&&productionCost>0){
+   return {...createBalancedJournalEntry({id:j.id,branchId:sale.branchId,referenceId:sale.billNumber,narration:j.narration,postedBy:actor.uid,lines:[{accountCode:'5000',accountName:'Cost of Goods Sold (FIFO)',debitPaise:cogs,creditPaise:0},...(cogs>productionCost?[{accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:cogs-productionCost}]:[]),{accountCode:'1210',accountName:'Semi-Finished Production Inventory',debitPaise:0,creditPaise:productionCost}]}),date:now,createdAt:now};
   }
   return {...j,date:now,createdAt:now};
  });

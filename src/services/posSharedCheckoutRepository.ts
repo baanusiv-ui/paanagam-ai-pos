@@ -40,7 +40,7 @@ export class PosSharedCheckoutRepository{
    const finishedLots=finished.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot));
    assertFinishedInventoryDigest(m,finishedLots);
    // Rehearsal-only exact provenance. Legacy finished inventory is not imported automatically.
-   const sourceIds=[...new Set(finishedLots.map(l=>l.productionBatchId))];
+   const sourceIds=[...new Set([...finishedLots.map(l=>l.productionBatchId),...batches.filter(l=>l.sourceType==='PRODUCTION').map(l=>l.productionBatchId)])];
    if(sourceIds.some(i=>!id(i)))throw Error('Finished production source missing.');
    const sourceDocs=sourceIds.length?await tx.getAll(...sourceIds.map(i=>this.db.collection('productionBatches').doc(i!))):[];
    const journalDocs=sourceIds.length?await tx.getAll(...sourceIds.map(i=>root.collection('journals').doc('je_prod_'+i))):[];
