@@ -69,3 +69,5 @@ Shared daily refund-date financial report and scoped blind-count shift review wi
 Rehearsal navigation and legacy background isolation, verified-session-only mode, encrypted storage integrity checks and real Chromium IndexedDB recovery CI gate. No live changes.
 
 Pin browser CI runner to Ubuntu 24.04; harden concurrent device key recovery. Add independent emulator cash-refund drawer attribution and scoped settlement review, with closure and external settlement still gated.
+
+Add scoped read-only petty cash and electronic payment evidence reconciliation to shared shift review; exact journal matching, unmatched items, and no assumed opening or bank settlement. No live writes or closure.

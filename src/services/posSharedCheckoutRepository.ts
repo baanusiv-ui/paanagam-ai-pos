@@ -20,6 +20,8 @@ import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
 import {normalizeUnit} from '../engines/unitConversionEngine';
 import {cashRefundAmount,refundWithinDrawer,planDrawerAttribution,validateDrawerAttributions,drawerReview} from '../engines/sharedSettlementReview';
 import type {DrawerAttribution} from '../engines/sharedSettlementReview';
+import {reviewCashBankEvidence} from '../engines/sharedCashBankEvidence';
+import type {PettyBaseline,PettyEvidence,BankEvidence} from '../engines/sharedCashBankEvidence';
 import {dailySharedReport,reconcileSharedLedger,shiftSharedReview} from '../engines/sharedLedgerReport';
 import type {LedgerRefund} from '../engines/sharedLedgerReport';
 import {canViewFinancialSecrets,canAccessModule,canExecuteProduction} from '../utils/rbac';
@@ -198,7 +200,10 @@ export class PosSharedCheckoutRepository{
    if(snap.size>1000||sd.size>200)throw Error('Settlement review capacity exceeded.');
    const rows=snap.docs.map(d=>d.data() as DrawerAttribution),shifts=sd.docs.map(d=>({...d.data(),id:d.id} as Shift));
    validateDrawerAttributions(a.branchId,ledger.refunds,shifts,rows);
-   return {pendingRefunds:ledger.refunds.filter(r=>cashRefundAmount(r)>0&&!rows.some(x=>x.refundId===r.id)).map(r=>({id:r.id,saleId:r.saleId,createdAt:r.createdAt,cashPaise:cashRefundAmount(r),eligibleShifts:shifts.filter(s=>refundWithinDrawer(r,s)).map(s=>({id:s.id,cashierUid:s.cashierUid,canReview:canApproveAdjustment(a.role)&&r.actorUid!==a.uid&&s.cashierUid!==a.uid}))})),attributions:rows,drawers:shifts.map(s=>({shiftId:s.id,...drawerReview(s,ledger.sales,ledger.refunds,rows)})),pettyCashStatus:'SOURCE_RECONCILIATION_REQUIRED',bankStatus:'STATEMENT_AND_PROVIDER_EVIDENCE_REQUIRED',finalSettlementAllowed:false};
+   const pb=await tx.get(root.collection('pettyOpeningEvidence').limit(201)),pe=await tx.get(root.collection('pettyMovementEvidence').limit(1001)),be=await tx.get(root.collection('bankSettlementEvidence').limit(1001));
+   if(pb.size>200||pe.size>1000||be.size>1000)throw Error('Evidence review capacity exceeded.');
+   const cashBank=reviewCashBankEvidence(a.branchId,shifts,ledger.sales,ledger.refunds,ledger.journals,pb.docs.map(d=>d.data() as PettyBaseline),pe.docs.map(d=>({...d.data(),id:d.id} as PettyEvidence)),be.docs.map(d=>({...d.data(),id:d.id} as BankEvidence)));
+   return {cashBank,pendingRefunds:ledger.refunds.filter(r=>cashRefundAmount(r)>0&&!rows.some(x=>x.refundId===r.id)).map(r=>({id:r.id,saleId:r.saleId,createdAt:r.createdAt,cashPaise:cashRefundAmount(r),eligibleShifts:shifts.filter(s=>refundWithinDrawer(r,s)).map(s=>({id:s.id,cashierUid:s.cashierUid,canReview:canApproveAdjustment(a.role)&&r.actorUid!==a.uid&&s.cashierUid!==a.uid}))})),attributions:rows,drawers:shifts.map(s=>({shiftId:s.id,...drawerReview(s,ledger.sales,ledger.refunds,rows)})),pettyCashStatus:'SOURCE_RECONCILIATION_REQUIRED',bankStatus:'STATEMENT_AND_PROVIDER_EVIDENCE_REQUIRED',finalSettlementAllowed:false};
   });
  }
  async attributeDrawer(a:CheckoutActor,refundId:string,shiftId:string,evidenceRef:string){
