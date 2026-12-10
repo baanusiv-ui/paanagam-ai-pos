@@ -1,6 +1,7 @@
 import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,UserRole,StockMovement,JournalEntry,ProductSizeVariant,ProductionBatch,Supplier} from '../types/domain';
 import {calculatePosTotals,validateCanonicalCart,validateSplitPayments} from './posEngine';
 import type {CartLineInput} from './posEngine';
+import {checkoutQuoteFingerprint} from './checkoutQuote';
 import {assertApprovedFixedAdjustment} from './sharedAdjustmentApproval';
 import type {SharedAdjustmentReview} from './sharedAdjustmentApproval';
 import {planBillAdjustment} from './billAdjustmentEngine';
@@ -14,7 +15,7 @@ import type {ValuedFinishedLot} from './sharedFinishedStock';
 import {getBatchRemainingValuePaise,consumeIngredientFIFO,isBatchEligibleForConsumption} from './fifoEngine';
 
 export type CheckoutActor={uid:string;role:UserRole;branchId:string;name:string};
-export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;adjustmentApprovalId?:string;payments:PaymentSplit[]};
+export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;adjustmentApprovalId?:string;expectedQuoteFingerprint?:string;payments:PaymentSplit[]};
 export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
@@ -36,6 +37,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
   if(l.modifierIds.length||product.modifierBomRules?.length)throw Error('Modifier stock integration requires validation before shared checkout.');
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
  }),products,true);
+ if(input.expectedQuoteFingerprint!==undefined&&(typeof input.expectedQuoteFingerprint!=='string'||input.expectedQuoteFingerprint.length>32000||input.expectedQuoteFingerprint!==checkoutQuoteFingerprint(input,products)))throw Error('Original checkout price snapshot changed; reconcile manually.');
  const original=calculatePosTotals(lines);
  const approved=input.adjustmentApprovalId?assertApprovedFixedAdjustment(p.adjustmentReview,actor,input,products,now):undefined;
  if(input.adjustmentApprovalId&&p.adjustmentReview?.id!==input.adjustmentApprovalId)throw Error('Adjustment approval identity mismatch.');

@@ -43,6 +43,17 @@ export class PosSharedCheckoutRepository{
    return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber:String(sale.data()?.billNumber)};
   });
  }
+ // Explicit retry of the same unacknowledged command, never a repriced or newly identified sale.
+ async replayCheckout(a:CheckoutActor,input:CheckoutInput){
+  this.assertRehearsal();
+  const existing=await this.reconcileCheckout(a,input);
+  if(existing.status==='ACKNOWLEDGED')return existing;
+  if(typeof input.expectedQuoteFingerprint!=='string'||!input.expectedQuoteFingerprint||input.expectedQuoteFingerprint.length>32000)throw Error('Original checkout price snapshot required for replay.');
+  await this.checkout(a,input);
+  const ack=await this.reconcileCheckout(a,input);
+  if(ack.status!=='ACKNOWLEDGED')throw Error('Replay has no durable acknowledgement.');
+  return ack;
+ }
  async produce(a:CheckoutActor,key:string,input:SharedProductionInput){
   this.assertRehearsal();
   if(!id(key)||!id(input.recipeId)||!canExecuteProduction(a.role))throw Error('Invalid production command.');

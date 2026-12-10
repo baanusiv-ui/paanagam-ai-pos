@@ -53,3 +53,5 @@ Partial refund rehearsal: original line and cumulative tender caps, exact intege
 Atomic emulator-only GRN and physical count posting with independent approval, baseline and valuation conservation, invoice and command idempotency, and integrated emulator rehearsal test. No live route or deployment.
 
 Emulator-only direct BOM production posting, exact checkout acknowledgement recovery and expanded stock-to-sale-to-refund concurrent integration test. Live replay and cutover not enabled.
+
+Separate encrypted immutable offline checkout intent storage and scoped recovery/replay contract, explicit unacknowledged retry, price snapshot validation, emulator concurrency test and legacy-outbox warning. No live queue activation.

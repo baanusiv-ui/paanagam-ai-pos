@@ -1653,8 +1653,8 @@ export const BackupSelfHealingAdminModule: React.FC<{
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
-            <p className="font-semibold text-sm">1. Browser Encrypted Local Outbox</p>
-            <p className="text-[#6B5D57]">AES-GCM 256 encrypted · {offlineOutbox.length} event(s)</p>
+            <p className="font-semibold text-sm">1. Legacy local outbox — reconciliation required</p>
+            <p className="text-[#6B5D57]">Legacy storage · {offlineOutbox.length} event(s) · not verified for secure replay</p>
             <button
               type="button"
               onClick={() => syncOfflineOutboxNow()}
