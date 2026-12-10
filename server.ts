@@ -1,3 +1,5 @@
+import { getAuth } from 'firebase-admin/auth';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
@@ -60,7 +62,11 @@ app.use(
 );
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+// The production bundle also runs in production mode when NODE_ENV is unset.
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || import.meta.url.endsWith('/server.mjs');
+if (IS_PRODUCTION && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)) {
+  throw new Error('Firebase emulators cannot be used by the production server.');
+}
 
 // Provider exceptions may contain secrets, request bodies or customer data.
 function safeProviderError(err: unknown, fallback: string): string {
@@ -286,6 +292,7 @@ interface ScopedAuthClaims {
   kind: 'SCOPED_SESSION' | 'SERVICE_TOKEN' | 'HMAC';
   iat: number;
   exp: number;
+  firebaseAuthTime?: number;
 }
 
 const replayNonceWindowMs = 5 * 60 * 1000;
@@ -306,6 +313,7 @@ function issueScopedToken(params: {
   branchId: string;
   scopes: string[];
   ttlSeconds?: number;
+  firebaseAuthTime?: number;
 }): { token: string; expiresInSeconds: number } {
   const ttl = params.ttlSeconds || 3600;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -317,6 +325,7 @@ function issueScopedToken(params: {
     kind: 'SCOPED_SESSION',
     iat: nowSec,
     exp: nowSec + ttl,
+    firebaseAuthTime: params.firebaseAuthTime,
   };
   const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', SERVER_VAULT_KEY).update(payload).digest('base64url');
@@ -346,87 +355,32 @@ function verifyScopedToken(token: string): ScopedAuthClaims | null {
   }
 }
 
-let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } = {
-  certs: {},
-  expiresAt: 0,
-};
-
-async function getFirebasePublicCerts(): Promise<Record<string, string>> {
-  if (Date.now() < cachedFirebaseCerts.expiresAt && Object.keys(cachedFirebaseCerts.certs).length > 0) {
-    return cachedFirebaseCerts.certs;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const resp = await fetch(
-      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
-      { signal: controller.signal }
-    );
-    clearTimeout(timer);
-    if (!resp.ok) {
-      throw new Error(`Unable to fetch Firebase public keys (HTTP ${resp.status})`);
-    }
-    const certs = (await resp.json()) as Record<string, string>;
-    const cc = resp.headers.get('cache-control') || '';
-    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
-    const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
-    cachedFirebaseCerts = { certs, expiresAt: Date.now() + maxAgeSec * 1000 };
-    return certs;
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
-  }
+function posFirebaseAuth() {
+  const projectId = process.env.FIREBASE_AUTH_EMULATOR_HOST && !IS_PRODUCTION
+    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
+    : FIREBASE_APP_META.projectId;
+  const app = getApps().find(candidate => candidate.name === 'paanagam-pos-auth') ??
+    initializeApp({ projectId, credential: applicationDefault() }, 'paanagam-pos-auth');
+  return getAuth(app);
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<{
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-}> {
-  const parts = idToken.split('.');
-  if (parts.length !== 3) throw new Error('Malformed Firebase ID token.');
-  const [headerB64, payloadB64, sigB64] = parts;
-  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-    iss?: string;
-    aud?: string;
-    sub?: string;
-    exp?: number;
-    iat?: number;
-    email?: string;
-    email_verified?: boolean;
-  };
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Invalid Firebase ID token algorithm or key ID.');
+const posStaffRoles = new Set([
+  'SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER',
+  'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER',
+  'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR',
+]);
+
+async function getActivePosStaff(uid: string) {
+  const db = createFirestoreOutboxClient();
+  const profile = (await db.collection('users').doc(uid).get()).data();
+  if (!profile || profile.uid !== uid || profile.active !== true ||
+      !posStaffRoles.has(profile.role) || typeof profile.branchId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.branchId) || profile.branchId === 'ALL') {
+    return null;
   }
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (
-    payload.aud !== FIREBASE_APP_META.projectId ||
-    payload.iss !== `https://securetoken.google.com/${FIREBASE_APP_META.projectId}` ||
-    !payload.sub ||
-    typeof payload.exp !== 'number' ||
-    payload.exp <= nowSec ||
-    typeof payload.iat !== 'number' ||
-    payload.iat > nowSec + 300
-  ) {
-    throw new Error('Firebase ID token claims validation failed.');
-  }
-  const certs = await getFirebasePublicCerts();
-  const cert = certs[header.kid];
-  if (!cert) throw new Error('Signing certificate not found for Firebase token.');
-  const verified = crypto
-    .createVerify('RSA-SHA256')
-    .update(`${headerB64}.${payloadB64}`)
-    .verify(cert, Buffer.from(sigB64, 'base64url'));
-  if (!verified) throw new Error('Firebase ID token signature invalid.');
-  return {
-    uid: payload.sub,
-    email: String(payload.email || ''),
-    emailVerified: Boolean(payload.email_verified),
-  };
+  const branch = await db.collection('branches').doc(profile.branchId).get();
+  if (!branch.exists || branch.get('active') === false) return null;
+  return { role: profile.role as string, branchId: profile.branchId as string };
 }
 
 function buildHmacSignature(params: {
@@ -532,7 +486,7 @@ function verifyHmacRequest(req: Request): {
 
 type AuthenticatedRequest = Request & { authClaims?: ScopedAuthClaims };
 
-function requireProtectedAuth(req: Request, res: Response, next: NextFunction): void {
+async function requireProtectedAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const hmacCheck = verifyHmacRequest(req);
   if (hmacCheck.present) {
     if (!hmacCheck.ok) {
@@ -564,6 +518,31 @@ function requireProtectedAuth(req: Request, res: Response, next: NextFunction): 
   const bearerToken = authHeader.slice(7).trim();
   const scoped = verifyScopedToken(bearerToken);
   if (scoped) {
+    if (scoped.scopes.includes('pos:human')) {
+      try {
+        const user = await posFirebaseAuth().getUser(scoped.sub);
+        const authTime = scoped.firebaseAuthTime;
+        // Firebase omits the revocation timestamp until one is set for the account.
+        const validAfter = user.tokensValidAfterTime ? Date.parse(user.tokensValidAfterTime) / 1000 : 0;
+        if (user.disabled || !user.emailVerified || !Number.isFinite(validAfter) ||
+            typeof authTime !== 'number' || !Number.isSafeInteger(authTime) || authTime < validAfter) {
+          res.status(401).json({ error: 'Firebase session is no longer valid.' });
+          return;
+        }
+        const staff = await getActivePosStaff(scoped.sub);
+        if (!staff || staff.role !== scoped.role || staff.branchId !== scoped.branchId) {
+          res.status(403).json({ error: 'Staff authorization has changed.' });
+          return;
+        }
+      } catch {
+        res.status(401).json({ error: 'Firebase session could not be revalidated.' });
+        return;
+      }
+    }
+    if (IS_PRODUCTION && scoped.scopes.includes('dev:ui')) {
+      res.status(401).json({ error: 'Invalid authentication token.' });
+      return;
+    }
     (req as AuthenticatedRequest).authClaims = scoped;
     next();
     return;
@@ -695,46 +674,29 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
   // 1. Verify Firebase ID Token (Works in Production & Preview)
   if (typeof idToken === 'string' && idToken.trim().length > 0) {
     try {
-      const fbUser = await verifyFirebaseIdToken(idToken.trim());
-      if (!fbUser.emailVerified) {
-        res.status(403).json({ error: 'Verified email required for API session.' });
+      const fbUser = await posFirebaseAuth().verifyIdToken(idToken.trim(), true);
+      if (fbUser.email_verified !== true || fbUser.firebase.sign_in_provider !== 'google.com') {
+        res.status(403).json({ error: 'Verified Google sign-in required for API session.' });
         return;
       }
-      const isOwner = fbUser.email.toLowerCase() === 'jothifintech@gmail.com';
-      // Existing bootstrap owner is retained until the UID-based owner migration.
-      // Every other verified identity must have an active, server-provisioned staff profile.
-      let role = 'OWNER';
-      let authorizedBranch = String(branchId || 'branch_valayapatty');
-      if (!isOwner) {
-        let profile;
-        try {
-          const db = createFirestoreOutboxClient();
-          const snapshot = await db.collection('users').doc(fbUser.uid).get();
-          profile = snapshot.data();
-        } catch {
-          res.status(503).json({ error: 'Staff authorization service unavailable.' });
-          return;
-        }
-        const staffRoles = new Set([
-          'SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER',
-          'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER',
-          'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR',
-        ]);
-        if (!profile || profile.uid !== fbUser.uid || profile.active !== true ||
-            typeof profile.role !== 'string' || !staffRoles.has(profile.role) ||
-            typeof profile.branchId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.branchId)) {
-          res.status(403).json({ error: 'Active authorized staff membership required.' });
-          return;
-        }
-        role = profile.role;
-        authorizedBranch = profile.branchId;
+      const staff = await getActivePosStaff(fbUser.uid);
+      if (!staff) {
+        res.status(403).json({ error: 'Active authorized staff membership required.' });
+        return;
+      }
+      const { role, branchId: authorizedBranch } = staff;
+      const ttlSeconds = Math.min(3600, fbUser.exp - Math.floor(Date.now() / 1000));
+      if (ttlSeconds < 1) {
+        res.status(401).json({ error: 'Firebase ID token expired.' });
+        return;
       }
       const issued = issueScopedToken({
         sub: fbUser.uid,
         role,
         branchId: authorizedBranch,
-        scopes: isOwner ? ['*', 'pos:human'] : ['pos:human', 'pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
-        ttlSeconds: 3600,
+        scopes: ['pos:human', 'pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
+        ttlSeconds,
+        firebaseAuthTime: fbUser.auth_time,
       });
       res.json({
         ok: true,

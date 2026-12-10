@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import { clearApiSessionToken, establishApiSession, getApiAuthHeaders, setApiSessionToken } from '../lib/apiClient';
 import {
   Account,
@@ -1342,50 +1342,29 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     let mounted = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (verifiedSessionOnly) {
-        clearApiSessionToken();
-        setSessionUser(null);
-        setFirebaseUser(null);
-        if (!user?.emailVerified) return;
-        try {
-          const result = await establishApiSession({ idToken: await user.getIdToken() }, false);
-          if (!mounted || auth.currentUser?.uid !== user.uid) return;
-          if (!result.ok || !result.token || !result.role || !result.branchId) {
-            clearApiSessionToken();
-            setFirestoreStatus('Staff authorization required. Contact the owner.');
-            await signOut(auth);
-            return;
-          }
-          setApiSessionToken(result.token, result.expiresInSeconds);
-          setSelectedBranchId(result.branchId);
-          setFirebaseUser(user);
-          setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
-        } catch {
-          if (mounted && auth.currentUser?.uid === user.uid) {
-            clearApiSessionToken();
-            setFirestoreStatus('Staff authorization unavailable. Sign in again.');
-            await signOut(auth).catch(() => undefined);
-          }
+      clearApiSessionToken();
+      setSessionUser(null);
+      setFirebaseUser(null);
+      if (!user?.emailVerified) return;
+      try {
+        const result = await establishApiSession({ idToken: await user.getIdToken(true) }, false);
+        if (!mounted || auth.currentUser?.uid !== user.uid) return;
+        if (!result.ok || !result.token || !result.role || !result.branchId) {
+          clearApiSessionToken();
+          setFirestoreStatus('Staff authorization required. Contact the owner.');
+          await signOut(auth);
+          return;
         }
-        return;
-      }
-      setFirebaseUser(user);
-      if (user && user.emailVerified) {
-        const isBootAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
-        setSessionUser((prev) => {
-          if (prev && !prev.isFirebaseUser) return prev;
-          const role: UserRole = isBootAdmin ? 'OWNER' : (prev?.role || 'BRANCH_MANAGER');
-          return {
-            uid: user.uid,
-            name: user.displayName || user.email || (isBootAdmin ? 'Owner' : 'Branch Manager'),
-            email: user.email || '',
-            role,
-            branchId: prev?.branchId || 'branch_valayapatty',
-            isFirebaseUser: true,
-            geofenceVerified: true,
-            storeQrVerified: true,
-          };
-        });
+        setApiSessionToken(result.token, result.expiresInSeconds);
+        setSelectedBranchId(result.branchId);
+        setFirebaseUser(user);
+        setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
+      } catch {
+        if (mounted && auth.currentUser?.uid === user.uid) {
+          clearApiSessionToken();
+          setFirestoreStatus('Staff authorization unavailable. Sign in again.');
+          await signOut(auth).catch(() => undefined);
+        }
       }
     });
     return () => { mounted = false; unsub(); };
@@ -1393,15 +1372,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
   useEffect(() => {
-    if (verifiedSessionOnly) {
-      if (!firebaseUser || !sessionUser?.isFirebaseUser) return;
+    if (firebaseUser && sessionUser?.isFirebaseUser) {
       let active = true;
       let refreshing = false;
       const refresh = async () => {
         if (!active || refreshing || !navigator.onLine) return;
         refreshing = true;
         try {
-          const result = await establishApiSession({ idToken: await firebaseUser.getIdToken() }, false);
+          const result = await establishApiSession({ idToken: await firebaseUser.getIdToken(true) }, false);
           if (!active || auth.currentUser?.uid !== firebaseUser.uid) return;
           if (!result.ok || !result.token || !result.role || !result.branchId) {
             clearApiSessionToken();
@@ -1424,25 +1402,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     const syncToken = async () => {
-      if (firebaseUser && firebaseUser.emailVerified) {
-        try {
-          const idToken = await firebaseUser.getIdToken();
-          if (active && idToken) {
-            const res = await establishApiSession({
-              idToken,
-              branchId: sessionUser.branchId,
-            });
-            if (active && res.ok && res.role) {
-              setSessionUser((prev) =>
-                prev ? { ...prev, role: res.role as UserRole } : prev
-              );
-            }
-            return;
-          }
-        } catch {
-          // Fall through if Firebase ID token unavailable
-        }
-      }
       if (active && !sessionUser.isFirebaseUser) {
         await establishApiSession({
           demoRole: sessionUser.role,
@@ -1459,7 +1418,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Firestore real-time listeners only when authenticated via Firebase
   useEffect(() => {
-    if (sharedRehearsal || !firebaseUser || !firebaseUser.emailVerified) return;
+    if (sharedRehearsal || !firebaseUser?.emailVerified || !sessionUser?.isFirebaseUser) return;
 
     const unsubWa = onSnapshot(
       collection(db, 'whatsappOutbox'),
@@ -1481,7 +1440,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     const unsubProdBatches = onSnapshot(
-      collection(db, 'productionBatches'),
+      query(collection(db, 'productionBatches'), where('branchId', '==', sessionUser.branchId)),
       (snap) => {
         if (!snap.empty) {
           const docs = snap.docs.map((d) => d.data() as ProductionBatch);
@@ -1500,7 +1459,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     let unsubWaConfig: (() => void) | undefined;
-    if (firebaseUser.email?.toLowerCase() === 'jothifintech@gmail.com') {
+    if (sessionUser?.isFirebaseUser && sessionUser.role === 'OWNER') {
       unsubWaConfig = onSnapshot(
         doc(db, 'whatsappConfigs', 'default'),
         (snap) => {
@@ -1552,7 +1511,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubProdBatches();
       if (unsubWaConfig) unsubWaConfig();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, sessionUser?.isFirebaseUser, sessionUser?.branchId, sessionUser?.role]);
 
   const setActiveModule = (mod: ModuleId) => {
     if (!sessionUser) return;
@@ -1594,20 +1553,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         'Email verification required. Please verify your email with Google before signing into Paanagam OS.'
       );
     }
-    if (verifiedSessionOnly) return; // Auth observer establishes verified server-side membership.
-    const isAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
-    const role: UserRole = isAdmin ? 'OWNER' : 'BRANCH_MANAGER';
-    setSessionUser({
-      uid: user.uid,
-      name: user.displayName || user.email || (isAdmin ? 'Owner' : 'Branch Manager'),
-      email: user.email || '',
-      role,
-      branchId: 'branch_valayapatty',
-      isFirebaseUser: true,
-      geofenceVerified: true,
-      storeQrVerified: true,
-    });
-    setActiveModuleState(isAdmin ? 'executive_dashboard' : 'pos_billing');
   };
 
   const loginDemoRole = (opts: {
@@ -4253,7 +4198,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Preserved locally when offline
     }
 
-    if (firebaseUser?.emailVerified && firebaseUser.email === 'jothifintech@gmail.com') {
+    if (firebaseUser?.emailVerified && sessionUser?.isFirebaseUser && sessionUser.role === 'OWNER') {
       const enabledAutomations = (
         Object.keys(next.automations) as WhatsAppAutomationKey[]
       ).filter((k) => next.automations[k].enabled);

@@ -28,15 +28,14 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        request.auth.token.email == 'jothifintech@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return hasRole(['OWNER', 'SUPER_ADMIN', 'ADMIN']) &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function hasRole(roleList) {
       return isVerified() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.uid == request.auth.uid &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in roleList;
     }
@@ -46,8 +45,22 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.branchId == branchId;
     }
 
+    function isBranchAdmin(branchId) {
+      return isAdmin() && hasBranchRole(branchId, ['OWNER', 'SUPER_ADMIN', 'ADMIN']);
+    }
+
+    function legacyWritesAllowed(branchId) {
+      // The shared inventory root reserves this outlet for backend writers.
+      return isValidId(branchId) &&
+        !exists(/databases/$(database)/documents/posInventory/$(branchId));
+    }
+
+    match /posInventory/{path=**} { allow read, write: if false; }
+    match /posProcurement/{path=**} { allow read, write: if false; }
+    match /posReceiptInvoiceClaims/{path=**} { allow read, write: if false; }
+
     function canOperateCashier(branchId) {
-      return isAdmin() || hasBranchRole(branchId, ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER', 'CASHIER']);
+      return isBranchAdmin(branchId) || hasBranchRole(branchId, ['OWNER', 'SUPER_ADMIN', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER', 'CASHIER']);
     }
 
     function isValidBranch(data) {
@@ -430,15 +443,12 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isVerified() && (request.auth.uid == userId || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
-        isAdmin() || (request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'CUSTOMER')
+        request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'CUSTOMER'
       );
       allow update: if isValidId(userId) && isVerified() && isValidUserProfile(incoming()) && (
-        isAdmin() || (
-          request.auth.uid == userId &&
-          incoming().uid == existing().uid &&
-          incoming().role == existing().role &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
-        )
+        request.auth.uid == userId &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName'])
       );
       allow delete: if false;
 
@@ -452,23 +462,23 @@ service cloud.firestore {
 
     match /sales/{saleId} {
       allow get: if isValidId(saleId) && isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         hasBranchRole(existing().branchId, ['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR', 'KITCHEN_STAFF']) ||
         (existing().cashierUid == request.auth.uid && canOperateCashier(existing().branchId))
       );
       allow list: if isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         (resource.data.cashierUid == request.auth.uid && canOperateCashier(resource.data.branchId))
       );
-      allow create: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
         incoming().cashierUid == request.auth.uid &&
         canOperateCashier(incoming().branchId) &&
         exists(/databases/$(database)/documents/branches/$(incoming().branchId));
-      allow update: if isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
+      allow update: if incoming().branchId == existing().branchId && legacyWritesAllowed(existing().branchId) && isValidId(saleId) && isVerified() && isValidSale(incoming()) &&
         incoming().cashierUid == existing().cashierUid &&
         incoming().branchId == existing().branchId &&
         incoming().createdAt == existing().createdAt && (
-          isAdmin() ||
+          isBranchAdmin(resource.data.branchId) ||
           (hasBranchRole(existing().branchId, ['KITCHEN_STAFF', 'BRANCH_MANAGER']) && incoming().diff(existing()).affectedKeys().hasOnly(['kdsStatus']))
         );
       allow delete: if false;
@@ -476,24 +486,24 @@ service cloud.firestore {
 
     match /shifts/{shiftId} {
       allow get: if isValidId(shiftId) && isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         (existing().cashierUid == request.auth.uid && canOperateCashier(existing().branchId)) ||
         hasBranchRole(existing().branchId, ['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT'])
       );
       allow list: if isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         (resource.data.cashierUid == request.auth.uid && canOperateCashier(resource.data.branchId))
       );
-      allow create: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
         incoming().cashierUid == request.auth.uid &&
         canOperateCashier(incoming().branchId) &&
         exists(/databases/$(database)/documents/branches/$(incoming().branchId)) &&
         incoming().status == 'OPEN';
-      allow update: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+      allow update: if incoming().branchId == existing().branchId && legacyWritesAllowed(existing().branchId) && isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
         incoming().cashierUid == existing().cashierUid &&
         incoming().branchId == existing().branchId &&
         incoming().openedAt == existing().openedAt && (
-          isAdmin() ||
+          isBranchAdmin(resource.data.branchId) ||
           (canOperateCashier(existing().branchId) && existing().status == 'OPEN' && existing().cashierUid == request.auth.uid &&
            incoming().status == 'CLOSED' &&
            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'countedSalesCashPaise', 'countedPettyCashPaise', 'cashVariancePaise', 'pettyCashVariancePaise', 'replenishmentPaise', 'closedAt']))
@@ -503,30 +513,30 @@ service cloud.firestore {
 
     match /pettyCashExpenses/{expenseId} {
       allow get: if isValidId(expenseId) && isVerified() && (
-        isAdmin() || (canOperateCashier(existing().branchId) && existing().createdByUid == request.auth.uid) ||
+        isBranchAdmin(resource.data.branchId) || (canOperateCashier(existing().branchId) && existing().createdByUid == request.auth.uid) ||
         hasBranchRole(existing().branchId, ['BRANCH_MANAGER', 'ACCOUNTANT'])
       );
-      allow list: if isVerified() && (isAdmin() ||
+      allow list: if isVerified() && (isBranchAdmin(resource.data.branchId) ||
         (canOperateCashier(resource.data.branchId) && resource.data.createdByUid == request.auth.uid) ||
         hasBranchRole(resource.data.branchId, ['BRANCH_MANAGER', 'ACCOUNTANT']));
-      allow create: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) &&
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) &&
         canOperateCashier(incoming().branchId) &&
         incoming().createdByUid == request.auth.uid &&
         incoming().approvalStatus == 'PENDING' &&
         incoming().postedToDailyExpense == false;
-      allow update: if isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) && (
-        isAdmin() ||
+      allow update: if incoming().branchId == existing().branchId && legacyWritesAllowed(existing().branchId) && isValidId(expenseId) && isVerified() && isValidPettyCashExpense(incoming()) && (
+        isBranchAdmin(resource.data.branchId) ||
         (hasBranchRole(existing().branchId, ['BRANCH_MANAGER', 'ACCOUNTANT']) && incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'postedToDailyExpense']))
       );
       allow delete: if false;
     }
 
     match /journalEntries/{entryId} {
-      allow get: if isValidId(entryId) && isVerified() && (isAdmin() || hasBranchRole(existing().branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
-      allow list: if isVerified() && (isAdmin() || hasBranchRole(resource.data.branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
-      allow create: if isValidId(entryId) && isVerified() && isValidJournalEntry(incoming()) &&
+      allow get: if isValidId(entryId) && isVerified() && (isBranchAdmin(resource.data.branchId) || hasBranchRole(existing().branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow list: if isVerified() && (isBranchAdmin(resource.data.branchId) || hasBranchRole(resource.data.branchId, ['OWNER', 'ACCOUNTANT', 'AUDITOR']));
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(entryId) && isVerified() && isValidJournalEntry(incoming()) &&
         incoming().postedByUid == request.auth.uid &&
-        (isAdmin() || hasBranchRole(incoming().branchId, ['OWNER', 'ACCOUNTANT', 'BRANCH_MANAGER', 'CASHIER']));
+        (isBranchAdmin(incoming().branchId) || hasBranchRole(incoming().branchId, ['OWNER', 'ACCOUNTANT', 'BRANCH_MANAGER', 'CASHIER']));
       allow update, delete: if false;
     }
 
@@ -538,18 +548,18 @@ service cloud.firestore {
 
     match /whatsappOutbox/{outboxId} {
       allow get: if isValidId(outboxId) && isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         existing().createdByUid == request.auth.uid ||
         hasRole(['BRANCH_MANAGER'])
       );
       allow list: if isVerified() && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         resource.data.createdByUid == request.auth.uid
       );
       allow create: if isValidId(outboxId) && isVerified() && isValidWhatsAppOutbox(incoming()) &&
         incoming().createdByUid == request.auth.uid;
       allow update: if isValidId(outboxId) && isVerified() && isValidWhatsAppOutbox(incoming()) && (
-        isAdmin() ||
+        isBranchAdmin(resource.data.branchId) ||
         (existing().createdByUid == request.auth.uid &&
          existing().status == 'FAILED' &&
          incoming().diff(existing()).affectedKeys().hasOnly(['status']))
@@ -558,7 +568,7 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'AUDITOR']);
+      allow get, list: if isBranchAdmin(resource.data.branchId) || hasBranchRole(resource.data.branchId, ['OWNER', 'AUDITOR']);
       allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming()) &&
         incoming().actorUid == request.auth.uid;
       allow update, delete: if false;
@@ -579,23 +589,24 @@ service cloud.firestore {
     }
 
     match /productionBatches/{batchId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'ACCOUNTANT', 'AUDITOR']);
-      allow create, update: if isValidId(batchId) && isVerified() && isValidProductionBatch(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
+      allow get, list: if hasBranchRole(resource.data.branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'ACCOUNTANT', 'AUDITOR']);
+      allow create, update: if (resource == null || incoming().branchId == existing().branchId) &&
+        legacyWritesAllowed(incoming().branchId) && isValidId(batchId) && isVerified() && isValidProductionBatch(incoming()) &&
+        (hasBranchRole(incoming().branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
       allow delete: if false;
     }
 
     match /wastageRecords/{wastageId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
-      allow create: if isValidId(wastageId) && isVerified() && isValidWastageRecord(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
+      allow get, list: if hasBranchRole(resource.data.branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(wastageId) && isVerified() && isValidWastageRecord(incoming()) &&
+        (hasBranchRole(incoming().branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF']));
       allow update, delete: if false;
     }
 
     match /stockMovements/{movementId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
-      allow create: if isValidId(movementId) && isVerified() && isValidStockMovement(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'CASHIER']));
+      allow get, list: if hasBranchRole(resource.data.branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(movementId) && isVerified() && isValidStockMovement(incoming()) &&
+        (hasBranchRole(incoming().branchId, ['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'KITCHEN_STAFF', 'CASHIER']));
       allow update, delete: if false;
     }
 
@@ -664,9 +675,9 @@ service cloud.firestore {
     }
 
     match /returnRefunds/{refundId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
-      allow create: if isValidId(refundId) && isVerified() && isValidReturnRefundRecord(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
+      allow get, list: if hasBranchRole(resource.data.branchId, ['OWNER', 'BRANCH_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
+      allow create: if legacyWritesAllowed(incoming().branchId) && isValidId(refundId) && isVerified() && isValidReturnRefundRecord(incoming()) &&
+        (hasBranchRole(incoming().branchId, ['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
       allow update, delete: if false;
     }
 

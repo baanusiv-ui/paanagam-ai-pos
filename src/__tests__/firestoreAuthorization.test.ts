@@ -94,6 +94,33 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     await expect(setDoc(doc(db, 'pettyCashExpenses', id + '_forged'), { ...expense, id: id + '_forged', postedToDailyExpense: true })).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
 
+  it('fences legacy writes at shared initialization and denies direct shared writes', async () => {
+    const db = createFirestoreOutboxClient(projectId, '(default)');
+    const branch = prefix + '_cutover';
+    const uid = prefix + '_cutover_cashier';
+    const batch = db.batch();
+    batch.set(db.doc('branches/' + branch), { id: branch });
+    batch.set(db.doc('users/' + uid), { uid, role: 'CASHIER', active: true, branchId: branch });
+    batch.set(db.doc('posInventory/' + branch), { branchId: branch });
+    await batch.commit();
+
+    const browser = client(uid);
+    const id = prefix + '_legacy_blocked';
+    await expect(setDoc(doc(browser, 'sales', id), sale(id, branch, uid)))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    for (const path of [
+      'posInventory/' + branch,
+      'posInventory/' + branch + '/checkoutCommands/' + id,
+      'posProcurement/' + branch + '/receiptPostingCommands/' + id,
+      'posReceiptInvoiceClaims/' + id,
+    ]) {
+      await expect(setDoc(doc(browser, path), { branchId: branch })).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(getDoc(doc(browser, path))).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+    await expect(setDoc(doc(browser, 'users', uid), { role: 'OWNER' }, { merge: true }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
   it('denies anonymous access to the connection test document', async () => {
     await expect(getDoc(doc(client(), 'test', 'connection'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
