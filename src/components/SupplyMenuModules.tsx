@@ -2062,7 +2062,7 @@ export const ProcurementSuppliersModule: React.FC<{ mode: 'procurement' | 'suppl
   );
 };
 
-export const RecipesProductionModule: React.FC = () => {
+export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'production' }> = ({ workspace = 'recipes' }) => {
   const {
     sessionUser,
     recipes,
@@ -2114,7 +2114,7 @@ export const RecipesProductionModule: React.FC = () => {
 
   const [subTab, setSubTab] = useState<
     'bom' | 'production' | 'planning' | 'wastage' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
-  >('bom');
+  >(workspace === 'production' ? 'production' : 'bom');
   const [sopApprovalMsg, setSopApprovalMsg] = useState('');
   const [imageFilter, setImageFilter] = useState<'ALL' | 'MISSING'>('ALL');
   const [manualImageInputs, setManualImageInputs] = useState<Record<string, string>>({});
@@ -2406,7 +2406,7 @@ export const RecipesProductionModule: React.FC = () => {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold">Multi-Level BOM, Recipes & Kitchen Production</h1>
+          <h1 className="text-xl font-bold">{workspace === 'production' ? 'Batch Production & Planning' : 'Menu Recipes & BOM'}</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
             Nested semi-finished BOMs · Cycle guard · Channel packaging & sizes · Batch production · AI cost approvals
           </p>
@@ -2426,7 +2426,7 @@ export const RecipesProductionModule: React.FC = () => {
               },
               { id: 'images_allergens', label: '8. Recipe Images & Allergens' },
             ] as const
-          ).map((t) => (
+          ).filter(t => (['production','planning','wastage'].includes(t.id)) === (workspace === 'production')).map((t) => (
             <button
               key={t.id}
               onClick={() => setSubTab(t.id)}

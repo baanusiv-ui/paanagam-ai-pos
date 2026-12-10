@@ -13,3 +13,6 @@ Kitchen display, delivery management and service counter are excluded. The legac
 
 ## Navigation wiring follow-up
 Active screens grouped into ten current workspaces; recipes and production remain combined until separate production screens exist. Mobile shortcuts are permission-filtered. Home uses a compact branch-scoped IST sales overview; the existing advanced executive dashboard remains offline pending financial validation. Bill search selects the actual bill, and online-order alert opens the appropriate tab. Unsupported module IDs do not fall back to billing.
+
+## Phase 0 workspace and access follow-up
+Eleven workspaces: separate Recipes and Production views reuse the existing BOM component and storage. One-item sidebar groups open directly. Sales tabs are role filtered; bill/refund lookups and incoming orders are branch filtered. Production staff retain food safety, not billing data. Delivery acceptance is disabled; historical records remain. Browser-side guards are not a substitute for Firebase/server authorization. Unverified workforce/facilities screens remain outside active navigation.

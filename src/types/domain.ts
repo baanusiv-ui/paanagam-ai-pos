@@ -29,6 +29,7 @@ export type ModuleId =
   | 'procurement'
   | 'suppliers'
   | 'recipes_production'
+  | 'production'
   | 'menu_engineering'
   | 'finance_accounting'
   | 'investment_assets'

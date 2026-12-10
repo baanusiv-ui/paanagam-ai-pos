@@ -137,11 +137,12 @@ const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
 };
 
 export function canAccessModule(role: UserRole, moduleId: ModuleId): boolean {
-  return ROLE_MODULES[role]?.includes(moduleId) ?? false;
+  return ROLE_MODULES[role]?.includes(moduleId === 'production' ? 'recipes_production' : moduleId) ?? false;
 }
 
 export function getAllowedModules(role: UserRole): ModuleId[] {
-  return ROLE_MODULES[role] ?? ['customers_loyalty'];
+  const modules = ROLE_MODULES[role] ?? [];
+  return modules.includes('recipes_production') ? [...modules, 'production'] : modules;
 }
 
 export function canViewFinancialSecrets(role: UserRole): boolean {

@@ -9,3 +9,5 @@ Documentation-only addition based on inspected main and the supplied Vibe Coding
 Remove live kitchen display, KDS actions and receipt copy; keep sales records, incoming order review and food safety under the existing compatibility key. Correct production staff demo landing and mobile shortcuts. Refund stock reversal requires positive confirmation of unused ingredients at the POS; otherwise no stock is restored. Regression added; CI required before merge.
 
 Navigation follow-up: compact dashboard, exact bill lookup, permission-filtered mobile shortcuts, grouped active workspaces and IST date regression tests. Existing advanced dashboard retained but not activated. No DB changes.
+
+Phase 0 follow-up: eleven workspaces, direct navigation, production-specific landing, scoped refund/order review and food safety actions, excluded delivery acceptance, navigation tests. No Firebase, secrets, deployment, or business feature migrations.

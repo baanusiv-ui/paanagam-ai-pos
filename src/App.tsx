@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { DashboardOverview } from './components/DashboardOverview';
-import { getQuickModules, isNavigableModule, NAVIGABLE_MODULES, visibleSales } from './utils/navigation';
+import { getQuickModules, isNavigableModule, NAVIGABLE_MODULES, visibleSales, branchRecords, canReviewIncomingOrders } from './utils/navigation';
 import {
   FinanceAccountingModule,
   InvestmentAssetsModule,
@@ -94,6 +94,7 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   procurement: PackageCheck,
   suppliers: Truck,
   recipes_production: ClipboardCheck,
+  production: PackageCheck,
   menu_engineering: BarChart3,
   finance_accounting: Calculator,
   investment_assets: Briefcase,
@@ -150,7 +151,9 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
     case 'suppliers':
       return <ProcurementSuppliersModule mode="suppliers" />;
     case 'recipes_production':
-      return <RecipesProductionModule />;
+      return <RecipesProductionModule key="recipes" workspace="recipes" />;
+    case 'production':
+      return <RecipesProductionModule key="production" workspace="production" />;
     case 'menu_engineering':
       return <MenuEngineeringModule />;
     case 'finance_accounting':
@@ -344,7 +347,7 @@ export default function App() {
 
   const currentModuleTitle = labelModule(activeModule, language);
   const canOpenPos = canAccessModule(sessionUser.role, 'pos_billing');
-  const pendingOnlineCount = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
+  const pendingOnlineCount = canReviewIncomingOrders(sessionUser.role) ? branchRecords(onlineOrderRequests, sessionUser.role, sessionUser.branchId, selectedBranchId).filter(o => o.status === 'PENDING_REVIEW').length : 0;
 
   const visiblePinned = pinnedModules.filter((m) => isNavigableModule(sessionUser.role, m));
   const quickModules = getQuickModules(sessionUser.role);
@@ -470,8 +473,13 @@ export default function App() {
           </div>
         )}
 
-        {/* 8 Collapsible Navigation Groups (Auto-collapse inactive groups) */}
+        {/* Single-workspace groups open directly; multi-workspace groups expand. */}
         {visibleGroups.map((group) => {
+          if (group.items.length === 1) {
+            const id = group.items[0];
+            const Icon = MODULE_ICONS[id] || Cpu;
+            return <button key={group.id} type="button" aria-current={activeModule === id ? 'page' : undefined} onClick={() => { setActiveModule(id); setMobileNavOpen(false); }} className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-left ${activeModule === id ? 'bg-[#6B1D2F] text-white' : 'hover:bg-[#FAF6F0] dark:hover:bg-[#261E1D]'}`}><Icon className="w-4 h-4 shrink-0"/><span className="truncate">{language === 'ta' ? group.ta : group.en}</span></button>;
+          }
           const isSearching = globalQuery.trim().length > 0;
           const isOpen = isSearching || expandedGroupId === group.id;
           return (

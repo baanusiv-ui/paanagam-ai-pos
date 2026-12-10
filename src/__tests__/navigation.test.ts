@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getQuickModules, isNavigableModule, istDateKey, NAVIGABLE_MODULES, visibleSales } from '../utils/navigation';
+import { getQuickModules, isNavigableModule, istDateKey, NAVIGABLE_MODULES, visibleSales, canReviewIncomingOrders, canRecordFoodSafety, branchRecords } from '../utils/navigation';
 import { UserRole, Sale } from '../types/domain';
 
 describe('POS navigation wiring', () => {
@@ -15,6 +15,11 @@ describe('POS navigation wiring', () => {
     expect(getQuickModules('CASHIER')).not.toContain('executive_dashboard');
     expect(getQuickModules('CUSTOMER')).toEqual(['customers_loyalty']);
     expect(NAVIGABLE_MODULES.has('executive_dashboard')).toBe(true);
+    expect(getQuickModules('KITCHEN_STAFF')[0]).toBe('production');
+    expect(isNavigableModule('CASHIER','production')).toBe(false);
+    expect(isNavigableModule('INVENTORY_MANAGER','production')).toBe(true);
+    expect(canReviewIncomingOrders('KITCHEN_STAFF')).toBe(false);
+    expect(canRecordFoodSafety('KITCHEN_STAFF')).toBe(true);
   });
   it('uses IST calendar dates across midnight', () => {
     expect(istDateKey('2026-12-09T18:29:59Z')).toBe('2026-12-09');
@@ -26,5 +31,7 @@ describe('POS navigation wiring', () => {
     expect(visibleSales(rows,'CASHIER','b1','ALL','u1').map(s=>s.id)).toEqual(['a']);
     expect(visibleSales(rows,'BRANCH_MANAGER','b1','ALL','u1').map(s=>s.id)).toEqual(['a','b']);
     expect(visibleSales(rows,'OWNER','b1','ALL','u1')).toHaveLength(3);
+    expect(visibleSales(rows,'KITCHEN_STAFF','b1','ALL','u1')).toEqual([]);
+    expect(branchRecords(rows,'CASHIER','b1','ALL')).toHaveLength(2);
   });
 });

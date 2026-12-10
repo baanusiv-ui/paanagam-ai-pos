@@ -44,6 +44,7 @@ import {
   Sale,
   WhatsAppOutboxItem,
 } from '../types/domain';
+import { visibleSales } from '../utils/navigation';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
 
 export const PosBillingModule: React.FC = () => {
@@ -633,8 +634,8 @@ export const PosBillingModule: React.FC = () => {
   };
 
   const refundableSales = useMemo(
-    () => sales.filter((s) => s.paymentStatus !== 'REFUNDED' && s.kdsStatus !== 'CANCELLED'),
-    [sales]
+    () => sessionUser ? visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid).filter(s => s.paymentStatus !== 'REFUNDED' && s.kdsStatus !== 'CANCELLED') : [],
+    [sales, sessionUser, selectedBranchId]
   );
 
   const handleProcessRefund = async (e: React.FormEvent) => {

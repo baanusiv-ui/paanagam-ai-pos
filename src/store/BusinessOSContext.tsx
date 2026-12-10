@@ -225,6 +225,7 @@ import {
   canManageWastageAndStock,
   canExecuteProduction,
 } from '../utils/rbac';
+import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales } from '../utils/navigation';
 
 interface SessionUser {
   uid: string;
@@ -1625,7 +1626,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       storeQrVerified: opts.storeQrVerified,
     });
     if (opts.role === 'CASHIER') setActiveModuleState('pos_billing');
-    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('recipes_production');
+    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('production');
     else if (opts.role === 'CUSTOMER') setActiveModuleState('customers_loyalty');
     else if (opts.role === 'ACCOUNTANT') setActiveModuleState('finance_accounting');
     else if (opts.role === 'INVENTORY_MANAGER') setActiveModuleState('inventory');
@@ -3131,13 +3132,13 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   }) => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
     const sale = sales.find((s) => s.id === saleId);
-    if (!sale) return { ok: false, error: 'Bill not found.' };
+    if (!sale || !canAccessModule(sessionUser.role, 'pos_billing') || !visibleSales([sale], sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid).length) return { ok: false, error: 'Bill not found or access denied.' };
     if (sale.paymentStatus === 'REFUNDED' || sale.kdsStatus === 'CANCELLED') {
       return { ok: false, error: 'Bill is already cancelled/refunded.' };
     }
 
     const movementsForSale = stockMovements.filter(
-      (m) => m.referenceId === sale.billNumber && m.movementType === 'POS_CONSUME'
+      (m) => m.branchId === sale.branchId && m.referenceId === sale.billNumber && m.movementType === 'POS_CONSUME'
     );
     const rev = reverseStockForCancelledSale({
       sale,
@@ -5693,7 +5694,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     orderId
   ) => {
     const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
-    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    if (!reqOrder || !sessionUser || !canReviewIncomingOrders(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== reqOrder.branchId || selectedBranchId !== reqOrder.branchId) return { ok: false, error: 'Order not found or select its authorized branch.' };
+    if (reqOrder.orderType === 'DELIVERY') return { ok: false, error: 'Delivery orders are excluded from this POS.' };
+    if (!activeShift || activeShift.status !== 'OPEN' || activeShift.branchId !== reqOrder.branchId) return { ok: false, error: 'Open the matching branch shift first.' };
     if (reqOrder.status !== 'PENDING_REVIEW') {
       return { ok: false, error: `Order already processed (${reqOrder.status}).` };
     }
@@ -5742,7 +5745,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     reason
   ) => {
     const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
-    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    if (!reqOrder || !sessionUser || !canReviewIncomingOrders(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== reqOrder.branchId) return { ok: false, error: 'Order not found or access denied.' };
+    if (reqOrder.status !== 'PENDING_REVIEW') return { ok: false, error: 'Order already processed.' };
     setOnlineOrderRequests((prev) =>
       prev.map((o) =>
         o.id === orderId ? { ...o, status: 'REJECTED', rejectionReason: reason } : o
@@ -5778,6 +5782,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const submitFoodSafetyChecklist: BusinessOSContextValue['submitFoodSafetyChecklist'] = (
     checklist
   ) => {
+    if (!sessionUser || !canRecordFoodSafety(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== checklist.branchId || checklist.branchId === 'ALL') return;
     const entry: FoodSafetyChecklist = {
       ...checklist,
       id: `fs_${Date.now()}`,

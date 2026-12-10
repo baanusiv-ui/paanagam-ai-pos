@@ -4,7 +4,7 @@ import { useBusinessOS } from '../store/BusinessOSContext';
 import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngine';
 import { DailyExpense, DenominationCount, FoodSafetyChecklistItem } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
-import { visibleSales } from '../utils/navigation';
+import { visibleSales, branchRecords, effectiveBranch, canReviewIncomingOrders, canViewBillRecords, canRecordFoodSafety } from '../utils/navigation';
 import { canViewFinancialSecrets } from '../utils/rbac';
 import { DocumentScannerButton } from './DocumentScannerModal';
 
@@ -14,22 +14,28 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
     sales,
     sessionUser,
     selectedBranchId,
-    onlineOrderRequests,
+    onlineOrderRequests: allOnlineOrders,
     acceptOnlineOrderRequest,
     rejectOnlineOrderRequest,
-    returnRefunds,
-    foodSafetyChecklists,
+    returnRefunds: allRefunds,
+    foodSafetyChecklists: allSafety,
     submitFoodSafetyChecklist,
   } = useBusinessOS();
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-
-  const [subTab, setSubTab] = useState<'bills' | 'online' | 'refunds' | 'safety'>(openOnline ? 'online' : 'bills');
+  const canBills = !!sessionUser && canViewBillRecords(sessionUser.role);
+  const canOnline = !!sessionUser && canReviewIncomingOrders(sessionUser.role);
+  const canSafety = !!sessionUser && canRecordFoodSafety(sessionUser.role);
+  const branchId = sessionUser ? effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) : '';
+  const onlineOrderRequests = sessionUser && canOnline ? branchRecords(allOnlineOrders, sessionUser.role, sessionUser.branchId, selectedBranchId) : [];
+  const foodSafetyChecklists = sessionUser && canSafety ? branchRecords(allSafety, sessionUser.role, sessionUser.branchId, selectedBranchId) : [];
+  const [subTab, setSubTab] = useState<'bills' | 'online' | 'refunds' | 'safety'>(openOnline && canOnline ? 'online' : canBills ? 'bills' : 'safety');
   const [onlineMsg, setOnlineMsg] = useState('');
   const [billQuery, setBillQuery] = useState('');
   const [selectedBillId, setSelectedBillId] = useState(initialBillId || '');
   const records = sessionUser ? visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid) : [];
   const selectedBill = records.find(s => s.id === selectedBillId);
+  const recordIds = new Set(records.map(s => s.id));
+  const returnRefunds = sessionUser && canBills ? branchRecords(allRefunds, sessionUser.role, sessionUser.branchId, selectedBranchId).filter(r => sessionUser.role !== 'CASHIER' || recordIds.has(r.saleId)) : [];
 
   // Food Safety Form State
   const [chillerTemp, setChillerTemp] = useState('');
@@ -42,6 +48,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
 
   const handleSubmitSafety = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSafety || !branchId || branchId === 'ALL') { setSafetyMsg('Select a specific authorized branch.'); return; }
     const items: FoodSafetyChecklistItem[] = [
       {
         id: 'chk_chiller',
@@ -98,7 +105,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
               { id: 'refunds', label: `Refunds Ledger (${returnRefunds.length})` },
               { id: 'safety', label: `Food Safety (${foodSafetyChecklists.length})` },
             ] as const
-          ).map((t) => (
+          ).filter(t => t.id === 'online' ? canOnline : t.id === 'safety' ? canSafety : canBills).map((t) => (
             <button
               key={t.id}
               onClick={() => setSubTab(t.id)}
@@ -114,7 +121,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
         </div>
       </div>
 
-      {subTab === 'bills' && (
+      {subTab === 'bills' && canBills && (
         <div className="space-y-3">
           <input type="search" aria-label="Search bill number" placeholder="Search bill number" value={billQuery} onChange={e => setBillQuery(e.target.value)} className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] p-2 bg-transparent" />
           {selectedBill && <section className="rounded-xl border border-[#6B1D2F] p-4 space-y-2">
@@ -132,7 +139,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
         </div>
       )}
 
-      {subTab === 'online' && (
+      {subTab === 'online' && canOnline && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
@@ -222,7 +229,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
         </div>
       )}
 
-      {subTab === 'refunds' && (
+      {subTab === 'refunds' && canBills && (
         <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
           <h3 className="text-sm font-bold">Returns & Refunds Ledger</h3>
           {returnRefunds.length === 0 ? (
@@ -260,7 +267,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
         </div>
       )}
 
-      {subTab === 'safety' && (
+      {subTab === 'safety' && canSafety && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           <form
             onSubmit={handleSubmitSafety}

@@ -13,15 +13,23 @@ export function getQuickModules(role: UserRole): ModuleId[] {
   const preferred: ModuleId[] =
     role === 'CASHIER' ? ['pos_billing', 'orders_kitchen', 'shift_cash', 'petty_cash'] :
     role === 'INVENTORY_MANAGER' || role === 'PURCHASE_MANAGER' ? ['inventory', 'procurement', 'suppliers', 'recipes_production'] :
-    role === 'KITCHEN_STAFF' ? ['recipes_production', 'orders_kitchen'] :
+    role === 'KITCHEN_STAFF' ? ['production', 'recipes_production', 'orders_kitchen'] :
     role === 'ACCOUNTANT' || role === 'AUDITOR' ? ['finance_accounting', 'bank_reconciliation', 'reports', 'executive_dashboard'] :
     ['executive_dashboard', 'pos_billing', 'inventory', 'reports'];
   return [...new Set([...preferred, ...NAVIGABLE_MODULES])].filter(id => isNavigableModule(role, id)).slice(0, 4);
 }
 
+export const effectiveBranch = (role: UserRole, userBranchId: string, selectedBranchId: string) => canSelectAllBranches(role) ? selectedBranchId : userBranchId;
+export const canReviewIncomingOrders = (role: UserRole) => canAccessModule(role, 'orders_kitchen') && canAccessModule(role, 'pos_billing');
+export const canViewBillRecords = (role: UserRole) => canAccessModule(role, 'pos_billing') || ['ACCOUNTANT','AUDITOR'].includes(role);
+export const canRecordFoodSafety = (role: UserRole) => canAccessModule(role, 'orders_kitchen') && !['AUDITOR','CUSTOMER'].includes(role);
+export function branchRecords<T extends { branchId: string }>(rows: T[], role: UserRole, userBranchId: string, selectedBranchId: string): T[] {
+  const branch = effectiveBranch(role, userBranchId, selectedBranchId);
+  return rows.filter(row => branch === 'ALL' || row.branchId === branch);
+}
 export function visibleSales(sales: Sale[], role: UserRole, userBranchId: string, selectedBranchId: string, uid: string): Sale[] {
-  const branch = canSelectAllBranches(role) ? selectedBranchId : userBranchId;
-  return sales.filter(s => (branch === 'ALL' || s.branchId === branch) && (role !== 'CASHIER' || s.cashierUid === uid));
+  if (!canViewBillRecords(role)) return [];
+  return branchRecords(sales, role, userBranchId, selectedBranchId).filter(s => role !== 'CASHIER' || s.cashierUid === uid);
 }
 
 export function istDateKey(iso: string): string {
