@@ -13,3 +13,5 @@ Navigation follow-up: compact dashboard, exact bill lookup, permission-filtered 
 Phase 0 follow-up: eleven workspaces, direct navigation, production-specific landing, scoped refund/order review and food safety actions, excluded delivery acceptance, navigation tests. No Firebase, secrets, deployment, or business feature migrations.
 
 Inventory audit: remove immediate physical-count stock mutation; add consolidated local review workspace and pure FEFO approval planner with regression tests. Live posting intentionally unavailable pending authenticated transactional persistence.
+
+Procurement: validated supplier management, multi-line PO draft and status controls in demo memory, scoped actions and regression tests; remove fixed BOM purchase rate. Production writes remain gated until shared authorized persistence and PO-linked GRN integration.

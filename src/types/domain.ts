@@ -653,6 +653,9 @@ export interface JournalEntry {
 
 export interface Supplier {
   id: string;
+  active?: boolean;
+  category?: string;
+  contactPerson?: string;
   name: string;
   phone: string;
   gstin: string;
@@ -667,9 +670,13 @@ export interface PurchaseOrder {
   poNumber: string;
   branchId: string;
   supplierId: string;
-  status: 'DRAFT' | 'APPROVED' | 'RECEIVED' | 'CANCELLED';
+  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'ORDERED' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CANCELLED';
+  createdByUid?: string;
+  approvedByUid?: string;
+  cancellationReason?: string;
+  updatedAt?: string;
   totalPaise: number;
-  items: { ingredientId: string; qty: number; unitCostPaise: number }[];
+  items: { ingredientId: string; qty: number; unitCostPaise: number; unit?: UnitOfMeasure; receivedQty?: number }[];
   createdAt: string;
 }
 

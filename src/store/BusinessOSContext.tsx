@@ -225,7 +225,8 @@ import {
   canManageWastageAndStock,
   canExecuteProduction,
 } from '../utils/rbac';
-import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales } from '../utils/navigation';
+import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales, istDateKey } from '../utils/navigation';
+import { SupplierInput, canDraftPurchase, canManageSupplier, createPurchaseDraft, transitionPurchase, validateSupplier, assertSupplierDeactivatable } from '../engines/procurementEngine';
 
 interface SessionUser {
   uid: string;
@@ -393,6 +394,9 @@ interface BusinessOSContextValue {
     reason: string;
     deductFromStock?: boolean;
   }) => Promise<{ ok: boolean; record?: WastageRecord; error?: string }>;
+  saveProcurementSupplier: (input: SupplierInput, id?: string) => { ok: boolean; error?: string };
+  deactivateProcurementSupplier: (id: string) => { ok: boolean; error?: string };
+  changePurchaseStatus: (id: string, next: 'SUBMITTED'|'APPROVED'|'ORDERED'|'CANCELLED', reason?: string) => { ok: boolean; error?: string };
   createDraftPurchaseOrder: (params: {
     supplierId: string;
     items: { ingredientId: string; qty: number; unitCostPaise: number }[];
@@ -1022,7 +1026,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<DailyExpense[]>([]);
   const [journalEntries, setJournalEntries] =
     useState<JournalEntry[]>([]);
-  const [suppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
   const [customers, setCustomers] = useState<Customer[]>(() => {
     try {
@@ -2621,27 +2625,46 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, record };
   });
 
-  const createDraftPurchaseOrder: BusinessOSContextValue['createDraftPurchaseOrder'] = (params) => {
-    if (!sessionUser) return { ok: false, error: 'Authentication required.' };
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const totalPaise = params.items.reduce((s, i) => s + Math.round(i.qty * i.unitCostPaise), 0);
-    const po: PurchaseOrder = {
-      id: `po_${Date.now()}`,
-      poNumber: `PO-${new Date().getDate().toString().padStart(2, '0')}11-${(
-        purchaseOrders.length + 15
-      )
-        .toString()
-        .padStart(3, '0')}`,
-      branchId,
-      supplierId: params.supplierId,
-      status: 'DRAFT',
-      totalPaise,
-      items: params.items,
-      createdAt: new Date().toISOString(),
-    };
-    setPurchaseOrders((prev) => [po, ...prev]);
-    recordAudit('PURCHASE_ORDER_CREATED', `${po.poNumber} from BOM Planning`);
-    return { ok: true, po };
+  // Procurement workflows are staged in demo memory only until shared authorized persistence is integrated.
+  const saveProcurementSupplier: BusinessOSContextValue['saveProcurementSupplier'] = (input,id) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canManageSupplier(sessionUser.role)) return {ok:false,error:'Supplier edits require a demo session or future authorized backend.'};
+    try {
+      const existing=id?suppliers.find(s=>s.id===id):undefined;
+      if (id&&!existing) throw Error('Supplier not found.');
+      const valid=validateSupplier(input,suppliers,id);
+      const supplier:Supplier={...(existing||{id:crypto.randomUUID(),qualityRating:0,onTimePercent:0,outstandingPaise:0,active:true}),...valid};
+      setSuppliers(prev=>existing?prev.map(s=>s.id===id?supplier:s):[supplier,...prev]);
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const deactivateProcurementSupplier: BusinessOSContextValue['deactivateProcurementSupplier'] = id => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canManageSupplier(sessionUser.role)) return {ok:false,error:'Unauthorized or live persistence unavailable.'};
+    try {
+      if (!suppliers.some(s=>s.id===id)) throw Error('Supplier not found.');
+      assertSupplierDeactivatable(id,purchaseOrders);
+      setSuppliers(prev=>prev.map(s=>s.id===id?{...s,active:false}:s));
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const createDraftPurchaseOrder: BusinessOSContextValue['createDraftPurchaseOrder'] = params => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canDraftPurchase(sessionUser.role)) return {ok:false,error:'Draft creation requires authorized demo access until shared backend integration.'};
+    try {
+      const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+      const now=new Date().toISOString(),id=crypto.randomUUID();
+      const po=createPurchaseDraft({...params,id,poNumber:'PO-'+istDateKey(now).replace(/-/g,'')+'-'+id.slice(0,8),branchId,actorUid:sessionUser.uid,suppliers,ingredients,now});
+      setPurchaseOrders(prev=>[po,...prev]);
+      return {ok:true,po};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const changePurchaseStatus: BusinessOSContextValue['changePurchaseStatus'] = (id,next,reason) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser) return {ok:false,error:'Demo only until authorized backend integration.'};
+    try {
+      const po=purchaseOrders.find(x=>x.id===id);
+      if (!po) throw Error('Order not found.');
+      const updated=transitionPurchase(po,next,{uid:sessionUser.uid,role:sessionUser.role,branchId:effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId)},new Date().toISOString(),reason);
+      setPurchaseOrders(prev=>prev.map(x=>x.id===id?updated:x));
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
   };
 
   const runBomAiAnalysis: BusinessOSContextValue['runBomAiAnalysis'] = async () => {
@@ -3438,7 +3461,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: 'Active canonical ingredient is required before recording a GRN.' };
     }
     const validSupplier =
-      params.supplierId === 'INTERNAL_KITCHEN' || suppliers.some((s) => s.id === params.supplierId);
+      params.supplierId === 'INTERNAL_KITCHEN' || suppliers.some((s) => s.id === params.supplierId && s.active !== false);
     if (!validSupplier) {
       return { ok: false, error: 'Select a valid approved supplier for GRN receipt.' };
     }
@@ -6230,7 +6253,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         updateBatchMetadata,
         expireBatchToWastage,
         recordWastage,
-          createDraftPurchaseOrder,
+          saveProcurementSupplier,
+      deactivateProcurementSupplier,
+      changePurchaseStatus,
+      createDraftPurchaseOrder,
         runBomAiAnalysis,
         resolveBomAiRecommendation,
         completePosSale,

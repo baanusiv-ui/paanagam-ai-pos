@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { ProcurementWorkspace } from './ProcurementWorkspace';
 import { StockAuditWorkspace } from './StockAuditWorkspace';
 import { MasterSopImporterPanel } from './MasterSopImporterPanel';
 import { DocumentScannerButton } from './DocumentScannerModal';
@@ -1027,7 +1028,7 @@ export const InventoryModule: React.FC = () => {
                     onChange={(e) => setSupId(e.target.value)}
                     className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
                   >
-                    {suppliers.map((s) => (
+                    {suppliers.filter(s=>s.active!==false).map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
@@ -1928,72 +1929,7 @@ export const InventoryModule: React.FC = () => {
   );
 };
 
-export const ProcurementSuppliersModule: React.FC<{ mode: 'procurement' | 'suppliers' }> = ({
-  mode,
-}) => {
-  const { suppliers, purchaseOrders, ingredients } = useBusinessOS();
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold">
-          {mode === 'procurement' ? 'Procurement & Purchase Orders' : 'Supplier Master & Quality'}
-        </h1>
-        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Supplier credit terms, GSTIN validation, delivery ratings & BOM-driven reorder tracking
-        </p>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-          <h2 className="text-sm font-semibold">Approved Tamil Nadu Suppliers</h2>
-          <div className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {suppliers.map((s) => (
-              <div key={s.id} className="py-3 flex items-center justify-between text-xs">
-                <div>
-                  <p className="font-semibold text-sm">{s.name}</p>
-                  <p className="text-[#6B5D57]">
-                    GSTIN: {s.gstin} · Credit {s.creditDays}d · On-Time {s.onTimePercent}%
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono-tabular font-bold">{formatINR(s.outstandingPaise)}</p>
-                  <p className="text-[#6B5D57]">Rating {s.qualityRating}/5</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-          <h2 className="text-sm font-semibold">Purchase Orders (Supplier + Auto BOM Drafts)</h2>
-          <div className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {purchaseOrders.map((po) => {
-              const sup = suppliers.find((s) => s.id === po.supplierId);
-              return (
-                <div key={po.id} className="py-3 space-y-1 text-xs">
-                  <div className="flex justify-between font-semibold">
-                    <span className="font-mono-tabular">{po.poNumber}</span>
-                    <span>{po.status}</span>
-                  </div>
-                  <p className="text-[#6B5D57]">{sup?.name || po.supplierId}</p>
-                  <p className="font-mono-tabular">
-                    {po.items
-                      .map(
-                        (i) =>
-                          `${ingredients.find((x) => x.id === i.ingredientId)?.name || i.ingredientId}: ${i.qty}`
-                      )
-                      .join(', ')}{' '}
-                    · Total {formatINR(po.totalPaise)}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
+export const ProcurementSuppliersModule: React.FC<{ mode: 'procurement' | 'suppliers' }> = ({mode}) => <ProcurementWorkspace key={mode} mode={mode} />;
 
 export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'production' }> = ({ workspace = 'recipes' }) => {
   const {
@@ -2317,22 +2253,18 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
   };
 
   const handleCreateAutoPo = () => {
-    const shortages = planning.ingredientPlans.filter((p) => p.recommendedPurchaseBase > 0);
-    if (shortages.length === 0) {
-      setPoFeedback('All BOM ingredients have sufficient stock.');
-      return;
+    const shortages = planning.ingredientPlans.filter(p => p.recommendedPurchaseBase > 0);
+    const first=shortages.map(s=>ingredients.find(i=>i.id===s.ingredientId)).find(i=>i?.supplierId&&i.costStatus==='VERIFIED_GRN'&&Number(i.pricePerStorageUnitPaise)>0);
+    if (!first?.supplierId || !suppliers.some(s=>s.id===first.supplierId&&s.active!==false)) {
+      setPoFeedback('No shortage with verified storage-unit price and active assigned supplier. Review pricing and supplier mapping.'); return;
     }
-    const res = createDraftPurchaseOrder({
-      supplierId: suppliers[0]?.id || 'sup_1',
-      items: shortages.slice(0, 5).map((s) => ({
-        ingredientId: s.ingredientId,
-        qty: s.recommendedPurchaseBase,
-        unitCostPaise: 20,
-      })),
+    const items=shortages.flatMap(s=>{
+      const i=ingredients.find(x=>x.id===s.ingredientId);
+      return i && i.active!==false && i.supplierId===first.supplierId && i.costStatus==='VERIFIED_GRN' && Number(i.pricePerStorageUnitPaise)>0
+        ? [{ingredientId:i.id,qty:s.recommendedPurchaseBase,unitCostPaise:i.pricePerStorageUnitPaise!}] : [];
     });
-    if (res.ok && res.po) {
-      setPoFeedback(`Created Draft PO ${res.po.poNumber} for ${res.po.items.length} BOM shortage items.`);
-    }
+    const res=createDraftPurchaseOrder({supplierId:first.supplierId,items:items.slice(0,200)});
+    setPoFeedback(res.ok&&res.po ? 'Demo draft '+res.po.poNumber+' for '+res.po.items.length+' items. Other suppliers / unresolved costs require separate review.' : res.error||'Could not create draft.');
   };
 
   return (
