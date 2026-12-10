@@ -1,4 +1,5 @@
 import React,{useState} from 'react';
+import {LiveProcurementWorkspace} from './LiveProcurementWorkspace';
 import { IngredientPriceHistory } from './IngredientPriceHistory';
 import { PurchaseReceivingPanel } from './PurchaseReceivingPanel';
 import {useBusinessOS} from '../store/BusinessOSContext';
@@ -20,6 +21,7 @@ export const ProcurementWorkspace:React.FC<{mode:'procurement'|'suppliers'}>=({m
   const [supplierId,setSupplierId]=useState(''),[lines,setLines]=useState([{ingredientId:'',qty:'',rate:''}]);
   const [cancelId,setCancelId]=useState(''),[reason,setReason]=useState('');
   if (!sessionUser || !canAccessModule(sessionUser.role,mode)) return <p>Access denied.</p>;
+  if(import.meta.env.PROD||sessionUser.isFirebaseUser)return <LiveProcurementWorkspace mode={mode}/>;
   const role=sessionUser.role,branch=effectiveBranch(role,sessionUser.branchId,selectedBranchId);
   const demo=!import.meta.env.PROD&&!sessionUser.isFirebaseUser;
   const mayEdit=demo&&canManageSupplier(role),mayDraft=demo&&canDraftPurchase(role)&&branch!=='ALL';

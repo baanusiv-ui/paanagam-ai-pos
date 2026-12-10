@@ -8,6 +8,8 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
+import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
+import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
 
@@ -728,7 +730,7 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
         sub: fbUser.uid,
         role,
         branchId: authorizedBranch,
-        scopes: isOwner ? ['*'] : ['pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
+        scopes: isOwner ? ['*', 'pos:human'] : ['pos:human', 'pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
         ttlSeconds: 3600,
       });
       res.json({
@@ -821,6 +823,28 @@ app.use('/api/ecosystem', requireProtectedAuth);
 app.use('/api/integrations', requireProtectedAuth);
 app.use('/api/ai', requireProtectedAuth);
 app.use('/api/bom', requireProtectedAuth);
+
+// Enabled only after explicit provisioning and emulator/production review. No service
+// token, wildcard scope or client role header can authorize these staff commands.
+app.use('/api/pos/procurement', requireProtectedAuth);
+function procurementActor(req:Request){
+ const claims=(req as AuthenticatedRequest).authClaims;
+ if(!claims||claims.kind!=='SCOPED_SESSION'||!claims.scopes.includes('pos:human'))throw new ProcurementError(403,'Verified staff session required.');
+ if(process.env.POS_PROCUREMENT_ENABLED!=='true')throw new ProcurementError(503,'Shared procurement is not enabled.');
+ const branch=String(req.method==='GET'?req.query.branchId??'':req.body?.branchId??'');
+ if(branch!==claims.branchId)throw new ProcurementError(403,'Select the assigned staff outlet.');
+ return {uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId};
+}
+function respondProcurementError(res:Response,e:unknown){
+ if(e instanceof ProcurementError){res.status(e.status).json({error:e.message});return;}
+ res.status(503).json({error:'Procurement repository unavailable; no acknowledgement received.'});
+}
+app.get('/api/pos/procurement',async(req:Request,res:Response)=>{
+ try{const actor=procurementActor(req);const data=await new PosProcurementRepository(createFirestoreOutboxClient()).read(actor);res.json({ok:true,...data});}catch(e){respondProcurementError(res,e);}
+});
+app.post('/api/pos/procurement/commands',async(req:Request,res:Response)=>{
+ try{const actor=procurementActor(req);const ack=await new PosProcurementRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command);res.json(ack);}catch(e){respondProcurementError(res,e);}
+});
 
 // =====================================================================
 // HEALTH & SELF-HEALING ENDPOINT (Public, Zero Cookie Gate)

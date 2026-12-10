@@ -31,3 +31,5 @@ Native Excel planning: XLSX template/export and bounded single-row import, liter
 Consolidated wiring audit: branch/operator isolation for held carts, active workspace reset, checkout shift/outlet gates, branch history filters, one SOP importer and authorization, production shortage guard and held-cart regression tests. No Firebase changes.
 
 Transaction audit: canonical cart validation, local duplicate transaction guard, BOM shortfall and pre-mutation journal validation, mixed finished/fresh FIFO cost correction, false offline sync removal, direct POS WhatsApp receipt path preserved and mediated duplicate dispatch removed. Shared backend atomic commit/replay and direct refund templates remain pending.
+
+Shared procurement: feature-gated server-backed supplier/PO lifecycle, explicit human scope, revalidated staff/outlet membership, canonical ingredient references, atomic command acknowledgement and idempotency, browser live workspace and emulator tests. Disabled by default; no stock or invoice posting.
