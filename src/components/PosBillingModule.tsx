@@ -112,6 +112,7 @@ export const PosBillingModule: React.FC = () => {
   const [refundSaleId, setRefundSaleId] = useState('');
   const [refundMethod, setRefundMethod] = useState<ReturnRefundRecord['refundMethod']>('UPI');
   const [refundReason, setRefundReason] = useState('');
+  const [unpreparedConfirmed, setUnpreparedConfirmed] = useState(false);
   const [refundStatusMsg, setRefundStatusMsg] = useState('');
 
   // Thermal Printer Settings Modal
@@ -648,6 +649,7 @@ export const PosBillingModule: React.FC = () => {
       saleId: targetId,
       reason: refundReason.trim() || 'Guest return at POS counter',
       refundMethod,
+      unpreparedConfirmed,
     });
     if (!res.ok) {
       setRefundStatusMsg(res.error || 'Refund failed.');
@@ -657,6 +659,7 @@ export const PosBillingModule: React.FC = () => {
       `Refund ${res.record?.billNumber} posted (${formatINR(res.record?.amountPaise || 0)} · ${res.record?.stockAction}).`
     );
     setRefundReason('');
+    setUnpreparedConfirmed(false);
   };
 
   return (
@@ -769,7 +772,8 @@ export const PosBillingModule: React.FC = () => {
             onClick={() => {
               setRefundStatusMsg('');
               setRefundSaleId(refundableSales[0]?.id || '');
-              setShowRefundModal(true);
+              setUnpreparedConfirmed(false);
+                setShowRefundModal(true);
             }}
             className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5 hover:border-[#6B1D2F]"
           >
@@ -1435,7 +1439,7 @@ export const PosBillingModule: React.FC = () => {
                     Sale Completed · {completedSale.billNumber}
                   </h3>
                   <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    Total {formatINR(completedSale.totalPaise)} · {completedSale.paymentMethod} · KDS Ticket Sent
+                    Total {formatINR(completedSale.totalPaise)} · {completedSale.paymentMethod}
                   </p>
                 </div>
               </div>
@@ -1596,12 +1600,12 @@ export const PosBillingModule: React.FC = () => {
                 <label className="block font-semibold text-[#6B5D57] mb-1">Select Paid Bill</label>
                 <select
                   value={refundSaleId}
-                  onChange={(e) => setRefundSaleId(e.target.value)}
+                  onChange={(e) => { setRefundSaleId(e.target.value); setUnpreparedConfirmed(false); }}
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
                 >
                   {refundableSales.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.billNumber} · {formatINR(s.totalPaise)} · {s.kdsStatus}
+                      {s.billNumber} · {formatINR(s.totalPaise)}
                     </option>
                   ))}
                 </select>
@@ -1634,6 +1638,12 @@ export const PosBillingModule: React.FC = () => {
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
                 />
               </div>
+              {(refundableSales.find((s) => s.id === (refundSaleId || refundableSales[0]?.id))?.kdsStatus === 'NEW') && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={unpreparedConfirmed} onChange={(e) => setUnpreparedConfirmed(e.target.checked)} />
+                  <span>Confirm preparation never began and ingredients are still usable. Otherwise stock will not be restored.</span>
+                </label>
+              )}
               {refundStatusMsg && (
                 <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
                   {refundStatusMsg}

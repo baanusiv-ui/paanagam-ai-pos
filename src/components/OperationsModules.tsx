@@ -1,20 +1,16 @@
-import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Clock, Lock, Plus, RotateCcw, ShieldAlert, Thermometer, XCircle } from 'lucide-react';
+import React, { useState } from 'react';
+import { Check, CheckCircle2, Lock, Plus, Thermometer, XCircle } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngine';
-import { DailyExpense, DenominationCount, FoodSafetyChecklistItem, KdsStatus } from '../types/domain';
+import { DailyExpense, DenominationCount, FoodSafetyChecklistItem } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
 import { canViewFinancialSecrets } from '../utils/rbac';
 import { DocumentScannerButton } from './DocumentScannerModal';
 
-export const OrdersKitchenModule: React.FC = () => {
+export const SalesRecordsModule: React.FC = () => {
   const {
-    sales,
-    products,
     activeShift,
     selectedBranchId,
-    updateKdsStatus,
-    cancelOrRefundSale,
     onlineOrderRequests,
     acceptOnlineOrderRequest,
     rejectOnlineOrderRequest,
@@ -25,11 +21,7 @@ export const OrdersKitchenModule: React.FC = () => {
 
   const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
 
-  const [subTab, setSubTab] = useState<'kds' | 'online' | 'refunds' | 'safety'>('kds');
-  const [dept, setDept] = useState<'ALL' | 'BEVERAGE' | 'KITCHEN' | 'BAKERY'>('ALL');
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [cancelReason, setCancelReason] = useState('');
-  const [cancelFeedback, setCancelFeedback] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<'online' | 'refunds' | 'safety'>('refunds');
   const [onlineMsg, setOnlineMsg] = useState('');
 
   // Food Safety Form State
@@ -39,37 +31,7 @@ export const OrdersKitchenModule: React.FC = () => {
   const [allergenVerified, setAllergenVerified] = useState(false);
   const [safetyMsg, setSafetyMsg] = useState('');
 
-  const activeTickets = useMemo(() => {
-    return sales.filter((s) => {
-      if (dept === 'ALL') return true;
-      return s.items.some((i) => i.department === dept);
-    });
-  }, [sales, dept]);
-
   const pendingOnlineCount = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
-
-  const nextStatus = (curr: KdsStatus): KdsStatus | null => {
-    if (curr === 'NEW') return 'PREPARING';
-    if (curr === 'PREPARING') return 'READY';
-    if (curr === 'READY') return 'SERVED';
-    return null;
-  };
-
-  const handleConfirmCancel = async (saleId: string) => {
-    const reason = cancelReason.trim() || 'Guest cancelled order';
-    const res = await cancelOrRefundSale({ saleId, reason });
-    if (!res.ok) {
-      setCancelFeedback(res.error || 'Could not cancel order.');
-      return;
-    }
-    setCancelFeedback(
-      res.actionTaken === 'STOCK_RESTORED'
-        ? 'Cancelled BEFORE preparation: BOM stock restored directly to inventory.'
-        : 'Cancelled AFTER preparation started: perishable stock recorded under CUSTOMER_RETURNS wastage.'
-    );
-    setCancellingId(null);
-    setCancelReason('');
-  };
 
   const handleSubmitSafety = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,15 +78,14 @@ export const OrdersKitchenModule: React.FC = () => {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">Orders & Kitchen Display System (KDS)</h1>
+          <h1 className="text-xl font-bold">Sales Records & Food Safety</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Department KDS tickets · Website/WhatsApp Online Orders Inbox · Returns & Refunds · FSSAI CCP Checklists
+            Incoming order review · Returns & Refunds · FSSAI CCP Checklists
           </p>
         </div>
         <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
           {(
             [
-              { id: 'kds', label: 'Live KDS' },
               { id: 'online', label: `Online Orders (${pendingOnlineCount})` },
               { id: 'refunds', label: `Refunds Ledger (${returnRefunds.length})` },
               { id: 'safety', label: `Food Safety (${foodSafetyChecklists.length})` },
@@ -145,170 +106,11 @@ export const OrdersKitchenModule: React.FC = () => {
         </div>
       </div>
 
-      {subTab === 'kds' && (
-        <>
-          <div className="flex justify-end">
-            <div className="flex gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
-              {(['ALL', 'BEVERAGE', 'KITCHEN', 'BAKERY'] as const).map((d) => (
-                <button
-                  key={d}
-                  onClick={() => setDept(d)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium ${
-                    dept === d ? 'bg-white dark:bg-[#1D1716] text-[#6B1D2F] dark:text-[#EAB344] shadow-sm' : ''
-                  }`}
-                >
-                  {d}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {cancelFeedback && (
-            <div className="p-3 rounded-xl bg-white dark:bg-[#1D1716] border border-[#D99B26]/50 text-xs flex items-center justify-between gap-2">
-              <span>{cancelFeedback}</span>
-              <button
-                type="button"
-                onClick={() => setCancelFeedback(null)}
-                className="text-[11px] underline text-[#6B1D2F] dark:text-[#EAB344]"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {activeTickets.map((ticket) => {
-              const nxt = nextStatus(ticket.kdsStatus);
-              const isCancelled =
-                ticket.kdsStatus === 'CANCELLED' || ticket.paymentStatus === 'REFUNDED';
-              const isCancellingThis = cancellingId === ticket.id;
-              return (
-                <div
-                  key={ticket.id}
-                  className={`p-4 rounded-xl bg-white dark:bg-[#1D1716] border flex flex-col justify-between space-y-3 ${
-                    isCancelled
-                      ? 'border-red-300 dark:border-red-900/60 opacity-80'
-                      : 'border-[#E6DDD0] dark:border-[#2E2422]'
-                  }`}
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                        {ticket.billNumber}
-                      </span>
-                      <span className="flex items-center gap-1 text-[#6B5D57]">
-                        <Clock className="w-3.5 h-3.5" />
-                        {formatISTTime(ticket.createdAt)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                      {ticket.orderType === 'DINE_IN_TAKEAWAY'
-                        ? 'Dine In + Takeaway'
-                        : ticket.orderType === 'DINE_IN'
-                        ? 'Dine In'
-                        : ticket.orderType === 'TAKEAWAY'
-                        ? 'Takeaway'
-                        : ticket.orderType}{' '}
-                      {ticket.tableNumber ? `· Table ${ticket.tableNumber}` : ''} ·{' '}
-                      <span className="font-semibold text-[#231917] dark:text-[#F7F1E8]">
-                        {ticket.kdsStatus}
-                      </span>
-                    </div>
-                    {ticket.stockReversalApplied && (
-                      <div className="text-[11px] font-medium text-[#6B1D2F] dark:text-[#EAB344] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-1.5 rounded-lg">
-                        {ticket.stockReversalApplied === 'STOCK_RESTORED'
-                          ? 'Cancelled before prep: Stock restored'
-                          : 'Cancelled after prep: CUSTOMER_RETURNS wastage logged'}
-                        {ticket.cancellationReason ? ` (${ticket.cancellationReason})` : ''}
-                      </div>
-                    )}
-                    <ul className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422] text-sm pt-1">
-                      {ticket.items.map((item, idx) => (
-                        <li key={idx} className="py-1.5 flex justify-between gap-2">
-                          <span>
-                            {item.qty}× {item.name}
-                            {item.orderType && (
-                              <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-[#FAF6F0] dark:bg-[#261E1D] text-[#6B5D57]">
-                                {item.orderType === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
-                              </span>
-                            )}
-                          </span>
-                          <span className="text-xs text-[#6B5D57]">{item.department}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  {!isCancelled && (
-                    <div className="space-y-2 pt-1">
-                      {nxt && (
-                        <button
-                          onClick={() => updateKdsStatus(ticket.id, nxt)}
-                          className="w-full py-2 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold hover:opacity-90"
-                        >
-                          Mark as {nxt}
-                        </button>
-                      )}
-
-                      {isCancellingThis ? (
-                        <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2 text-xs">
-                          <p className="text-[11px] text-[#6B5D57]">
-                            {ticket.kdsStatus === 'NEW'
-                              ? 'Pre-prep state (NEW): BOM ingredients will be restored to stock.'
-                              : `Prep state (${ticket.kdsStatus}): Perishables will log as CUSTOMER_RETURNS wastage.`}
-                          </p>
-                          <input
-                            value={cancelReason}
-                            onChange={(e) => setCancelReason(e.target.value)}
-                            placeholder="Cancellation reason..."
-                            className="w-full rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2 py-1.5 text-xs"
-                          />
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleConfirmCancel(ticket.id)}
-                              className="flex-1 py-1.5 rounded bg-red-700 text-white font-semibold text-[11px]"
-                            >
-                              Confirm Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancellingId(null);
-                                setCancelReason('');
-                              }}
-                              className="px-2.5 py-1.5 rounded border border-[#E6DDD0] dark:border-[#2E2422] text-[11px]"
-                            >
-                              Back
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCancellingId(ticket.id);
-                            setCancelReason('');
-                          }}
-                          className="w-full py-1.5 rounded-lg border border-red-300 dark:border-red-900/60 text-red-700 dark:text-red-400 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-red-50 dark:hover:bg-red-950/20"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" /> Cancel / Reverse Stock
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
       {subTab === 'online' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-              Orders staged via <strong>Paanagam Intelligence Central Hub</strong> (Website & WhatsApp Bot). Accepting posts POS sale, FIFO consumption, and KDS ticket.
+              Orders staged via <strong>Paanagam Intelligence Central Hub</strong> (Website & WhatsApp Bot). Accepting posts the POS sale and FIFO consumption.
             </p>
           </div>
           {onlineMsg && (
@@ -382,7 +184,7 @@ export const OrdersKitchenModule: React.FC = () => {
                         }}
                         className="px-3 py-1.5 rounded-lg bg-[#1E4D3B] text-white flex items-center gap-1 font-semibold"
                       >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> Accept & Send to KDS
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Accept & Create Bill
                       </button>
                     </div>
                   )}
@@ -398,7 +200,7 @@ export const OrdersKitchenModule: React.FC = () => {
         <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
           <h3 className="text-sm font-bold">Returns & Refunds Ledger</h3>
           {returnRefunds.length === 0 ? (
-            <p className="text-xs text-[#6B5D57]">No refunds recorded yet. Process returns from POS Billing or cancel a ticket from Live KDS.</p>
+            <p className="text-xs text-[#6B5D57]">No refunds recorded yet. Process returns from POS Billing.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs">

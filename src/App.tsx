@@ -34,7 +34,6 @@ import {
   Search,
   Settings,
   ShieldAlert,
-  ShoppingBag,
   Sparkles,
   Store,
   Sun,
@@ -64,7 +63,7 @@ import {
 } from './components/GrowthAIModules';
 import {
   DailyExpensesModule,
-  OrdersKitchenModule,
+  SalesRecordsModule,
   PettyCashModule,
   ShiftCashModule,
 } from './components/OperationsModules';
@@ -87,7 +86,7 @@ import { canAccessModule, getAllowedModules } from './utils/rbac';
 const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   executive_dashboard: LayoutDashboard,
   pos_billing: CreditCard,
-  orders_kitchen: UtensilsCrossed,
+  orders_kitchen: ReceiptIndianRupee,
   shift_cash: Coins,
   petty_cash: Wallet,
   daily_expenses: ReceiptIndianRupee,
@@ -137,7 +136,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
     case 'pos_billing':
       return <PosBillingModule />;
     case 'orders_kitchen':
-      return <OrdersKitchenModule />;
+      return <SalesRecordsModule />;
     case 'shift_cash':
       return <ShiftCashModule />;
     case 'petty_cash':
@@ -220,7 +219,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return ['executive_dashboard', 'pos_billing', 'orders_kitchen', 'recipes_production'];
+    return ['executive_dashboard', 'pos_billing', 'inventory', 'recipes_production'];
   });
 
   // Auto-collapse inactive groups when switching activeModule
@@ -296,7 +295,7 @@ export default function App() {
         hits.push({
           id: `bill_${s.id}`,
           title: `Bill ${s.billNumber}`,
-          subtitle: `${s.orderType} · ₹${(s.totalPaise / 100).toFixed(0)} -> Orders`,
+          subtitle: `${s.orderType} · ₹${(s.totalPaise / 100).toFixed(0)} -> Sales Records`,
           target: 'orders_kitchen',
         })
       );
@@ -636,8 +635,8 @@ export default function App() {
         {[
           { id: 'executive_dashboard' as ModuleId, label: 'Home', icon: Home },
           { id: 'pos_billing' as ModuleId, label: 'Billing', icon: CreditCard },
-          { id: 'orders_kitchen' as ModuleId, label: 'Orders', icon: ShoppingBag },
-          { id: 'recipes_production' as ModuleId, label: 'Kitchen', icon: UtensilsCrossed },
+          { id: 'shift_cash' as ModuleId, label: 'Cash', icon: Coins },
+          { id: 'recipes_production' as ModuleId, label: 'Recipes', icon: UtensilsCrossed },
         ].map((item) => {
           const allowed = canAccessModule(sessionUser.role, item.id);
           const active = activeModule === item.id;

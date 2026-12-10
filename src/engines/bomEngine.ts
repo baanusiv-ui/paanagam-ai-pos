@@ -699,6 +699,7 @@ export function explodeAndConsumeBomForOrder(params: {
 
 export function reverseStockForCancelledSale(params: {
   sale: Sale;
+  restoreUnpreparedStock?: boolean;
   movementsForSale: StockMovement[];
   batches: PurchaseBatch[];
   ingredients: Ingredient[];
@@ -712,7 +713,7 @@ export function reverseStockForCancelledSale(params: {
   newWastageRecords: WastageRecord[];
 } {
   const prepStatus: KdsStatus = params.sale.kdsStatus;
-  const restoredMode = prepStatus === 'NEW'; // Before preparation -> restore usable stock
+  const restoredMode = prepStatus === 'NEW' && params.restoreUnpreparedStock !== false; // Caller must confirm unprepared stock when no live preparation tracking exists.
   const now = new Date().toISOString();
 
   if (restoredMode) {
@@ -772,7 +773,7 @@ export function reverseStockForCancelledSale(params: {
         qtyBase,
         unit: normalizeUnit(ing?.storageUnit || ing?.unit),
         estimatedLossPaise: m.totalCostPaise,
-        reason: `Post-prep (${prepStatus}) cancellation: ${params.reason}`,
+        reason: `${prepStatus === 'NEW' ? 'Unconfirmed preparation' : `Post-prep (${prepStatus})`} cancellation: ${params.reason}`,
         relatedReferenceId: params.sale.billNumber,
         recordedByUid: params.actorUid,
         recordedByName: params.actorName,

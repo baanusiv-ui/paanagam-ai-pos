@@ -323,6 +323,18 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
     expect(prePrepRev.newWastageRecords.length).toBe(0);
 
     const beforeSemi = SEED_BATCHES.find((b) => b.id === 'batch_sf_01')!.remainingQty;
+    const unconfirmedRev = reverseStockForCancelledSale({
+      restoreUnpreparedStock: false,
+      sale,
+      movementsForSale: consumed.movements,
+      batches: consumed.updatedBatches,
+      ingredients: SEED_INGREDIENTS,
+      reason: 'Guest changed mind before prep',
+      actorUid: 'u_mgr',
+      actorName: 'Manager',
+    });
+    expect(unconfirmedRev.actionTaken).toBe('WASTAGE_LOGGED');
+    expect(unconfirmedRev.newMovements).toHaveLength(0);
     const restoredSemi = prePrepRev.updatedBatches.find((b) => b.id === 'batch_sf_01')!.remainingQty;
     expect(restoredSemi).toBe(beforeSemi);
 

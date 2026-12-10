@@ -39,7 +39,6 @@ import {
   InvestmentRecord,
   JournalEntry,
   JournalLine,
-  KdsStatus,
   Language,
   LoyaltyLedgerActivity,
   ModuleId,
@@ -421,8 +420,8 @@ interface BusinessOSContextValue {
   cancelOrRefundSale: (params: {
     saleId: string;
     reason: string;
+    unpreparedConfirmed?: boolean;
   }) => Promise<{ ok: boolean; actionTaken?: 'STOCK_RESTORED' | 'WASTAGE_LOGGED'; error?: string }>;
-  updateKdsStatus: (saleId: string, status: KdsStatus) => void;
   submitBlindShiftClose: (params: {
     denominations: DenominationCount;
     countedPettyCashPaise: number;
@@ -650,6 +649,7 @@ interface BusinessOSContextValue {
     saleId: string;
     reason: string;
     refundMethod: ReturnRefundRecord['refundMethod'];
+    unpreparedConfirmed?: boolean;
   }) => Promise<{ ok: boolean; record?: ReturnRefundRecord; error?: string }>;
 
   onlineOrderRequests: OnlineOrderRequest[];
@@ -1625,7 +1625,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       storeQrVerified: opts.storeQrVerified,
     });
     if (opts.role === 'CASHIER') setActiveModuleState('pos_billing');
-    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('orders_kitchen');
+    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('recipes_production');
     else if (opts.role === 'CUSTOMER') setActiveModuleState('customers_loyalty');
     else if (opts.role === 'ACCOUNTANT') setActiveModuleState('finance_accounting');
     else if (opts.role === 'INVENTORY_MANAGER') setActiveModuleState('inventory');
@@ -3127,6 +3127,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const cancelOrRefundSale: BusinessOSContextValue['cancelOrRefundSale'] = async ({
     saleId,
     reason,
+    unpreparedConfirmed,
   }) => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
     const sale = sales.find((s) => s.id === saleId);
@@ -3140,6 +3141,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
     const rev = reverseStockForCancelledSale({
       sale,
+      restoreUnpreparedStock: unpreparedConfirmed === true,
       movementsForSale,
       batches,
       ingredients,
@@ -3181,7 +3183,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     setJournalEntries((prev) => [...jes, ...prev]);
 
     if (!isOnline) {
-      await queueOfflineEvent('POS_CANCELLATION', `CANCEL:${sale.id}`, { saleId, reason });
+      await queueOfflineEvent('POS_CANCELLATION', `CANCEL:${sale.id}`, { saleId, reason, unpreparedConfirmed: unpreparedConfirmed === true });
     }
 
     recordAudit(
@@ -3258,12 +3260,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     return { ok: true, actionTaken: rev.actionTaken };
-  };
-
-  const updateKdsStatus = (saleId: string, status: KdsStatus) => {
-    setSales((prev) =>
-      prev.map((s) => (s.id === saleId ? { ...s, kdsStatus: status } : s))
-    );
   };
 
   const submitBlindShiftClose: BusinessOSContextValue['submitBlindShiftClose'] = ({
@@ -5655,10 +5651,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     saleId,
     reason,
     refundMethod,
+    unpreparedConfirmed,
   }) => {
     const sale = sales.find((s) => s.id === saleId);
     if (!sale) return { ok: false, error: 'Sale bill not found.' };
-    const cancelRes = await cancelOrRefundSale({ saleId, reason });
+    const cancelRes = await cancelOrRefundSale({ saleId, reason, unpreparedConfirmed });
     if (!cancelRes.ok) return { ok: false, error: cancelRes.error };
 
     const rec: ReturnRefundRecord = {
@@ -5884,7 +5881,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         category: 'ONLINE_ORDER',
         severity: 'INFO',
         title: `${pendingOnline} Online Order(s) Awaiting POS Acceptance`,
-        detail: 'Incoming storefront / WhatsApp orders ready for kitchen dispatch.',
+        detail: 'Incoming storefront / WhatsApp orders awaiting billing review.',
         targetModule: 'orders_kitchen',
         status: resolvedAlertIds.has('alt_online_orders')
           ? 'RESOLVED'
@@ -6302,8 +6299,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         resolveBomAiRecommendation,
         completePosSale,
         cancelOrRefundSale,
-        updateKdsStatus,
-        submitBlindShiftClose,
+          submitBlindShiftClose,
         openNewShift,
         addPettyCashExpense,
         approvePettyCashExpense,

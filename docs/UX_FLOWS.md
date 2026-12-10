@@ -7,3 +7,6 @@ Authenticated cashier → bill → validate totals and tender → persist sale �
 
 ## States and acceptance
 Every flow must specify loading, empty, success, validation error, forbidden, timeout and retry behavior where relevant. Keep interrupted work recoverable; avoid duplicate side effects. Exact screens and UI actions must be verified against components before edits.
+
+## Counter-only navigation scope (2026-12-10)
+Kitchen display, delivery management and service counter are excluded. The legacy `orders_kitchen` module key remains for compatibility but presents sales records, incoming-order review and food safety only. Existing refund and food safety records remain. A refund must explicitly confirm preparation never began and stock is usable before restoring NEW-state ingredient consumption; otherwise log wastage. No schema or deployment changes.

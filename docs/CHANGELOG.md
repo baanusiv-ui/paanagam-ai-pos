@@ -4,3 +4,6 @@
 
 ## 2026-12-09 — Blueprint baseline
 Documentation-only addition based on inspected main and the supplied Vibe Coding Blueprint. Existing docs, application source, workflows, database rules, migrations and secrets preserved. No tests or live deployment verified by this documentation entry. Record future change summaries with commit, validation, and migration/rollback notes.
+
+## 2026-12-10 — Navigation residual cleanup
+Remove live kitchen display, KDS actions and receipt copy; keep sales records, incoming order review and food safety under the existing compatibility key. Correct production staff demo landing and mobile shortcuts. Refund stock reversal requires positive confirmation of unused ingredients at the POS; otherwise no stock is restored. Regression added; CI required before merge.

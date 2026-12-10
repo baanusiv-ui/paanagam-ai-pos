@@ -10,8 +10,8 @@ export interface NavGroup {
 export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'pos_cash',
-    en: 'POS, Orders & Cash',
-    ta: 'POS, ஆர்டர் & பணம்',
+    en: 'Sales & Cash',
+    ta: 'விற்பனை & பணம்',
     items: [
       'pos_billing',
       'orders_kitchen',
@@ -83,7 +83,7 @@ export const NAV_GROUPS: NavGroup[] = [
 export const MODULE_LABELS: Record<ModuleId, { en: string; ta: string }> = {
   executive_dashboard: { en: 'Executive Dashboard', ta: 'நிர்வாக முகப்பு' },
   pos_billing: { en: 'POS & Billing', ta: 'விற்பனை & பில்லிங்' },
-  orders_kitchen: { en: 'Orders & Kitchen', ta: 'ஆர்டர்கள் & சமையலறை' },
+  orders_kitchen: { en: 'Sales Records & Food Safety', ta: 'விற்பனை பதிவுகள் & உணவு பாதுகாப்பு' },
   shift_cash: { en: 'Shift & Cash', ta: 'ஷிப்ட் & பணம்' },
   petty_cash: { en: 'Petty Cash', ta: 'சில்லறை பணம்' },
   daily_expenses: { en: 'Daily Expenses', ta: 'தினசரி செலவுகள்' },
