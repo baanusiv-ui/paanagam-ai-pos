@@ -5,6 +5,9 @@ import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDige
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
 import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
 import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine';
+import {submitSharedAdjustment,reviewSharedAdjustment} from '../engines/sharedAdjustmentApproval';
+import type {AdjustmentCart,SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
+import type {BillAdjustment} from '../engines/billAdjustmentEngine';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
 import {canExecuteProduction} from '../utils/rbac';
@@ -49,11 +52,15 @@ export class PosSharedCheckoutRepository{
    const packingJournals=packingIds.length?await tx.getAll(...packingIds.map(i=>root.collection('journals').doc('je_pack_'+i))):[];
    const supplierState=await tx.get(this.db.collection('posProcurement').doc(a.branchId));
    const suppliers=(supplierState.data()?.suppliers??[]) as Supplier[];
+   if(input.adjustmentApprovalId&&!id(input.adjustmentApprovalId))throw Error('Invalid approval ID.');
+   const adjustmentRef=input.adjustmentApprovalId?root.collection('adjustmentReviews').doc(input.adjustmentApprovalId):null;
+   const adjustmentReview=adjustmentRef?(await tx.get(adjustmentRef)).data() as SharedAdjustmentReview|undefined:undefined;
+   if(adjustmentReview?.reviewer)await this.auth(tx,adjustmentReview.reviewer);
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
-   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,billNumber,day,now});
+   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
-   if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+3>450)throw Error('Transaction exceeds safe write limit.');
+   if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');
    const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches);
    // All reads above. All writes below commit together or none do.
    for(const l of changes)tx.set(root.collection('lots').doc(l.id),l);
@@ -61,9 +68,40 @@ export class PosSharedCheckoutRepository{
    for(const m of plan.movements)tx.create(root.collection('movements').doc(m.id),m);
    for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
    tx.create(root.collection('sales').doc(plan.sale.id),plan.sale);
+   if(adjustmentRef&&adjustmentReview)tx.set(adjustmentRef,{...adjustmentReview,status:'CONSUMED',consumedAt:now});
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
+  });
+ }
+ async submitAdjustment(a:CheckoutActor,key:string,cart:AdjustmentCart,adjustment:BillAdjustment){
+  this.assertRehearsal();
+  if(!id(key)||!id(cart.shiftId)||!id(cart.txId)||!Array.isArray(cart.lines)||cart.lines.length>50||!adjustment||typeof adjustment.reason!=='string'||adjustment.reason.length>500||!['FIXED','COMPLIMENTARY'].includes(adjustment.kind)||Buffer.byteLength(JSON.stringify([cart,adjustment]),'utf8')>32000)throw Error('Invalid adjustment request.');
+  const hash=digest([cart,adjustment]),now=new Date().toISOString();
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('adjustmentReviews').doc(key),prior=await tx.get(ref);
+   if(prior.exists){const d=prior.data()!;if(d.requester?.uid!==a.uid||d.requestHash!==hash)throw Error('Adjustment request conflict.');return {ok:true,reviewId:key,deduplicated:true};}
+   const shift=await tx.get(this.db.collection('shifts').doc(cart.shiftId)),products=await tx.get(this.db.collection('products').limit(501)),sale=await tx.get(root.collection('sales').doc(cart.txId));
+   if(!shift.exists||products.size>500||sale.exists)throw Error('Shift, catalog or cart unavailable.');
+   const review=submitSharedAdjustment(key,a,cart,products.docs.map(d=>({...d.data(),id:d.id} as Product)),{...shift.data(),id:shift.id} as Shift,adjustment,now);
+   tx.create(ref,{...review,requestHash:hash});
+   return {ok:true,reviewId:key,deduplicated:false};
+  });
+ }
+ async reviewAdjustment(a:CheckoutActor,reviewId:string,decision:'APPROVE'|'REJECT',note:string){
+  this.assertRehearsal();
+  if(!id(reviewId))throw Error('Invalid review ID.');
+  const now=new Date().toISOString();
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const ref=this.db.collection('posInventory').doc(a.branchId).collection('adjustmentReviews').doc(reviewId),snap=await tx.get(ref);
+   if(!snap.exists)throw Error('Adjustment review missing.');
+   const review=snap.data() as SharedAdjustmentReview;
+   await this.auth(tx,review.requester);
+   const next=reviewSharedAdjustment(review,a,decision,note,now);
+   tx.set(ref,next,{merge:true});
+   return {ok:true,reviewId,status:next.status};
   });
  }
  async pack(a:CheckoutActor,key:string,input:PackingPlanInput){

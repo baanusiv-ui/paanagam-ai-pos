@@ -532,6 +532,9 @@ export interface Sale {
   items: SaleItem[];
   subtotalPaise: number;
   discountPaise: number;
+  adjustmentApprovalId?: string;
+  adjustmentApprovedByUid?: string;
+  adjustmentReason?: string;
   taxPaise: number;
   totalPaise: number;
   cogsPaise: number;

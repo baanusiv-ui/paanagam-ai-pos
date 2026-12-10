@@ -1,6 +1,8 @@
 import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,UserRole,StockMovement,JournalEntry,ProductSizeVariant,ProductionBatch,Supplier} from '../types/domain';
 import {calculatePosTotals,validateCanonicalCart,validateSplitPayments} from './posEngine';
 import type {CartLineInput} from './posEngine';
+import {assertApprovedFixedAdjustment} from './sharedAdjustmentApproval';
+import type {SharedAdjustmentReview} from './sharedAdjustmentApproval';
 import {planBillAdjustment} from './billAdjustmentEngine';
 import {explodeAndConsumeBomForOrder} from './bomEngine';
 import {buildJournalEntriesForSale,createBalancedJournalEntry} from './accountingEngine';
@@ -12,11 +14,11 @@ import type {ValuedFinishedLot} from './sharedFinishedStock';
 import {getBatchRemainingValuePaise,consumeIngredientFIFO,isBatchEligibleForConsumption} from './fifoEngine';
 
 export type CheckoutActor={uid:string;role:UserRole;branchId:string;name:string};
-export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;payments:PaymentSplit[]};
+export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;adjustmentApprovalId?:string;payments:PaymentSplit[]};
 export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
-export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];billNumber:string;day:string;now:string}):CheckoutPlan{
+export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;billNumber:string;day:string;now:string}):CheckoutPlan{
  const {input,actor,shift,products,recipes,ingredients,batches,day,now}=p;
  if(!id(actor.uid)||!id(actor.branchId)||actor.branchId==='ALL'||!canAccessModule(actor.role,'pos_billing'))throw Error('Authorized billing staff required.');
  if(!id(input.txId)||!id(input.shiftId)||!shift||shift.id!==input.shiftId||shift.branchId!==actor.branchId||shift.cashierUid!==actor.uid||shift.status!=='OPEN')throw Error('Open assigned cashier shift required.');
@@ -35,8 +37,10 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
  }),products,true);
  const original=calculatePosTotals(lines);
- const discount=Math.round(original.subtotalPaise*input.discountPercent/100);
- const adj=discount>0?planBillAdjustment(lines,{kind:'FIXED',amountPaise:discount,reason:'Percentage checkout discount'}):null;
+ const approved=input.adjustmentApprovalId?assertApprovedFixedAdjustment(p.adjustmentReview,actor,input,products,now):undefined;
+ if(input.adjustmentApprovalId&&p.adjustmentReview?.id!==input.adjustmentApprovalId)throw Error('Adjustment approval identity mismatch.');
+ const discount=approved?.amountPaise??Math.round(original.subtotalPaise*input.discountPercent/100);
+ const adj=discount>0?planBillAdjustment(lines,approved??{kind:'FIXED',amountPaise:discount,reason:'Percentage checkout discount'}):null;
  const totalPaise=adj?.totalPaise??original.totalPaise,taxPaise=adj?.taxPaise??original.taxPaise;
  if(!money(totalPaise)||totalPaise<=0||!money(taxPaise))throw Error('Invalid payable amount.');
  if(!Array.isArray(input.payments)||!input.payments.length||input.payments.length>3||input.payments.some(s=>!['CASH','UPI','CARD'].includes(s.method)||!money(s.amountPaise)||s.amountPaise<=0||(s.reference!==undefined&&(typeof s.reference!=='string'||s.reference.length>100)))||new Set(input.payments.map(s=>s.method)).size!==input.payments.length||input.payments.reduce((a,s)=>a+s.amountPaise,0)!==totalPaise)throw Error('Exact positive cash/UPI/card tender totals required; no loyalty or credit posting.');
@@ -82,7 +86,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  const cogs=items.reduce((s,i)=>s+i.fifoCostPaise,0);
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
  if(!money(cogs)||value(batches)-value(next)+(p.finishedLots??[]).reduce((s,l)=>s+l.remainingValuePaise,0)-finishedLots.reduce((s,l)=>s+l.remainingValuePaise,0)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
- const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
+ const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,...(approved?{adjustmentApprovalId:input.adjustmentApprovalId!,adjustmentApprovedByUid:p.adjustmentReview!.reviewer!.uid,adjustmentReason:approved.reason}:{}),taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
  const productionCost=finishedCost+semiFinishedCost;
  const journals=buildJournalEntriesForSale(sale).map(j=>{
   if(j.id==='je_cogs_'+sale.id&&productionCost>0){

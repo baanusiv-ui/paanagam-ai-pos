@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {submitSharedAdjustment,reviewSharedAdjustment} from '../engines/sharedAdjustmentApproval';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import {finishedInventoryDigest,assertFinishedInventoryDigest} from '../services/posInventoryBaseline';
 import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
@@ -105,5 +106,31 @@ describe('Verified stocked semi-finished checkout',()=>{
   expect(()=>planSharedCheckout({...a,productionJournals:[]})).toThrow();
   expect(()=>planSharedCheckout({...a,production:[{...source,recipeVersion:1}]})).toThrow();
   expect(()=>planSharedCheckout({...a,batches:[lot,{...semiLot,sourceType:'PURCHASE'}]})).toThrow();
+ });
+});
+
+describe('Independent fixed discount and complimentary review',()=>{
+ const manager={uid:'m',role:'BRANCH_MANAGER' as const,branchId:'b',name:'Manager'};
+ const cart={...input,discountPercent:0};
+ const request=submitSharedAdjustment('adj',actor,cart,[product],shift,{kind:'FIXED',amountPaise:200,reason:'Approved offer'},now);
+ const approved=reviewSharedAdjustment(request,manager,'APPROVE','',now);
+ const fixedInput={...cart,adjustmentApprovalId:'adj'};
+ it('applies exact authorized fixed discount and records approval on the sale',()=>{
+  const p=planSharedCheckout({...args,input:fixedInput,adjustmentReview:approved});
+  expect(p.sale.discountPaise).toBe(200);expect(p.sale.totalPaise).toBe(1890);expect(p.sale.adjustmentApprovedByUid).toBe('m');expect(p.sale.adjustmentApprovalId).toBe('adj');
+ });
+ it('rejects self approval, stale price, changed cart, mixed discounts, expiry and consumed approvals',()=>{
+  expect(()=>reviewSharedAdjustment(request,{...manager,uid:actor.uid},'APPROVE','',now)).toThrow();
+  expect(()=>planSharedCheckout({...args,input:fixedInput,adjustmentReview:request})).toThrow();
+  expect(()=>planSharedCheckout({...args,input:fixedInput,adjustmentReview:{...approved,status:'CONSUMED'}})).toThrow();
+  expect(()=>planSharedCheckout({...args,input:fixedInput,adjustmentReview:approved,now:'2026-12-10T00:16:00Z'})).toThrow();
+  expect(()=>planSharedCheckout({...args,input:{...fixedInput,discountPercent:10},adjustmentReview:approved})).toThrow();
+  expect(()=>planSharedCheckout({...args,input:fixedInput,products:[{...product,pricePaise:1100}],adjustmentReview:approved})).toThrow();
+ });
+ it('records complimentary manager decision without allowing zero consideration posting',()=>{
+  const free=submitSharedAdjustment('free',actor,cart,[product],shift,{kind:'COMPLIMENTARY',reason:'Sampling'},now);
+  const reviewed=reviewSharedAdjustment(free,manager,'APPROVE','',now);
+  expect(reviewed.status).toBe('TAX_REVIEW_REQUIRED');expect(reviewed.quote.totalPaise).toBeNull();
+  expect(()=>planSharedCheckout({...args,input:{...cart,adjustmentApprovalId:'free',payments:[]},adjustmentReview:reviewed})).toThrow();
  });
 });
