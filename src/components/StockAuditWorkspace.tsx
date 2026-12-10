@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {LiveStockAuditWorkspace} from './LiveStockAuditWorkspace';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { canManageWastageAndStock, canViewFinancialSecrets } from '../utils/rbac';
 import { effectiveBranch, istDateKey } from '../utils/navigation';
@@ -17,6 +18,7 @@ export const StockAuditWorkspace: React.FC = () => {
   const [message,setMessage] = useState('');
   const [reviewPreview,setReviewPreview] = useState('');
   if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) return <p>Stock counting requires authorized inventory access.</p>;
+  if(import.meta.env.PROD||sessionUser.isFirebaseUser)return <LiveStockAuditWorkspace/>;
   const branch = effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
   const showCost = canViewFinancialSecrets(sessionUser.role);
   const now = () => new Date().toISOString();

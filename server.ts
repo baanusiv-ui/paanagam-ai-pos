@@ -8,6 +8,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
+import { PosStockAuditRepository } from './src/services/posStockAuditRepository';
 import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
@@ -844,6 +845,22 @@ app.get('/api/pos/procurement',async(req:Request,res:Response)=>{
 });
 app.post('/api/pos/procurement/commands',async(req:Request,res:Response)=>{
  try{const actor=procurementActor(req);const ack=await new PosProcurementRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command);res.json(ack);}catch(e){respondProcurementError(res,e);}
+});
+
+app.use('/api/pos/stock-audit', requireProtectedAuth);
+function stockAuditActor(req:Request){
+ const claims=(req as AuthenticatedRequest).authClaims;
+ if(!claims||claims.kind!=='SCOPED_SESSION'||!claims.scopes.includes('pos:human'))throw new ProcurementError(403,'Verified staff session required.');
+ if(process.env.POS_STOCK_AUDIT_ENABLED!=='true')throw new ProcurementError(503,'Shared stock audit is disabled pending inventory reconciliation.');
+ const branch=String(req.method==='GET'?req.query.branchId??'':req.body?.branchId??'');
+ if(branch!==claims.branchId)throw new ProcurementError(403,'Select the assigned staff outlet.');
+ return {uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId};
+}
+app.get('/api/pos/stock-audit',async(req:Request,res:Response)=>{
+ try{const actor=stockAuditActor(req);res.json({ok:true,...await new PosStockAuditRepository(createFirestoreOutboxClient()).read(actor)});}catch(e){respondProcurementError(res,e);}
+});
+app.post('/api/pos/stock-audit/commands',async(req:Request,res:Response)=>{
+ try{const actor=stockAuditActor(req);res.json(await new PosStockAuditRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command));}catch(e){respondProcurementError(res,e);}
 });
 
 // =====================================================================

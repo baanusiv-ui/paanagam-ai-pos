@@ -35,3 +35,5 @@ Transaction audit: canonical cart validation, local duplicate transaction guard,
 Shared procurement: feature-gated server-backed supplier/PO lifecycle, explicit human scope, revalidated staff/outlet membership, canonical ingredient references, atomic command acknowledgement and idempotency, browser live workspace and emulator tests. Disabled by default; no stock or invoice posting.
 
 Correct procurement TypeScript branch identifier; persist validated receipt review and independent manager decision through server command transaction, capture actual invoice net, prevent premature PO received/cancellation. No stock or accounting posting; activation disabled.
+
+Inventory baseline: strict reconciliation digest and read-only cutover contract, feature-gated persistent stock count snapshots and independent review with server acknowledgement, role-scoped values and baseline tests. No inventory posting or migration activation.
