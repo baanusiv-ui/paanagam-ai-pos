@@ -33,3 +33,5 @@ Consolidated wiring audit: branch/operator isolation for held carts, active work
 Transaction audit: canonical cart validation, local duplicate transaction guard, BOM shortfall and pre-mutation journal validation, mixed finished/fresh FIFO cost correction, false offline sync removal, direct POS WhatsApp receipt path preserved and mediated duplicate dispatch removed. Shared backend atomic commit/replay and direct refund templates remain pending.
 
 Shared procurement: feature-gated server-backed supplier/PO lifecycle, explicit human scope, revalidated staff/outlet membership, canonical ingredient references, atomic command acknowledgement and idempotency, browser live workspace and emulator tests. Disabled by default; no stock or invoice posting.
+
+Correct procurement TypeScript branch identifier; persist validated receipt review and independent manager decision through server command transaction, capture actual invoice net, prevent premature PO received/cancellation. No stock or accounting posting; activation disabled.

@@ -7,8 +7,8 @@ import {formatINR} from '../utils/formatters';
 import {ReceiptInput} from '../engines/purchaseReceiptEngine';
 
 const field='w-full border rounded p-2 bg-transparent text-xs';
-type Line={qty:string;batchCode:string;expiryDate:string;cgst:string;sgst:string;igst:string};
-const empty=():Line=>({qty:'',batchCode:'',expiryDate:'',cgst:'0',sgst:'0',igst:'0'});
+type Line={qty:string;net:string;batchCode:string;expiryDate:string;cgst:string;sgst:string;igst:string};
+const empty=():Line=>({qty:'',net:'',batchCode:'',expiryDate:'',cgst:'0',sgst:'0',igst:'0'});
 const parseMoney=(v:string)=>{const n=Number(v);return v.trim()!==''&&Number.isFinite(n)&&n>=0&&Math.abs(n*100-Math.round(n*100))<1e-6?Math.round(n*100):NaN;};
 export const PurchaseReceivingPanel:React.FC<{po:PurchaseOrder}>=({po})=>{
  const {sessionUser,ingredients,selectedBranchId,purchaseReceiptPlans,recordDemoPurchaseReceipt}=useBusinessOS();
@@ -21,7 +21,7 @@ export const PurchaseReceivingPanel:React.FC<{po:PurchaseOrder}>=({po})=>{
  const outstanding=po.items.filter(l=>(l.receivedQty??0)<l.qty);
  const change=(id:string,k:keyof Line,value:string)=>setValues(old=>({...old,[id]:{...(old[id]||empty()),[k]:value}}));
  const chosen=outstanding.filter(l=>(values[l.ingredientId]?.qty||'').trim()!==''&&Number(values[l.ingredientId].qty)!==0);
- const payload=chosen.map(l=>{const v=values[l.ingredientId];return {ingredientId:l.ingredientId,qty:Number(v.qty),netPaise:Math.round(Number(v.qty)*l.unitCostPaise),cgstPaise:parseMoney(v.cgst),sgstPaise:parseMoney(v.sgst),igstPaise:parseMoney(v.igst),batchCode:v.batchCode,expiryDate:v.expiryDate||undefined};});
+ const payload=chosen.map(l=>{const v=values[l.ingredientId];return {ingredientId:l.ingredientId,qty:Number(v.qty),netPaise:parseMoney(v.net),cgstPaise:parseMoney(v.cgst),sgstPaise:parseMoney(v.sgst),igstPaise:parseMoney(v.igst),batchCode:v.batchCode,expiryDate:v.expiryDate||undefined};});
  const computed=payload.reduce((s,l)=>s+l.netPaise+l.cgstPaise+l.sgstPaise+l.igstPaise,0);
  return <section className="border rounded-lg p-3 space-y-2">
    <h3 className="font-semibold text-sm">Goods receiving & invoice reconciliation</h3>
@@ -33,6 +33,7 @@ export const PurchaseReceivingPanel:React.FC<{po:PurchaseOrder}>=({po})=>{
     <div className="flex flex-wrap gap-2"><button type="button" className="border rounded p-2 text-xs" onClick={()=>setValues(old=>Object.fromEntries(outstanding.map(l=>[l.ingredientId,{...(old[l.ingredientId]||empty()),qty:String(Number((l.qty-(l.receivedQty??0)).toFixed(6)))}])))}>Set all outstanding</button><button type="button" className="border rounded p-2 text-xs" onClick={()=>setValues({})}>Clear quantities</button></div>
     {outstanding.map(l=>{const ing=ingredients.find(i=>i.id===l.ingredientId),v=values[l.ingredientId]||empty();return <div key={l.ingredientId} className="rounded border p-2 space-y-2"><strong className="text-xs">{ing?.name||l.ingredientId} · approved rate {formatINR(l.unitCostPaise)}/{l.unit}</strong><div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
      <label className="text-xs">Received ({l.unit})<input type="number" min="0" max={Number((l.qty-(l.receivedQty??0)).toFixed(6))} step="0.000001" className={field} value={v.qty} onChange={e=>change(l.ingredientId,'qty',e.target.value)}/></label>
+     <label className="text-xs">Actual invoice net ₹<input type="number" min="0" step="0.01" className={field} value={v.net} onChange={e=>change(l.ingredientId,'net',e.target.value)}/></label>
      <label className="text-xs">Actual lot code<input className={field} value={v.batchCode} onChange={e=>change(l.ingredientId,'batchCode',e.target.value)}/></label>
      <label className="text-xs">Expiry{ing?.perishable?' (required)':''}<input type="date" className={field} value={v.expiryDate} onChange={e=>change(l.ingredientId,'expiryDate',e.target.value)}/></label>
      {(['cgst','sgst','igst'] as const).map(k=><label key={k} className="text-xs">{k.toUpperCase()} ₹<input type="number" min="0" step="0.01" className={field} value={v[k]} onChange={e=>change(l.ingredientId,k,e.target.value)}/></label>)}

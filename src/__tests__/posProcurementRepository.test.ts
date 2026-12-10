@@ -42,3 +42,26 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Procurement emulator tran
   }finally{await db.recursiveDelete(db.collection('posProcurement').doc(actor.branchId));await db.collection('users').doc(actor.uid).delete();await db.collection('branches').doc(actor.branchId).delete();}
  },30000);
 });
+
+describe('Persistent receipt review before stock posting',()=>{
+ it('validates actual invoice amounts, independent review and duplicate pending receipt without advancing PO quantities',()=>{
+  const receiver={uid:'receiver',role:'INVENTORY_MANAGER' as const,branchId:'b'};
+  let s=applyProcurementCommand({suppliers:[],orders:[],revision:0},{kind:'SAVE_SUPPLIER',input},buyer,[],'s',now).state;
+  s=applyProcurementCommand(s,{kind:'CREATE_PO',supplierId:'s',items:[{ingredientId:'i',qty:10,unitCostPaise:5}]},buyer,[ing],'p',now).state;
+  s=applyProcurementCommand(s,{kind:'TRANSITION_PO',id:'p',next:'SUBMITTED'},buyer,[],'x',now).state;
+  s=applyProcurementCommand(s,{kind:'TRANSITION_PO',id:'p',next:'APPROVED'},manager,[],'x',now).state;
+  s=applyProcurementCommand(s,{kind:'TRANSITION_PO',id:'p',next:'ORDERED'},buyer,[],'x',now).state;
+  const receipt={invoiceNumber:'I-1',invoiceDate:'2026-12-10',invoiceTotalPaise:30,taxTreatment:'NON_RECOVERABLE',lines:[{ingredientId:'i',qty:6,netPaise:30,cgstPaise:0,sgstPaise:0,igstPaise:0,batchCode:'B1'}]};
+  const cmd={kind:'SUBMIT_RECEIPT_REVIEW',poId:'p',input:receipt};
+  expect(()=>applyProcurementCommand(s,{...cmd,input:{...receipt,invoiceTotalPaise:31,lines:[{...receipt.lines[0],netPaise:31}]}},receiver,[ing],'r',now)).toThrow();
+  expect(()=>applyProcurementCommand(s,cmd,buyer,[ing],'r',now)).toThrow();
+  s=applyProcurementCommand(s,cmd,receiver,[ing],'r',now).state;
+  expect(s.orders[0].status).toBe('ORDERED');expect(s.orders[0].items[0].receivedQty).toBe(0);
+  expect(s.receiptReviews?.[0].plan.updatedOrder.status).toBe('PARTIALLY_RECEIVED');
+  expect(()=>applyProcurementCommand(s,cmd,receiver,[ing],'r2',now)).toThrow();
+  expect(()=>applyProcurementCommand(s,{kind:'TRANSITION_PO',id:'p',next:'CANCELLED',reason:'test'},manager,[],'x',now)).toThrow();
+  expect(()=>applyProcurementCommand(s,{kind:'REVIEW_RECEIPT',id:'r',decision:'APPROVE'},{...manager,uid:receiver.uid},[],'x',now)).toThrow();
+  s=applyProcurementCommand(s,{kind:'REVIEW_RECEIPT',id:'r',decision:'APPROVE'},manager,[],'x',now).state;
+  expect(s.receiptReviews?.[0].status).toBe('APPROVED_PENDING_POSTING');expect(s.orders[0].items[0].receivedQty).toBe(0);
+ });
+});

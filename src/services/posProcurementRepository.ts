@@ -1,11 +1,21 @@
 import {createHash,randomUUID} from 'node:crypto';
 import type {Firestore,Transaction} from 'firebase-admin/firestore';
 import type {Ingredient,PurchaseOrder,Supplier,UserRole} from '../types/domain';
-import {canAccessModule} from '../utils/rbac';
-import {assertSupplierDeactivatable,canDraftPurchase,canManageSupplier,createPurchaseDraft,transitionPurchase,validateSupplier} from '../engines/procurementEngine';
+import {canAccessModule,canManageWastageAndStock} from '../utils/rbac';
+import {assertSupplierDeactivatable,canDraftPurchase,canManageSupplier,canApprovePurchase,createPurchaseDraft,transitionPurchase,validateSupplier} from '../engines/procurementEngine';
+import {planPurchaseReceipt} from '../engines/purchaseReceiptEngine';
+import type {PurchaseReceiptPlan,ReceiptInput} from '../engines/purchaseReceiptEngine';
+import {istDateKey} from '../utils/navigation';
 export class ProcurementError extends Error {constructor(public status:number,message:string){super(message);}}
 type Actor={uid:string;role:UserRole;branchId:string};
-type State={suppliers:Supplier[];orders:PurchaseOrder[];revision:number};
+export type ReceiptReview={id:string;poId:string;invoiceKey:string;invoiceNumber:string;totalPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED';reviewedBy?:string;reviewedAt?:string;reason?:string;plan:PurchaseReceiptPlan};
+type State={suppliers:Supplier[];orders:PurchaseOrder[];revision:number;receiptReviews?:ReceiptReview[]};
+function parseReceipt(raw:unknown):ReceiptInput {
+ const c=object(raw);
+ if(!Array.isArray(c.lines)||c.lines.length<1||c.lines.length>100)return fail(400,'Provide 1–100 invoice lines.');
+ if(c.taxTreatment!=='NON_RECOVERABLE'&&c.taxTreatment!=='RECOVERABLE')return fail(400,'Select tax treatment.');
+ return {invoiceNumber:str(c.invoiceNumber,100),invoiceDate:str(c.invoiceDate,10),invoiceTotalPaise:number(c.invoiceTotalPaise),taxTreatment:c.taxTreatment,lines:c.lines.map(raw=>{const l=object(raw);return {ingredientId:validId(l.ingredientId)?l.ingredientId:fail(400,'Invalid ingredient ID.'),qty:number(l.qty),netPaise:number(l.netPaise),cgstPaise:number(l.cgstPaise),sgstPaise:number(l.sgstPaise),igstPaise:number(l.igstPaise),batchCode:str(l.batchCode,100),...(l.expiryDate?{expiryDate:str(l.expiryDate,10)}:{})};})};
+}
 const empty=():State=>({suppliers:[],orders:[],revision:0});
 const validId=(x:unknown):x is string=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const fail=(status:number,message:string):never=>{throw new ProcurementError(status,message);};
@@ -17,7 +27,7 @@ export function authorizeProcurement(profile:Record<string,unknown>|undefined,ac
  if(!canAccessModule(actor.role,'procurement')&&!canAccessModule(actor.role,'suppliers'))fail(403,'Procurement access denied.');
 }
 export function applyProcurementCommand(state:State,raw:unknown,actor:Actor,ingredients:Ingredient[],id:string,now:string):{state:State;recordId:string}{
- const c=object(raw),kind=c.kind;let suppliers=state.suppliers.slice(),orders=state.orders.slice(),recordId=id;
+ const c=object(raw),kind=c.kind;let suppliers=state.suppliers.slice(),orders=state.orders.slice(),receiptReviews=(state.receiptReviews??[]).slice(),recordId=id;
  if(kind==='SAVE_SUPPLIER'){
   if(!canAccessModule(actor.role,'suppliers')||!canManageSupplier(actor.role))fail(403,'Supplier administration required.');
   const existingId=c.id===undefined?undefined:validId(c.id)?c.id:fail(400,'Invalid supplier ID.');
@@ -46,12 +56,33 @@ export function applyProcurementCommand(state:State,raw:unknown,actor:Actor,ingr
   const po=orders.find(o=>o.id===recordId);
   if(!po) return fail(404,'Order not found.');
   if(c.next!=='SUBMITTED'&&c.next!=='APPROVED'&&c.next!=='ORDERED'&&c.next!=='CANCELLED')return fail(400,'Unsupported transition.');
+  if(c.next==='CANCELLED'&&receiptReviews.some(r=>r.poId===po.id&&r.status!=='REJECTED'))fail(409,'Resolve receipt review before cancelling the PO.');
   const updated=transitionPurchase(po,c.next,actor,now,str(c.reason??'',500));
   orders=orders.map(o=>o.id===recordId?updated:o);
+ }else if(kind==='SUBMIT_RECEIPT_REVIEW'){
+  if(!canAccessModule(actor.role,'procurement')||!canManageWastageAndStock(actor.role))fail(403,'Receiving permission required.');
+  const poId=validId(c.poId)?c.poId:fail(400,'Invalid purchase order ID.');
+  const po=orders.find(o=>o.id===poId);
+  if(!po)return fail(404,'Purchase order not found.');
+  if(receiptReviews.some(r=>r.poId===poId&&r.status!=='REJECTED'))fail(409,'This order already has an unposted receipt review.');
+  const plan=planPurchaseReceipt({id,po,input:parseReceipt(c.input),suppliers,ingredients,prior:[],actor,day:istDateKey(now),now});
+  if(receiptReviews.some(r=>r.invoiceKey===plan.invoiceKey&&r.status!=='REJECTED'))fail(409,'Invoice already has an active receipt review.');
+  receiptReviews=[{id,poId,invoiceKey:plan.invoiceKey,invoiceNumber:plan.invoiceNumber,totalPaise:plan.totalPaise,receivedBy:actor.uid,status:'SUBMITTED',plan},...receiptReviews];
+ }else if(kind==='REVIEW_RECEIPT'){
+  if(!canAccessModule(actor.role,'procurement')||!canApprovePurchase(actor.role))fail(403,'Manager approval required.');
+  recordId=validId(c.id)?c.id:fail(400,'Invalid review ID.');
+  const r=receiptReviews.find(x=>x.id===recordId);
+  if(!r)return fail(404,'Receipt review not found.');
+  if(r.status!=='SUBMITTED'||r.receivedBy===actor.uid)fail(409,'Independent review of a submitted receipt required.');
+  if(c.decision!=='APPROVE'&&c.decision!=='REJECT')return fail(400,'Invalid review decision.');
+  const reason=str(c.reason??'',500).trim();
+  if(c.decision==='REJECT'&&!reason)fail(400,'Rejection reason required.');
+  const updated:ReceiptReview={...r,status:c.decision==='APPROVE'?'APPROVED_PENDING_POSTING':'REJECTED',reviewedBy:actor.uid,reviewedAt:now,reason};
+  receiptReviews=receiptReviews.map(x=>x.id===r.id?updated:x);
  }else return fail(400,'Unsupported procurement command.');
- const next={suppliers,orders,revision:state.revision+1};
+ const next={suppliers,orders,receiptReviews,revision:state.revision+1};
  // Bounded branch aggregate deliberately fails closed rather than silently dropping history.
- if(suppliers.length>500||orders.length>500||Buffer.byteLength(JSON.stringify(next),'utf8')>400000)fail(409,'Procurement capacity reached; archive migration required.');
+ if(suppliers.length>500||orders.length>500||receiptReviews.length>200||Buffer.byteLength(JSON.stringify(next),'utf8')>400000)fail(409,'Procurement capacity reached; archive migration required.');
  return {state:next,recordId};
 }
 export class PosProcurementRepository{
@@ -69,8 +100,9 @@ export class PosProcurementRepository{
    const snap=await tx.get(this.root(actor));
    const master=await tx.get(this.db.collection('ingredients').limit(501));
    if(master.size>500)fail(409,'Ingredient master exceeds supported planning limit.');
-   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)).filter(i=>i.active!==false).map(i=>({id:i.id,name:i.name,unit:i.unit,storageUnit:i.storageUnit??i.unit,active:i.active!==false}));
-   return {...(snap.exists?snap.data() as State:empty()),ingredients};
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)).filter(i=>i.active!==false).map(i=>({id:i.id,name:i.name,unit:i.unit,storageUnit:i.storageUnit??i.unit,perishable:i.perishable===true,active:i.active!==false}));
+   const state=snap.exists?snap.data() as State:empty();
+   return {...state,receiptReviews:(state.receiptReviews??[]).map(({plan,...r})=>({...r,netPaise:plan.netPaise,taxPaise:plan.taxPaise,lines:plan.lines})),ingredients};
   });
  }
  async execute(actor:Actor,key:string,raw:unknown){
@@ -91,9 +123,10 @@ export class PosProcurementRepository{
    }
    const snap=await tx.get(root),state=snap.exists?snap.data() as State:empty();
    let ingredients:Ingredient[]=[];
-   if(c.kind==='CREATE_PO'){
-    if(!Array.isArray(c.items)||c.items.length<1||c.items.length>200)fail(400,'Provide 1–200 items.');
-    const ids=[...new Set((c.items as unknown[]).map(r=>{const i=object(r);return validId(i.ingredientId)?i.ingredientId:fail(400,'Invalid ingredient ID.');}))];
+   if(c.kind==='CREATE_PO'||c.kind==='SUBMIT_RECEIPT_REVIEW'){
+    const rows=c.kind==='CREATE_PO'?c.items:parseReceipt(c.input).lines;
+    if(!Array.isArray(rows)||rows.length<1||rows.length>200)fail(400,'Provide 1–200 items.');
+    const ids=[...new Set((rows as unknown[]).map(r=>{const i=object(r);return validId(i.ingredientId)?i.ingredientId:fail(400,'Invalid ingredient ID.');}))];
     const docs=await tx.getAll(...ids.map(i=>this.db.collection('ingredients').doc(i)));
     ingredients=docs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as Ingredient));
    }
