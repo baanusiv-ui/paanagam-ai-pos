@@ -120,6 +120,7 @@ import {
 import {
   CartLineInput,
   calculatePosTotals,
+  validateCanonicalCart,
   formatWhatsAppReceiptText,
   isDuplicateSaleTx,
   validateSplitPayments,
@@ -1022,6 +1023,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [consumedTxIds, setConsumedTxIds] = useState<Set<string>>(() => new Set());
+  const locallyCommittedTxIds=useRef(new Set<string>());
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [pettyCashExpenses, setPettyCashExpenses] =
     useState<PettyCashExpense[]>([]);
@@ -2799,10 +2801,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     withInventoryTxLock(async () => {
     if (!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')) return { ok: false, error: 'Authorized billing session required.' };
     if (params.lines.some(line => line.product.productType === 'RESALE' || products.find(p=>p.id===line.product.id)?.productType === 'RESALE')) return {ok:false,error:'Resale billing requires verified shared stock posting and is not activated.'};
-    if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
+    if(!params.txId?.trim())return {ok:false,error:'Transaction ID required.'};
+    if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId) || locallyCommittedTxIds.current.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }
     if (!params.lines.length || !Number.isFinite(params.discountPercent ?? 0) || (params.discountPercent ?? 0)<0 || (params.discountPercent ?? 0)>50 || !Number.isSafeInteger(params.loyaltyRedeemPaise ?? 0) || (params.loyaltyRedeemPaise ?? 0)<0) return {ok:false,error:'Invalid cart or discount. Percentage discount must be 0–50%.'};
+    try{params={...params,lines:validateCanonicalCart(params.lines,products)};}catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
     const calc = calculatePosTotals(
       params.lines,
       params.discountPercent ?? 0,
@@ -2830,6 +2834,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     let totalPackagingCostPaise = 0;
     let totalOverheadCostPaise = 0;
 
+    let stockError='';
     const updatedItems = calc.items.map((item, lineIdx) => {
       const cartLine = params.lines[lineIdx];
       const recipe = recipes.find((r) => r.productId === item.productId);
@@ -2882,7 +2887,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         const bomRes = explodeAndConsumeBomForOrder({
           recipe,
           portionCount: remainingFreshQty,
-          orderType: params.orderType,
+          orderType: cartLine.orderType || params.orderType,
           sizeVariant: item.sizeVariant || 'REGULAR',
           modifierBomRules: cartLine?.product.modifierBomRules,
           selectedModifierIds: item.modifierIds,
@@ -2896,15 +2901,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           actorUid: sessionUser.uid,
           referenceDateIso: refDay,
         });
+        if(bomRes.shortfalls.length)stockError='Insufficient eligible ingredients for '+item.name+'.';
         runningBatches = bomRes.updatedBatches;
         allNewMovements.push(...bomRes.movements);
-        ingCost += bomRes.ingredientCostPaise + bomRes.consumablesCostPaise;
+        const freshIngCost=bomRes.ingredientCostPaise + bomRes.consumablesCostPaise;
+        ingCost += freshIngCost;
         pkgCost = bomRes.packagingCostPaise || recipe.packagingCostPaise * remainingFreshQty;
         ohCost =
           ((recipe.labourAllocationPaise ?? 0) +
             (recipe.electricityFuelAllocationPaise ?? recipe.energyAllocationPaise)) *
           remainingFreshQty;
-        itemFifoCost += ingCost + bomRes.packagingCostPaise;
+        itemFifoCost += freshIngCost + bomRes.packagingCostPaise;
         if (itemFifoCost > 0) {
           costed = true;
         }
@@ -2927,17 +2934,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     });
 
-    batchesRef.current = runningBatches;
-    setBatches(runningBatches);
-    setFinishedGoodsBatches(runningFinishedBatches);
-    if (allNewMovements.length > 0) {
-      setStockMovements((prev) => [...allNewMovements, ...prev]);
-    }
-    setConsumedTxIds((prev) => {
-      const next = new Set(prev);
-      next.add(params.txId);
-      return next;
-    });
+    if(stockError)return {ok:false,error:stockError};
 
     const netSaleRevenue = calc.totalPaise - calc.taxPaise;
     const now = new Date().toISOString();
@@ -2982,9 +2979,22 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       },
     };
 
-    setSales((prev) => [newSale, ...prev]);
+    let entries:JournalEntry[];
+    try{entries=buildJournalEntriesForSale(newSale);}catch(e){return {ok:false,error:'Sale journal validation failed: '+(e instanceof Error?e.message:String(e))};}
+    locallyCommittedTxIds.current.add(params.txId);
+    batchesRef.current = runningBatches;
+    setBatches(runningBatches);
+    setFinishedGoodsBatches(runningFinishedBatches);
+    if (allNewMovements.length > 0) {
+      setStockMovements((prev) => [...allNewMovements, ...prev]);
+    }
+    setConsumedTxIds((prev) => {
+      const next = new Set(prev);
+      next.add(params.txId);
+      return next;
+    });
 
-    const entries = buildJournalEntriesForSale(newSale);
+    setSales((prev) => [newSale, ...prev]);
     setJournalEntries((prev) => [...entries, ...prev]);
 
     if (params.customerPhone) {
@@ -3070,35 +3080,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Non-blocking analysis synchronization
     }
 
-    // Automatic immediate WhatsApp receipt dispatch through Intelligence
-    if (params.customerPhone) {
-      try {
-        fetch('/api/intelligence/whatsapp/outbox', {
-          method: 'POST',
-          headers: getApiAuthHeaders({
-            'Content-Type': 'application/json',
-            'x-paanagam-role': sessionUser?.role || 'CASHIER',
-          }),
-          body: JSON.stringify({
-            messageId: `wa_rcpt_${newSale.id}_${Date.now()}`,
-            orderId: newSale.id,
-            customerPhone: params.customerPhone,
-            customerName: customers.find((c) => c.phone === params.customerPhone)?.name || 'Valued Guest',
-            messageType: 'RECEIPT',
-            lineItems: newSale.items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              pricePaise: it.lineTotalPaise,
-            })),
-            grandTotalPaise: newSale.totalPaise,
-            paymentMode: newSale.paymentMethod,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking receipt dispatch
-      }
-    }
-
+    // Receipt delivery is handled only by the direct POS WhatsApp consent/outbox workflow.
     return { ok: true, sale: newSale };
   });
 
@@ -3128,6 +3110,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       actorName: sessionUser.name,
     });
 
+    let jes:JournalEntry[];
+    try{jes=buildJournalEntriesForSaleCancellation({sale,stockRestored:rev.actionTaken==='STOCK_RESTORED',postedBy:sessionUser.name});}catch(e){return {ok:false,error:'Refund journal validation failed: '+(e instanceof Error?e.message:String(e))};}
+    batchesRef.current=rev.updatedBatches;
     setBatches(rev.updatedBatches);
     if (rev.newMovements.length > 0) {
       setStockMovements((prev) => [...rev.newMovements, ...prev]);
@@ -3153,11 +3138,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       )
     );
 
-    const jes = buildJournalEntriesForSaleCancellation({
-      sale,
-      stockRestored: rev.actionTaken === 'STOCK_RESTORED',
-      postedBy: sessionUser.name,
-    });
     setJournalEntries((prev) => [...jes, ...prev]);
 
     if (!isOnline) {
@@ -3209,34 +3189,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Non-blocking
     }
 
-    if (sale.customerPhone) {
-      try {
-        fetch('/api/intelligence/whatsapp/outbox', {
-          method: 'POST',
-          headers: getApiAuthHeaders({
-            'Content-Type': 'application/json',
-            'x-paanagam-role': sessionUser?.role || 'CASHIER',
-          }),
-          body: JSON.stringify({
-            messageId: `wa_rfnd_${sale.id}_${Date.now()}`,
-            orderId: sale.id,
-            customerPhone: sale.customerPhone,
-            customerName: customers.find((c) => c.phone === sale.customerPhone)?.name || 'Valued Guest',
-            messageType: 'REFUND',
-            lineItems: sale.items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              pricePaise: it.lineTotalPaise,
-            })),
-            grandTotalPaise: sale.totalPaise,
-            paymentMode: sale.paymentMethod,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking
-      }
-    }
-
+    // Do not route POS refund notices through Intelligence. A direct approved refund template is pending.
     return { ok: true, actionTaken: rev.actionTaken };
   };
 
@@ -4548,53 +4501,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const syncOfflineOutboxNow = async (): Promise<number> => {
-    if (!isOnline) return 0;
-    const queued = offlineOutbox.filter((e) => e.status === 'QUEUED');
-    if (queued.length === 0) return 0;
-    const updated = offlineOutbox.map((e) =>
-      e.status === 'QUEUED' ? { ...e, status: 'SYNCED' as const, attempts: e.attempts + 1 } : e
-    );
-    setOfflineOutbox(updated);
-    await saveEncryptedOutbox(updated);
-    setSales((prev) => prev.map((s) => ({ ...s, offlinePendingSync: false })));
-    recordAudit('OFFLINE_OUTBOX_SYNCED', `Synchronized ${queued.length} queued event(s) without duplicate stock deductions.`);
-
-    // Automatically recalculate and dispatch comprehensive analysis after offline transactions sync
-    try {
-      await realtimeAnalysisSyncService.retryFailedEvents();
-      const snapshot = buildComprehensiveAnalysisSnapshot({
-        sales: sales.map((s) => ({ ...s, offlinePendingSync: false })),
-        returns: returnRefunds,
-        products,
-        recipes,
-        shifts,
-        dailyExpenses,
-        pettyCash: pettyCashExpenses,
-        batches,
-        stockMovements,
-        wastageRecords,
-        ingredients,
-        customers,
-        employees,
-        branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
-      });
-      const evt = createAnalysisSyncEvent({
-        eventType: 'pos.analysis.updated',
-        outletId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
-        datasetName: 'offline_sync_reconciliation',
-        recordId: `offline_sync_${Date.now()}`,
-        operationType: 'RECONCILE',
-        payload: {
-          syncedCount: queued.length,
-          analysisSnapshot: snapshot,
-        },
-      });
-      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
-    } catch {
-      // Non-blocking
-    }
-
-    return queued.length;
+    // No authoritative transaction replay/ack endpoint is wired. Never promote queued
+    // or conflict events to SYNCED or clear pending sale flags based on connectivity.
+    if (!sessionUser || !isOnline) return 0;
+    return 0;
   };
 
   const runSelfHealingCheck = () => {

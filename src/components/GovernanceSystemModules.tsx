@@ -1658,9 +1658,10 @@ export const BackupSelfHealingAdminModule: React.FC<{
             <button
               type="button"
               onClick={() => syncOfflineOutboxNow()}
-              className="mt-2 px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+              disabled
+              className="mt-2 px-3 py-1.5 rounded border opacity-50 font-semibold"
             >
-              Verify &amp; Sync Outbox
+              Sync unavailable — server acknowledgement required
             </button>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
@@ -1672,8 +1673,8 @@ export const BackupSelfHealingAdminModule: React.FC<{
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
             <p className="font-semibold text-sm">3. Cloud Firestore Persistence</p>
-            <p className="text-[#1E4D3B] font-semibold">Online Persistence Active</p>
-            <p className="text-[#6B5D57]">Supports hardware-independent restore.</p>
+            <p className="font-semibold">Shared transaction replay unverified</p>
+            <p className="text-[#6B5D57]">Queued events are retained until authoritative acknowledgement; do not assume hardware-independent restore.</p>
           </div>
         </div>
 
