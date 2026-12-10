@@ -4035,13 +4035,20 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     return;
   }
 
+  const posPhoneId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  if (!posPhoneId) {
+    res.status(503).json({ error: 'POS WhatsApp phone identity is unavailable.' });
+    return;
+  }
+
   const entries = Array.isArray((req.body as { entry?: unknown[] })?.entry)
     ? ((req.body as { entry: Record<string, unknown>[] }).entry)
     : [];
   for (const entry of entries) {
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
-      const value = change.value as { statuses?: { id?: string; status?: string }[] } | undefined;
+      const value = change.value as { metadata?: { phone_number_id?: string }; statuses?: { id?: string; status?: string }[] } | undefined;
+      if (value?.metadata?.phone_number_id !== posPhoneId) continue;
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
         if (!st.id || !st.status) continue;
