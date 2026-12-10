@@ -65,3 +65,5 @@ Connect shared production and packing rehearsal through existing authenticated t
 Wire cashier adjustment requests and approved-cart checkout, manager sales review and partial refund UI through isolated emulator transport. Add scoped summaries, cumulative refund preview tests and same-tab retry. Complimentary posting remains tax-gated.
 
 Shared daily refund-date financial report and scoped blind-count shift review with journal reconciliation, role guards, original tender summaries and final settlement gate. No live closure or statutory reporting.
+
+Rehearsal navigation and legacy background isolation, verified-session-only mode, encrypted storage integrity checks and real Chromium IndexedDB recovery CI gate. No live changes.

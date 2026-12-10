@@ -696,6 +696,9 @@ export const applySyncedSopsToState = upsertSyncedSopsIntoLocalState;
 
 const BusinessOSContext = createContext<BusinessOSContextValue | null>(null);
 
+const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
+const verifiedSessionOnly=import.meta.env.PROD||sharedRehearsal;
+
 export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -765,6 +768,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   useEffect(() => {
+    if(sharedRehearsal)return;
     const unsub = realtimeAnalysisSyncService.subscribe((s) => {
       setRealtimeSyncState(s);
     });
@@ -923,6 +927,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   useEffect(() => {
+    if(sharedRehearsal)return;
     if (syncedSopRecipes.length < 101) {
       sync101SopRecipes().catch(() => {});
     }
@@ -937,7 +942,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Hydrate encrypted Production Inventory State ONLY for authenticated non-demo sessions
   useEffect(() => {
-    if (!sessionUser || !sessionUser.isFirebaseUser || sessionUser.uid.startsWith('demo_')) {
+    if (sharedRehearsal || !sessionUser || !sessionUser.isFirebaseUser || sessionUser.uid.startsWith('demo_')) {
       prodHydratedRef.current = false;
       return;
     }
@@ -979,7 +984,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   // Persist Production Inventory State automatically for live Firebase sessions (strictly separated from Demo Mode)
   useEffect(() => {
     if (
-      !prodHydratedRef.current ||
+      sharedRehearsal || !prodHydratedRef.current ||
       !sessionUser ||
       !sessionUser.isFirebaseUser ||
       sessionUser.uid.startsWith('demo_') ||
@@ -1286,6 +1291,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Create automatic pre-upgrade recovery snapshot once on first mount
   useEffect(() => {
+    if(sharedRehearsal)return;
     const preSnap = savePreUpgradeBackupIfMissing(
       {
         branches,
@@ -1329,12 +1335,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
-    testFirestoreConnection().then((res) => setFirestoreStatus(res.message));
-    loadEncryptedOutbox().then((items) => setOfflineOutbox(items));
+    if(!sharedRehearsal){
+      testFirestoreConnection().then((res) => setFirestoreStatus(res.message));
+      loadEncryptedOutbox().then((items) => setOfflineOutbox(items));
+    }
 
     let mounted = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (import.meta.env.PROD) {
+      if (verifiedSessionOnly) {
         clearApiSessionToken();
         setSessionUser(null);
         setFirebaseUser(null);
@@ -1385,7 +1393,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
   useEffect(() => {
-    if (import.meta.env.PROD) {
+    if (verifiedSessionOnly) {
       if (!firebaseUser || !sessionUser?.isFirebaseUser) return;
       let active = true;
       let refreshing = false;
@@ -1451,7 +1459,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Firestore real-time listeners only when authenticated via Firebase
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    if (sharedRehearsal || !firebaseUser || !firebaseUser.emailVerified) return;
 
     const unsubWa = onSnapshot(
       collection(db, 'whatsappOutbox'),
@@ -1565,7 +1573,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       createdAt: new Date().toISOString(),
     };
     setAuditLogs((prev) => [entry, ...prev]);
-    if (firebaseUser?.emailVerified) {
+    if (!sharedRehearsal && firebaseUser?.emailVerified) {
       setDoc(doc(db, 'auditLogs', entry.id), {
         id: entry.id,
         actorUid: firebaseUser.uid,
@@ -1586,7 +1594,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         'Email verification required. Please verify your email with Google before signing into Paanagam OS.'
       );
     }
-    if (import.meta.env.PROD) return; // Auth observer establishes verified server-side membership.
+    if (verifiedSessionOnly) return; // Auth observer establishes verified server-side membership.
     const isAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
     const role: UserRole = isAdmin ? 'OWNER' : 'BRANCH_MANAGER';
     setSessionUser({
@@ -1609,7 +1617,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     geofenceDistanceMeters?: number;
     storeQrVerified: boolean;
   }) => {
-    if (import.meta.env.PROD) return; // Never create a browser-only privileged session in production.
+    if (verifiedSessionOnly) return; // Never create a browser-only privileged session in production.
     const names: Partial<Record<UserRole, string>> = {
       OWNER: 'Jothi Selvam (Owner)',
       SUPER_ADMIN: 'System Super Admin',
@@ -5056,7 +5064,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Automatic startup & hosting-change reconnect to remembered Paanagam Intelligence
   useEffect(() => {
-    if (!intelligenceConnection.endpointUrl || !intelligenceConnection.autoReconnect || !isOnline) {
+    if (sharedRehearsal || !intelligenceConnection.endpointUrl || !intelligenceConnection.autoReconnect || !isOnline) {
       return;
     }
     reconnectIntelligenceOnStartup().catch(() => {
@@ -5121,7 +5129,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Keep non-PII POS datasets ready for mediated Intelligence download & view
   useEffect(() => {
-    if (!sessionUser) return;
+    if (sharedRehearsal || !sessionUser) return;
     const syncTimer = setTimeout(() => {
       fetch('/api/intelligence/data/snapshot', {
         method: 'POST',
@@ -5193,7 +5201,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Poll inbound orders routed via Paanagam Intelligence
   useEffect(() => {
-    if (!sessionUser) return;
+    if (sharedRehearsal || !sessionUser) return;
     const fetchInbound = async () => {
       try {
         const resp = await fetch('/api/intelligence/orders/inbound', {

@@ -28,3 +28,32 @@ jobs:
         run: node scripts/check-public-artifacts.mjs dist/assets
       - name: Run Firestore Emulator Integration Tests
         run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only firestore "npm test"
+
+  browser-storage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install isolated pinned browser test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pos-browser-tool" --no-package-lock --ignore-scripts playwright@1.56.1
+          "$RUNNER_TEMP/pos-browser-tool/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Chromium storage recovery test (synthetic local origin only)
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/vite --host 127.0.0.1 --port 4178 --strictPort > "$RUNNER_TEMP/pos-browser-vite.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4178/tests/browser/index.html > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4178/tests/browser/index.html > /dev/null
+          POS_BROWSER_TOOL_PATH="$RUNNER_TEMP/pos-browser-tool/node_modules/playwright" node scripts/browser-checkout-storage.mjs

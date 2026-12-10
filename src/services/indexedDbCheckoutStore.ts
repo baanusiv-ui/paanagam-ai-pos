@@ -4,6 +4,7 @@ type EncryptedRecord={id:string;scope:OfflineScope;iv:Uint8Array;cipher:ArrayBuf
 const DB='paanagam-shared-checkout-v1',KEY='device-key';
 const req=<T>(r:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error??Error('IndexedDB request failed.'));});
 const done=(t:IDBTransaction)=>new Promise<void>((resolve,reject)=>{t.oncomplete=()=>resolve();t.onabort=()=>reject(t.error??Error('IndexedDB transaction aborted.'));t.onerror=()=>reject(t.error??Error('IndexedDB transaction failed.'));});
+const sameBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
 const aad=(id:string,scope:OfflineScope)=>new TextEncoder().encode(JSON.stringify([DB,id,scope.uid,scope.branchId,scope.shiftId]));
 async function openDb(){
  if(typeof indexedDB==='undefined'||!globalThis.crypto?.subtle)throw Error('Secure device storage unavailable; offline checkout disabled.');
@@ -62,7 +63,7 @@ export class IndexedDbCheckoutStore implements OfflineCheckoutStore{
    const row=await req(db.transaction('commands','readonly').objectStore('commands').get(c.input.txId)) as EncryptedRecord|undefined;
    if(!row||JSON.stringify(await decryptCheckoutCommand(row,await deviceKey(db,false),c.scope))!==JSON.stringify(c))throw Error('Offline acknowledgement record mismatch.');
    const t=db.transaction('commands','readwrite'),completion=done(t),store=t.objectStore('commands'),read=store.get(row.id);
-   read.onsuccess=()=>{const current=read.result as EncryptedRecord|undefined;if(!current||current.createdAt!==row.createdAt||current.cipher.byteLength!==row.cipher.byteLength||(current.ack&&JSON.stringify(current.ack)!==JSON.stringify(ack))){t.abort();return;}store.put({...current,ack});};
+   read.onsuccess=()=>{const current=read.result as EncryptedRecord|undefined;if(!current||current.createdAt!==row.createdAt||!sameBytes(new Uint8Array(current.cipher),new Uint8Array(row.cipher))||!sameBytes(new Uint8Array(current.iv),new Uint8Array(row.iv))||JSON.stringify(current.scope)!==JSON.stringify(row.scope)||(current.ack&&JSON.stringify(current.ack)!==JSON.stringify(ack))){t.abort();return;}store.put({...current,ack});};
    await completion;
   }finally{db.close();}
  }
@@ -70,7 +71,11 @@ export class IndexedDbCheckoutStore implements OfflineCheckoutStore{
   const db=await openDb();try{
    const rows=await req(db.transaction('commands','readonly').objectStore('commands').getAll()) as EncryptedRecord[];
    // Acknowledgements are local hints only; always reconcile server before issuing receipts.
-   return rows.filter(r=>r.scope.uid===scope.uid&&r.scope.branchId===scope.branchId&&r.scope.shiftId===scope.shiftId).map(r=>({txId:r.id,createdAt:r.createdAt,locallyAcknowledged:!!r.ack}));
+   const scoped=rows.filter(r=>r.scope.uid===scope.uid&&r.scope.branchId===scope.branchId&&r.scope.shiftId===scope.shiftId);
+   if(!scoped.length)return [];
+   const key=await deviceKey(db,false);
+   for(const row of scoped){const command=await decryptCheckoutCommand(row,key,scope);if(row.ack)assertOfflineAck(command,row.ack);}
+   return scoped.map(r=>({txId:r.id,createdAt:r.createdAt,locallyAcknowledged:!!r.ack}));
   }finally{db.close();}
  }
 }

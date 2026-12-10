@@ -6,6 +6,17 @@ export const NAVIGABLE_MODULES = new Set<ModuleId>(NAV_GROUPS.flatMap(group => g
 export const isNavigableModule = (role: UserRole, id: ModuleId) =>
   NAVIGABLE_MODULES.has(id) && canAccessModule(role, id);
 
+// The shared rehearsal has one report surface and only server-connected modules.
+const SHARED_MODULES:ModuleId[]=['pos_billing','orders_kitchen','shift_cash','inventory','procurement','suppliers','production','reports'];
+export function rehearsalNavigable(role:UserRole,id:ModuleId){
+ return SHARED_MODULES.includes(id)&&isNavigableModule(role,id)
+  &&(id!=='reports'||['OWNER','SUPER_ADMIN','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER','ACCOUNTANT','AUDITOR'].includes(role))
+  &&(id!=='orders_kitchen'||['OWNER','SUPER_ADMIN','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER'].includes(role));
+}
+export function rehearsalQuickModules(role:UserRole){
+ return [...new Set([...getQuickModules(role),...SHARED_MODULES])].filter(id=>rehearsalNavigable(role,id)).slice(0,4);
+}
+
 export const canSelectAllBranches = (role: UserRole) =>
   ['OWNER', 'SUPER_ADMIN', 'ACCOUNTANT', 'AUDITOR'].includes(role);
 

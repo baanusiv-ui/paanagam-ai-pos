@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { DashboardOverview } from './components/DashboardOverview';
-import { getQuickModules, isNavigableModule, NAVIGABLE_MODULES, visibleSales, branchRecords, canReviewIncomingOrders } from './utils/navigation';
+import { getQuickModules, isNavigableModule, rehearsalNavigable, rehearsalQuickModules, NAVIGABLE_MODULES, visibleSales, branchRecords, canReviewIncomingOrders } from './utils/navigation';
 import {
   FinanceAccountingModule,
   InvestmentAssetsModule,
@@ -125,6 +125,10 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   system_admin: Settings,
 };
 
+const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
+const navigationAllowed=sharedRehearsal?rehearsalNavigable:isNavigableModule;
+const quickForRole=sharedRehearsal?rehearsalQuickModules:getQuickModules;
+
 function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?: { billId?: string; online?: boolean; revision: number }): React.ReactNode {
   if (role && !canAccessModule(role, activeModule)) {
     return (
@@ -140,12 +144,13 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
   // Rehearsal builds must not silently switch to the browser-local transaction writers.
   if(import.meta.env.VITE_POS_SHARED_REHEARSAL==='true'){
     if(!import.meta.env.DEV)return <p>Shared checkout rehearsal is unavailable in production builds.</p>;
+    if(!role||!rehearsalNavigable(role,activeModule))return <p>Choose an authorized shared rehearsal module.</p>;
     if(activeModule==='pos_billing')return <SharedCheckoutRehearsal/>;
     if(activeModule==='orders_kitchen')return <SharedSalesReviewRehearsal/>;
     if(activeModule==='procurement'||activeModule==='suppliers')return <LiveProcurementWorkspace mode={activeModule} rehearsal/>;
     if(activeModule==='inventory')return <LiveStockAuditWorkspace rehearsal/>;
     if(activeModule==='production')return <SharedProductionRehearsal/>;
-    if(activeModule==='reports'||activeModule==='finance_accounting'||activeModule==='executive_dashboard')return <SharedFinancialRehearsal mode="report"/>;
+    if(activeModule==='reports')return <SharedFinancialRehearsal mode="report"/>;
     if(activeModule==='shift_cash')return <SharedFinancialRehearsal mode="shift"/>;
     return <p>Legacy module disabled in shared transaction rehearsal. Select Billing, Purchases, Suppliers, Inventory or Production according to your role.</p>;
   }
@@ -257,8 +262,8 @@ export default function App() {
 
   // Ensure activeModule is authorized for the current user role
   useEffect(() => {
-    if (sessionUser && !isNavigableModule(sessionUser.role, activeModule)) {
-      const allowed = getQuickModules(sessionUser.role);
+    if (sessionUser && !navigationAllowed(sessionUser.role, activeModule)) {
+      const allowed = quickForRole(sessionUser.role);
       if (allowed.length > 0) {
         setActiveModule(allowed[0]);
       }
@@ -285,7 +290,7 @@ export default function App() {
     return NAV_GROUPS.map((group) => ({
       ...group,
       items: group.items.filter((m) => {
-        if (!canAccessModule(sessionUser.role, m)) return false;
+        if (!navigationAllowed(sessionUser.role, m)) return false;
         if (!q) return true;
         return (
           labelModule(m, 'en').toLowerCase().includes(q) ||
@@ -298,7 +303,7 @@ export default function App() {
   // Global cross-entity search results (Bills, SKUs, Customers, SOPs)
   const globalDataMatches = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
-    if (q.length < 2 || !sessionUser) return [];
+    if (sharedRehearsal || q.length < 2 || !sessionUser) return [];
     const hits: { id: string; title: string; subtitle: string; target: ModuleId }[] = [];
 
     products
@@ -357,18 +362,18 @@ export default function App() {
   }
 
   const copy = UI_COPY[language];
-  const canMultiBranch =
+  const canMultiBranch = !sharedRehearsal && (
     sessionUser.role === 'OWNER' ||
     sessionUser.role === 'SUPER_ADMIN' ||
     sessionUser.role === 'ACCOUNTANT' ||
-    sessionUser.role === 'AUDITOR';
+    sessionUser.role === 'AUDITOR');
 
   const currentModuleTitle = labelModule(activeModule, language);
   const canOpenPos = canAccessModule(sessionUser.role, 'pos_billing');
-  const pendingOnlineCount = canReviewIncomingOrders(sessionUser.role) ? branchRecords(onlineOrderRequests, sessionUser.role, sessionUser.branchId, selectedBranchId).filter(o => o.status === 'PENDING_REVIEW').length : 0;
+  const pendingOnlineCount = !sharedRehearsal && canReviewIncomingOrders(sessionUser.role) ? branchRecords(onlineOrderRequests, sessionUser.role, sessionUser.branchId, selectedBranchId).filter(o => o.status === 'PENDING_REVIEW').length : 0;
 
-  const visiblePinned = pinnedModules.filter((m) => isNavigableModule(sessionUser.role, m));
-  const quickModules = getQuickModules(sessionUser.role);
+  const visiblePinned = pinnedModules.filter((m) => navigationAllowed(sessionUser.role, m));
+  const quickModules = quickForRole(sessionUser.role);
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white dark:bg-[#1D1716] border-r border-[#E6DDD0] dark:border-[#2E2422]">
@@ -416,7 +421,7 @@ export default function App() {
           </select>
         ) : (
           <div className="px-2.5 py-1.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] text-xs font-medium truncate">
-            {branches.find((b) => b.id === selectedBranchId)?.name || 'Valayapatty'}
+            {branches.find((b) => b.id === selectedBranchId)?.name || selectedBranchId}
           </div>
         )}
 
@@ -641,7 +646,7 @@ export default function App() {
             <span className="hidden md:inline text-xs text-[#6B5D57] dark:text-[#B6A9A2] whitespace-nowrap">
               {isOnline ? copy.online : copy.offline}
             </span>
-            <PWAInstallButton />
+            {!sharedRehearsal&&<PWAInstallButton />}
             {canOpenPos && activeModule !== 'pos_billing' && (
               <button
                 onClick={() => setActiveModule('pos_billing')}
@@ -695,7 +700,7 @@ export default function App() {
         </button>
       </nav>
 
-      <OfflineOutboxBanner />
+      {!sharedRehearsal&&<OfflineOutboxBanner />}
     </div>
   );
 }

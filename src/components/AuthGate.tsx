@@ -235,7 +235,7 @@ export const AuthGate: React.FC = () => {
               {language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Role-Based Access Gate'}
             </h2>
             <p className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">
-              {import.meta.env.PROD ? 'Sign in using your authorized staff Google account.' : 'Sign in with Firebase Google Authentication or test granular permissions using the instant role switcher.'}
+              {(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') ? 'Sign in using your authorized staff Google account.' : 'Sign in with Firebase Google Authentication or test granular permissions using the instant role switcher.'}
             </p>
           </div>
 
@@ -248,8 +248,8 @@ export const AuthGate: React.FC = () => {
             {googleLoading ? 'Connecting to Firebase Auth...' : 'Staff Login with Google (Firebase Auth)'}
           </button>
 
-          {import.meta.env.PROD && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          {!import.meta.env.PROD && <>
+          {(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {!(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && <>
           <form
             onSubmit={handleStaffCredentialLogin}
             className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5"
