@@ -55,3 +55,5 @@ Atomic emulator-only GRN and physical count posting with independent approval, b
 Emulator-only direct BOM production posting, exact checkout acknowledgement recovery and expanded stock-to-sale-to-refund concurrent integration test. Live replay and cutover not enabled.
 
 Separate encrypted immutable offline checkout intent storage and scoped recovery/replay contract, explicit unacknowledged retry, price snapshot validation, emulator concurrency test and legacy-outbox warning. No live queue activation.
+
+Explicit emulator-only checkout HTTP transport and isolated development workspace using canonical server shift/catalog, persisted command before submit, manual recovery and fail-closed no legacy fallback. Gate tests; live activation prohibited.

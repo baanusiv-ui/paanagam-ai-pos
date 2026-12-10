@@ -8,6 +8,8 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
+import { PosSharedCheckoutRepository } from './src/services/posSharedCheckoutRepository';
+import { sharedRehearsalEnabled, assertRehearsalSession } from './src/services/sharedRehearsalGate';
 import { PosStockAuditRepository } from './src/services/posStockAuditRepository';
 import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
 import type { UserRole } from './src/types/domain';
@@ -861,6 +863,31 @@ app.get('/api/pos/stock-audit',async(req:Request,res:Response)=>{
 });
 app.post('/api/pos/stock-audit/commands',async(req:Request,res:Response)=>{
  try{const actor=stockAuditActor(req);res.json(await new PosStockAuditRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command));}catch(e){respondProcurementError(res,e);}
+});
+
+// Explicit development-only transport. Never allow live writes through this route.
+app.use('/api/pos/rehearsal',requireProtectedAuth);
+app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
+ res.setHeader('Cache-Control','no-store');
+ if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+ let claims;
+ try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.body?.branchId??''));}
+ catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+ try{
+  const db=createFirestoreOutboxClient(),repo=new PosSharedCheckoutRepository(db);
+  const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
+  const action=req.body?.action,input=req.body?.input;
+  if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(!['CHECKOUT','RECONCILE','REPLAY'].includes(action)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>64000||typeof input.expectedQuoteFingerprint!=='string'||!input.expectedQuoteFingerprint){res.status(400).json({error:'Invalid scoped checkout command.'});return;}
+  if(action==='CHECKOUT'){
+   await repo.checkout(actor,input);
+   res.json(await repo.reconcileCheckout(actor,input));return;
+  }
+  res.json(action==='RECONCILE'?await repo.reconcileCheckout(actor,input):await repo.replayCheckout(actor,input));
+ }catch{
+  // Ambiguous write failures must never be represented as confirmed or a fresh sale.
+  res.status(409).json({error:'Rehearsal command not acknowledged. Verify staff, shift, stock and original quote; reconcile the same transaction before retrying.'});
+ }
 });
 
 // =====================================================================

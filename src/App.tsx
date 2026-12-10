@@ -67,6 +67,7 @@ import {
   PettyCashModule,
   ShiftCashModule,
 } from './components/OperationsModules';
+import { SharedCheckoutRehearsal } from './components/SharedCheckoutRehearsal';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
 import {
@@ -130,6 +131,11 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
         </p>
       </div>
     );
+  }
+  // Rehearsal builds must not silently switch to the browser-local transaction writers.
+  if(import.meta.env.VITE_POS_SHARED_REHEARSAL==='true'){
+    if(!import.meta.env.DEV)return <p>Shared checkout rehearsal is unavailable in production builds.</p>;
+    return activeModule==='pos_billing'?<SharedCheckoutRehearsal/>:<p>Legacy module disabled in shared checkout rehearsal. Select Sales &amp; Billing.</p>;
   }
   switch (activeModule) {
     case 'executive_dashboard':

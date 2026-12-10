@@ -1,0 +1,28 @@
+import {getApiAuthHeaders} from '../lib/apiClient';
+import type {Product} from '../types/domain';
+import type {CheckoutRecoveryTransport,OfflineCheckoutCommand,OfflineAck,OfflineScope,RecoveryResult} from './sharedOfflineCheckout';
+import {assertOfflineAck} from './sharedOfflineCheckout';
+async function request(branchId:string,action:string,input?:unknown){
+ const r=await fetch('/api/pos/rehearsal',{method:'POST',cache:'no-store',headers:getApiAuthHeaders({'Content-Type':'application/json'}),body:JSON.stringify({branchId,action,...(input?{input}:{})})});
+ const d=await r.json().catch(()=>null);
+ if(!r.ok||!d)throw Error(d?.error||'No server acknowledgement received.');
+ return d;
+}
+export async function loadRehearsalContext(branchId:string):Promise<{scope:OfflineScope;products:Product[]}>{
+ const d=await request(branchId,'CONTEXT');
+ if(d.ok!==true||d.scope?.branchId!==branchId||!Array.isArray(d.products)||!d.scope.uid||!d.scope.shiftId)throw Error('Invalid server checkout context.');
+ return {scope:d.scope,products:d.products};
+}
+export const rehearsalTransport:CheckoutRecoveryTransport={
+ async reconcile(c):Promise<RecoveryResult>{
+  const r=await request(c.scope.branchId,'RECONCILE',c.input);
+  if(r.status==='UNACKNOWLEDGED')return r;
+  assertOfflineAck(c,r);return r;
+ },
+ async replay(c):Promise<OfflineAck>{
+  const r=await request(c.scope.branchId,'REPLAY',c.input);assertOfflineAck(c,r);return r;
+ }
+};
+export async function sendRehearsalCheckout(c:OfflineCheckoutCommand):Promise<OfflineAck>{
+ const r=await request(c.scope.branchId,'CHECKOUT',c.input);assertOfflineAck(c,r);return r;
+}

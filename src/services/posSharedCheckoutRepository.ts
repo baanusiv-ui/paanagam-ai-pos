@@ -14,7 +14,7 @@ import {planSharedProduction} from '../engines/sharedProductionEngine';
 import type {SharedProductionInput} from '../engines/sharedProductionEngine';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
-import {canExecuteProduction} from '../utils/rbac';
+import {canAccessModule,canExecuteProduction} from '../utils/rbac';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
@@ -30,6 +30,24 @@ export class PosSharedCheckoutRepository{
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
   const p=u.data();if(!p||p.uid!==a.uid||p.active!==true||p.role!==a.role||p.branchId!==a.branchId||b.data()?.active!==true)throw Error('Staff authorization changed.');
+ }
+ async checkoutContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canAccessModule(a.role,'pos_billing'))throw Error('Billing permission required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const master=await tx.get(this.db.collection('products').limit(501));
+   const shifts=await tx.get(this.db.collection('shifts').where('cashierUid','==',a.uid).limit(201));
+   if(master.size>500||shifts.size>200)throw Error('Checkout context exceeds rehearsal bounds.');
+   const open=shifts.docs.map(d=>({...d.data(),id:d.id} as Shift)).filter(s=>s.branchId===a.branchId&&s.cashierUid===a.uid&&s.status==='OPEN');
+   if(open.length!==1)throw Error('Exactly one server-side open cashier shift is required.');
+   const products=master.docs.map(d=>({...d.data(),id:d.id} as Product)).filter(p=>p.available&&!p.modifierBomRules?.length).map(p=>({
+    id:p.id,sku:p.sku,barcode:p.barcode,name:p.name,tamilName:p.tamilName,category:p.category,pricePaise:p.pricePaise,taxRatePercent:p.taxRatePercent,taxInclusive:p.taxInclusive,available:p.available,department:p.department,packagingCostPaise:0,description:'',allergens:[],isVeg:p.isVeg,modifiers:[],
+    ...(p.sizeOptions?{sizeOptions:p.sizeOptions.map(s=>({variant:s.variant,label:s.label,pricePaise:s.pricePaise}))}:{}),
+    ...(p.recipeId?{recipeId:p.recipeId}:{}),...(p.productType?{productType:p.productType}:{}),...(p.resaleIngredientId?{resaleIngredientId:p.resaleIngredientId}:{}),...(p.resaleSupplierId?{resaleSupplierId:p.resaleSupplierId}:{}),...(p.resaleStorageQtyPerSale!==undefined?{resaleStorageQtyPerSale:p.resaleStorageQtyPerSale}:{})
+   }));
+   return {scope:{uid:a.uid,branchId:a.branchId,shiftId:open[0].id},products};
+  });
  }
  // Read-only recovery for an exact previously submitted checkout. Unknown is never marked synced.
  async reconcileCheckout(a:CheckoutActor,input:CheckoutInput){
