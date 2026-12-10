@@ -919,6 +919,12 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='PRODUCTION_CONTEXT'){res.json({ok:true,...await repo.productionContext(actor)});return;}
+  if(action==='PRODUCE'||action==='PACK'){
+   const key=req.body?.idempotencyKey;
+   if(typeof key!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(key)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>32000||(action==='PRODUCE'&&!Number.isSafeInteger(input.expectedRecipeVersion))){res.status(400).json({error:'Invalid production or packing command.'});return;}
+   res.json(action==='PRODUCE'?await repo.produce(actor,key,input):await repo.pack(actor,key,input));return;
+  }
   if(!['CHECKOUT','RECONCILE','REPLAY'].includes(action)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>64000||typeof input.expectedQuoteFingerprint!=='string'||!input.expectedQuoteFingerprint){res.status(400).json({error:'Invalid scoped checkout command.'});return;}
   if(action==='CHECKOUT'){
    await repo.checkout(actor,input);

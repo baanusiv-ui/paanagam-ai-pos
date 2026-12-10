@@ -69,6 +69,7 @@ import {
 } from './components/OperationsModules';
 import { LiveProcurementWorkspace } from './components/LiveProcurementWorkspace';
 import { LiveStockAuditWorkspace } from './components/LiveStockAuditWorkspace';
+import { SharedProductionRehearsal } from './components/SharedProductionRehearsal';
 import { SharedCheckoutRehearsal } from './components/SharedCheckoutRehearsal';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
@@ -140,7 +141,8 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
     if(activeModule==='pos_billing')return <SharedCheckoutRehearsal/>;
     if(activeModule==='procurement'||activeModule==='suppliers')return <LiveProcurementWorkspace mode={activeModule} rehearsal/>;
     if(activeModule==='inventory')return <LiveStockAuditWorkspace rehearsal/>;
-    return <p>Legacy module disabled in shared transaction rehearsal. Select Billing, Purchases, Suppliers or Inventory according to your role.</p>;
+    if(activeModule==='production')return <SharedProductionRehearsal/>;
+    return <p>Legacy module disabled in shared transaction rehearsal. Select Billing, Purchases, Suppliers, Inventory or Production according to your role.</p>;
   }
   switch (activeModule) {
     case 'executive_dashboard':

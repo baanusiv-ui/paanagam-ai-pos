@@ -14,6 +14,8 @@ import {planSharedProduction} from '../engines/sharedProductionEngine';
 import type {SharedProductionInput} from '../engines/sharedProductionEngine';
 import {planSharedPacking} from '../engines/sharedPackingEngine';
 import type {PackingPlanInput} from '../engines/packingEngine';
+import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
+import {normalizeUnit} from '../engines/unitConversionEngine';
 import {canAccessModule,canExecuteProduction} from '../utils/rbac';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
@@ -71,6 +73,29 @@ export class PosSharedCheckoutRepository{
   const ack=await this.reconcileCheckout(a,input);
   if(ack.status!=='ACKNOWLEDGED')throw Error('Replay has no durable acknowledgement.');
   return ack;
+ }
+ async productionContext(a:CheckoutActor){
+  this.assertRehearsal();
+  if(!canExecuteProduction(a.role)||!canAccessModule(a.role,'recipes_production'))throw Error('Production permission required.');
+  const day=istDateKey(new Date().toISOString());
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),raw=await tx.get(root.collection('lots').limit(1001)),fg=await tx.get(root.collection('finishedGoods').limit(501)),rs=await tx.get(this.db.collection('bomRecipes').limit(501)),ps=await tx.get(this.db.collection('products').limit(501)),history=await tx.get(this.db.collection('productionBatches').where('branchId','==',a.branchId).limit(501));
+   if(master.size>500||raw.size>1000||fg.size>500||rs.size>500||ps.size>500||history.size>500)throw Error('Production context exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=raw.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),finished=fg.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot)),m=manifest.data() as InventoryBaselineManifest|undefined,recipes=rs.docs.map(d=>({...d.data(),id:d.id} as Recipe)),products=ps.docs.map(d=>({...d.data(),id:d.id} as Product)),production=history.docs.map(d=>({...d.data(),id:d.id} as ProductionBatch));
+   assertInventoryBaseline(m,a.branchId,ingredients,batches);assertFinishedInventoryDigest(m,finished);
+   const choices=recipes.filter(r=>r.approved&&Number.isSafeInteger(r.version)&&r.version>0).flatMap(r=>{
+    const semi=r.targetType==='SEMI_FINISHED',ing=ingredients.find(i=>i.id===r.semiFinishedIngredientId&&i.active!==false&&i.semiFinishedRecipeId===r.id&&i.defaultClassification==='SEMI_FINISHED'),product=products.find(p=>p.id===r.productId&&p.recipeId===r.id&&p.productType!=='RESALE');
+    if(semi?!ing:!product)return [];
+    return [{id:r.id,name:r.name||(semi?ing!.name:product!.name),version:r.version,semi,unit:semi?normalizeUnit(ing!.storageUnit||ing!.unit):'nos'}];
+   });
+   const lots=finished.map(l=>{
+    const product=products.find(p=>p.id===l.productId),recipe=recipes.find(r=>r.id===l.recipeId&&r.approved),source=production.find(p=>p.id===l.productionBatchId&&p.status==='COMPLETED'),policy=product?.sharedPackingPolicy;
+    const eligible=!!(product&&recipe&&source&&policy&&policy.recipeVersion===recipe.version&&source.recipeVersion===recipe.version&&policy.materials.length&&!l.packing&&l.qtyAvailable===l.initialQty&&isBatchEligibleForConsumption(l,a.branchId,day));
+    return {id:l.id,name:product?.name??l.productId,batchNumber:l.batchNumber,qtyAvailable:l.qtyAvailable,initialQty:l.initialQty,expiryDate:l.expiryDate,packed:!!l.packing,eligible,materials:eligible?policy!.materials.map(x=>({ingredientId:x.ingredientId,qtyPerPack:x.qtyPerPack,name:ingredients.find(i=>i.id===x.ingredientId)?.name??x.ingredientId})):[]};
+   });
+   return {uid:a.uid,branchId:a.branchId,day,recipes:choices,lots,history:production.sort((x,y)=>y.createdAt.localeCompare(x.createdAt)).slice(0,100).map(x=>({id:x.id,batchNumber:x.batchNumber,recipeId:x.semiFinishedRecipeId,actualQty:x.actualYieldQtyBase,plannedQty:x.plannedQtyBase,unit:x.unit,expiryDate:x.expiryDate,status:x.status,createdAt:x.createdAt}))};
+  });
  }
  async produce(a:CheckoutActor,key:string,input:SharedProductionInput){
   this.assertRehearsal();

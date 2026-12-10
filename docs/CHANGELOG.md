@@ -59,3 +59,5 @@ Separate encrypted immutable offline checkout intent storage and scoped recovery
 Explicit emulator-only checkout HTTP transport and isolated development workspace using canonical server shift/catalog, persisted command before submit, manual recovery and fail-closed no legacy fallback. Gate tests; live activation prohibited.
 
 Reuse shared purchase and stock review interfaces in development-only emulator rehearsal. Add guarded receipt and audit posting routes and original-reviewer posting controls with stable server command IDs. Preserve production review-only endpoints.
+
+Connect shared production and packing rehearsal through existing authenticated transport and one tabbed workspace, server context and history, recipe version validation and same-tab retry persistence. No live activation.

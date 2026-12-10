@@ -7,14 +7,14 @@ import {explodeAndConsumeBomForOrder,resolveSemiFinishedRecipe} from './bomEngin
 import {validateStockedRecipeLine} from './sharedSemiFinishedStock';
 import {getBatchRemainingValuePaise} from './fifoEngine';
 import {buildJournalEntryForProductionBatch} from './accountingEngine';
-export type SharedProductionInput={recipeId:string;plannedQty:number;actualQty:number;expiryDate:string;notes:string};
+export type SharedProductionInput={recipeId:string;expectedRecipeVersion?:number;plannedQty:number;actualQty:number;expiryDate:string;notes:string};
 const positive=(n:number)=>Number.isFinite(n)&&n>0&&Number(n.toFixed(6))===n;
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
 export function planSharedProduction(p:{id:string;input:SharedProductionInput;actor:CheckoutActor;ingredients:Ingredient[];batches:PurchaseBatch[];products:Product[];recipes:Recipe[];day:string;now:string}){
  const {id,input,actor,ingredients,batches,products,recipes,day,now}=p;
  if(!id||!actor.uid||!actor.branchId||actor.branchId==='ALL'||!canExecuteProduction(actor.role)||!positive(input.plannedQty)||!positive(input.actualQty)||input.actualQty>input.plannedQty||typeof input.notes!=='string'||input.notes.length>500||!/^\d{4}-\d{2}-\d{2}$/.test(input.expiryDate)||!Number.isFinite(Date.parse(input.expiryDate))||new Date(input.expiryDate+'T00:00:00Z').toISOString().slice(0,10)!==input.expiryDate||input.expiryDate<day)throw Error('Valid production actor, yield and expiry required.');
  const recipe=recipes.find(r=>r.id===input.recipeId&&r.approved);
- if(!recipe||!Number.isSafeInteger(recipe.version)||recipe.version<=0||!positive(recipe.yieldPortions)||!recipe.ingredients.length||recipe.packagingCostPaise!==0||Object.values(recipe.orderTypePackaging??{}).some(x=>x.length))throw Error('Approved versioned unpacked recipe required.');
+ if(!recipe||(input.expectedRecipeVersion!==undefined&&input.expectedRecipeVersion!==recipe.version)||!Number.isSafeInteger(recipe.version)||recipe.version<=0||!positive(recipe.yieldPortions)||!recipe.ingredients.length||recipe.packagingCostPaise!==0||Object.values(recipe.orderTypePackaging??{}).some(x=>x.length))throw Error('Approved versioned unpacked recipe required.');
  const semi=recipe.targetType==='SEMI_FINISHED';
  const ingredient=semi?ingredients.find(i=>i.id===recipe.semiFinishedIngredientId&&i.active!==false&&i.semiFinishedRecipeId===recipe.id&&i.defaultClassification==='SEMI_FINISHED'):undefined;
  const product=semi?undefined:products.find(x=>x.id===recipe.productId&&x.recipeId===recipe.id&&x.productType!=='RESALE');

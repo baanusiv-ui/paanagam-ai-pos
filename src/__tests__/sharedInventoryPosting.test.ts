@@ -52,9 +52,13 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    const shift:Shift={id:shiftId,branchId,cashierUid:cashier.uid,cashierName:cashier.name,deviceId:'fixture',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:now};
    await db.collection('products').doc(productId).set(product);await db.collection('bomRecipes').doc(recipeId).set(recipe);await db.collection('shifts').doc(shiftId).set(shift);
    const shared=new PosSharedCheckoutRepository(db),other=new PosSharedCheckoutRepository(db);
-   const prod={recipeId,plannedQty:2,actualQty:2,expiryDate:day,notes:'Fixture'};
+   const prod={recipeId,expectedRecipeVersion:1,plannedQty:2,actualQty:2,expiryDate:day,notes:'Fixture'};
+   const context=await shared.productionContext(staff);expect(context.recipes.some(r=>r.id===recipeId&&r.version===1)).toBe(true);
+   await expect(shared.productionContext(cashier)).rejects.toThrow();
+   await expect(shared.produce(staff,crypto.randomUUID(),{...prod,expectedRecipeVersion:2})).rejects.toThrow();
    const prr=await Promise.all([shared.produce(staff,productionId,prod),other.produce(staff,productionId,prod)]);
    expect(prr.filter(x=>x.deduplicated)).toHaveLength(1);
+   const afterProduction=await shared.productionContext(staff);expect(afterProduction.history.some(r=>r.id===productionId&&r.actualQty===2)).toBe(true);expect(afterProduction.lots.some(l=>l.id==='output-'+productionId&&l.qtyAvailable===2)).toBe(true);
    expect((await root.get()).data()?.valuePaise).toBe(1200);
    const txId='sale-'+suffix,input:CheckoutInput={txId,shiftId,orderType:'DINE_IN',lines:[{productId,qty:2,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:1100}]};
    input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,[product]);
