@@ -2797,6 +2797,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const completePosSale: BusinessOSContextValue['completePosSale'] = async (params) =>
     withInventoryTxLock(async () => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
+    if (params.lines.some(line => line.product.productType === 'RESALE' || products.find(p=>p.id===line.product.id)?.productType === 'RESALE')) return {ok:false,error:'Resale billing requires verified shared stock posting and is not activated.'};
     if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }

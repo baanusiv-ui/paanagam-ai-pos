@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { ResaleWorkspace } from './ResaleWorkspace';
 import { ProcurementWorkspace } from './ProcurementWorkspace';
 import { StockAuditWorkspace } from './StockAuditWorkspace';
 import { MasterSopImporterPanel } from './MasterSopImporterPanel';
@@ -4009,13 +4010,13 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
 };
 
 export const MenuEngineeringModule: React.FC = () => {
-  const { products, recipes, ingredients, batches, sales, selectedBranchId } = useBusinessOS();
+  const { products, recipes, ingredients, batches, sales, selectedBranchId, sessionUser } = useBusinessOS();
   const [thresholdPct, setThresholdPct] = useState(70);
 
   const matrix = useMemo(
     () =>
       computeMenuEngineeringMatrix({
-        products,
+        products: products.filter(p=>p.productType!=='RESALE' && recipes.some(r=>r.productId===p.id)),
         recipes,
         ingredients,
         batches,
@@ -4026,8 +4027,11 @@ export const MenuEngineeringModule: React.FC = () => {
     [products, recipes, ingredients, batches, sales, selectedBranchId, thresholdPct]
   );
 
+  if (!sessionUser || !canViewFinancialSecrets(sessionUser.role)) return <p>Menu financial analysis is restricted to authorized roles.</p>;
   return (
     <div className="space-y-6">
+      <ResaleWorkspace />
+      <p className="text-xs opacity-70">Margin matrix excludes recipe-less and resale items until verified costing is available; no assumed percentage cost is displayed for these products.</p>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold">Menu Engineering Intelligence Matrix</h1>

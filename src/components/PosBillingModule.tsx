@@ -276,7 +276,7 @@ export const PosBillingModule: React.FC = () => {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      if (!p.available) return false;
+      if (!p.available || p.productType === 'RESALE') return false;
       if (catalogMode === 'FAVORITES' && !favoriteIds.includes(p.id)) return false;
       if (catalogMode === 'RECENT' && !recentProductIds.includes(p.id)) return false;
       const catMatch = selectedCategory === 'ALL' || p.category === selectedCategory;

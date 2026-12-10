@@ -1,4 +1,5 @@
 import React,{useState} from 'react';
+import { IngredientPriceHistory } from './IngredientPriceHistory';
 import { PurchaseReceivingPanel } from './PurchaseReceivingPanel';
 import {useBusinessOS} from '../store/BusinessOSContext';
 import {Supplier,PurchaseOrder} from '../types/domain';
@@ -57,6 +58,6 @@ export const ProcurementWorkspace:React.FC<{mode:'procurement'|'suppliers'}>=({m
         {['DRAFT','SUBMITTED','APPROVED','ORDERED'].includes(po.status)&&canCancelPurchase(role)&&<button className={secondary} onClick={()=>{setCancelId(po.id);setReason('');}}>Cancel order</button>}
         {cancelId===po.id&&<><input aria-label="Cancellation reason" className={field} value={reason} onChange={e=>setReason(e.target.value)}/><button className={primary} disabled={!reason.trim()} onClick={()=>transition(po,'CANCELLED')}>Confirm cancellation</button></>}
       </div>}{['ORDERED','PARTIALLY_RECEIVED','RECEIVED'].includes(po.status)&&<PurchaseReceivingPanel key={po.id} po={po}/>}</section>)}
-    </>}<p role="status" className="text-sm">{msg}</p>
+    </>}{mode==='procurement'&&<IngredientPriceHistory />}<p role="status" className="text-sm">{msg}</p>
   </div>;
 };

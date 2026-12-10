@@ -462,7 +462,8 @@ export function buildPosPublicMenuStock(
     }
 
     const totalAvail = Math.floor(fgQty + produciblePortions);
-    const isAvail = Boolean(p.available && verified && totalAvail > 0);
+    const resaleBlocked = p.productType === 'RESALE';
+    const isAvail = Boolean(!resaleBlocked && p.available && verified && totalAvail > 0);
 
     return {
       itemId: p.id,
@@ -472,9 +473,9 @@ export function buildPosPublicMenuStock(
       category: p.category,
       sellingPriceInr: Number((p.pricePaise / 100).toFixed(2)),
       isAvailable: isAvail,
-      availableStockCount: totalAvail,
-      lowStockBadge: verified && totalAvail > 0 && totalAvail < 5,
-      stockVerified: verified,
+      availableStockCount: resaleBlocked ? 0 : totalAvail,
+      lowStockBadge: !resaleBlocked && verified && totalAvail > 0 && totalAvail < 5,
+      stockVerified: !resaleBlocked && verified,
       dietaryTags: p.allergens,
       approvedImageUrl: p.imageUrl || '',
     };

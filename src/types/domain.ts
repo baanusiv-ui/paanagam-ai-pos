@@ -112,6 +112,10 @@ export interface ModifierBomRule {
 
 export interface Product {
   id: string;
+  productType?: 'RECIPE' | 'RESALE';
+  resaleIngredientId?: string;
+  resaleSupplierId?: string;
+  resaleStorageQtyPerSale?: number;
   sku: string;
   barcode: string;
   name: string;

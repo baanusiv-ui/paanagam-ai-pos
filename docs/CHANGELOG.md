@@ -17,3 +17,5 @@ Inventory audit: remove immediate physical-count stock mutation; add consolidate
 Procurement: validated supplier management, multi-line PO draft and status controls in demo memory, scoped actions and regression tests; remove fixed BOM purchase rate. Production writes remain gated until shared authorized persistence and PO-linked GRN integration.
 
 PO-linked GRN: demo partial/final receipt and invoice reconciliation, duplicate/overreceipt/expiry/price/scope safeguards, FIFO and payable plans, tax treatment gate and regression tests. No live stock or accounts posted.
+
+Resale and pricing: demo product drafts, canonical supplier/ingredient validation, FEFO cost/availability preview, billing/public availability gate, branch-scoped purchase price history and regression tests. No live catalog or inventory mutation.
