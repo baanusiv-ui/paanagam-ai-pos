@@ -39,3 +39,5 @@ Correct procurement TypeScript branch identifier; persist validated receipt revi
 Inventory baseline: strict reconciliation digest and read-only cutover contract, feature-gated persistent stock count snapshots and independent review with server acknowledgement, role-scoped values and baseline tests. No inventory posting or migration activation.
 
 Shared checkout rehearsal: direct approved BOM checkout planner with exact line tax/tender/FIFO conservation, prepared split-refund reversal, server-only emulator-gated atomic repository and planning regression tests. Not activated or routed in production.
+
+Shared checkout rehearsal adds supplier-scoped resale depletion and traceable valued finished goods consumption with separate production inventory credit. No live posting or packing activation.

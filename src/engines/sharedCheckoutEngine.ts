@@ -1,4 +1,4 @@
-import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,UserRole,StockMovement,JournalEntry,ProductSizeVariant} from '../types/domain';
+import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,UserRole,StockMovement,JournalEntry,ProductSizeVariant,ProductionBatch,Supplier} from '../types/domain';
 import {calculatePosTotals,validateCanonicalCart,validateSplitPayments} from './posEngine';
 import type {CartLineInput} from './posEngine';
 import {planBillAdjustment} from './billAdjustmentEngine';
@@ -6,18 +6,23 @@ import {explodeAndConsumeBomForOrder} from './bomEngine';
 import {buildJournalEntriesForSale,createBalancedJournalEntry} from './accountingEngine';
 import {canAccessModule} from '../utils/rbac';
 import {canApprovePurchase} from './procurementEngine';
-import {getBatchRemainingValuePaise} from './fifoEngine';
+import {verifyFinishedStock,consumeFinishedStock} from './sharedFinishedStock';
+import type {ValuedFinishedLot} from './sharedFinishedStock';
+import {getBatchRemainingValuePaise,consumeIngredientFIFO,isBatchEligibleForConsumption} from './fifoEngine';
 
 export type CheckoutActor={uid:string;role:UserRole;branchId:string;name:string};
 export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;payments:PaymentSplit[]};
-export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[]};
+export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
-export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;billNumber:string;day:string;now:string}):CheckoutPlan{
+export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];billNumber:string;day:string;now:string}):CheckoutPlan{
  const {input,actor,shift,products,recipes,ingredients,batches,day,now}=p;
  if(!id(actor.uid)||!id(actor.branchId)||actor.branchId==='ALL'||!canAccessModule(actor.role,'pos_billing'))throw Error('Authorized billing staff required.');
  if(!id(input.txId)||!id(input.shiftId)||!shift||shift.id!==input.shiftId||shift.branchId!==actor.branchId||shift.cashierUid!==actor.uid||shift.status!=='OPEN')throw Error('Open assigned cashier shift required.');
- if(p.finishedStockPresent)throw Error('Finished-goods stock requires shared production reconciliation.');
+ if(p.finishedStockPresent&&!p.finishedLots?.length)throw Error('Finished-goods stock requires shared production reconciliation.');
+ let finishedLots=(p.finishedLots??[]).slice();
+ verifyFinishedStock(finishedLots,p.production??[],p.productionJournals??[],actor.branchId);
+ let finishedCost=0;
  if(!['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Number.isFinite(input.discountPercent)||input.discountPercent<0||input.discountPercent>50)throw Error('Unsupported channel or discount.');
  if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Provide 1–50 cart lines.');
  const lines:CartLineInput[]=validateCanonicalCart(input.lines.map(l=>{
@@ -25,7 +30,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
   if(!product||!Array.isArray(l.modifierIds)||l.modifierIds.length>20||l.modifierIds.some(m=>!id(m)))throw Error('Invalid catalog item or modifier.');
   if(l.modifierIds.length||product.modifierBomRules?.length)throw Error('Modifier stock integration requires validation before shared checkout.');
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
- }),products);
+ }),products,true);
  const original=calculatePosTotals(lines);
  const discount=Math.round(original.subtotalPaise*input.discountPercent/100);
  const adj=discount>0?planBillAdjustment(lines,{kind:'FIXED',amountPaise:discount,reason:'Percentage checkout discount'}):null;
@@ -36,9 +41,30 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  let next=batches.slice();const movements:StockMovement[]=[];
  const items=original.items.map((item,i)=>{
   const product=lines[i].product;
+  const adjusted={...item,taxPaise:adj?.lines[i].taxPaise??item.taxPaise,lineTotalPaise:adj?.lines[i].totalPaise??item.lineTotalPaise};
+  if(product.productType==='RESALE'){
+   const ing=ingredients.find(x=>x.id===product.resaleIngredientId&&x.active!==false&&x.defaultClassification==='PURCHASED_FINISHED');
+   const supplier=p.suppliers?.find(s=>s.id===product.resaleSupplierId&&s.active!==false);
+   const per=product.resaleStorageQtyPerSale??0,need=item.qty*per;
+   if(!ing||!supplier||ing.supplierId!==supplier.id||product.recipeId||item.sizeVariant!=='REGULAR'||product.packagingCostPaise!==0||!Number.isFinite(need)||need<=0||Number(per.toFixed(6))!==per||Number(need.toFixed(6))!==need)throw Error('Unverified resale configuration.');
+   const eligible=next.filter(l=>l.ingredientId===ing.id&&l.supplierId===supplier.id&&l.sourceType==='PURCHASE'&&isBatchEligibleForConsumption(l,actor.branchId,day));
+   const a=consumeIngredientFIFO(eligible,actor.branchId,ing.id,need,p.billNumber,true,day);
+   if(a.shortfallQty||!a.allocations.length||a.totalCostPaise<=0)throw Error('Insufficient verified resale stock.');
+   const changed=new Map(a.updatedBatches.map(l=>[l.id,l]));next=next.map(l=>changed.get(l.id)??l);
+   movements.push(...a.allocations.map((l,j):StockMovement=>({id:input.txId+'-'+i+'-'+j,idempotencyKey:'RESALE:'+input.txId+':'+i+':'+j,branchId:actor.branchId,ingredientId:ing.id,batchId:l.batchId,movementType:'POS_CONSUME',qtyDeltaBase:-l.qtyUsed,unitCostPaise:l.unitCostPaise,totalCostPaise:l.totalCostPaise,referenceId:p.billNumber,actorUid:actor.uid,createdAt:now})));
+   return {...adjusted,fifoCostPaise:a.totalCostPaise,costed:true};
+  }
   const matches=recipes.filter(r=>r.productId===product.id&&r.approved&&r.targetType!=='SEMI_FINISHED');
   if(matches.length!==1||!product.recipeId||matches[0].id!==product.recipeId)throw Error('One approved canonical recipe required for '+product.name);
-  const recipe=matches[0],relevant=[...recipe.ingredients,...(recipe.orderTypePackaging?.[input.orderType]??[])];
+  const recipe=matches[0];
+  if(finishedLots.some(l=>l.productId===product.id)){
+   if(item.sizeVariant!=='REGULAR'||product.packagingCostPaise!==0||recipe.packagingCostPaise!==0||recipe.orderTypePackaging?.[input.orderType]?.length||finishedLots.some(l=>l.productId===product.id&&l.recipeId!==recipe.id))throw Error('Finished goods require verified regular-size and packaging mapping.');
+   const a=consumeFinishedStock(finishedLots,actor.branchId,product.id,item.qty,day);
+   finishedLots=a.lots;finishedCost+=a.costPaise;
+   movements.push(...a.allocations.map((l,j):StockMovement=>({id:input.txId+'-'+i+'-'+j,idempotencyKey:'FINISHED:'+input.txId+':'+i+':'+j,branchId:actor.branchId,ingredientId:product.id,batchId:l.lot.id,movementType:'POS_CONSUME',qtyDeltaBase:-l.qty,unitCostPaise:l.lot.unitCostPaise,totalCostPaise:l.costPaise,referenceId:p.billNumber,actorUid:actor.uid,createdAt:now,notes:'Finished production lot'})));
+   return {...adjusted,fifoCostPaise:a.costPaise,costed:true};
+  }
+  const relevant=[...recipe.ingredients,...(recipe.orderTypePackaging?.[input.orderType]??[])];
   if(!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0||!relevant.length||relevant.some(l=>!Number.isFinite(l.qtyPerBatch)||l.qtyPerBatch<=0||l.semiFinishedRecipeId||l.lineType==='SEMI_FINISHED'||l.roleInRecipe==='SEMI_FINISHED'||l.substitutes?.length||!ingredients.some(x=>x.id===l.ingredientId&&x.active!==false&&!x.semiFinishedRecipeId)))throw Error('Unsupported or unreconciled BOM for '+product.name);
   const size=recipe.sizeVariantMultipliers?.[item.sizeVariant??'REGULAR']??1;if(!Number.isFinite(size)||size<=0)throw Error('Invalid recipe size multiplier.');
   const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:day});
@@ -50,10 +76,15 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  });
  const cogs=items.reduce((s,i)=>s+i.fifoCostPaise,0);
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
- if(!money(cogs)||value(batches)-value(next)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
+ if(!money(cogs)||value(batches)-value(next)+(p.finishedLots??[]).reduce((s,l)=>s+l.remainingValuePaise,0)-finishedLots.reduce((s,l)=>s+l.remainingValuePaise,0)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
  const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
- const journals=buildJournalEntriesForSale(sale).map(j=>({...j,date:now,createdAt:now}));
- return {sale,batches:next,movements,journals};
+ const journals=buildJournalEntriesForSale(sale).map(j=>{
+  if(j.id==='je_cogs_'+sale.id&&finishedCost>0){
+   return {...createBalancedJournalEntry({id:j.id,branchId:sale.branchId,referenceId:sale.billNumber,narration:j.narration,postedBy:actor.uid,lines:[{accountCode:'5000',accountName:'Cost of Goods Sold (FIFO)',debitPaise:cogs,creditPaise:0},...(cogs>finishedCost?[{accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:cogs-finishedCost}]:[]),{accountCode:'1210',accountName:'Semi-Finished Production Inventory',debitPaise:0,creditPaise:finishedCost}]}),date:now,createdAt:now};
+  }
+  return {...j,date:now,createdAt:now};
+ });
+ return {sale,batches:next,movements,journals,finishedLots};
 }
 export function planSharedPreparedRefund(sale:Sale,originalJournals:JournalEntry[],actor:CheckoutActor,reason:string,now:string){
  if(!actor.uid||!canApprovePurchase(actor.role)||actor.branchId!==sale.branchId||sale.paymentStatus!=='PAID'||!reason.trim()||reason.length>500)throw Error('Authorized manager, paid bill and refund reason required.');

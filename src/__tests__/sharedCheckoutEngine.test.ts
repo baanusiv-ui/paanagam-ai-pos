@@ -30,3 +30,24 @@ describe('Shared checkout conservation',()=>{
  expect(()=>planSharedPreparedRefund(refund.sale,p.journals,manager,'Repeat',now)).toThrow();
  });
 });
+
+describe('Resale and valued finished goods',()=>{
+ it('consumes only matching purchased-finished supplier lots without a recipe',()=>{
+  const resale:Product={...product,productType:'RESALE',recipeId:undefined,resaleIngredientId:'i',resaleSupplierId:'s',resaleStorageQtyPerSale:1};
+  const supplier={id:'s',name:'Vendor',phone:'',gstin:'',creditDays:0,qualityRating:0,onTimePercent:0,outstandingPaise:0};
+  const a={...args,products:[resale],ingredients:[{...i,defaultClassification:'PURCHASED_FINISHED' as const,supplierId:'s'}],suppliers:[supplier],recipes:[]};
+  const result=planSharedCheckout(a);expect(result.batches[0].remainingQty).toBe(98);expect(result.sale.cogsPaise).toBe(4);
+  expect(()=>planSharedCheckout({...a,batches:[{...lot,supplierId:'other'}]})).toThrow();
+  expect(()=>planSharedCheckout({...a,suppliers:[]})).toThrow();
+ });
+ it('uses finished lots instead of consuming ingredients and credits production inventory',()=>{
+  const fg={id:'fg',branchId:'b',productId:'p',recipeId:'r',batchNumber:'FG1',initialQty:5,qtyAvailable:5,unitCostPaise:100,expiryDate:'2026-12-11',producedAt:now,productionBatchId:'prod',originalValuePaise:500,remainingValuePaise:500};
+  const prod={id:'prod',batchNumber:'FG1',branchId:'b',targetType:'FINISHED_PRODUCT' as const,productId:'p',semiFinishedRecipeId:'r',semiFinishedIngredientId:'',plannedQtyBase:5,actualYieldQtyBase:5,wastageQtyBase:0,unit:'nos' as const,rawMaterialCostPaise:500,overheadCostPaise:0,actualTotalCostPaise:500,unitCostPaise:100,wastageCostPaise:0,expiryDate:fg.expiryDate,status:'COMPLETED' as const,createdByUid:'staff',createdByName:'Staff',createdAt:now};
+  const journal={id:'je_prod_prod',branchId:'b',date:now,referenceId:'FG1',narration:'Production',postedBy:'staff',createdAt:now,totalDebitPaise:500,totalCreditPaise:500,lines:[{accountCode:'1210',accountName:'Production',debitPaise:500,creditPaise:0},{accountCode:'1200',accountName:'Raw stock',debitPaise:0,creditPaise:500}]};
+  const a={...args,finishedStockPresent:true,finishedLots:[fg],production:[prod],productionJournals:[journal]};
+  const result=planSharedCheckout(a);expect(result.sale.cogsPaise).toBe(200);expect(result.batches[0].remainingQty).toBe(100);expect(result.finishedLots[0].qtyAvailable).toBe(3);expect(result.finishedLots[0].remainingValuePaise).toBe(300);
+  expect(result.journals.find(j=>j.id==='je_cogs_t')?.lines.find(l=>l.accountCode==='1210')?.creditPaise).toBe(200);
+  expect(()=>planSharedCheckout({...a,productionJournals:[]})).toThrow();
+  expect(()=>planSharedCheckout({...a,finishedLots:[{...fg,qtyAvailable:1,remainingValuePaise:100}]})).toThrow();
+ });
+});

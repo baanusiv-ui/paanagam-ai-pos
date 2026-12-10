@@ -327,11 +327,11 @@ export function buildReceiptPdfDocument(
 
 /** Rebuild the cart from authoritative local catalog records before transaction planning.
  * Server authorization and shared atomic commit remain separate requirements. */
-export function validateCanonicalCart(lines:CartLineInput[],catalog:Product[]):CartLineInput[]{
+export function validateCanonicalCart(lines:CartLineInput[],catalog:Product[],allowResale=false):CartLineInput[]{
  if(!lines.length||lines.length>200)throw Error('Cart must contain 1–200 lines.');
  return lines.map(line=>{
   const product=catalog.find(p=>p.id===line.product.id);
-  if(!product||!product.available||product.productType==='RESALE')throw Error('Item is unavailable or resale posting is not enabled.');
+  if(!product||!product.available||(!allowResale&&product.productType==='RESALE'))throw Error('Item is unavailable or resale posting is not enabled.');
   if(!Number.isSafeInteger(line.qty)||line.qty<=0||line.qty>10000)throw Error('Invalid item quantity.');
   if(line.sizeVariant&&line.sizeVariant!=='REGULAR'&&!product.sizeOptions?.some(s=>s.variant===line.sizeVariant))throw Error('Selected size is no longer available.');
   if(!Number.isSafeInteger(resolveUnitPriceForSize(product,line.sizeVariant))||resolveUnitPriceForSize(product,line.sizeVariant)<0||!Number.isFinite(product.taxRatePercent)||product.taxRatePercent<0||product.taxRatePercent>100)throw Error('Invalid catalog pricing.');
