@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { RecipePlanningPanel } from './RecipePlanningPanel';
 import { ResaleWorkspace } from './ResaleWorkspace';
 import { ProcurementWorkspace } from './ProcurementWorkspace';
 import { StockAuditWorkspace } from './StockAuditWorkspace';
@@ -2615,6 +2616,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
                 </table>
               </div>
 
+              <RecipePlanningPanel key={activeRecipe.id+':'+activeRecipe.version} recipe={activeRecipe} />
               {/* Financial Costing & Margin Breakdown (Blocked for Cashiers/Non-Financial) */}
               {canFinancial ? (
                 <div className="p-4 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
@@ -2629,7 +2631,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
                         </span>
                       )}
                       <span className="font-mono-tabular text-xs font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                        Food Cost {activeCosting.foodCostPercent}% (Target{' '}
+                        Food Cost {activeCosting.isFullyCosted && activeCosting.sellingPricePaise > 0 ? activeCosting.foodCostPercent+'%' : 'Unavailable'} (Target{' '}
                         {activeCosting.targetFoodCostPercent}%)
                       </span>
                     </div>
@@ -2671,7 +2673,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
                     <div>
                       <span className="text-[#6B5D57] block">Total Cost / Serving</span>
                       <span className="font-mono-tabular font-bold">
-                        {formatINR(activeCosting.totalProductionCostPerServingPaise)}
+                        {activeCosting.isFullyCosted ? formatINR(activeCosting.totalProductionCostPerServingPaise) : 'Incomplete'}
                       </span>
                     </div>
                     <div>
@@ -2683,13 +2685,13 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
                     <div>
                       <span className="text-[#6B5D57] block">Gross Profit / Serving</span>
                       <span className="font-mono-tabular font-bold text-[#1E4D3B] dark:text-[#6EE7B7]">
-                        {formatINR(activeCosting.grossProfitPerServingPaise)}
+                        {activeCosting.isFullyCosted && activeCosting.sellingPricePaise>0 ? formatINR(activeCosting.grossProfitPerServingPaise) : 'Unavailable'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#6B5D57] block">Rec. Price (Target Margin)</span>
+                      <span className="text-[#6B5D57] block">Net Price (Target Total-Cost Ratio)</span>
                       <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                        {formatINR(activeCosting.recommendedSellingPricePaise)}
+                        {activeCosting.isFullyCosted ? formatINR(activeCosting.recommendedSellingPricePaise) : 'Unavailable'}
                       </span>
                     </div>
                   </div>

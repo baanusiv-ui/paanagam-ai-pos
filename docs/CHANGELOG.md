@@ -19,3 +19,5 @@ Procurement: validated supplier management, multi-line PO draft and status contr
 PO-linked GRN: demo partial/final receipt and invoice reconciliation, duplicate/overreceipt/expiry/price/scope safeguards, FIFO and payable plans, tax treatment gate and regression tests. No live stock or accounts posted.
 
 Resale and pricing: demo product drafts, canonical supplier/ingredient validation, FEFO cost/availability preview, billing/public availability gate, branch-scoped purchase price history and regression tests. No live catalog or inventory mutation.
+
+Recipe planning: quantity scaling, branch stock shortfalls, guarded BOM costing and one-row versioned CSV worksheet import/export, regression tests and safer Master SOP import defaults. Native XLSX pending; no dependency or Firebase changes.
