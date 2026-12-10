@@ -4,10 +4,15 @@ import {Recipe,OrderType,ProductSizeVariant} from '../types/domain';
 import {canViewFinancialSecrets} from '../utils/rbac';
 import {effectiveBranch,istDateKey} from '../utils/navigation';
 import {formatINR} from '../utils/formatters';
+import {buildPlanningWorkbook,buildWorkbook,parsePlanningWorkbook} from '../engines/recipeXlsx';
 import {calculateRecipePlan,exportRecipeWorksheet,importRecipeWorksheet,safeCsvCell} from '../engines/recipePlanningEngine';
 
 function download(name:string,content:string){
  const url=URL.createObjectURL(new Blob(['\uFEFF'+content],{type:'text/csv;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function downloadXlsx(name:string,bytes:Uint8Array){
+ const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
  const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 const field='w-full rounded border p-2 bg-transparent text-sm';
@@ -23,7 +28,9 @@ export const RecipePlanningPanel:React.FC<{recipe:Recipe}>=({recipe})=>{
  try{plan=calculateRecipePlan({recipe,recipes,ingredients,batches,branchId:branch,servings:Number(servings),orderType:channel,sizeVariant:size,includeOptional:optional,netSellingPricePaise:net,day:istDateKey(new Date().toISOString())});}catch(e){error=e instanceof Error?e.message:String(e);}
  const saveTemplate=()=>{try{if(!plan)throw Error(error);download('recipe-planning-template.csv',exportRecipeWorksheet({recipeId:recipe.id,version:recipe.version,servings:Number(servings),orderType:channel,sizeVariant:size,includeOptional:optional}));}catch(e){setMessage(String(e));}};
  const saveQuantities=()=>{if(!plan)return;const header=['Ingredient','Storage unit','Net quantity','Gross quantity with loss','Eligible stock','Shortage','Preparation note'];const rows=plan.rows.map(r=>[r.name,r.unit,r.netQty,r.grossQty,r.stock,r.shortage,r.semiFinished?'Semi-finished: separate sub-recipe preparation if short':'']);download('recipe-quantity-plan.csv',[header,...rows].map(r=>r.map(safeCsvCell).join(',')).join('\r\n'));};
- return <details className="rounded-xl border p-3 space-y-3"><summary className="font-semibold cursor-pointer">Recipe quantity calculator & Excel-compatible CSV</summary>
+ const saveXlsxTemplate=()=>{try{if(!plan)throw Error(error);downloadXlsx('recipe-planning-template.xlsx',buildPlanningWorkbook({recipeId:recipe.id,version:recipe.version,servings:Number(servings),orderType:channel,sizeVariant:size,includeOptional:optional}));}catch(e){setMessage(String(e));}};
+ const saveXlsxQuantities=()=>{try{if(!plan)throw Error(error);downloadXlsx('recipe-quantity-plan.xlsx',buildWorkbook([['Ingredient','Storage unit','Net quantity','Gross quantity with loss','Eligible stock','Shortage','Preparation note'],...plan.rows.map(r=>[r.name,r.unit,r.netQty,r.grossQty,r.stock,r.shortage,r.semiFinished?'Semi-finished: separate sub-recipe preparation if short':''])]));}catch(e){setMessage(String(e));}};
+ return <details className="rounded-xl border p-3 space-y-3"><summary className="font-semibold cursor-pointer">Recipe quantity calculator & Excel worksheets</summary>
  <p className="text-xs opacity-70">Plan a different serving count without changing the approved recipe. Quantities reflect direct BOM lines and yield losses; shortages in semi-finished ingredients require a separate sub-recipe plan.</p>
  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
  <label className="text-xs">Target servings<input type="number" min="1" max="100000" step="1" className={field} value={servings} onChange={e=>setServings(e.target.value)}/></label>
@@ -36,6 +43,7 @@ export const RecipePlanningPanel:React.FC<{recipe:Recipe}>=({recipe})=>{
  {showCost&&!plan.complete&&<p className="text-xs text-amber-700">Incomplete cost inputs: {plan.cost.uncostedIngredientIds.length} uncosted ingredient(s). Price/profit recommendations are withheld.</p>}
  </>}
  <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={!plan} className="border rounded px-3 py-2 disabled:opacity-40" onClick={saveTemplate}>Download planning template (.csv)</button><button type="button" disabled={!plan} className="border rounded px-3 py-2 disabled:opacity-40" onClick={saveQuantities}>Export quantities (.csv)</button><label className="border rounded px-3 py-2 cursor-pointer">Import planning CSV<input className="sr-only" type="file" accept=".csv,text/csv" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;try{if(file.size>4096)throw Error('Use the one-row planning template.');const data=importRecipeWorksheet(await file.text(),recipes);if(data.recipeId!==recipe.id)throw Error('Select the matching recipe first.');setServings(String(data.servings));setChannel(data.orderType);setSize(data.sizeVariant);setOptional(data.includeOptional);setMessage('Planning inputs loaded. No recipe or inventory changed.');}catch(err){setMessage(String(err));}}}/></label></div>
- <p role="status" className="text-xs">{message}</p><p className="text-xs opacity-70">CSV works in Excel. Native .xlsx and bulk recipe-master import are not included in this planner. Estimates reuse existing BOM costing and do not post stock, menu prices or production.</p>
+ <div className="flex flex-wrap gap-2 text-xs"><button type="button" disabled={!plan} className="border rounded px-3 py-2 disabled:opacity-40" onClick={saveXlsxTemplate}>Download Excel template (.xlsx)</button><button type="button" disabled={!plan} className="border rounded px-3 py-2 disabled:opacity-40" onClick={saveXlsxQuantities}>Export quantities (.xlsx)</button><label className="border rounded px-3 py-2 cursor-pointer">Import planning XLSX<input className="sr-only" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;try{if(file.size>1024*1024)throw Error('Workbook exceeds 1 MB.');const data=parsePlanningWorkbook(new Uint8Array(await file.arrayBuffer()),recipes);if(data.recipeId!==recipe.id)throw Error('Select the matching recipe first.');setServings(String(data.servings));setChannel(data.orderType);setSize(data.sizeVariant);setOptional(data.includeOptional);setMessage('Excel planning inputs loaded. No recipe or inventory changed.');}catch(err){setMessage(String(err));}}}/></label></div>
+ <p role="status" className="text-xs">{message}</p><p className="text-xs opacity-70">Native XLSX supports the single-row planning template only; CSV remains available. Bulk recipe-master XLSX import is not included. Estimates do not post stock, menu prices or production.</p>
  </details>;
 };
