@@ -30,6 +30,8 @@ import {
   calculatePosTotals,
   CartLineInput,
   formatWhatsAppReceiptText,
+  parseTenderRupees,
+  validateSplitPayments,
   resolveUnitPriceForSize,
 } from '../engines/posEngine';
 import {
@@ -494,14 +496,25 @@ export const PosBillingModule: React.FC = () => {
     if (isQuickCash) {
       splits = [{ method: 'CASH', amountPaise: totals.totalPaise }];
     } else if (paymentMode === 'SPLIT') {
-      const cashP = Math.round((Number(cashSplitRupees) || 0) * 100);
-      const upiP = Math.round((Number(upiSplitRupees) || 0) * 100);
+      let cashP: number, upiP: number;
+      try {
+        cashP = parseTenderRupees(cashSplitRupees);
+        upiP = parseTenderRupees(upiSplitRupees);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Invalid split payment.');
+        return;
+      }
       if (cashP > 0) splits.push({ method: 'CASH', amountPaise: cashP });
       if (upiP > 0) splits.push({ method: 'UPI', amountPaise: upiP });
     } else {
       splits = [{ method: paymentMode, amountPaise: totals.totalPaise }];
     }
 
+    const paymentCheck = validateSplitPayments(totals.totalPaise, splits);
+    if (!paymentCheck.valid) {
+      setError(paymentCheck.error || 'Payment does not match the bill total.');
+      return;
+    }
     const txId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const normalizedLines = lines.map((l) => ({
       ...l,
@@ -1194,14 +1207,20 @@ export const PosBillingModule: React.FC = () => {
           {paymentMode === 'SPLIT' && (
             <div className="grid grid-cols-2 gap-2 text-xs">
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="Cash ₹"
                 placeholder="Cash ₹"
                 value={cashSplitRupees}
                 onChange={(e) => setCashSplitRupees(e.target.value)}
                 className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
               />
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="UPI ₹"
                 placeholder="UPI ₹"
                 value={upiSplitRupees}
                 onChange={(e) => setUpiSplitRupees(e.target.value)}
