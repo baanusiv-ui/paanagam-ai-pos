@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, QrCode, Search, X } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { Product } from '../types/domain';
@@ -16,54 +16,85 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const { products } = useBusinessOS();
   const [manualCode, setManualCode] = useState('');
   const [scanMode, setScanMode] = useState<'CAMERA' | 'MANUAL'>('CAMERA');
-  const [cameraActive, setCameraActive] = useState(true);
   const [lastScanned, setLastScanned] = useState<{ code: string; productName?: string } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const accepted = useRef(false);
 
-  useEffect(() => {
-    if (scanMode === 'CAMERA' && cameraActive) {
-      navigator.mediaDevices
-        ?.getUserMedia({ video: { facingMode: 'environment' } })
-        .then((stream) => {
-          streamRef.current = stream;
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-            videoRef.current.play().catch(() => {});
-          }
-        })
-        .catch(() => {
-          setErrorMsg('Camera access unavailable or denied. Please use manual barcode entry or sample simulation below.');
-          setScanMode('MANUAL');
-        });
-    }
-    return () => {
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
-    };
-  }, [scanMode, cameraActive]);
-
-  const handleMatchCode = (codeStr: string) => {
+  const handleMatchCode = useCallback((codeStr: string) => {
+    if (accepted.current) return;
     const cleaned = codeStr.trim().toLowerCase();
     if (!cleaned) return;
-    const found = products.find(
-      (p) =>
-        p.barcode.toLowerCase() === cleaned ||
-        p.sku.toLowerCase() === cleaned ||
-        p.id.toLowerCase() === cleaned
-    );
-    if (found) {
-      setLastScanned({ code: cleaned, productName: found.name });
-      onScanProduct(found);
+    const matches = products.filter(p => p.available === true &&
+      [p.barcode, p.sku, p.id].some(code => typeof code === 'string' && code.toLowerCase() === cleaned));
+    if (matches.length === 1) {
+      accepted.current = true;
+      setLastScanned({ code: cleaned, productName: matches[0].name });
+      onScanProduct(matches[0]);
       onClose();
     } else {
-      setErrorMsg(`No active POS menu item matches code "${codeStr}". Add or update barcode in Menu Management.`);
+      setErrorMsg(matches.length > 1 ? 'Code matches multiple active items. Correct the duplicate codes in Menu Management.' :
+        'No active POS menu item matches this code. Check the barcode or SKU.');
     }
-  };
+  }, [products, onScanProduct, onClose]);
+
+  // Native decoding when supported; unsupported browsers retain manual/SKU and USB scanner input.
+  useEffect(() => {
+    if (scanMode !== 'CAMERA') return;
+    type Detector = { detect(source: HTMLVideoElement): Promise<Array<{rawValue: string}>> };
+    const NativeDetector = (globalThis as unknown as {BarcodeDetector?: new () => Detector}).BarcodeDetector;
+    if (!NativeDetector || !navigator.mediaDevices?.getUserMedia) {
+      setErrorMsg('Live barcode decoding is unavailable in this browser. Enter or scan the code in the manual field.');
+      setScanMode('MANUAL');
+      return;
+    }
+    let cancelled = false, stream: MediaStream | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let lastCode = '', lastSeen = 0;
+    const stop = () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      stream?.getTracks().forEach(track => track.stop());
+    };
+    const fallback = () => {
+      if (cancelled) return;
+      stop();
+      setErrorMsg('Camera decoding unavailable or denied. Please use manual barcode entry.');
+      setScanMode('MANUAL');
+    };
+    const start = async () => {
+      try {
+        const detector = new NativeDetector();
+        const acquired = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}}, audio: false});
+        if (cancelled) { acquired.getTracks().forEach(track => track.stop()); return; }
+        stream = acquired;
+        const video = videoRef.current;
+        if (!video) { stop(); return; }
+        video.srcObject = stream;
+        await video.play();
+        if (cancelled) return;
+        const scan = async () => {
+          if (cancelled || accepted.current) return;
+          try {
+            if (video.readyState >= 2) {
+              const results = await detector.detect(video);
+              if (cancelled) return;
+              const code = results.find(item => item.rawValue?.trim())?.rawValue;
+              if (code && (code !== lastCode || Date.now() - lastSeen > 1500)) {
+                lastCode = code;
+                lastSeen = Date.now();
+                handleMatchCode(code);
+              }
+            }
+            if (!cancelled && !accepted.current) timer = setTimeout(scan, 250);
+          } catch { fallback(); }
+        };
+        void scan();
+      } catch { fallback(); }
+    };
+    void start();
+    return stop;
+  }, [scanMode, handleMatchCode]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-fade-in">
@@ -112,7 +143,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             }`}
           >
             <Search className="w-3.5 h-3.5" />
-            Manual / Quick Test
+            Manual / USB Scanner
           </button>
         </div>
 
@@ -134,9 +165,9 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             </div>
 
             <div className="p-3 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] space-y-2">
-              <p className="text-xs font-semibold">Quick Test / Simulate Barcode Scan:</p>
+              <p className="text-xs font-semibold">Select an active item instead:</p>
               <div className="grid grid-cols-2 gap-2">
-                {products.slice(0, 4).map((p) => (
+                {products.filter(p => p.available === true).slice(0, 4).map((p) => (
                   <button
                     key={p.id}
                     type="button"
@@ -180,7 +211,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
             <div className="space-y-1.5 pt-2">
               <p className="text-[11px] text-[#6B5D57]">Or tap any active menu item below:</p>
               <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
-                {products.map((p) => (
+                {products.filter(p => p.available === true).map((p) => (
                   <div
                     key={p.id}
                     onClick={() => handleMatchCode(p.barcode || p.sku)}
