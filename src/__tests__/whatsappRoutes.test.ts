@@ -1,5 +1,5 @@
 import http from 'http';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app, firestoreOutboxRepo, serverWhatsAppState } from '../../server';
 
@@ -37,6 +37,32 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('keeps the signed analytics handshake available but fails closed for unwired exports', async () => {
+    const secret = 'synthetic-analytics-test';
+    vi.stubEnv('INTELLIGENCE_HMAC_SECRET', secret);
+    try {
+      const signed = (path: string, nonce = randomUUID()) => {
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const scope = 'paanagam-cafe:valayapatty-namakkal', keyId = 'test-key';
+        const canonical = [timestamp, nonce, keyId, scope, 'GET', path, createHash('sha256').update('').digest('hex')].join('.');
+        return { 'x-timestamp': timestamp, 'x-nonce': nonce, 'x-key-id': keyId, 'x-tenant-scope': scope, 'x-signature': createHmac('sha256', secret).update(canonical).digest('hex') };
+      };
+      const path = '/api/v1/intelligence-export/handshake';
+      const headers = signed(path);
+      expect((await fetch(baseUrl + path, { headers: { ...headers, 'x-signature': 'invalid' } })).status).toBe(401);
+      expect((await fetch(baseUrl + path, { headers })).status).toBe(200);
+      expect((await fetch(baseUrl + path, { headers })).status).toBe(401);
+      for (const dataset of ['sales', 'inventory']) {
+        const route = '/api/v1/intelligence-export/' + dataset;
+        const result = await fetch(baseUrl + route, { headers: signed(route) });
+        expect(result.status).toBe(503);
+        expect(await result.json()).toMatchObject({ status: 'unavailable', dataset });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('exposes incoming orders with the canonical cashier review status and preserves the legacy acknowledgement', async () => {
