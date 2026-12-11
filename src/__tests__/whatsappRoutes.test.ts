@@ -94,6 +94,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       Object.assign(serverWhatsAppState, { enabled: true, mockMode: false });
       vi.stubEnv('WHATSAPP_ACCESS_TOKEN', 'synthetic-token');
       vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
+      vi.stubEnv('WHATSAPP_WABA_ID', '1002');
       vi.stubEnv('WHATSAPP_PDF_RECEIPT_TEMPLATE', 'approved_document_template');
       const pdf = scenario.startsWith('pdf');
       let uploads = 0;

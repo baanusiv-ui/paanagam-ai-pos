@@ -602,12 +602,22 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
   }
 }
 
+const PRODUCTION_POS_META_SENDER = { phoneId: '102421852745880', wabaId: '1712639070205380' };
+
+function getConfiguredPosMetaSender() {
+  const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const wabaId = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
+  if (!/^\d+$/.test(phoneId) || !/^\d+$/.test(wabaId) || (IS_PRODUCTION &&
+      (phoneId !== PRODUCTION_POS_META_SENDER.phoneId || wabaId !== PRODUCTION_POS_META_SENDER.wabaId))) return null;
+  return { phoneId, wabaId };
+}
+
 function getPosMetaCredentials() {
   const token = (process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_CLOUD_API_KEY || '').trim();
-  const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const sender = getConfiguredPosMetaSender();
   const version = (process.env.META_GRAPH_API_VERSION || process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
-  return token && /^\d+$/.test(phoneId) && /^v\d+\.\d+$/.test(version)
-    ? { token, phoneId, base: `https://graph.facebook.com/${version}` }
+  return token && sender && /^v\d+\.\d+$/.test(version)
+    ? { token, ...sender, base: `https://graph.facebook.com/${version}` }
     : null;
 }
 
@@ -615,9 +625,8 @@ function getPosMetaManagementCredentials() {
   const credentials = getPosMetaCredentials();
   const appId = process.env.META_APP_ID?.trim();
   const secret = process.env.META_APP_SECRET?.trim();
-  const wabaId = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
-  return credentials && appId && /^\d+$/.test(appId) && secret && /^\d+$/.test(wabaId)
-    ? { ...credentials, appId, secret, wabaId }
+  return credentials && appId && /^\d+$/.test(appId) && secret
+    ? { ...credentials, appId, secret }
     : null;
 }
 
@@ -3818,9 +3827,8 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     return;
   }
 
-  const expectedPhone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-  const expectedWaba = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
-  if (!expectedPhone || !expectedWaba || !firestoreOutboxRepo) {
+  const sender = getConfiguredPosMetaSender();
+  if (!sender || !firestoreOutboxRepo) {
     return res.status(503).json({ error: 'POS webhook sender or durable outbox is unavailable.' });
   }
 
@@ -3828,11 +3836,11 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     ? ((req.body as { entry: Record<string, unknown>[] }).entry)
     : [];
   for (const entry of entries) {
-    if (!entry || entry.id !== expectedWaba) continue;
+    if (!entry || entry.id !== sender.wabaId) continue;
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
       const value = change.value as { metadata?: { phone_number_id?: string }; statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[] } | undefined;
-      if (value?.metadata?.phone_number_id !== expectedPhone) continue;
+      if (value?.metadata?.phone_number_id !== sender.phoneId) continue;
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
         if (typeof st.id !== 'string' || !st.id || st.id.length > 512 || typeof st.status !== 'string') continue;
