@@ -11,6 +11,12 @@ describe('Recipe planning worksheet',()=>{
   expect(()=>calculateRecipePlan({...params,servings:0})).toThrow();
   expect(()=>calculateRecipePlan({...params,branchId:'ALL'})).toThrow();
  });
+ it('rejects invalid dates, duplicated stock and unsafe scaled revenue',()=>{
+  for(const day of ['2026-02-30','not-a-date']) expect(()=>calculateRecipePlan({...params,day})).toThrow(/planning date/);
+  expect(()=>calculateRecipePlan({...params,batches:[lot,{...lot}]})).toThrow(/Duplicate eligible stock/);
+  expect(()=>calculateRecipePlan({...params,netSellingPricePaise:Number.MAX_SAFE_INTEGER})).toThrow(/monetary range/);
+  expect(calculateRecipePlan({...params,batches:[lot,{...lot,branchId:'other'}]}).rows[0].stock).toBe(1000);
+ });
  it('withholds cost and profit if cost input is missing',()=>{
   const p=calculateRecipePlan({...params,batches:[]});expect(p.complete).toBe(false);expect(p.totalCostPaise).toBeNull();expect(p.grossProfitPaise).toBeNull();
  });
