@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import firebaseAppMetadata from '../../firebase-applet-config.json';
 import { CheckCircle2, Globe, Lock, MapPin, Moon, QrCode, ShieldCheck, Sun } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { UserRole } from '../types/domain';
@@ -143,7 +144,10 @@ export const AuthGate: React.FC = () => {
     });
   };
 
+  const layoutOnlyPreview = String((firebaseAppMetadata as { apiKey?: string }).apiKey ?? '').startsWith('synthetic-pages-');
+
   const handleGoogle = async () => {
+    if (layoutOnlyPreview) return;
     setError('');
     setGoogleLoading(true);
     try {
@@ -241,13 +245,14 @@ export const AuthGate: React.FC = () => {
 
           <button
             onClick={handleGoogle}
-            disabled={googleLoading}
+            disabled={googleLoading || layoutOnlyPreview}
             className="w-full py-2.5 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4" />
-            {googleLoading ? 'Connecting to Firebase Auth...' : 'Staff Login with Google (Firebase Auth)'}
+            {layoutOnlyPreview ? 'Staff login unavailable in isolated preview' : googleLoading ? 'Connecting to Firebase Auth...' : 'Staff Login with Google (Firebase Auth)'}
           </button>
 
+          {layoutOnlyPreview && <p role="status" className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">This layout preview intentionally uses a synthetic Firebase key and has no staff-session backend. Use the <a className="underline font-semibold" href="https://paanagampos-1000670241728.asia-southeast1.run.app/">existing POS service</a> for authorized staff access. No production transactions are enabled in this preview.</p>}
           {(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {!(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && <>
           <form
