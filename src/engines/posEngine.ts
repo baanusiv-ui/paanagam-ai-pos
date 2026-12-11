@@ -117,7 +117,17 @@ export function validateSplitPayments(
   splits: PaymentSplit[],
   allowCredit = false
 ): { valid: boolean; paidPaise: number; paymentMethod: PaymentMethod; error?: string } {
-  const paidPaise = splits.reduce((sum, s) => sum + Math.max(0, s.amountPaise), 0);
+  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0 || !Array.isArray(splits)) {
+    return { valid: false, paidPaise: 0, paymentMethod: 'SPLIT', error: 'Invalid payable amount or payment splits.' };
+  }
+  if (splits.some(s => !s || !['CASH', 'UPI', 'CARD', 'ONLINE', 'LOYALTY'].includes(s.method) ||
+      !Number.isSafeInteger(s.amountPaise) || s.amountPaise <= 0)) {
+    return { valid: false, paidPaise: 0, paymentMethod: 'SPLIT', error: 'Payment splits must use valid methods and positive integer paise.' };
+  }
+  const paidPaise = splits.reduce((sum, s) => sum + s.amountPaise, 0);
+  if (!Number.isSafeInteger(paidPaise) || paidPaise > totalPaise) {
+    return { valid: false, paidPaise: Number.isSafeInteger(paidPaise) ? paidPaise : 0, paymentMethod: 'SPLIT', error: 'Payment exceeds the payable amount; record only the settled tender.' };
+  }
   if (splits.length === 0 && !allowCredit) {
     return {
       valid: false,
