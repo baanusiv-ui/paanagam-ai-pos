@@ -6,10 +6,11 @@ import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(({ command, mode }) => {
-  const browserKey = loadEnv(mode, process.cwd(), 'VITE_FIREBASE_WEB_API_KEY').VITE_FIREBASE_WEB_API_KEY?.trim();
-  if (command === 'build' && !browserKey) {
+  const deploymentKey = loadEnv(mode, process.cwd(), 'VITE_FIREBASE_WEB_API_KEY').VITE_FIREBASE_WEB_API_KEY?.trim();
+  if (command === 'build' && !deploymentKey) {
     throw new Error('VITE_FIREBASE_WEB_API_KEY is required for a browser build.');
   }
+  const browserKey = deploymentKey || (command === 'serve' && mode === 'test' ? 'synthetic-test-browser-key' : undefined);
   const firebaseConfigPath = path.resolve('firebase-applet-config.json');
   return {
     plugins: [
