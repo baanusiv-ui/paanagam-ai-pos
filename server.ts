@@ -646,11 +646,17 @@ async function verifyPosMetaCredentials() {
     if (!result.ok || !data?.is_valid || data.app_id !== credentials.appId ||
         !required.every(scope => data.scopes?.includes(scope) &&
           !data.granular_scopes?.some(item => item.scope === scope && item.target_ids?.length && !item.target_ids.includes(credentials.wabaId)))) return false;
-    const numbers = await fetch(`${credentials.base}/${credentials.wabaId}/phone_numbers?fields=id&limit=100`, {
+    const numbers = await fetch(`${credentials.base}/${credentials.wabaId}/phone_numbers?fields=id,display_phone_number,verified_name&limit=100`, {
       headers: { Authorization: `Bearer ${credentials.token}` }, redirect: 'error', signal: AbortSignal.timeout(8000),
     });
-    const collection = await numbers.json() as { data?: { id: string }[] };
-    if (!numbers.ok || !collection.data?.some(phone => phone.id === credentials.phoneId)) return false;
+    const collection = await numbers.json() as {
+      data?: { id: string; display_phone_number?: string; verified_name?: string }[];
+    };
+    const expectedNumber = serverWhatsAppState.displayNumber.replace(/\D/g, '');
+    const expectedName = serverWhatsAppState.displayName.trim();
+    if (!numbers.ok || !collection.data?.some(phone => phone.id === credentials.phoneId &&
+        phone.display_phone_number?.replace(/\D/g, '') === expectedNumber &&
+        phone.verified_name?.trim() === expectedName)) return false;
     serverWhatsAppState.backendReachable = true;
     serverWhatsAppState.tokenStatus = 'VALID';
     return true;

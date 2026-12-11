@@ -69,7 +69,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       expect(options?.method).toBeUndefined();
       return Response.json(parsed.pathname.endsWith('/debug_token')
         ? { data: { app_id: '1003', is_valid: accepted, scopes: ['whatsapp_business_management','whatsapp_business_messaging'] } }
-        : { data: [{ id: '1001' }] });
+        : { data: [{ id: '1001', display_phone_number: serverWhatsAppState.displayNumber, verified_name: serverWhatsAppState.displayName }] });
     });
     try {
       const reconnect = baseUrl + '/api/integrations/whatsapp/reconnect';
