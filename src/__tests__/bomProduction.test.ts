@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildPosStockMovementsWastage } from '../engines/intelligenceTelemetryEngine';
+import { buildPosStockMovementsWastage, buildPosDailySalesSummaries } from '../engines/intelligenceTelemetryEngine';
 import {
   buildJournalEntriesForSaleCancellation,
   buildJournalEntryForProductionBatch,
@@ -542,5 +542,16 @@ describe('Stock movement analytics integrity', () => {
       stockBaselineStatus: 'UNVERIFIED', netMovementQty: -3, dailyWastageQty: 3,
     });
     expect(rows.find(r => r.branchId === 'b2')).toMatchObject({ netMovementQty: 8, dailyWastageQty: 0 });
+  });
+});
+
+describe('Daily sales analytics integrity', () => {
+  it('groups by IST business day and does not count a discount twice in gross sales', () => {
+    const sale = { ...SEED_SALES[0], branchId: 'b1', createdAt: '2026-12-19T20:00:00Z', paymentStatus: 'PAID' as const, subtotalPaise: 2000, discountPaise: 200, taxPaise: 90, totalPaise: 1890 };
+    expect(buildPosDailySalesSummaries([sale], 'b1')).toMatchObject([
+      { date: '2026-12-20', grossSalesPaise: 2000, discountPaise: 200, taxPaise: 90, netSalesPaise: 1890, orderCount: 1 }
+    ]);
+    expect(buildPosDailySalesSummaries([sale], 'other')).toEqual([]);
+    expect(() => buildPosDailySalesSummaries([{ ...sale, createdAt: 'invalid-date' }], 'b1')).toThrow(/Invalid sales telemetry date/);
   });
 });
