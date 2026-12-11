@@ -87,20 +87,38 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   });
 
   it.skipIf(!process.env.FIRESTORE_EMULATOR_HOST).each([['text', 'SENT'], ['template', 'SENT'], ['rejected', 'FAILED'],
-    ['server error', 'UNKNOWN'], ['missing message ID', 'UNKNOWN'], ['timeout', 'UNKNOWN']])(
+    ['server error', 'UNKNOWN'], ['missing message ID', 'UNKNOWN'], ['timeout', 'UNKNOWN'],
+    ['pdf document', 'SENT'], ['pdf template', 'SENT'], ['pdf upload failure', 'FAILED']])(
     'dispatches through Meta once for %s and persists %s', async (scenario, status) => {
       const previous = { enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode };
       Object.assign(serverWhatsAppState, { enabled: true, mockMode: false });
       vi.stubEnv('WHATSAPP_ACCESS_TOKEN', 'synthetic-token');
       vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
+      vi.stubEnv('WHATSAPP_PDF_RECEIPT_TEMPLATE', 'approved_document_template');
+      const pdf = scenario.startsWith('pdf');
+      let uploads = 0;
       const repo = firestoreOutboxRepo!;
       const liveFetch = globalThis.fetch;
       let calls = 0;
       const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
         if (new URL(String(url)).hostname !== 'graph.facebook.com') return liveFetch(url, options);
+        if (String(url).endsWith('/media')) {
+          uploads++;
+          expect(options?.body).toBeInstanceOf(FormData);
+          const file = (options?.body as FormData).get('file') as File;
+          expect(file.type).toBe('application/pdf');
+          expect((await file.text()).startsWith('%PDF-')).toBe(true);
+          if (scenario === 'pdf upload failure') return Response.json({}, { status: 503 });
+          return Response.json({ id: '10000' });
+        }
         calls++;
         const body = JSON.parse(String(options?.body));
-        expect(body.type).toBe(scenario === 'template' ? 'template' : 'text');
+        expect(body.type).toBe(scenario === 'template' || scenario === 'pdf template' ? 'template' : pdf ? 'document' : 'text');
+        if (scenario === 'pdf document') expect(body.document.id).toBe('10000');
+        if (scenario === 'pdf template') expect(body.template).toMatchObject({
+          name: 'approved_document_template',
+          components: [{ type: 'header', parameters: [{ type: 'document', document: { id: '10000' } }] }],
+        });
         expect(body.biz_opaque_callback_data).toMatch(/^wa_/);
         if (scenario === 'timeout') throw new Error('synthetic timeout');
         if (scenario === 'rejected') return Response.json({ error: { code: 100 } }, { status: 400 });
@@ -118,7 +136,8 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       try {
         const body = JSON.stringify({
           recipientPhone: '+919999999999', messageBody: 'Synthetic receipt', consentVerified: true,
-          format: scenario === 'template' ? 'TEMPLATE' : 'TEXT', within24hWindow: scenario !== 'template',
+          format: pdf ? 'PDF' : scenario === 'template' ? 'TEMPLATE' : 'TEXT',
+          within24hWindow: !['template', 'pdf template'].includes(scenario),
           idempotencyKey: 'synthetic-meta-' + scenario,
         });
         const send = () => fetch(baseUrl + '/api/integrations/whatsapp/receipts', {
@@ -127,7 +146,8 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
         const result = await send();
         expect(await result.json()).toMatchObject({ message: { status } });
         expect(await (await send()).json()).toMatchObject({ deduplicated: true, message: { status } });
-        expect(calls).toBe(1);
+        expect(calls).toBe(scenario === 'pdf upload failure' ? 0 : 1);
+        expect(uploads).toBe(pdf ? 1 : 0);
         expect(finish).toHaveBeenCalledTimes(1);
         const get = vi.spyOn(repo, 'getById').mockResolvedValue(claimed!);
         const retryClaim = vi.spyOn(repo, 'claimRetry').mockImplementation(async () => ({
@@ -140,7 +160,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
           });
           expect(retry.status).toBe(status === 'FAILED' ? 200 : 409);
           expect(retryClaim).toHaveBeenCalledTimes(status === 'FAILED' ? 1 : 0);
-          expect(calls).toBe(status === 'FAILED' ? 2 : 1);
+          expect(calls).toBe(scenario === 'pdf upload failure' ? 0 : status === 'FAILED' ? 2 : 1);
         } finally {
           retryClaim.mockRestore();
           get.mockRestore();
@@ -153,11 +173,12 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
 
   it.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('requires a valid webhook signature and reconciles the internal outbox ID', async () => {
     vi.stubEnv('META_APP_SECRET', 'synthetic-webhook-secret');
+    vi.stubEnv('WHATSAPP_WABA_ID', '1002');
     vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
     const repo = firestoreOutboxRepo!;
     const reconcile = vi.spyOn(repo, 'reconcileProviderStatus').mockResolvedValue(undefined);
     const id = 'wa_00000000-0000-4000-8000-000000000001';
-    const body = JSON.stringify({ entry: [{ changes: [{ value: {
+    const body = JSON.stringify({ entry: [{ id: '1002', changes: [{ value: {
       metadata: { phone_number_id: '1001' },
       statuses: [{ id: 'wamid.synthetic', status: 'delivered', biz_opaque_callback_data: id }],
     } }] }] });

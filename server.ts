@@ -1,3 +1,4 @@
+import { jsPDF } from 'jspdf';
 import { getAuth } from 'firebase-admin/auth';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import 'dotenv/config';
@@ -1467,7 +1468,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
 
-  if (!['TEXT', 'TEMPLATE', 'LINK'].includes(format) || !['TRANSACTIONAL', 'MARKETING'].includes(category) ||
+  if (!['TEXT', 'TEMPLATE', 'LINK', 'PDF'].includes(format) || !['TRANSACTIONAL', 'MARKETING'].includes(category) ||
       !['en', 'ta', 'bilingual'].includes(language)) {
     res.status(400).json({ error: 'Unsupported WhatsApp receipt format, category, or language.' });
     return;
@@ -1479,7 +1480,14 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
 
-  if (!serverWhatsAppState.mockMode && (format === 'TEMPLATE' || !within24hWindow) && !templateName) {
+  const documentTemplate = format === 'PDF' && within24hWindow !== true
+    ? process.env.WHATSAPP_PDF_RECEIPT_TEMPLATE?.trim() : undefined;
+  if (format === 'PDF' && (!messageBody.trim() || (within24hWindow !== true &&
+      !serverWhatsAppState.mockMode && !isMetaTemplateName(documentTemplate)))) {
+    res.status(422).json({ error: 'A PDF receipt needs receipt text and an approved document template outside the customer service window.' });
+    return;
+  }
+  if (!serverWhatsAppState.mockMode && format !== 'PDF' && (format === 'TEMPLATE' || within24hWindow !== true) && !templateName) {
     res.status(400).json({ error: 'An approved Meta template is required outside the customer service window.' });
     return;
   }
@@ -1505,7 +1513,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     branchId: scope, recipientPhone, purpose, category, format, language, messageBody,
     ...(typeof billId === 'string' ? { billId } : {}),
     ...(typeof billNumber === 'string' ? { billNumber } : {}),
-    ...(templateName ? { templateName } : {}),
+    ...(documentTemplate ? { templateName: documentTemplate } : templateName && format !== 'PDF' ? { templateName } : {}),
     consentVerified: true, within24hWindow: within24hWindow === true,
     createdByUid: uid, createdByRole: role,
   } as Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>;
@@ -1584,12 +1592,52 @@ app.get('/api/integrations/whatsapp/messages/:id', async (req: Request, res: Res
   res.json({ message: msg });
 });
 
+function isMetaTemplateName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_]{1,128}$/.test(value);
+}
+
+function makePosReceiptPdf(body: string) {
+  // The embedded PDF font is Latin. The POS supplies the English receipt text for PDFs.
+  const printable = body.replaceAll('₹', 'Rs. ').replace(/[–—]/g, '-').replace(/[^\x20-\x7E\n\r]/g, '');
+  const pdf = new jsPDF({ unit: 'mm', format: 'a5' });
+  pdf.setFontSize(11);
+  const lines: string[] = pdf.splitTextToSize(printable, 124);
+  for (let first = 0; first < lines.length; first += 36) {
+    if (first > 0) pdf.addPage();
+    pdf.text(lines.slice(first, first + 36), 12, 14, { lineHeightFactor: 1.18 });
+  }
+  return pdf.output('arraybuffer');
+}
+
+async function uploadPosReceiptPdf(record: DurableWhatsAppOutboxRecord, credentials: NonNullable<ReturnType<typeof getPosMetaCredentials>>) {
+  const filename = 'Paanagam-receipt.pdf';
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('file', new Blob([makePosReceiptPdf(record.messageBody)], { type: 'application/pdf' }), filename);
+  const response = await fetch(`${credentials.base}/${credentials.phoneId}/media`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${credentials.token}` }, body: form,
+  });
+  const data = await response.json().catch(() => null) as { id?: string } | null;
+  if (!response.ok || !/^\d+$/.test(data?.id ?? '')) throw Error('PDF upload failed');
+  return { id: data!.id!, filename };
+}
+
 async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
   const credentials = getPosMetaCredentials();
   if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
   const useTemplate = record.format === 'TEMPLATE' || !record.within24hWindow;
-  if (record.format === 'PDF' || (useTemplate && !record.templateName)) {
-    return { ok: false, statusCode: 422, errorMessage: 'This receipt needs a supported Meta template or document configuration.' };
+  if (useTemplate && !isMetaTemplateName(record.templateName)) {
+    return { ok: false, statusCode: 422, errorMessage: 'An approved Meta template is required.' };
+  }
+  let document: Awaited<ReturnType<typeof uploadPosReceiptPdf>> | undefined;
+  if (record.format === 'PDF') {
+    try {
+      document = await uploadPosReceiptPdf(record, credentials);
+    } catch {
+      // A media upload cannot send a message. Explicit retry is safe before dispatch begins.
+      return { ok: false, statusCode: 502, errorMessage: 'Meta receipt PDF upload failed before message dispatch.' };
+    }
   }
   const payload = {
     messaging_product: 'whatsapp',
@@ -1597,8 +1645,12 @@ async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
     biz_opaque_callback_data: record.id,
     ...(useTemplate ? {
       type: 'template',
-      template: { name: record.templateName, language: { code: record.language === 'ta' ? 'ta' : 'en' } },
-    } : { type: 'text', text: { body: record.messageBody } }),
+      template: {
+        name: record.templateName,
+        language: { code: record.language === 'ta' ? 'ta' : 'en' },
+        ...(document && { components: [{ type: 'header', parameters: [{ type: 'document', document }] }] }),
+      },
+    } : document ? { type: 'document', document } : { type: 'text', text: { body: record.messageBody } }),
   };
   try {
     const response = await fetch(`${credentials.base}/${credentials.phoneId}/messages`, {
@@ -3760,15 +3812,21 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     return;
   }
 
+  const expectedPhone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+  const expectedWaba = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
+  if (!expectedPhone || !expectedWaba || !firestoreOutboxRepo) {
+    return res.status(503).json({ error: 'POS webhook sender or durable outbox is unavailable.' });
+  }
+
   const entries = Array.isArray((req.body as { entry?: unknown[] })?.entry)
     ? ((req.body as { entry: Record<string, unknown>[] }).entry)
     : [];
   for (const entry of entries) {
+    if (!entry || entry.id !== expectedWaba) continue;
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
       const value = change.value as { metadata?: { phone_number_id?: string }; statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[] } | undefined;
-      const expectedPhone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
-      if (expectedPhone && value?.metadata?.phone_number_id !== expectedPhone) continue;
+      if (value?.metadata?.phone_number_id !== expectedPhone) continue;
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
         if (typeof st.id !== 'string' || !st.id || st.id.length > 512 || typeof st.status !== 'string') continue;

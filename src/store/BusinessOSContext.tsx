@@ -4288,7 +4288,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       purpose: 'pos_receipt',
     });
 
-    const messageBody = formatWhatsAppReceiptText(sale, language);
+    const messageBody = formatWhatsAppReceiptText(sale, format === 'PDF' ? 'en' : language);
     const now = new Date().toISOString();
 
     if (!whatsappConfig.enabled) {
