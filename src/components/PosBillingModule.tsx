@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -109,6 +109,7 @@ export const PosBillingModule: React.FC = () => {
   const [selectedSubs, setSelectedSubs] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const checkoutInFlight = useRef(false);
 
   // Returns & Refunds Modal
   const [showRefundModal, setShowRefundModal] = useState(false);
@@ -469,6 +470,7 @@ export const PosBillingModule: React.FC = () => {
   };
 
   const handleCompleteSale = async (opts?: { forceCash?: boolean; autoPrint?: boolean }) => {
+    if (checkoutInFlight.current) return;
     if (!isShiftOpen) {
       setError('Shift check failed: An active cashier shift must be opened before billing.');
       setShowOpenShiftModal(true);
@@ -478,9 +480,11 @@ export const PosBillingModule: React.FC = () => {
       setError('Add at least one menu item before billing.');
       return;
     }
+    checkoutInFlight.current = true;
     setError('');
     setSubmitting(true);
 
+    try {
     const isQuickCash = Boolean(opts?.forceCash);
     if (isQuickCash) {
       setPaymentMode('CASH');
@@ -511,8 +515,6 @@ export const PosBillingModule: React.FC = () => {
       splits,
       txId,
     });
-    setSubmitting(false);
-
     if (!res.ok || !res.sale) {
       setError(res.error || 'Could not complete sale.');
       return;
@@ -526,6 +528,12 @@ export const PosBillingModule: React.FC = () => {
     setDiscountPercent(0);
     if (opts?.autoPrint || receiptPrinterConfig.autoPrintOnSale) {
       handlePrintReceipt(res.sale);
+    }
+    } catch {
+      setError('Checkout or receipt action did not finish. Review bill history and pending transactions before attempting another payment.');
+    } finally {
+      checkoutInFlight.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -581,7 +589,6 @@ export const PosBillingModule: React.FC = () => {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')}</body></html>`;
-    document.body.appendChild(iframe);
     iframe.onload = () => {
       try {
         iframe.contentWindow?.focus();
@@ -590,6 +597,7 @@ export const PosBillingModule: React.FC = () => {
         setTimeout(() => iframe.remove(), 1500);
       }
     };
+    document.body.appendChild(iframe);
   };
 
   const handleDownloadPdf = async (sale: Sale) => {
