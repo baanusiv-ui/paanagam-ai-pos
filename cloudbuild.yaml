@@ -8,11 +8,15 @@ substitutions:
   _REPOSITORY: paanagam-services
   _PAANAGAM_INTELLIGENCE_URL: ""
   _PRODUCTION_APP_URL: ""
+  # Supply the approved, restricted Firebase browser key at build submission.
+  _VITE_FIREBASE_WEB_API_KEY: ""
 
 steps:
   - name: "gcr.io/cloud-builders/docker"
     args:
       - "build"
+      - "--build-arg"
+      - "VITE_FIREBASE_WEB_API_KEY=${_VITE_FIREBASE_WEB_API_KEY}"
       - "-t"
       - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
       - "."
