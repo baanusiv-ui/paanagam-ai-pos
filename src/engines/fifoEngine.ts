@@ -21,6 +21,11 @@ export function isBatchExpired(
   if (batch.status === 'EXPIRED') return true;
   if (!batch.expiryDate || !batch.expiryDate.trim()) return false;
   const expiryDay = batch.expiryDate.trim().slice(0, 10);
+  const parsedExpiry = new Date(expiryDay + 'T00:00:00.000Z');
+  // A malformed expiry must not make perishable stock eligible.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDay) ||
+      !Number.isFinite(parsedExpiry.getTime()) ||
+      parsedExpiry.toISOString().slice(0, 10) !== expiryDay) return true;
   const refDay = getReferenceDateDay(referenceDateIso);
   return expiryDay < refDay;
 }
@@ -38,7 +43,7 @@ export function isBatchEligibleForConsumption(
 ): boolean {
   if (batch.branchId !== branchId) return false;
   const qty = batch.remainingQty ?? batch.qtyAvailable ?? 0;
-  if (qty <= 0) return false;
+  if (!Number.isFinite(qty) || qty <= 0) return false;
   const status = batch.status || 'ACTIVE';
   if (status !== 'ACTIVE') return false;
   if (isBatchExpired(batch, referenceDateIso)) return false;
@@ -92,9 +97,17 @@ export function consumeIngredientFIFO(
   totalCostPaise: number;
   shortfallQty: number;
 } {
+  if (!Number.isFinite(qtyNeeded) || qtyNeeded < 0) throw Error('Invalid FIFO consumption quantity.');
   const eligible = batches.filter(
     (b) => b.ingredientId === ingredientId && isBatchEligibleForConsumption(b, branchId, referenceDateIso)
   );
+  const batchIds = new Set<string>();
+  const duplicateIds = new Set<string>();
+  for (const b of batches) {
+    if (batchIds.has(b.id)) duplicateIds.add(b.id);
+    batchIds.add(b.id);
+  }
+  if (eligible.some(b => duplicateIds.has(b.id))) throw Error('Duplicate FIFO batch identity.');
   const candidates = sortBatchesForConsumption(eligible, useFefo);
 
   let remainingToTake = qtyNeeded;
@@ -105,6 +118,7 @@ export function consumeIngredientFIFO(
   for (const batch of candidates) {
     if (remainingToTake <= 0) break;
     const take = Number(Math.min(batch.remainingQty, remainingToTake).toFixed(6));
+    if (take <= 0) continue;
     const isFullDepletion = Math.abs(batch.remainingQty - take) < 1e-6;
 
     let costPaise: number;
@@ -118,6 +132,13 @@ export function consumeIngredientFIFO(
       costPaise = Math.round(take * batch.unitCostPaise);
     }
 
+    if (!Number.isSafeInteger(costPaise) || costPaise < 0 ||
+        !Number.isSafeInteger(totalCostPaise + costPaise) ||
+        (batch.remainingInvoiceValuePaise !== undefined &&
+          (!Number.isSafeInteger(batch.remainingInvoiceValuePaise) ||
+            batch.remainingInvoiceValuePaise < costPaise))) {
+      throw Error('Unreconciled FIFO batch cost or remaining invoice value.');
+    }
     consumedMap.set(batch.id, { qtyUsed: take, costPaise });
     totalCostPaise += costPaise;
     remainingToTake = Math.max(0, Number((remainingToTake - take).toFixed(6)));
