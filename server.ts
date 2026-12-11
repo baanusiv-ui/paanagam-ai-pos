@@ -3662,7 +3662,7 @@ function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFun
 
   const ts = Number(timestampStr);
   const nowSec = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > 300) {
+  if (!Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > 300) {
     res.status(401).json({ error: 'HMAC timestamp expired or invalid.' });
     return;
   }
@@ -3674,8 +3674,6 @@ function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFun
     res.status(401).json({ error: 'HMAC nonce replay detected.' });
     return;
   }
-  intelligenceExportNonceCache.set(nonce, nowSec + 300);
-
   const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
   const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
   const canonical = `${timestampStr}.${nonce}.${keyId}.${tenantScope}.${req.method.toUpperCase()}.${req.originalUrl}.${bodyHash}`;
@@ -3688,6 +3686,8 @@ function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFun
     return;
   }
 
+  // Only authenticated requests may reserve a nonce, for the entire timestamp validity window.
+  intelligenceExportNonceCache.set(nonce, ts + 300);
   next();
 }
 
@@ -3775,39 +3775,15 @@ app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (
   });
 });
 
-app.get('/api/v1/intelligence-export/sales', verifyIntelligenceExportHmac, (req: Request, res: Response) => {
-  const from = String(req.query.from || '').trim();
-  const to = String(req.query.to || '').trim();
-  res.json({
-    orgId: 'paanagam-cafe',
-    outletId: 'valayapatty-namakkal',
-    currency: 'INR',
-    monetaryUnit: 'integer_paise',
-    from: from || null,
-    to: to || null,
-    summary: {
-      grossSalesPaise: 0,
-      discountsPaise: 0,
-      refundsPaise: 0,
-      netSalesPaise: 0,
-      transactionCount: 0,
-      channelSplit: {},
-      paymentMethods: {},
-      hourlySales: [],
-    },
-  });
+// Never represent an unwired authoritative export as real zero sales or empty stock.
+app.get('/api/v1/intelligence-export/sales', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(503).json({ status: 'unavailable', error: 'Authoritative sales export is not connected.', dataset: 'sales' });
 });
 
 app.get('/api/v1/intelligence-export/inventory', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
-  res.json({
-    orgId: 'paanagam-cafe',
-    outletId: 'valayapatty-namakkal',
-    currency: 'INR',
-    monetaryUnit: 'integer_paise',
-    ingredients: [],
-    closingStock: [],
-    wastage: [],
-  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(503).json({ status: 'unavailable', error: 'Authoritative inventory export is not connected.', dataset: 'inventory' });
 });
 
 // =====================================================================
