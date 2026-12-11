@@ -5143,36 +5143,50 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     syncedSopRecipes,
   ]);
 
-  // Poll inbound orders routed via Paanagam Intelligence
+  // Poll only for authorized order reviewers; discard responses from a previous session.
   useEffect(() => {
-    if (sharedRehearsal || !sessionUser) return;
+    if (sharedRehearsal || !sessionUser || !canReviewIncomingOrders(sessionUser.role)) return;
+    const controller = new AbortController();
+    let busy = false;
     const fetchInbound = async () => {
+      if (busy || controller.signal.aborted) return;
+      busy = true;
       try {
         const resp = await fetch('/api/intelligence/orders/inbound', {
+          signal: controller.signal,
           headers: getApiAuthHeaders({
             'x-paanagam-role': sessionUser.role,
           }),
         });
         if (resp.ok) {
           const data = await resp.json();
+          if (controller.signal.aborted) return;
           if (Array.isArray(data.orders) && data.orders.length > 0) {
             setOnlineOrderRequests((prev) => {
-              const prevIds = new Set(prev.map((o) => o.websiteOrderId || o.externalOrderId || o.id));
-              const incoming = data.orders.filter(
-                (o: OnlineOrderRequest) => !prevIds.has(o.websiteOrderId || o.externalOrderId || o.id)
-              );
-              if (incoming.length === 0) return prev;
-              return [...incoming, ...prev];
+              if (controller.signal.aborted) return prev;
+              const key = (o: OnlineOrderRequest) => JSON.stringify([o.channel, o.websiteOrderId || o.externalOrderId || o.id]);
+              const seen = new Set(prev.map(key));
+              const incoming = data.orders.filter((o: OnlineOrderRequest) => {
+                if (!o || !o.id || !o.branchId || seen.has(key(o))) return false;
+                seen.add(key(o));
+                return true;
+              });
+              return incoming.length ? [...incoming, ...prev] : prev;
             });
           }
         }
       } catch {
-        // offline
+        // Offline or session changed.
+      } finally {
+        busy = false;
       }
     };
-    fetchInbound();
+    void fetchInbound();
     const interval = setInterval(fetchInbound, 20_000);
-    return () => clearInterval(interval);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [sessionUser]);
 
   // Non-Destructive SOP Version Proposals & Staff Training
@@ -5728,7 +5742,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     }
 
-    const pendingOnline = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
+    const pendingOnline = sessionUser && canReviewIncomingOrders(sessionUser.role)
+      ? onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW' &&
+          (effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) === 'ALL' ||
+            o.branchId === effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId))).length
+      : 0;
     if (pendingOnline > 0) {
       list.push({
         id: 'alt_online_orders',
@@ -5772,6 +5790,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     onlineOrderRequests,
     intelligenceSyncQueue,
     selectedBranchId,
+    sessionUser,
     acknowledgedAlertIds,
     resolvedAlertIds,
   ]);
