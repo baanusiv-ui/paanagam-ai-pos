@@ -39,6 +39,28 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  it('exposes incoming orders with the canonical cashier review status and preserves the legacy acknowledgement', async () => {
+    const auth = await fetch(baseUrl + '/api/auth/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ demoRole: 'OWNER', demoUid: 'inbound_order_test_owner', branchId: 'branch_valayapatty' }),
+    });
+    expect(auth.status).toBe(200);
+    const { token } = await auth.json() as { token: string };
+    const externalOrderId = 'inbox-status-' + Date.now();
+    const path = baseUrl + '/api/intelligence/orders/inbound';
+    const order = { externalOrderId, customerPhone: 'synthetic-customer', items: [{ productId: 'test-product', qty: 1 }], totalPaise: 1000, branchId: 'branch_valayapatty' };
+    const response = await fetch(path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(order),
+    });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ status: 'PENDING_POS_REVIEW' });
+    const inbox = await fetch(path, { headers: { Authorization: 'Bearer ' + cashierTokenBranchA } });
+    expect(inbox.status).toBe(200);
+    const { orders } = await inbox.json() as { orders: Array<{ externalOrderId: string; status: string }> };
+    expect(orders.find(o => o.externalOrderId === externalOrderId)).toMatchObject({ status: 'PENDING_REVIEW' });
+    expect((await fetch(path)).status).toBe(401);
+  });
+
   it('verifies POS Meta permissions for management and denies unauthorized status requests', async () => {
     const auth = await fetch(baseUrl + '/api/auth/session', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
