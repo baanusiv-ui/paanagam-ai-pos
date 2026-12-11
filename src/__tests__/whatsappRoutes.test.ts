@@ -61,6 +61,31 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     expect((await fetch(path)).status).toBe(401);
   });
 
+  it('rejects changes to the deployment-managed WhatsApp sender before applying preferences', async () => {
+    const auth = await fetch(baseUrl + '/api/auth/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ demoRole: 'OWNER', demoUid: 'sender_config_test_owner', branchId: 'branch_valayapatty' }),
+    });
+    expect(auth.status).toBe(200);
+    const { token } = await auth.json() as { token: string };
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const path = baseUrl + '/api/integrations/whatsapp/config';
+    const before = { displayNumber: serverWhatsAppState.displayNumber, enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode };
+    const result = await fetch(path, {
+      method: 'POST', headers, body: JSON.stringify({ displayNumber: '000', enabled: !before.enabled, mockMode: !before.mockMode }),
+    });
+    expect(result.status).toBe(400);
+    expect(serverWhatsAppState).toMatchObject(before);
+    expect((await fetch(path, {
+      method: 'POST', headers, body: JSON.stringify({ displayNumber: before.displayNumber.replace(/\D/g, '') }),
+    })).status).toBe(200);
+    expect(serverWhatsAppState.displayNumber).toBe(before.displayNumber);
+    expect((await fetch(path, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + cashierTokenBranchA, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayNumber: before.displayNumber }),
+    })).status).toBe(403);
+  });
+
   it('verifies POS Meta permissions for management and denies unauthorized status requests', async () => {
     const auth = await fetch(baseUrl + '/api/auth/session', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
