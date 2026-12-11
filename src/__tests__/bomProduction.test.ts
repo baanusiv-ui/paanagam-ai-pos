@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildPosStockMovementsWastage } from '../engines/intelligenceTelemetryEngine';
 import {
   buildJournalEntriesForSaleCancellation,
   buildJournalEntryForProductionBatch,
@@ -524,5 +525,22 @@ describe('FIFO lot integrity', () => {
     expect(b.updatedBatches[0]).toMatchObject({ remainingQty: 0, remainingInvoiceValuePaise: 0 });
     expect(lot.remainingQty).toBe(10);
     expect(() => consume([{ ...lot, remainingInvoiceValuePaise: 50 }], 1)).toThrow(/Unreconciled FIFO/);
+  });
+});
+
+describe('Stock movement analytics integrity', () => {
+  it('keeps outlets separate and never invents stock baseline quantities', () => {
+    const movement = SEED_STOCK_MOVEMENTS[0];
+    const waste = SEED_WASTAGE_RECORDS[0];
+    const rows = buildPosStockMovementsWastage([
+      { ...movement, branchId: 'b1', ingredientId: 'i', qtyDeltaBase: -3 },
+      { ...movement, id: 'second', branchId: 'b2', ingredientId: 'i', qtyDeltaBase: 8 },
+    ], [{ ...waste, branchId: 'b1', ingredientId: 'i', qtyBase: 3 }], 'ALL');
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r => r.branchId === 'b1')).toMatchObject({
+      openingQty: null, closingQty: null, reorderThreshold: null,
+      stockBaselineStatus: 'UNVERIFIED', netMovementQty: -3, dailyWastageQty: 3,
+    });
+    expect(rows.find(r => r.branchId === 'b2')).toMatchObject({ netMovementQty: 8, dailyWastageQty: 0 });
   });
 });
