@@ -382,7 +382,7 @@ describe('Real-Time Automatic Analysis Synchronization & 101 SOP Matching', () =
   it('computes accurate metrics across all 6 business analysis categories', () => {
     const sales = buildSalesAnalysisSummary(sampleSales, sampleReturns, 'branch_1');
     expect(sales.billCount).toBe(1); // excludes REFUNDED
-    expect(sales.grossSalesPaise).toBe(36000);
+    expect(sales.grossSalesPaise).toBe(34000); // Pre-discount subtotal; do not add discount again.
     expect(sales.discountPaise).toBe(2000);
     expect(sales.netSalesPaise).toBe(32000);
     expect(sales.refundsPaise).toBe(6000);
