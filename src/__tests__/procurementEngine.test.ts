@@ -12,6 +12,13 @@ describe('Procurement validation',()=>{
   expect(()=>createPurchaseDraft({...params,items:[...params.items,...params.items]})).toThrow();
   expect(()=>createPurchaseDraft({...params,items:[{...params.items[0],qty:0}]})).toThrow();
  });
+ it('rejects orders which cannot be received at the supported storage-unit precision',()=>{
+  const line=params.items[0];
+  expect(()=>createPurchaseDraft({...params,items:[{...line,qty:1.0000001}]})).toThrow(/six decimal/);
+  expect(()=>createPurchaseDraft({...params,items:[{...line,qty:0.0000001,unitCostPaise:10000000}]})).toThrow(/six decimal/);
+  expect(()=>createPurchaseDraft({...params,items:[{...line,qty:0.000001,unitCostPaise:1e12}]})).toThrow(/unit cost/);
+  expect(createPurchaseDraft({...params,items:[{...line,qty:1.123456,unitCostPaise:100}]}).items[0].qty).toBe(1.123456);
+ });
  it('requires independent authorized approval and protects branch and state',()=>{
   const po=createPurchaseDraft(params),buyer={uid:'buyer',role:'PURCHASE_MANAGER' as const,branchId:'b'},manager={uid:'mgr',role:'BRANCH_MANAGER' as const,branchId:'b'};
   const submitted=transitionPurchase(po,'SUBMITTED',buyer,now);
