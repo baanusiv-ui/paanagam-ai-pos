@@ -14,6 +14,15 @@ describe('Refund drawer attribution',()=>{
  expect(()=>validateDrawerAttributions('b',[refund],[shift],[row,row])).toThrow();
  expect(()=>validateDrawerAttributions('b',[refund],[shift],[{...row,cashPaise:105}])).toThrow();
  });
+ it('rejects stored attribution before the refund and contradictory shift lifecycle dates',()=>{
+ const row=planDrawerAttribution(actor,refund,shift,'fixture',now);
+ expect(()=>validateDrawerAttributions('b',[refund],[shift],[{...row,reviewedAt:shift.openedAt}])).toThrow();
+ expect(()=>validateDrawerAttributions('b',[refund],[shift],[{...row,evidenceRef:'x'.repeat(101)}])).toThrow();
+ expect(()=>planDrawerAttribution(actor,refund,{...shift,closedAt:now},'fixture',now)).toThrow();
+ expect(()=>planDrawerAttribution(actor,refund,{...shift,status:'CLOSED',closedAt:shift.openedAt},'fixture',now)).toThrow();
+ expect(()=>drawerReview({...shift,openingCashPaise:NaN},[],[],[])).toThrow();
+ expect(()=>drawerReview({...shift,openingCashPaise:-1},[],[],[])).toThrow();
+ });
  it('rejects cross-outlet, self review and a shift outside the payout time window',()=>{
  expect(()=>planDrawerAttribution({...actor,uid:'refund-manager'},refund,shift,'fixture',now)).toThrow();
  expect(()=>planDrawerAttribution({...actor,uid:'c'},refund,shift,'fixture',now)).toThrow();
