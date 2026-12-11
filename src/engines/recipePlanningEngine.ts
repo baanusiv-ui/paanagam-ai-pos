@@ -12,6 +12,10 @@ export function calculateRecipePlan(p:RecipePlanInput) {
  if(!Number.isInteger(servings)||servings<=0||servings>100000||!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0)throw Error('Valid recipe yield and 1–100000 servings required.');
  if(!Number.isSafeInteger(p.netSellingPricePaise)||p.netSellingPricePaise<0)throw Error('Invalid net selling price.');
  if(!['DINE_IN','TAKEAWAY','ONLINE'].includes(orderType))throw Error('Unsupported preparation channel.');
+ if(!['SMALL','REGULAR','LARGE'].includes(sizeVariant))throw Error('Unsupported recipe size.');
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day+'T00:00:00Z'))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day)throw Error('Valid planning date required.');
+ const eligibleLots=batches.filter(b=>isBatchEligibleForConsumption(b,branchId,day));
+ if(new Set(eligibleLots.map(b=>b.id)).size!==eligibleLots.length)throw Error('Duplicate eligible stock lot.');
  const factor=servings/recipe.yieldPortions,size=recipe.sizeVariantMultipliers?.[sizeVariant]??1;
  if(!Number.isFinite(size)||size<=0)throw Error('Invalid size multiplier.');
  const lines=[...recipe.ingredients.filter(l=>(includeOptional||!l.isOptional)&&(!l.sizeVariant||l.sizeVariant===sizeVariant)&&(!l.orderTypes||l.orderTypes.includes(orderType))),...(recipe.orderTypePackaging?.[orderType]??[])];
@@ -28,14 +32,17 @@ export function calculateRecipePlan(p:RecipePlanInput) {
   const gross=net/losses.reduce((f,v)=>f*(1-v/100),1);
   if(!Number.isFinite(gross)||gross<=0)throw Error('Invalid scaled quantity.');
   const current=grouped.get(ing.id);
-  const stock=batches.filter(b=>b.ingredientId===ing.id&&isBatchEligibleForConsumption(b,branchId,day)).reduce((s,b)=>s+b.remainingQty,0);
+  const stock=eligibleLots.filter(b=>b.ingredientId===ing.id).reduce((s,b)=>s+b.remainingQty,0);
+  if(!Number.isFinite(stock)||!Number.isFinite((current?.netQty??0)+net)||!Number.isFinite((current?.grossQty??0)+gross))throw Error('Recipe planning quantity exceeds supported range.');
   grouped.set(ing.id,{ingredientId:ing.id,name:ing.name,unit,netQty:(current?.netQty??0)+net,grossQty:(current?.grossQty??0)+gross,stock,semiFinished:!!(l.semiFinishedRecipeId||ing.semiFinishedRecipeId||l.lineType==='SEMI_FINISHED'||l.roleInRecipe==='SEMI_FINISHED')||!!current?.semiFinished});
  }
  const rows=[...grouped.values()].map(r=>({...r,netQty:round(r.netQty),grossQty:round(r.grossQty),stock:round(r.stock),shortage:round(Math.max(0,r.grossQty-r.stock))}));
  const cost=calculateMultiLevelRecipeCosting({...p,referenceDateIso:day});
- const complete=cost.isFullyCosted&&Number.isFinite(cost.totalBatchCostPaise)&&cost.totalBatchCostPaise>=0;
- const totalCostPaise=complete?Math.round(cost.totalBatchCostPaise*factor):null;
+ const scaledCost=Math.round(cost.totalBatchCostPaise*factor);
+ const complete=cost.isFullyCosted&&Number.isFinite(cost.totalBatchCostPaise)&&cost.totalBatchCostPaise>=0&&Number.isSafeInteger(scaledCost);
+ const totalCostPaise=complete?scaledCost:null;
  const revenuePaise=p.netSellingPricePaise>0?p.netSellingPricePaise*servings:null;
+ if(revenuePaise!==null&&!Number.isSafeInteger(revenuePaise))throw Error('Planned revenue exceeds supported monetary range.');
  const grossProfitPaise=totalCostPaise!==null&&revenuePaise!==null?revenuePaise-totalCostPaise:null;
  return {factor,rows,cost,complete,totalCostPaise,revenuePaise,grossProfitPaise};
 }
