@@ -31,7 +31,7 @@ jobs:
       - name: Scan browser assets for private credentials
         run: node scripts/check-public-artifacts.mjs dist/assets
       - name: Run Firebase Auth and Firestore Emulator Integration Tests
-        run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only auth,firestore "npm test"
+        run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
 
   browser-storage:
     # Playwright 1.56.1 does not support the Ubuntu 26.04 hosted image.
