@@ -42,6 +42,8 @@ jobs:
 
       - name: Production build
         run: npm run build
+        env:
+          VITE_FIREBASE_WEB_API_KEY: synthetic-ci-firebase-browser-key
 
       - name: Whitespace validation
         run: git diff --check HEAD^ HEAD

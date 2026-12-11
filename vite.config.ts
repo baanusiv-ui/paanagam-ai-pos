@@ -5,8 +5,11 @@ import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const browserKey = loadEnv(mode, process.cwd(), 'VITE_FIREBASE_WEB_API_KEY').VITE_FIREBASE_WEB_API_KEY?.trim();
+  if (command === 'build' && !browserKey) {
+    throw new Error('VITE_FIREBASE_WEB_API_KEY is required for a browser build.');
+  }
   const firebaseConfigPath = path.resolve('firebase-applet-config.json');
   return {
     plugins: [

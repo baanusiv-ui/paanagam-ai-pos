@@ -51,3 +51,9 @@ gcloud run services describe $service --project $project --region $region --form
 ```
 
 [Configure Cloud Run service identity](https://cloud.google.com/run/docs/configuring/services/service-identity) · [Cloud Run traffic and rollbacks](https://cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration)
+
+## Production candidate verification
+
+The zero-traffic production candidate served the replacement key, and the prior revision remained ready at 100% traffic. A temporary, separately approved Cloud Run tag served a read-only probe using the same browser key. The approved production POS account completed Google sign-in, forced token refresh, a server read on the named Firestore database and signed-out read rejection. A separate denied HTTPS origin returned HTTP 403 from Identity Toolkit and Secure Token. The temporary referrer and Auth domain were removed, and the tag was restored to the original zero-traffic candidate. The production census still contained all 16 documents.
+
+Browser builds now require VITE_FIREBASE_WEB_API_KEY. CI uses a synthetic value to validate the build and scan generated assets. Real deployment contexts must provide their deployment-managed browser key. The earlier reachable-history finding remains subject to the unchanged Gitleaks check and separate history authorization.

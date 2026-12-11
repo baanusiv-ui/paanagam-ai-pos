@@ -24,6 +24,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+        env:
+          VITE_FIREBASE_WEB_API_KEY: synthetic-ci-firebase-browser-key
       - name: Scan browser assets for private credentials
         run: node scripts/check-public-artifacts.mjs dist/assets
       - name: Run Firebase Auth and Firestore Emulator Integration Tests
