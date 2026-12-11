@@ -112,6 +112,17 @@ export function calculatePosTotals(
   };
 }
 
+/** Parse cashier-entered INR exactly, without rounding or accepting scientific notation. */
+export function parseTenderRupees(value: string): number {
+  const cleaned = value.trim();
+  if (!cleaned) return 0;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) throw Error('Enter a nonnegative rupee amount with at most two decimal places.');
+  const [whole, fraction = ''] = cleaned.split('.');
+  const amount = BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, '0'));
+  if (amount > BigInt(Number.MAX_SAFE_INTEGER)) throw Error('Payment amount exceeds supported range.');
+  return Number(amount);
+}
+
 export function validateSplitPayments(
   totalPaise: number,
   splits: PaymentSplit[],
