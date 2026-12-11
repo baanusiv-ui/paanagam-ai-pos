@@ -1,6 +1,6 @@
 # POS Firestore migration readiness
 
-The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. Read-only preflight on December 11, 2026 verified the named Enterprise Native database, authenticated document reads, and the active rules release. The deployed rules differ from the reviewed branch. The repository Firebase configuration points to the default database used by local tests. Review an explicitly named rules target before any authorized deployment.
+The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. Read-only preflight on December 11, 2026 verified the named Enterprise Native database, authenticated document reads, and the active rules release. The deployed rules differ from the reviewed branch. The default Firebase configuration remains dedicated to local emulator testing. The proposed named rules target is in `firebase.named.json`. See the [opening approval checklist](firebase-opening-approval.md) for production readiness.
 
 ## Resolve production preflight gates
 
