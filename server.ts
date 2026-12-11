@@ -2552,7 +2552,8 @@ app.post('/api/intelligence/orders/inbound', (req: Request, res: Response) => {
     branchId,
     items,
     totalPaise: Number(totalPaise || 0),
-    status: 'PENDING_POS_REVIEW',
+    // The inbox uses the POS domain status; keep the legacy POST acknowledgement unchanged.
+    status: 'PENDING_REVIEW',
     createdAt: new Date().toISOString(),
   };
   serverIntelligenceState.inboundOrders.unshift(newOrder);
