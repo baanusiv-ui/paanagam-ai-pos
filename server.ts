@@ -3764,6 +3764,7 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
 });
 
 app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     status: 'ok',
     service: 'paanagam-ai-pos',
@@ -3772,6 +3773,8 @@ app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     monetaryUnit: 'integer_paise',
+    readOnly: true,
+    salesExport: { status: 'unavailable', authoritative: false },
   });
 });
 
