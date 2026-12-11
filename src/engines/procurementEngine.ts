@@ -28,6 +28,9 @@ export function createPurchaseDraft(params:{id:string;poNumber:string;branchId:s
     const unit=normalizeUnit(ing.storageUnit||ing.unit);
     if (i.unit && i.unit!==unit) throw Error('Order quantities and rates must use the storage unit.');
     if (!Number.isFinite(i.qty)||i.qty<=0||!Number.isFinite(i.unitCostPaise)||i.unitCostPaise<=0) throw Error('Quantity and cost must be positive.');
+    // Match the GRN engine's six-decimal storage-unit precision so a PO can be fully received.
+    if (i.qty !== Number(i.qty.toFixed(6))) throw Error('Order quantity supports at most six decimal places in the storage unit.');
+    if (!Number.isSafeInteger(Math.round(i.unitCostPaise*10000))) throw Error('Invalid unit cost precision or range.');
     if (!Number.isSafeInteger(Math.round(i.qty*i.unitCostPaise))||Math.round(i.qty*i.unitCostPaise)<=0) throw Error('Invalid order amount.');
     return {ingredientId:i.ingredientId,qty:i.qty,unitCostPaise:i.unitCostPaise,unit,receivedQty:0};
   });
