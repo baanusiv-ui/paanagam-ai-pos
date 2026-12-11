@@ -6,6 +6,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 COPY . .
+ARG VITE_FIREBASE_WEB_API_KEY
 RUN npm run build
 
 FROM node:24-alpine AS runner
