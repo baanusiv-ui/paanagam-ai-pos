@@ -602,7 +602,7 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
   }
 }
 
-const PRODUCTION_POS_META_SENDER = { phoneId: '102421852745880', wabaId: '1712639070205380' };
+const PRODUCTION_POS_META_SENDER = { phoneId: '1538899789298059', wabaId: '1153607770460877' };
 
 function getConfiguredPosMetaSender() {
   const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
