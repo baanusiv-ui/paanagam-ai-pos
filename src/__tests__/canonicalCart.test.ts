@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {Product} from '../types/domain';
-import {validateCanonicalCart,calculatePosTotals,validateSplitPayments} from '../engines/posEngine';
+import {validateCanonicalCart,calculatePosTotals,validateSplitPayments,parseTenderRupees} from '../engines/posEngine';
 const p:Product={id:'p',sku:'p',barcode:'',name:'Item',tamilName:'',category:'Food',pricePaise:1000,taxRatePercent:5,taxInclusive:false,packagingCostPaise:0,description:'',allergens:[],isVeg:true,available:true,department:'KITCHEN',modifiers:[]};
 const line={product:{...p,pricePaise:1,taxRatePercent:0},qty:2,selectedModifiers:[]};
 describe('Canonical checkout validation',()=>{
@@ -34,5 +34,19 @@ describe('Settled tender conservation',()=>{
   expect(validateSplitPayments(1000,[],true)).toMatchObject({valid:true,paidPaise:0,paymentMethod:'CREDIT'});
   expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:400}],true).valid).toBe(true);
   expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:1100}],true).valid).toBe(false);
+ });
+});
+
+describe('Cashier tender entry',()=>{
+ it('parses rupees into exact integer paise without rounding',()=>{
+  expect(parseTenderRupees('')).toBe(0);
+  expect(parseTenderRupees(' 12.05 ')).toBe(1205);
+  expect(parseTenderRupees('0.29')).toBe(29);
+  expect(parseTenderRupees('50.5')).toBe(5050);
+ });
+ it('rejects ambiguous, negative, fractional-paise and unsafe amounts',()=>{
+  for(const value of ['-1','1e3','12.345','NaN','Infinity','1,000','90071992547410.00']){
+   expect(()=>parseTenderRupees(value)).toThrow();
+  }
  });
 });
