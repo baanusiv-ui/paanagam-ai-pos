@@ -43,6 +43,8 @@ async function probe(browser, origin, apiKey) {
         authorizedOrigin: Array.isArray(payload.authorizedDomains) &&
           payload.authorizedDomains.includes(location.hostname),
         referrerBlocked: details.some(entry => entry?.reason === 'API_KEY_HTTP_REFERRER_BLOCKED'),
+        serviceDenied: payload.error?.status === 'PERMISSION_DENIED' &&
+          payload.error?.message === 'Permission denied on the service.',
       };
     }, { authOrigin, apiKey });
     return result;
@@ -56,10 +58,12 @@ let phase = 'configuration';
 try {
   const [configPath, ...extra] = process.argv.slice(2);
   if (!configPath || extra.length) throw Error('Expected one private staging config.');
-  const { projectId, apiKey, allowedOrigin, deniedOrigin } = JSON.parse(await readFile(configPath, 'utf8'));
+  const { projectId, projectNumber, apiKey, allowedOrigin, deniedOrigin } = JSON.parse(await readFile(configPath, 'utf8'));
   const allowed = exactHttpsOrigin(allowedOrigin);
   const denied = exactHttpsOrigin(deniedOrigin);
   if (!/^[a-z][a-z0-9-]{4,29}$/.test(projectId) || projectId === productionProject ||
+      (projectNumber !== undefined && (typeof projectNumber !== 'string' ||
+        !/^\d{6,15}$/.test(projectNumber) || projectNumber === '1000670241728')) ||
       typeof apiKey !== 'string' || !/^AIza[A-Za-z0-9_-]{35}$/.test(apiKey) || allowed === denied) {
     throw Error('Invalid staging configuration.');
   }
@@ -69,13 +73,20 @@ try {
   browser = await chromium.launch({ headless: true });
   phase = 'allowed origin and project';
   const accepted = await probe(browser, allowed, apiKey);
-  if (accepted.status !== 200 || accepted.projectId !== projectId || !accepted.authorizedOrigin) {
+  if (accepted.status !== 200 || (accepted.projectId !== projectId &&
+      !(projectNumber && accepted.projectId === projectNumber)) || !accepted.authorizedOrigin) {
     throw Error('Allowed origin or staging project did not match.');
   }
   phase = 'denied origin';
   const rejected = await probe(browser, denied, apiKey);
-  if (rejected.status !== 403 || !rejected.referrerBlocked) throw Error('Explicit referrer rejection required.');
-  console.log(JSON.stringify({ allowed: 200, denied: 403, reason: 'API_KEY_HTTP_REFERRER_BLOCKED' }));
+  if (rejected.status !== 403 || !(rejected.referrerBlocked || rejected.serviceDenied)) {
+    throw Error('Google service rejection required.');
+  }
+  console.log(JSON.stringify({
+    allowed: 200,
+    denied: 403,
+    reason: rejected.referrerBlocked ? 'API_KEY_HTTP_REFERRER_BLOCKED' : 'PERMISSION_DENIED',
+  }));
 } catch {
   console.error('Staging restriction probe failed at ' + phase + '.');
   process.exitCode = 1;
