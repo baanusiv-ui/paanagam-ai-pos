@@ -1,6 +1,7 @@
 import http from 'http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { app, serverWhatsAppState } from '../../server';
+import { createHmac } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { app, firestoreOutboxRepo, serverWhatsAppState } from '../../server';
 
 describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
   let server: http.Server;
@@ -36,6 +37,143 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('verifies POS Meta permissions for management and denies unauthorized status requests', async () => {
+    const auth = await fetch(baseUrl + '/api/auth/session', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ demoRole: 'OWNER', demoUid: 'meta_test_owner', branchId: 'branch_valayapatty' }),
+    });
+    const { token } = await auth.json() as { token: string };
+    expect(auth.status).toBe(200);
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const path = '/api/integrations/whatsapp/status';
+    expect((await fetch(baseUrl + path)).status).toBe(401);
+    expect((await fetch(baseUrl + path, { headers: { Authorization: 'Bearer ' + cashierTokenBranchA } })).status).toBe(403);
+    expect((await fetch(baseUrl + '/api/intelligence/status', { headers })).status).toBe(200);
+    expect((await fetch(baseUrl + '/api/intelligence/status', { headers: { Authorization: 'Bearer ' + cashierTokenBranchA } })).status).toBe(403);
+
+    const previous = { mockMode: serverWhatsAppState.mockMode, tokenStatus: serverWhatsAppState.tokenStatus,
+      backendReachable: serverWhatsAppState.backendReachable, lastHealthCheckAt: serverWhatsAppState.lastHealthCheckAt };
+    serverWhatsAppState.mockMode = false;
+    vi.stubEnv('WHATSAPP_ACCESS_TOKEN', 'synthetic-token');
+    vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
+    vi.stubEnv('WHATSAPP_WABA_ID', '1002');
+    vi.stubEnv('META_APP_ID', '1003');
+    vi.stubEnv('META_APP_SECRET', 'synthetic-secret');
+    const real = globalThis.fetch;
+    let accepted = true;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+      const parsed = new URL(String(url));
+      if (parsed.hostname !== 'graph.facebook.com') return real(url, options);
+      expect(options?.method).toBeUndefined();
+      return Response.json(parsed.pathname.endsWith('/debug_token')
+        ? { data: { app_id: '1003', is_valid: accepted, scopes: ['whatsapp_business_management','whatsapp_business_messaging'] } }
+        : { data: [{ id: '1001' }] });
+    });
+    try {
+      const reconnect = baseUrl + '/api/integrations/whatsapp/reconnect';
+      expect((await fetch(reconnect, { method: 'POST', headers })).status).toBe(200);
+      const state = await (await fetch(baseUrl + path, { headers })).json();
+      expect(state).toMatchObject({ routingChannel: 'META_CLOUD_API', tokenStatus: 'VALID', readPermissionReady: true });
+      accepted = false;
+      expect((await fetch(reconnect, { method: 'POST', headers })).status).toBe(503);
+      expect(await (await fetch(baseUrl + path, { headers })).json()).toMatchObject({ sendPermissionReady: false });
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+      Object.assign(serverWhatsAppState, previous);
+    }
+  });
+
+  it.skipIf(!process.env.FIRESTORE_EMULATOR_HOST).each([['text', 'SENT'], ['template', 'SENT'], ['rejected', 'FAILED'],
+    ['server error', 'UNKNOWN'], ['missing message ID', 'UNKNOWN'], ['timeout', 'UNKNOWN']])(
+    'dispatches through Meta once for %s and persists %s', async (scenario, status) => {
+      const previous = { enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode };
+      Object.assign(serverWhatsAppState, { enabled: true, mockMode: false });
+      vi.stubEnv('WHATSAPP_ACCESS_TOKEN', 'synthetic-token');
+      vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
+      const repo = firestoreOutboxRepo!;
+      const liveFetch = globalThis.fetch;
+      let calls = 0;
+      const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+        if (new URL(String(url)).hostname !== 'graph.facebook.com') return liveFetch(url, options);
+        calls++;
+        const body = JSON.parse(String(options?.body));
+        expect(body.type).toBe(scenario === 'template' ? 'template' : 'text');
+        expect(body.biz_opaque_callback_data).toMatch(/^wa_/);
+        if (scenario === 'timeout') throw new Error('synthetic timeout');
+        if (scenario === 'rejected') return Response.json({ error: { code: 100 } }, { status: 400 });
+        if (scenario === 'server error') return Response.json({ error: { code: 2 } }, { status: 500 });
+        if (scenario === 'missing message ID') return Response.json({});
+        return Response.json({ messages: [{ id: 'wamid.synthetic' }] });
+      });
+      let claimed: Awaited<ReturnType<typeof repo.claimCreateOrGet>>['record'] | undefined;
+      const claim = vi.spyOn(repo, 'claimCreateOrGet').mockImplementation(async (record, initialStatus) => {
+        if (claimed) return { deduplicated: true, record: claimed };
+        claimed = { ...record, status: initialStatus, retryCount: 0, createdAt: '', updatedAt: '' };
+        return { deduplicated: false, record: claimed };
+      });
+      const finish = vi.spyOn(repo, 'finishDispatch').mockImplementation(async (_id, patch) => (claimed = { ...claimed!, ...patch }));
+      try {
+        const body = JSON.stringify({
+          recipientPhone: '+919999999999', messageBody: 'Synthetic receipt', consentVerified: true,
+          format: scenario === 'template' ? 'TEMPLATE' : 'TEXT', within24hWindow: scenario !== 'template',
+          idempotencyKey: 'synthetic-meta-' + scenario,
+        });
+        const send = () => fetch(baseUrl + '/api/integrations/whatsapp/receipts', {
+          method: 'POST', headers: { Authorization: 'Bearer ' + cashierTokenBranchA, 'Content-Type': 'application/json' }, body,
+        });
+        const result = await send();
+        expect(await result.json()).toMatchObject({ message: { status } });
+        expect(await (await send()).json()).toMatchObject({ deduplicated: true, message: { status } });
+        expect(calls).toBe(1);
+        expect(finish).toHaveBeenCalledTimes(1);
+        const get = vi.spyOn(repo, 'getById').mockResolvedValue(claimed!);
+        const retryClaim = vi.spyOn(repo, 'claimRetry').mockImplementation(async () => ({
+          ok: true, statusCode: 200, record: { ...claimed!, status: 'SENDING', retryCount: 1 },
+        }));
+        try {
+          const retry = await fetch(baseUrl + '/api/integrations/whatsapp/retry', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + cashierTokenBranchA, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: claimed!.id }),
+          });
+          expect(retry.status).toBe(status === 'FAILED' ? 200 : 409);
+          expect(retryClaim).toHaveBeenCalledTimes(status === 'FAILED' ? 1 : 0);
+          expect(calls).toBe(status === 'FAILED' ? 2 : 1);
+        } finally {
+          retryClaim.mockRestore();
+          get.mockRestore();
+        }
+      } finally {
+        claim.mockRestore(); finish.mockRestore(); provider.mockRestore();
+        vi.unstubAllEnvs(); Object.assign(serverWhatsAppState, previous);
+      }
+    });
+
+  it.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('requires a valid webhook signature and reconciles the internal outbox ID', async () => {
+    vi.stubEnv('META_APP_SECRET', 'synthetic-webhook-secret');
+    vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
+    const repo = firestoreOutboxRepo!;
+    const reconcile = vi.spyOn(repo, 'reconcileProviderStatus').mockResolvedValue(undefined);
+    const id = 'wa_00000000-0000-4000-8000-000000000001';
+    const body = JSON.stringify({ entry: [{ changes: [{ value: {
+      metadata: { phone_number_id: '1001' },
+      statuses: [{ id: 'wamid.synthetic', status: 'delivered', biz_opaque_callback_data: id }],
+    } }] }] });
+    const sign = (value: string) => 'sha256=' + createHmac('sha256', value).update(body).digest('hex');
+    const callback = (signature: string) => fetch(baseUrl + '/api/webhooks/whatsapp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-signature-256': signature }, body,
+    });
+    try {
+      expect((await callback(sign('incorrect'))).status).toBe(401);
+      expect(reconcile).not.toHaveBeenCalled();
+      expect((await callback(sign('synthetic-webhook-secret'))).status).toBe(200);
+      expect(reconcile).toHaveBeenCalledWith('wamid.synthetic', 'DELIVERED', id);
+    } finally {
+      reconcile.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   it('1. rejects unauthenticated requests to /api/integrations/whatsapp/messages with 401', async () => {

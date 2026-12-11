@@ -15,7 +15,7 @@ import { sharedRehearsalEnabled, assertRehearsalSession, approvedPostingKey } fr
 import { PosStockAuditRepository } from './src/services/posStockAuditRepository';
 import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
 import type { UserRole } from './src/types/domain';
-import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
+import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
 
 const app = express();
@@ -170,8 +170,6 @@ const serverWhatsAppState = {
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059',
   metaAppId: process.env.META_APP_ID || '1141437475556104',
   businessPortfolioId: process.env.META_BUSINESS_PORTFOLIO_ID || '1220162205109484',
-  gatewayProjectId: 'paanagam-meta-cloud' as const,
-  gatewayBaseUrl: `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059'}`,
   selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
   lastHealthCheckAt: null as string | null,
   backendReachable: false,
@@ -584,7 +582,7 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
       return {
         ok: false,
         error:
-          'Standalone WhatsApp CRM / Auth0 M2M endpoints are permanently excluded. Route WhatsApp exclusively through Paanagam Intelligence.',
+          'Standalone WhatsApp CRM / Auth0 M2M endpoints are permanently excluded. POS receipt delivery uses direct Meta Cloud API.',
       };
     }
     const host = parsed.hostname.toLowerCase();
@@ -603,8 +601,61 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
   }
 }
 
-function hasIntelligenceGatewayCredentials(): boolean {
-  return Boolean(getEffectiveIntelligenceSharedSecret());
+function getPosMetaCredentials() {
+  const token = (process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_CLOUD_API_KEY || '').trim();
+  const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const version = (process.env.META_GRAPH_API_VERSION || process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
+  return token && /^\d+$/.test(phoneId) && /^v\d+\.\d+$/.test(version)
+    ? { token, phoneId, base: `https://graph.facebook.com/${version}` }
+    : null;
+}
+
+function getPosMetaManagementCredentials() {
+  const credentials = getPosMetaCredentials();
+  const appId = process.env.META_APP_ID?.trim();
+  const secret = process.env.META_APP_SECRET?.trim();
+  const wabaId = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
+  return credentials && appId && /^\d+$/.test(appId) && secret && /^\d+$/.test(wabaId)
+    ? { ...credentials, appId, secret, wabaId }
+    : null;
+}
+
+function whatsappManagementAllowed(req: Request) {
+  const role = getCallerRole(req);
+  return isAdminRole(role) || role === 'BRANCH_MANAGER';
+}
+
+async function verifyPosMetaCredentials() {
+  serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
+  serverWhatsAppState.backendReachable = false;
+  serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
+  const credentials = getPosMetaManagementCredentials();
+  if (!credentials) return false;
+  try {
+    const debug = new URL(credentials.base + '/debug_token');
+    debug.searchParams.set('input_token', credentials.token);
+    const result = await fetch(debug, {
+      headers: { Authorization: `Bearer ${credentials.appId}|${credentials.secret}` },
+      redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    const { data } = await result.json() as {
+      data?: { app_id?: string; is_valid?: boolean; scopes?: string[]; granular_scopes?: { scope: string; target_ids?: string[] }[] };
+    };
+    const required = ['whatsapp_business_messaging', 'whatsapp_business_management'];
+    if (!result.ok || !data?.is_valid || data.app_id !== credentials.appId ||
+        !required.every(scope => data.scopes?.includes(scope) &&
+          !data.granular_scopes?.some(item => item.scope === scope && item.target_ids?.length && !item.target_ids.includes(credentials.wabaId)))) return false;
+    const numbers = await fetch(`${credentials.base}/${credentials.wabaId}/phone_numbers?fields=id&limit=100`, {
+      headers: { Authorization: `Bearer ${credentials.token}` }, redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    const collection = await numbers.json() as { data?: { id: string }[] };
+    if (!numbers.ok || !collection.data?.some(phone => phone.id === credentials.phoneId)) return false;
+    serverWhatsAppState.backendReachable = true;
+    serverWhatsAppState.tokenStatus = 'VALID';
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getCallerRole(req: Request): string {
@@ -935,7 +986,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     geminiConfigured: Boolean(getGeminiClient()),
     whatsappEnabled: serverWhatsAppState.enabled,
     whatsappMockMode: serverWhatsAppState.mockMode,
-    intelligenceGatewayConfigured: hasIntelligenceGatewayCredentials(),
+    whatsappCredentialsConfigured: Boolean(getPosMetaCredentials()),
   });
 });
 
@@ -1239,35 +1290,30 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
 // =====================================================================
 // WHATSAPP BUSINESS INTEGRATION ENDPOINTS (Via Paanagam Intelligence Only)
 // =====================================================================
-app.get('/api/integrations/whatsapp/status', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  const canSeeFull = isAdminRole(role) || role === 'BRANCH_MANAGER';
-  const adminOnly = isAdminRole(role);
-  const gatewayConfigured = hasIntelligenceGatewayCredentials();
-  res.json({
+function posWhatsAppStatus() {
+  const credentialsConfigured = Boolean(getPosMetaManagementCredentials());
+  const verified = credentialsConfigured && serverWhatsAppState.tokenStatus === 'VALID' &&
+    Date.now() - Date.parse(serverWhatsAppState.lastHealthCheckAt ?? '') < 300_000;
+  return {
     enabled: serverWhatsAppState.enabled,
     mockMode: serverWhatsAppState.mockMode,
-    gatewayProjectId: serverWhatsAppState.gatewayProjectId,
-    gatewayBaseUrl: canSeeFull ? serverWhatsAppState.gatewayBaseUrl : undefined,
     routingChannel: serverWhatsAppState.routingChannel,
     displayNumber: serverWhatsAppState.displayNumber,
-    credentialsConfigured: gatewayConfigured,
-    readPermissionReady: serverWhatsAppState.mockMode || gatewayConfigured,
-    sendPermissionReady: serverWhatsAppState.mockMode || gatewayConfigured,
-    tokenStatus: gatewayConfigured
-      ? 'VALID'
-      : serverWhatsAppState.mockMode
-      ? 'MOCK'
-      : 'NOT_CONFIGURED',
-    backendReachable: serverWhatsAppState.backendReachable,
+    credentialsConfigured,
+    readPermissionReady: verified,
+    sendPermissionReady: verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    tokenStatus: serverWhatsAppState.mockMode ? 'MOCK' : verified ? 'VALID' : 'NOT_CONFIGURED',
+    backendReachable: verified,
     lastHealthCheckAt: serverWhatsAppState.lastHealthCheckAt,
-    vaultFlags: adminOnly
-      ? {
-          intelligenceSharedSecretConfigured: Boolean(getEffectiveIntelligenceSharedSecret()),
-        }
-      : undefined,
-    pdfDocumentSupport: 'PAANAGAM_INTELLIGENCE_GATEWAY',
-  });
+  };
+}
+
+app.get('/api/integrations/whatsapp/status', (req: Request, res: Response) => {
+  if (!whatsappManagementAllowed(req)) {
+    res.status(403).json({ error: 'WhatsApp status is restricted to management roles.' });
+    return;
+  }
+  res.json(posWhatsAppStatus());
 });
 
 app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
@@ -1277,14 +1323,6 @@ app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
     return;
   }
   const body = req.body ?? {};
-  if (typeof body.gatewayBaseUrl === 'string' && body.gatewayBaseUrl.trim()) {
-    const check = validateSafeHttpsUrl(body.gatewayBaseUrl);
-    if (!check.ok) {
-      res.status(400).json({ error: `gatewayBaseUrl: ${check.error}` });
-      return;
-    }
-    serverWhatsAppState.gatewayBaseUrl = check.normalized!;
-  }
   if (typeof body.enabled === 'boolean') serverWhatsAppState.enabled = body.enabled;
   if (typeof body.mockMode === 'boolean') serverWhatsAppState.mockMode = body.mockMode;
   if (typeof body.displayNumber === 'string') serverWhatsAppState.displayNumber = body.displayNumber.trim();
@@ -1294,217 +1332,36 @@ app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
   serverWhatsAppState.auditLog.unshift({
     id: `wa_aud_${Date.now()}`,
     actorRole: role,
-    action: `INTELLIGENCE_WHATSAPP_PREFS_UPDATED (enabled=${serverWhatsAppState.enabled}, mockMode=${serverWhatsAppState.mockMode})`,
+    action: `POS_WHATSAPP_PREFS_UPDATED (enabled=${serverWhatsAppState.enabled}, mockMode=${serverWhatsAppState.mockMode})`,
     at: new Date().toISOString(),
   });
   res.json({ ok: true, enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode });
 });
 
-app.post('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may store Intelligence connection credentials.' });
+app.all('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Only Administrators may manage POS WhatsApp credentials.' });
     return;
   }
-  const { intelligenceSharedSecret } = req.body ?? {};
-  if (typeof intelligenceSharedSecret !== 'string' || intelligenceSharedSecret.trim().length === 0) {
-    res.status(400).json({
-      error:
-        'Provide intelligenceSharedSecret. Meta App/WABA secrets live exclusively inside Paanagam Intelligence.',
-    });
-    return;
-  }
-
-  encryptedCredentialVault.intelligenceSharedSecret = sealSecret(intelligenceSharedSecret.trim());
-
-  serverWhatsAppState.tokenStatus = hasIntelligenceGatewayCredentials()
-    ? 'VALID'
-    : serverWhatsAppState.mockMode
-    ? 'MOCK'
-    : 'NOT_CONFIGURED';
-
-  serverWhatsAppState.auditLog.unshift({
-    id: `wa_aud_${Date.now()}`,
-    actorRole: role,
-    action: 'INTELLIGENCE_HUB_SECRET_SEALED',
-    at: new Date().toISOString(),
-  });
-
-  res.json({
-    ok: true,
-    vaultFlags: {
-      intelligenceSharedSecretConfigured: Boolean(getEffectiveIntelligenceSharedSecret()),
-    },
-  });
+  res.status(405).json({ error: 'Configure POS Meta credentials in the server deployment environment.' });
 });
 
-app.delete('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may clear vaulted credentials.' });
+async function checkPosWhatsApp(req: Request, res: Response) {
+  if (!whatsappManagementAllowed(req)) {
+    res.status(403).json({ error: 'WhatsApp verification is restricted to management roles.' });
     return;
   }
-  delete encryptedCredentialVault.intelligenceSharedSecret;
-  serverWhatsAppState.tokenStatus = hasIntelligenceGatewayCredentials() ? 'VALID' : 'NOT_CONFIGURED';
-  serverWhatsAppState.auditLog.unshift({
-    id: `wa_aud_${Date.now()}`,
-    actorRole: role,
-    action: 'INTELLIGENCE_HUB_SECRET_CLEARED',
-    at: new Date().toISOString(),
-  });
-  res.json({ ok: true });
-});
+  const ok = serverWhatsAppState.mockMode || await verifyPosMetaCredentials();
+  res.status(ok ? 200 : 503).json({ ok, ...posWhatsAppStatus(),
+    message: ok ? 'POS WhatsApp configuration checked.' : 'POS Meta permissions could not be verified.' });
+}
 
-app.post('/api/integrations/whatsapp/reconnect', async (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may reconnect Paanagam Intelligence gateway authorization.' });
-    return;
-  }
-
-  if (serverWhatsAppState.mockMode) {
-    serverWhatsAppState.tokenStatus = 'MOCK';
-    res.json({
-      ok: true,
-      mode: 'MOCK_SANDBOX',
-      tokenStatus: 'MOCK',
-      message: 'Sandbox authorization refreshed. Connect to live Paanagam Intelligence & disable Mock Safe Mode for live dispatch.',
-    });
-    return;
-  }
-
-  if (!hasIntelligenceGatewayCredentials()) {
-    serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
-    res.status(401).json({
-      ok: false,
-      tokenStatus: 'NOT_CONFIGURED',
-      error: 'Paanagam Intelligence connection secret is not configured.',
-    });
-    return;
-  }
-
-  serverWhatsAppState.tokenStatus = 'VALID';
-  res.json({
-    ok: true,
-    mode: 'PAANAGAM_INTELLIGENCE_META_CLOUD',
-    tokenStatus: 'VALID',
-    message: 'Paanagam Intelligence messaging delegation verified.',
-  });
-});
+app.post('/api/integrations/whatsapp/reconnect', checkPosWhatsApp);
+app.post('/api/integrations/whatsapp/test', checkPosWhatsApp);
 
 app.post('/api/integrations/whatsapp/send-test', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  const uid = getCallerUid(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may send approved test messages.' });
-    return;
-  }
-  const { recipientPhone, consentVerified } = req.body ?? {};
-  if (consentVerified !== true) {
-    res.status(400).json({ error: 'Explicit recipient consent is required before sending a test message.' });
-    return;
-  }
-  if (!recipientPhone || !/^\+91[6-9]\d{9}$/.test(String(recipientPhone))) {
-    res.status(400).json({ error: 'Enter a valid +91 Indian mobile number for test dispatch.' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const record: ServerWhatsAppOutboxRecord = {
-    id: `wa_test_${Date.now()}`,
-    idempotencyKey: `test:pos:${recipientPhone}:${Date.now()}`,
-    branchId: 'branch_valayapatty',
-    billNumber: 'TEST-VERIFY',
-    recipientPhone: String(recipientPhone),
-    purpose: 'admin_test_message',
-    category: 'TRANSACTIONAL',
-    format: 'TEMPLATE',
-    language: 'bilingual',
-    templateName: serverWhatsAppState.selectedReceiptTemplate,
-    messageBody: 'பானகம் | PAANAGAM CAFÉ — Paanagam Intelligence Receipt Routing Verification',
-    status: !serverWhatsAppState.enabled ? 'DISABLED' : serverWhatsAppState.mockMode ? 'SENT' : 'QUEUED',
-    consentVerified: true,
-    within24hWindow: false,
-    providerMessageId:
-      serverWhatsAppState.enabled && serverWhatsAppState.mockMode
-        ? `wamid.test.${Date.now()}`
-        : undefined,
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  serverWhatsAppState.outbox.unshift(record);
-  res.status(201).json({ ok: true, message: record });
-});
-
-app.post('/api/integrations/whatsapp/test', async (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may test Paanagam Intelligence WhatsApp delegation.' });
-    return;
-  }
-  serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
-
-  if (serverWhatsAppState.mockMode) {
-    res.json({
-      ok: true,
-      mode: 'MOCK_SANDBOX',
-      message:
-        'Mock sandbox verification passed. Receipt routing delegates via Paanagam Intelligence when live.',
-    });
-    return;
-  }
-
-  if (!serverWhatsAppState.gatewayBaseUrl) {
-    serverWhatsAppState.backendReachable = false;
-    res.status(400).json({
-      ok: false,
-      error: 'Connect POS to Paanagam Intelligence first in Integration Hub.',
-    });
-    return;
-  }
-
-  const urlCheck = validateSafeHttpsUrl(serverWhatsAppState.gatewayBaseUrl);
-  if (!urlCheck.ok || !urlCheck.normalized) {
-    res.status(400).json({ ok: false, error: urlCheck.error || 'Unsafe Intelligence URL.' });
-    return;
-  }
-
-  const sharedSecret = getEffectiveIntelligenceSharedSecret();
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const probe = await fetch(`${urlCheck.normalized}/api/health`, {
-      method: 'GET',
-      headers: {
-        'X-Paanagam-Source': 'paanagam-pos',
-        ...(sharedSecret ? { Authorization: `Bearer ${sharedSecret}` } : {}),
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    serverWhatsAppState.backendReachable = probe.ok;
-    res.json({
-      ok: probe.ok,
-      status: probe.status,
-      mode: 'PAANAGAM_INTELLIGENCE_GATEWAY',
-      message: probe.ok
-        ? 'Connected to Paanagam Intelligence messaging gateway.'
-        : `Paanagam Intelligence responded with HTTP ${probe.status}.`,
-    });
-  } catch (err) {
-    serverWhatsAppState.backendReachable = false;
-    res.status(502).json({
-      ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Paanagam Intelligence gateway.',
-    });
-  }
+  if (!isAdminRole(getCallerRole(req))) return res.status(403).json({ error: 'Administrator required.' });
+  return res.status(405).json({ error: 'Use the read-only Meta permission check to verify configuration.' });
 });
 
 app.get('/api/integrations/whatsapp/templates', (_req: Request, res: Response) => {
@@ -1514,31 +1371,31 @@ app.get('/api/integrations/whatsapp/templates', (_req: Request, res: Response) =
         name: 'paanagam_pos_receipt_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_order_ready_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_refund_notice_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_admin_shift_summary_v1',
         category: 'UTILITY',
         languages: ['en'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_loyalty_festival_promo_v1',
         category: 'MARKETING',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
     ],
   });
@@ -1610,153 +1467,80 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
 
-  if (format === 'PDF' && !serverWhatsAppState.mockMode && !serverWhatsAppState.gatewayBaseUrl) {
-    res.status(501).json({
-      error:
-        'PDF document dispatch requires configuring Paanagam Intelligence gateway URL.',
-    });
+  if (!['TEXT', 'TEMPLATE', 'LINK'].includes(format) || !['TRANSACTIONAL', 'MARKETING'].includes(category) ||
+      !['en', 'ta', 'bilingual'].includes(language)) {
+    res.status(400).json({ error: 'Unsupported WhatsApp receipt format, category, or language.' });
+    return;
+  }
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 256 ||
+      typeof messageBody !== 'string' || messageBody.length > 4096 ||
+      (templateName !== undefined && (typeof templateName !== 'string' || !/^[a-z0-9_]{1,128}$/.test(templateName)))) {
+    res.status(400).json({ error: 'Invalid receipt body, template, or idempotency key.' });
     return;
   }
 
-  if (!idempotencyKey || typeof idempotencyKey !== 'string') {
-    res.status(400).json({ error: 'Unique idempotencyKey is required.' });
+  if (!serverWhatsAppState.mockMode && (format === 'TEMPLATE' || !within24hWindow) && !templateName) {
+    res.status(400).json({ error: 'An approved Meta template is required outside the customer service window.' });
     return;
   }
 
-  const existing = serverWhatsAppState.outbox.find(
-    (m) => m.idempotencyKey === idempotencyKey && m.status !== 'FAILED' && m.status !== 'CANCELLED'
-  );
-  if (existing) {
-    res.status(200).json({ deduplicated: true, message: existing });
+  const scope = branchId || callerBranch;
+  if (typeof scope !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(scope)) {
+    res.status(400).json({ error: 'Invalid receipt branch.' });
     return;
   }
-
-  const now = new Date().toISOString();
-  const record: ServerWhatsAppOutboxRecord = {
-    id: `wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    idempotencyKey,
-    branchId: branchId || callerBranch,
-    billId,
-    billNumber,
-    recipientPhone,
-    purpose,
-    category,
-    format,
-    language,
-    templateName,
-    messageBody: String(messageBody || ''),
-    status: serverWhatsAppState.enabled ? 'QUEUED' : 'DISABLED',
-    consentVerified: Boolean(consentVerified),
-    within24hWindow: Boolean(within24hWindow),
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  if (!serverWhatsAppState.enabled) {
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(202).json({
-      message: record,
-      note: 'WhatsApp integration is disabled by default. Saved with DISABLED status without blocking POS.',
-    });
+  const legacy = serverWhatsAppState.outbox.find(row => row.idempotencyKey === idempotencyKey && row.branchId === scope);
+  if (legacy) {
+    res.status(200).json({ deduplicated: true, message: legacy });
     return;
   }
-
-  // Mock / Sandbox safe execution unless live Paanagam Intelligence Gateway is configured & mockMode=false
-  if (serverWhatsAppState.mockMode) {
-    record.status = 'SENT';
-    record.providerMessageId = `wamid.mock.${Date.now()}`;
-    record.updatedAt = new Date().toISOString();
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(201).json({ message: record, mode: 'MOCK_SANDBOX' });
+  const live = serverWhatsAppState.enabled && !serverWhatsAppState.mockMode;
+  if (live && (!getPosMetaCredentials() || !firestoreOutboxRepo)) {
+    res.status(503).json({ error: 'Direct Meta credentials and a durable outbox are required.' });
     return;
   }
-
-  const gatewaySecret = getEffectiveIntelligenceSharedSecret();
-  if (!serverWhatsAppState.gatewayBaseUrl || !gatewaySecret) {
-    record.status = 'FAILED';
-    record.errorMessage =
-      'POS is not connected to Paanagam Intelligence gateway URL or secret.';
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(401).json({ error: record.errorMessage, message: record });
-    return;
-  }
-
-  const urlCheck = validateSafeHttpsUrl(serverWhatsAppState.gatewayBaseUrl);
-  if (!urlCheck.ok || !urlCheck.normalized) {
-    record.status = 'FAILED';
-    record.errorMessage = urlCheck.error || 'Invalid Paanagam Intelligence gateway URL.';
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(400).json({ error: record.errorMessage, message: record });
-    return;
-  }
-
+  const entry = {
+    id: `wa_${crypto.randomUUID()}`,
+    idempotencyKey: crypto.createHash('sha256').update(JSON.stringify([scope, idempotencyKey])).digest('hex'),
+    branchId: scope, recipientPhone, purpose, category, format, language, messageBody,
+    ...(typeof billId === 'string' ? { billId } : {}),
+    ...(typeof billNumber === 'string' ? { billNumber } : {}),
+    ...(templateName ? { templateName } : {}),
+    consentVerified: true, within24hWindow: within24hWindow === true,
+    createdByUid: uid, createdByRole: role,
+  } as Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>;
   try {
-    // Route exclusively via Paanagam Intelligence Official Meta WhatsApp Cloud API Gateway
-    const response = await fetch(`${urlCheck.normalized}/api/whatsapp/dispatch`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${gatewaySecret}`,
-        'X-Paanagam-Source': 'paanagam-pos',
-        'Idempotency-Key': idempotencyKey,
-      },
-      body: JSON.stringify({
-        messageId: idempotencyKey,
-        orderId: record.billId || record.billNumber || idempotencyKey,
-        customerPhone: recipientPhone,
-        customerName: req.body?.customerName || 'Valued Customer',
-        messageType: record.purpose === 'pos_receipt' ? 'RECEIPT' : 'ORDER_STATUS',
-        lineItems: req.body?.lineItems || [],
-        grandTotal: req.body?.grandTotal || 0,
-        paymentMode: req.body?.paymentMode || 'CASH',
-        branchId: record.branchId,
-        billId: record.billId,
-        billNumber: record.billNumber,
-        to: recipientPhone,
-        templateName: within24hWindow ? undefined : templateName,
-        language,
-        format,
-        body: messageBody,
-      }),
-    });
-
-    if (response.status >= 500 || response.status === 504) {
-      record.status = 'UNKNOWN';
-      record.errorMessage = `Ambiguous Intelligence gateway response (${response.status}). Awaiting reconciliation.`;
-      serverWhatsAppState.outbox.unshift(record);
-      res.status(202).json({ message: record });
+    if (!IS_PRODUCTION && !process.env.FIRESTORE_EMULATOR_HOST && !live) {
+      const result = await whatsappOutboxStore.enqueueAndDispatch(entry, {
+        enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode, dispatcher: dispatchMetaCloudReceipt,
+      });
+      res.status(result.deduplicated ? 200 : 201).json({ message: result.record, deduplicated: result.deduplicated });
       return;
     }
-
-    if (!response.ok) {
-      record.status = 'FAILED';
-      record.errorMessage = `Paanagam Intelligence rejected dispatch (${response.status}).`;
-      serverWhatsAppState.outbox.unshift(record);
-      res.status(response.status).json({ message: record, error: record.errorMessage });
+    if (!firestoreOutboxRepo) {
+      res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
       return;
     }
-
-    const result = (await response.json()) as { messageId?: string };
-    record.status = 'SENT';
-    record.providerMessageId = result.messageId || `wamid.intel.${Date.now()}`;
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(201).json({ message: record });
-  } catch (err) {
-    record.status = 'UNKNOWN';
-    record.errorMessage =
-      safeProviderError(err, 'Network ambiguity — reconcile before retry.');
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(202).json({ message: record });
+    const claim = await firestoreOutboxRepo.claimCreateOrGet(entry, live ? 'SENDING' :
+      serverWhatsAppState.enabled ? 'SENT' : 'DISABLED', idempotencyKey);
+    const record = live && !claim.deduplicated ? await completePosMetaDispatch(claim.record) : claim.record;
+    res.status(claim.deduplicated ? 200 : record.status === 'UNKNOWN' ? 202 : 201)
+      .json({ message: record, deduplicated: claim.deduplicated });
+  } catch {
+    res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable. Preserve the original idempotency key.' });
   }
 });
 
-app.get('/api/integrations/whatsapp/messages', (req: Request, res: Response) => {
+app.get('/api/integrations/whatsapp/messages', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const callerBranch = getCallerBranch(req);
-  const items = serverWhatsAppState.outbox.filter((item) => {
+  let shared: DurableWhatsAppOutboxRecord[] = [];
+  try {
+    if (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST) shared = await firestoreOutboxRepo?.getAll() ?? [];
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
+  }
+  const items = [...shared, ...serverWhatsAppState.outbox].filter((item) => {
     if (isAdminRole(role)) return true;
     if (item.branchId !== callerBranch) return false;
     if (role === 'CASHIER') {
@@ -1771,10 +1555,17 @@ app.get('/api/integrations/whatsapp/messages', (req: Request, res: Response) => 
   res.json({ messages: items });
 });
 
-app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response) => {
+app.get('/api/integrations/whatsapp/messages/:id', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const callerBranch = getCallerBranch(req);
-  const msg = serverWhatsAppState.outbox.find((m) => m.id === req.params.id);
+  const id = String(req.params.id);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return res.status(400).json({ error: 'Invalid outbox ID.' });
+  let msg: DurableWhatsAppOutboxRecord | null | undefined = serverWhatsAppState.outbox.find(m => m.id === id);
+  try {
+    if (!msg && (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST)) msg = await firestoreOutboxRepo?.getById(id);
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
+  }
   if (!msg) {
     res.status(404).json({ error: 'Message not found.' });
     return;
@@ -1793,131 +1584,81 @@ app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response)
   res.json({ message: msg });
 });
 
-async function dispatchMetaCloudReceipt(params: {
-  recipientPhone: string;
-  messageBody: string;
-  templateName?: string;
-  language?: 'en' | 'ta' | 'bilingual';
-}): Promise<{ ok: boolean; statusCode: number; providerMessageId?: string; errorMessage?: string }> {
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!accessToken) {
-    return { ok: false, statusCode: 503, errorMessage: 'WHATSAPP_ACCESS_TOKEN not configured.' };
+async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
+  const credentials = getPosMetaCredentials();
+  if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
+  const useTemplate = record.format === 'TEMPLATE' || !record.within24hWindow;
+  if (record.format === 'PDF' || (useTemplate && !record.templateName)) {
+    return { ok: false, statusCode: 422, errorMessage: 'This receipt needs a supported Meta template or document configuration.' };
   }
-  const graphVersion = (process.env.META_GRAPH_API_VERSION || 'v21.0').trim();
-  const to = params.recipientPhone.replace(/[^0-9]/g, '');
-  const endpoint = `https://graph.facebook.com/${graphVersion}/${serverWhatsAppState.phoneNumberId}/messages`;
-  const payload = params.templateName
-    ? {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'template',
-        template: {
-          name: params.templateName,
-          language: { code: params.language === 'ta' ? 'ta' : 'en' },
-        },
-      }
-    : {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'text',
-        text: { body: params.messageBody },
-      };
+  const payload = {
+    messaging_product: 'whatsapp',
+    to: record.recipientPhone.replace(/\D/g, ''),
+    biz_opaque_callback_data: record.id,
+    ...(useTemplate ? {
+      type: 'template',
+      template: { name: record.templateName, language: { code: record.language === 'ta' ? 'ta' : 'en' } },
+    } : { type: 'text', text: { body: record.messageBody } }),
+  };
+  try {
+    const response = await fetch(`${credentials.base}/${credentials.phoneId}/messages`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.token}` },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null) as { messages?: { id?: string }[]; error?: { code?: number } } | null;
+    const providerMessageId = data?.messages?.[0]?.id;
+    if (response.ok && providerMessageId) return { ok: true, statusCode: response.status, providerMessageId };
+    const definitive = response.status >= 400 && response.status < 500 && response.status !== 408 &&
+      typeof data?.error?.code === 'number';
+    return { ok: false, statusCode: response.status, ambiguous: !definitive,
+      errorMessage: definitive ? `Meta rejected the request (HTTP ${response.status}).` : 'Meta acceptance is unknown. Reconcile before retrying.' };
+  } catch {
+    return { ok: false, statusCode: 503, ambiguous: true, errorMessage: 'Meta acceptance is unknown. Reconcile before retrying.' };
+  }
+}
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    messages?: { id?: string }[];
-    error?: { message?: string };
-  };
-  if (!res.ok) {
-    return {
-      ok: false,
-      statusCode: res.status,
-      errorMessage: data.error?.message || `Meta Cloud API HTTP ${res.status}`,
-    };
-  }
-  return {
-    ok: true,
-    statusCode: res.status,
-    providerMessageId: data.messages?.[0]?.id,
-  };
+async function completePosMetaDispatch(record: DurableWhatsAppOutboxRecord) {
+  const result = await dispatchMetaCloudReceipt(record);
+  const status = result.ok ? 'SENT' : result.ambiguous ? 'UNKNOWN' : 'FAILED';
+  return await firestoreOutboxRepo!.finishDispatch(record.id, {
+    status, providerMessageId: result.providerMessageId, errorMessage: result.errorMessage,
+  }) ?? record;
 }
 
 app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const { id } = req.body ?? {};
-  const msg = serverWhatsAppState.outbox.find((m) => m.id === id);
-  if (!msg) {
-    res.status(404).json({ error: 'Message not found.' });
-    return;
-  }
-  if (
-    role === 'CASHIER' &&
-    !['pos_receipt', 'customerReceiptSending'].includes(msg.purpose)
-  ) {
-    res.status(403).json({ error: 'Cashiers may only retry eligible customer receipts.' });
-    return;
-  }
-  if (msg.status === 'UNKNOWN') {
-    res.status(409).json({
-      error:
-        'Retry blocked: status is UNKNOWN. Run delivery reconciliation first to confirm previous outcome.',
-    });
-    return;
-  }
-  if (msg.status !== 'FAILED' && msg.status !== 'QUEUED') {
-    res.status(400).json({ error: `Cannot retry message in state ${msg.status}.` });
-    return;
-  }
-
-  msg.retryCount += 1;
-  msg.updatedAt = new Date().toISOString();
-
-  if (serverWhatsAppState.enabled && !serverWhatsAppState.mockMode && serverWhatsAppState.gatewayBaseUrl) {
-    msg.status = 'SENDING';
-    try {
-      const dispatchRes = await fetch(`${serverWhatsAppState.gatewayBaseUrl.replace(/\/$/, '')}/api/whatsapp/dispatch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: msg.idempotencyKey,
-          branchId: msg.branchId,
-          recipientPhone: msg.recipientPhone,
-          purpose: msg.purpose,
-          format: msg.format,
-          language: msg.language,
-          templateName: msg.templateName,
-          messageBody: msg.messageBody,
-        }),
-      });
-      if (dispatchRes.ok) {
-        const data = (await dispatchRes.json().catch(() => ({}))) as { providerMessageId?: string };
-        msg.status = 'SENT';
-        msg.providerMessageId = data.providerMessageId || msg.providerMessageId;
-        msg.errorMessage = undefined;
-      } else {
-        msg.status = dispatchRes.status >= 500 ? 'UNKNOWN' : 'FAILED';
-        msg.errorMessage = `Gateway returned HTTP ${dispatchRes.status}`;
-      }
-    } catch (err) {
-      msg.status = 'FAILED';
-      msg.errorMessage = safeProviderError(err, 'Retry dispatch failed.');
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return res.status(400).json({ error: 'Invalid outbox ID.' });
+  try {
+    const local = serverWhatsAppState.outbox.find(row => row.id === id);
+    const message = local ?? (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST ? await firestoreOutboxRepo?.getById(id) : null);
+    if (!message) return res.status(404).json({ error: 'Message not found.' });
+    if ((!isAdminRole(role) && message.branchId !== getCallerBranch(req)) ||
+        (!['BRANCH_MANAGER', 'CASHIER'].includes(role) && !isAdminRole(role)) ||
+        (role === 'CASHIER' && !['pos_receipt', 'customerReceiptSending', 'refund_receipt'].includes(message.purpose))) {
+      return res.status(403).json({ error: 'Retry forbidden.' });
     }
-    msg.updatedAt = new Date().toISOString();
-  } else {
-    msg.status = serverWhatsAppState.enabled ? 'QUEUED' : 'DISABLED';
+    if (message.status === 'UNKNOWN' || message.status === 'SENDING') {
+      return res.status(409).json({ error: 'Reconcile the previous attempt before retrying.' });
+    }
+    if (local && !IS_PRODUCTION && (!serverWhatsAppState.enabled || serverWhatsAppState.mockMode)) {
+      const result = await whatsappOutboxStore.retryDelivery(id, {
+        enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode, dispatcher: dispatchMetaCloudReceipt,
+      });
+      return res.status(result.statusCode).json({ ok: result.ok, message: result.record, error: result.error });
+    }
+    if (local || message.providerMessageId) return res.status(409).json({ error: 'Reconcile legacy or provider-accepted receipts before creating another send.' });
+    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !getPosMetaCredentials()) {
+      return res.status(503).json({ error: 'Live POS Meta dispatch is unavailable.' });
+    }
+    const claim = await firestoreOutboxRepo.claimRetry(id);
+    if (!claim.ok || !claim.record) return res.status(claim.statusCode).json({ error: claim.error });
+    return res.json({ ok: true, message: await completePosMetaDispatch(claim.record) });
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
   }
-
-  res.json({ ok: true, message: msg });
 });
-
-
 
 // =====================================================================
 // PAANAGAM INTELLIGENCE CENTRAL HUB CONNECTION & EXCHANGE (/api/intelligence/*)
@@ -2005,9 +1746,6 @@ function saveCachedIntelligenceMetadata(state: ServerIntelligenceConnectionState
 const cachedMeta = loadCachedIntelligenceMetadata();
 const envHubUrl = (process.env.PAANAGAM_INTELLIGENCE_URL || '').trim().replace(/\/$/, '');
 const initialHubUrl = envHubUrl || cachedMeta.endpointUrl || '';
-if (initialHubUrl && !serverWhatsAppState.gatewayBaseUrl) {
-  serverWhatsAppState.gatewayBaseUrl = initialHubUrl;
-}
 
 const serverIntelligenceState: ServerIntelligenceConnectionState = {
   hubProjectId: 'paanagam-intelligence',
@@ -2276,7 +2014,6 @@ app.post('/api/ecosystem/register', async (req: Request, res: Response) => {
       return;
     }
     serverIntelligenceState.endpointUrl = check.normalized;
-    serverWhatsAppState.gatewayBaseUrl = check.normalized;
   }
   const result = await registerWithIntelligenceHub(
     typeof endpointUrl === 'string' && endpointUrl.trim() ? endpointUrl : undefined
@@ -2427,7 +2164,7 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
     : 'MANUAL_URL') as ServerIntelligenceConnectionState['connectionMethod'];
   serverIntelligenceState.connectionCodeUsed = connectionCode ? String(connectionCode) : undefined;
   serverIntelligenceState.autoReconnect = true;
-  serverWhatsAppState.gatewayBaseUrl = urlCheck.normalized;
+
 
   if (!verifyRemote) {
     serverIntelligenceState.status = 'PENDING_VERIFICATION';
@@ -2448,8 +2185,8 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
   serverIntelligenceState.lastError = probe.verified ? undefined : probe.message;
   if (probe.verified) {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
-    serverWhatsAppState.backendReachable = true;
-    serverWhatsAppState.lastHealthCheckAt = serverIntelligenceState.lastVerifiedAt;
+
+
     await registerWithIntelligenceHub(currentOrigin).catch(() => {});
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
@@ -2487,9 +2224,8 @@ app.post('/api/intelligence/test', async (req: Request, res: Response) => {
   serverIntelligenceState.lastError = probe.verified ? undefined : probe.message;
   if (probe.verified) {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
-    serverWhatsAppState.backendReachable = true;
   } else {
-    serverWhatsAppState.backendReachable = false;
+
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
   res.json({
@@ -2526,7 +2262,7 @@ app.post('/api/intelligence/reconnect', async (req: Request, res: Response) => {
     return;
   }
   serverIntelligenceState.endpointUrl = urlCheck.normalized;
-  serverWhatsAppState.gatewayBaseUrl = urlCheck.normalized;
+
 
   const probe = await verifyRemoteIntelligenceHealth(urlCheck.normalized);
   serverIntelligenceState.status = probe.status;
@@ -2559,8 +2295,7 @@ app.post('/api/intelligence/disconnect', (req: Request, res: Response) => {
   serverIntelligenceState.lastVerifiedAt = null;
   serverIntelligenceState.lastError = undefined;
   serverIntelligenceState.autoReconnect = false;
-  serverWhatsAppState.gatewayBaseUrl = '';
-  serverWhatsAppState.backendReachable = false;
+
   delete encryptedCredentialVault.intelligenceSharedSecret;
   try {
     if (fs.existsSync(INTELLIGENCE_LINK_CACHE_FILE)) {
@@ -3328,108 +3063,9 @@ app.get('/api/intelligence/menu-stock', (_req: Request, res: Response) => {
 });
 
 // 3. Route All POS WhatsApp Messages Exclusively Through Intelligence
-// Writes structured payload to Intelligence's intelligence_whatsapp_outbox queue
-app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response) => {
-  if (!isAdminRole(getCallerRole(req))) {
-    res.status(403).json({ error: 'Administrator or authorized integration required.' });
-    return;
-  }
-  const role = getCallerRole(req);
-  const uid = getCallerUid(req);
-  const callerBranch = getCallerBranch(req);
-
-  const {
-    messageId,
-    orderId,
-    customerPhone,
-    customerName = 'Guest',
-    messageType = 'RECEIPT',
-    lineItems = [],
-    grandTotal,
-    paymentMode = 'CASH',
-  } = req.body ?? {};
-
-  if (typeof messageId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(messageId) || typeof customerPhone !== 'string' || !/^\+91[6-9]\d{9}$/.test(customerPhone) || typeof messageType !== 'string' || messageType.length > 40 || !Array.isArray(lineItems) || lineItems.length > 200 || lineItems.some(item => !item || typeof item !== 'object')) {
-    res.status(400).json({ error: 'Invalid messageId, customerPhone or receipt details.' });
-    return;
-  }
-
-  const existing = serverWhatsAppState.outbox.find((m) => m.idempotencyKey === messageId);
-  if (existing) {
-    res.json({ ok: true, deduplicated: true, status: existing.status, message: existing });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const summaryBody = `பானகம் | PAANAGAM CAFÉ — Order ${orderId || messageId} for ₹${grandTotal ?? '0'} (${paymentMode}). Items: ${(lineItems as Array<{ name?: string }>).map((i) => i.name || 'item').join(', ')}`;
-  const outboxItem: ServerWhatsAppOutboxRecord = {
-    id: `wa_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-    idempotencyKey: messageId,
-    branchId: callerBranch,
-    billId: orderId,
-    billNumber: orderId,
-    recipientPhone: customerPhone,
-    purpose: messageType.toLowerCase(),
-    category: 'TRANSACTIONAL',
-    format: 'TEMPLATE',
-    language: 'bilingual',
-    templateName: serverWhatsAppState.selectedReceiptTemplate,
-    messageBody: summaryBody,
-    status: !serverWhatsAppState.enabled ? 'DISABLED' : serverWhatsAppState.mockMode ? 'SENT' : 'QUEUED',
-    consentVerified: true,
-    within24hWindow: false,
-    providerMessageId: serverWhatsAppState.mockMode ? `wamid.mock.${Date.now()}` : undefined,
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  serverWhatsAppState.outbox.unshift(outboxItem);
-
-  const secret = getEffectiveIntelligenceSharedSecret();
-  if (serverWhatsAppState.enabled && !serverWhatsAppState.mockMode && serverIntelligenceState.endpointUrl && secret) {
-    try {
-      const resp = await fetch(`${serverIntelligenceState.endpointUrl}/api/hub/whatsapp-outbox`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Paanagam-Source': 'paanagam-pos',
-          'Idempotency-Key': messageId,
-          Authorization: `Bearer ${secret}`,
-        },
-        body: JSON.stringify({
-          messageId,
-          orderId,
-          customerPhone,
-          customerName,
-          messageType,
-          lineItems,
-          grandTotal,
-          paymentMode,
-        }),
-      });
-      if (resp.ok) {
-        const result = (await resp.json()) as { status?: ServerWhatsAppOutboxRecord['status']; providerMessageId?: string };
-        outboxItem.status = result.status || 'SENT';
-        outboxItem.providerMessageId = result.providerMessageId || `wamid.intel.${Date.now()}`;
-        outboxItem.updatedAt = new Date().toISOString();
-      }
-    } catch (err) {
-      outboxItem.status = 'UNKNOWN';
-      outboxItem.errorMessage = safeProviderError(err, 'Network ambiguity reaching Intelligence outbox.');
-    }
-  }
-
-  res.status(201).json({
-    ok: true,
-    messageId,
-    orderId,
-    status: outboxItem.status,
-    deliveryState: outboxItem.status,
-    message: outboxItem,
-  });
+app.post('/api/intelligence/whatsapp/outbox', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) return res.status(403).json({ error: 'Administrator or authorized integration required.' });
+  return res.status(410).json({ error: 'Use the POS WhatsApp receipts endpoint for consent-verified dispatch.' });
 });
 
 app.get('/api/intelligence/whatsapp/status/:messageId', (req: Request, res: Response) => {
@@ -4092,7 +3728,6 @@ app.get('/api/v1/intelligence-export/inventory', verifyIntelligenceExportHmac, (
 // =====================================================================
 // META WHATSAPP CLOUD API WEBHOOKS (GET challenge + POST signature-verified)
 // =====================================================================
-const processedWebhookEventIds = new Set<string>();
 
 app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
   const mode = String(req.query['hub.mode'] || '');
@@ -4131,13 +3766,12 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
   for (const entry of entries) {
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
-      const value = change.value as { statuses?: { id?: string; status?: string }[] } | undefined;
+      const value = change.value as { metadata?: { phone_number_id?: string }; statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[] } | undefined;
+      const expectedPhone = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim();
+      if (expectedPhone && value?.metadata?.phone_number_id !== expectedPhone) continue;
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
-        if (!st.id || !st.status) continue;
-        const dedupKey = `${st.id}:${st.status}`;
-        if (processedWebhookEventIds.has(dedupKey)) continue;
-        processedWebhookEventIds.add(dedupKey);
+        if (typeof st.id !== 'string' || !st.id || st.id.length > 512 || typeof st.status !== 'string') continue;
 
         const mapped =
           st.status === 'delivered'
@@ -4150,7 +3784,11 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
                   ? 'SENT'
                   : null;
         if (mapped && firestoreOutboxRepo) {
-          await firestoreOutboxRepo.reconcileStatus(st.id, mapped, st.id).catch(() => {});
+          try {
+            await firestoreOutboxRepo.reconcileProviderStatus(st.id, mapped, st.biz_opaque_callback_data);
+          } catch {
+            return res.status(503).json({ error: 'Delivery status reconciliation unavailable.' });
+          }
         }
       }
     }

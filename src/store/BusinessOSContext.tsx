@@ -4222,7 +4222,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     }
 
-    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode} via Paanagam Intelligence`);
+    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode} via direct Meta Cloud API`);
   };
 
   const toggleWhatsAppAutomation = async (
@@ -4714,7 +4714,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         lastError: data.verified ? undefined : data.message,
       });
 
-      await updateWhatsAppConfig({ gatewayBaseUrl: parsed.endpointUrl });
       appendHubLog(
         'HUB_CONNECT',
         data.verified ? 'SUCCESS' : 'QUEUED',
