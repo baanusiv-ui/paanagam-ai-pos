@@ -5164,7 +5164,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           if (Array.isArray(data.orders) && data.orders.length > 0) {
             setOnlineOrderRequests((prev) => {
               if (controller.signal.aborted) return prev;
-              const key = (o: OnlineOrderRequest) => JSON.stringify([o.channel, o.websiteOrderId || o.externalOrderId || o.id]);
+              // Preserve existing checkout identity semantics while deduplicating the incoming batch.
+              const key = (o: OnlineOrderRequest) => o.websiteOrderId || o.externalOrderId || o.id;
               const seen = new Set(prev.map(key));
               const incoming = data.orders.filter((o: OnlineOrderRequest) => {
                 if (!o || !o.id || !o.branchId || seen.has(key(o))) return false;
