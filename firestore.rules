@@ -665,11 +665,12 @@ service cloud.firestore {
     }
 
     match /onlineOrderRequests/{orderId} {
-      allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'KITCHEN_STAFF', 'CASHIER']);
+      allow get, list: if isBranchAdmin(resource.data.branchId) ||
+        hasBranchRole(resource.data.branchId, ['OWNER', 'BRANCH_MANAGER', 'KITCHEN_STAFF', 'CASHIER']);
       allow create: if isValidId(orderId) && isVerified() && isValidOnlineOrderRequest(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
+        (isBranchAdmin(incoming().branchId) || hasBranchRole(incoming().branchId, ['OWNER', 'BRANCH_MANAGER', 'CASHIER']));
       allow update: if isValidId(orderId) && isVerified() && isValidOnlineOrderRequest(incoming()) &&
-        (isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN_STAFF'])) &&
+        (isBranchAdmin(existing().branchId) || hasBranchRole(existing().branchId, ['OWNER', 'BRANCH_MANAGER', 'CASHIER', 'KITCHEN_STAFF'])) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status']);
       allow delete: if false;
     }

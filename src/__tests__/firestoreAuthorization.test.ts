@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
-import { connectFirestoreEmulator, doc, getDoc, getFirestore, setDoc, terminate, type Firestore } from 'firebase/firestore';
+import { connectFirestoreEmulator, collection, doc, getDoc, getDocs, getFirestore, query, setDoc, terminate, updateDoc, where, type Firestore } from 'firebase/firestore';
 import { createFirestoreOutboxClient } from '../services/firestoreWhatsAppOutbox';
 
 const emulator = process.env.FIRESTORE_EMULATOR_HOST;
@@ -22,6 +22,10 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     orderType: 'DINE_IN', subtotalPaise: 1000, discountPaise: 0, taxPaise: 0,
     totalPaise: 1000, paymentMethod: 'CASH', paymentStatus: 'PAID', kdsStatus: 'NEW',
     createdAt: now,
+  });
+  const onlineOrder = (id: string, branchId: string) => ({
+    id, externalOrderId: id, sourceProjectId: 'paanagam-website',
+    channel: 'WEBSITE', branchId, totalPaise: 1000, status: 'PENDING_REVIEW', createdAt: now,
   });
   function client(uid?: string) {
     const app = initializeApp({ projectId, apiKey: 'demo-key' }, randomUUID());
@@ -48,6 +52,8 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     }
     batch.set(db.collection('sales').doc(prefix + '_existingA'), sale(prefix + '_existingA', branchA, cashier));
     batch.set(db.collection('sales').doc(prefix + '_existingB'), sale(prefix + '_existingB', branchB, cashier));
+    batch.set(db.collection('onlineOrderRequests').doc(prefix + '_orderA'), onlineOrder(prefix + '_orderA', branchA));
+    batch.set(db.collection('onlineOrderRequests').doc(prefix + '_orderB'), onlineOrder(prefix + '_orderB', branchB));
     await batch.commit();
   }, 20000);
 
@@ -119,6 +125,23 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     }
     await expect(setDoc(doc(browser, 'users', uid), { role: 'OWNER' }, { merge: true }))
       .rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
+  it('restricts online order reads, queries and writes to the assigned branch', async () => {
+    const db = client(cashier);
+    const same = doc(db, 'onlineOrderRequests', prefix + '_orderA');
+    const other = doc(db, 'onlineOrderRequests', prefix + '_orderB');
+    await expect(getDoc(same)).resolves.toMatchObject({ id: prefix + '_orderA' });
+    await expect(getDoc(other)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(getDocs(query(collection(db, 'onlineOrderRequests'), where('branchId', '==', branchA)))).resolves.toBeDefined();
+    await expect(getDocs(collection(db, 'onlineOrderRequests'))).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(same, { status: 'ACCEPTED' })).resolves.toBeUndefined();
+    await expect(updateDoc(other, { status: 'ACCEPTED' })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(same, { branchId: branchB })).rejects.toMatchObject({ code: 'permission-denied' });
+    const id = prefix + '_newOrder';
+    await expect(setDoc(doc(db, 'onlineOrderRequests', id), onlineOrder(id, branchB))).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(db, 'onlineOrderRequests', id), onlineOrder(id, branchA))).resolves.toBeUndefined();
+    await expect(getDoc(doc(client(inactive), 'onlineOrderRequests', prefix + '_orderA'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
 
   it('denies anonymous access to the connection test document', async () => {
