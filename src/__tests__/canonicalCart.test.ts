@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {Product} from '../types/domain';
-import {validateCanonicalCart,calculatePosTotals} from '../engines/posEngine';
+import {validateCanonicalCart,calculatePosTotals,validateSplitPayments} from '../engines/posEngine';
 const p:Product={id:'p',sku:'p',barcode:'',name:'Item',tamilName:'',category:'Food',pricePaise:1000,taxRatePercent:5,taxInclusive:false,packagingCostPaise:0,description:'',allergens:[],isVeg:true,available:true,department:'KITCHEN',modifiers:[]};
 const line={product:{...p,pricePaise:1,taxRatePercent:0},qty:2,selectedModifiers:[]};
 describe('Canonical checkout validation',()=>{
@@ -14,5 +14,25 @@ describe('Canonical checkout validation',()=>{
   expect(()=>validateCanonicalCart([{...line,qty:-1}],[p])).toThrow();
   expect(()=>validateCanonicalCart([{...line,qty:1.5}],[p])).toThrow();
   expect(()=>validateCanonicalCart([{...line,sizeVariant:'LARGE'}],[p])).toThrow();
+ });
+});
+
+describe('Settled tender conservation',()=>{
+ it('accepts only exact positive payments for a paid bill',()=>{
+  expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:400},{method:'UPI',amountPaise:600}])).toMatchObject({valid:true,paidPaise:1000,paymentMethod:'SPLIT'});
+  expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:999}]).valid).toBe(false);
+  expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:1001}]).valid).toBe(false);
+ });
+ it('rejects invalid paise and unsafe totals without silently clamping',()=>{
+  for(const amountPaise of [-1,0,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER+1]){
+   expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise}]).valid).toBe(false);
+  }
+  expect(validateSplitPayments(NaN,[{method:'CASH',amountPaise:1000}]).valid).toBe(false);
+  expect(validateSplitPayments(Number.MAX_SAFE_INTEGER,[{method:'CASH',amountPaise:Number.MAX_SAFE_INTEGER},{method:'UPI',amountPaise:1}]).valid).toBe(false);
+ });
+ it('preserves explicit credit while rejecting overpayment even with credit enabled',()=>{
+  expect(validateSplitPayments(1000,[],true)).toMatchObject({valid:true,paidPaise:0,paymentMethod:'CREDIT'});
+  expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:400}],true).valid).toBe(true);
+  expect(validateSplitPayments(1000,[{method:'CASH',amountPaise:1100}],true).valid).toBe(false);
  });
 });
