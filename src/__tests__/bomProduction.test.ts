@@ -37,7 +37,8 @@ import {
   migrateOfflineOutboxSchema,
   OfflineSyncEvent,
 } from '../services/offlineStorage';
-import { Ingredient, Recipe } from '../types/domain';
+import { Ingredient, Recipe, PurchaseBatch } from '../types/domain';
+import { consumeIngredientFIFO, isBatchEligibleForConsumption } from '../engines/fifoEngine';
 import {
   canApproveAiBomChanges,
   canExecuteProduction,
@@ -493,5 +494,35 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
     const migrated = migrateOfflineOutboxSchema(v1Events);
     expect(migrated[0].schemaVersion).toBe(CURRENT_OFFLINE_SCHEMA_VERSION);
     expect(migrated[0].idempotencyKey).toBe('SALE:branch_valayapatty:evt_legacy_1');
+  });
+});
+
+describe('FIFO lot integrity', () => {
+  const lot: PurchaseBatch = { id: 'lot-a', branchId: 'b1', ingredientId: 'milk', supplierId: 's1', batchCode: 'A', initialQty: 10, remainingQty: 10, unitCostPaise: 100, remainingInvoiceValuePaise: 1000, receivedAt: '2026-12-10T00:00:00Z', expiryDate: '2026-12-12', status: 'ACTIVE' };
+  const consume = (lots: PurchaseBatch[], qty: number) => consumeIngredientFIFO(lots, 'b1', 'milk', qty, 'test', true, '2026-12-12');
+  it('blocks expired, malformed, nonfinite and cross-outlet stock', () => {
+    expect(isBatchEligibleForConsumption(lot, 'b1', '2026-12-12')).toBe(true);
+    for (const expiryDate of ['2026-12-11', '2026-02-30', 'not-a-date']) {
+      expect(consume([{ ...lot, expiryDate }], 1).shortfallQty).toBe(1);
+    }
+    expect(consume([{ ...lot, remainingQty: NaN }], 1).allocations).toHaveLength(0);
+    expect(consume([{ ...lot, remainingQty: Infinity }], 1).shortfallQty).toBe(1);
+    expect(consume([{ ...lot, branchId: 'b2' }], 1).shortfallQty).toBe(1);
+  });
+  it('rejects duplicate batch identities and invalid requested quantities', () => {
+    expect(() => consume([lot, { ...lot, branchId: 'b2' }], 1)).toThrow(/Duplicate FIFO/);
+    expect(() => consume([lot, { ...lot }], 1)).toThrow(/Duplicate FIFO/);
+    for (const qty of [-1, NaN, Infinity]) expect(() => consume([lot], qty)).toThrow();
+    expect(consume([lot], 0).allocations).toHaveLength(0);
+  });
+  it('conserves quantity and invoice value without mutating the original lot', () => {
+    const a = consume([lot], 4);
+    expect(a.totalCostPaise).toBe(400);
+    expect(a.updatedBatches[0]).toMatchObject({ remainingQty: 6, remainingInvoiceValuePaise: 600 });
+    const b = consume(a.updatedBatches, 6);
+    expect(b.totalCostPaise).toBe(600);
+    expect(b.updatedBatches[0]).toMatchObject({ remainingQty: 0, remainingInvoiceValuePaise: 0 });
+    expect(lot.remainingQty).toBe(10);
+    expect(() => consume([{ ...lot, remainingInvoiceValuePaise: 50 }], 1)).toThrow(/Unreconciled FIFO/);
   });
 });
