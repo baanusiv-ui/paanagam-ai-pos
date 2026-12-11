@@ -1,10 +1,16 @@
 # POS Firestore migration readiness
 
-The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. The deployment operator must confirm both with an authorized identity. The Firebase CLI session used for preparation received HTTP 403 when listing databases on that project. The Firebase rules configuration supports the default database used by local tests. Verify the named database rules target before any deployment.
+The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. Read-only preflight on December 11, 2026 verified the named Enterprise Native database, authenticated document reads, and the active rules release. The deployed rules differ from the reviewed branch. The repository Firebase configuration points to the default database used by local tests. Review an explicitly named rules target before any authorized deployment.
+
+## Resolve production preflight gates
+
+- Use a dedicated read-only identity for subsequent discovery. The Firebase CLI operator authenticated successfully and had broader project-level permissions. The Admin SDK ADC probe could not obtain credentials. Test the intended runtime identity against the named database separately.
+- Establish the authoritative migration source. The named database census found operational metadata but no POS master, inventory, or financial source records. Obtain verified source exports, including approved offline evidence where applicable, before mapping destination records or computing reconciliation totals.
+- Obtain an authorized backup and rehearse a restore in isolation. The backup checks did not produce a restore point for the named database. Capture source and destination control totals before opening a cutover window.
 
 ## Review the Firebase key
 
-The same configuration field is flagged in the current source and in Git history, starting at `e3acda3ca50dcaab77868b5c7da95837453a41e9`. Its use in browser Firebase initialization establishes its intended purpose. Have a project credential administrator confirm the key resource, application restrictions, allowed APIs, and whether any privileged or billable non-Firebase API accepts the credential. Record the evidence by resource identifier without copying the key. Keep Gitleaks reporting the finding while those checks are open.
+The same configuration field is flagged in the current source and in Git history, starting at `e3acda3ca50dcaab77868b5c7da95837453a41e9`. Its use in browser Firebase initialization establishes its intended purpose. Cloud metadata confirmed the key matches the registered Firebase web app. Review its browser referrer restrictions and service allowlist with the credential administrator before requesting an exception. Record the evidence by resource identifier without copying the key. Keep Gitleaks reporting the finding while key-policy review is open.
 
 ## Run the emulator discovery report
 
