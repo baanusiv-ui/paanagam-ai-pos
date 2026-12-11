@@ -18,6 +18,7 @@ import {
 } from '../types/domain';
 import { isBatchEligibleForConsumption, getReferenceDateDay } from './fifoEngine';
 import { toIngredientStorageQty } from './unitConversionEngine';
+import { istDateKey } from '../utils/navigation';
 
 export interface PosDailySalesSummary {
   branchId: string;
@@ -131,7 +132,8 @@ export function buildPosDailySalesSummaries(sales: Sale[], branchId: string): Po
   const byDate = new Map<string, Sale[]>();
 
   filtered.forEach((s) => {
-    const d = s.createdAt.slice(0, 10);
+    const d = istDateKey(s.createdAt);
+    if (!d) throw Error('Invalid sales telemetry date.');
     const list = byDate.get(d) || [];
     list.push(s);
     byDate.set(d, list);
@@ -146,7 +148,7 @@ export function buildPosDailySalesSummaries(sales: Sale[], branchId: string): Po
     const split = { DINE_IN: 0, TAKEAWAY: 0, WEBSITE: 0, DELIVERY: 0, QR_TABLE: 0 };
 
     dateSales.forEach((s) => {
-      gross += s.subtotalPaise + s.discountPaise;
+      gross += s.subtotalPaise;
       discount += s.discountPaise;
       tax += s.taxPaise;
       net += s.totalPaise;
@@ -629,7 +631,7 @@ export function buildSalesAnalysisSummary(
   let net = 0;
 
   activeSales.forEach((s) => {
-    gross += s.subtotalPaise + s.discountPaise;
+    gross += s.subtotalPaise;
     discount += s.discountPaise;
     gst += s.taxPaise;
     net += s.totalPaise;
