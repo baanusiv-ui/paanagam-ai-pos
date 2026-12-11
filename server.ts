@@ -1351,9 +1351,14 @@ app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
     return;
   }
   const body = req.body ?? {};
+  // Sender identity is deployment-managed, not a mutable UI preference.
+  if (body.displayNumber !== undefined &&
+      (typeof body.displayNumber !== 'string' ||
+        body.displayNumber.replace(/\D/g, '') !== serverWhatsAppState.displayNumber.replace(/\D/g, ''))) {
+    return res.status(400).json({ error: 'POS WhatsApp sender number is managed by the server deployment.' });
+  }
   if (typeof body.enabled === 'boolean') serverWhatsAppState.enabled = body.enabled;
   if (typeof body.mockMode === 'boolean') serverWhatsAppState.mockMode = body.mockMode;
-  if (typeof body.displayNumber === 'string') serverWhatsAppState.displayNumber = body.displayNumber.trim();
   if (typeof body.selectedReceiptTemplate === 'string') {
     serverWhatsAppState.selectedReceiptTemplate = body.selectedReceiptTemplate.trim();
   }
