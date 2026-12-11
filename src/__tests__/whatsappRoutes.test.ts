@@ -178,10 +178,12 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     vi.stubEnv('WHATSAPP_PHONE_NUMBER_ID', '1001');
     const repo = firestoreOutboxRepo!;
     const reconcile = vi.spyOn(repo, 'reconcileProviderStatus').mockResolvedValue(undefined);
+    const save = vi.spyOn(repo, 'saveInbound').mockResolvedValue(undefined);
     const id = 'wa_00000000-0000-4000-8000-000000000001';
-    const body = JSON.stringify({ entry: [{ id: '1002', changes: [{ value: {
+    const body = JSON.stringify({ entry: [{ id: '1002', changes: [{ field: 'messages', value: {
       metadata: { phone_number_id: '1001' },
       statuses: [{ id: 'wamid.synthetic', status: 'delivered', biz_opaque_callback_data: id }],
+      messages: [{ id: 'wamid.inbound', from: '919999999999', type: 'text', text: { body: 'Synthetic inbound' } }],
     } }] }] });
     const sign = (value: string) => 'sha256=' + createHmac('sha256', value).update(body).digest('hex');
     const callback = (signature: string) => fetch(baseUrl + '/api/webhooks/whatsapp', {
@@ -190,10 +192,13 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     try {
       expect((await callback(sign('incorrect'))).status).toBe(401);
       expect(reconcile).not.toHaveBeenCalled();
+      expect(save).not.toHaveBeenCalled();
       expect((await callback(sign('synthetic-webhook-secret'))).status).toBe(200);
       expect(reconcile).toHaveBeenCalledWith('wamid.synthetic', 'DELIVERED', id);
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ providerMessageId: 'wamid.inbound', text: 'Synthetic inbound' }));
     } finally {
       reconcile.mockRestore();
+      save.mockRestore();
       vi.unstubAllEnvs();
     }
   });

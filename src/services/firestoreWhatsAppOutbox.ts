@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { Firestore, getFirestore } from 'firebase-admin/firestore';
 import {
@@ -54,6 +55,14 @@ function omitUndefined<T extends Record<string, unknown>>(obj: T): T {
   return cleaned as T;
 }
 
+export interface PosWhatsAppInboundMessage {
+  providerMessageId: string;
+  senderPhone: string;
+  type: string;
+  text?: string;
+  receivedAt: string;
+}
+
 export class FirestoreWhatsAppOutboxRepository {
   private readonly db: Firestore;
   private readonly outboxCol = 'whatsapp_outbox';
@@ -61,6 +70,20 @@ export class FirestoreWhatsAppOutboxRepository {
 
   constructor(db?: Firestore) {
     this.db = db || createFirestoreOutboxClient();
+  }
+
+  public async saveInbound(message: PosWhatsAppInboundMessage): Promise<void> {
+    const id = createHash('sha256').update(message.providerMessageId).digest('hex');
+    const ref = this.db.collection('pos_whatsapp_inbox').doc(id);
+    await this.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) return;
+      tx.set(ref, omitUndefined({ ...message }));
+    });
+  }
+
+  public async getRecentInbound(): Promise<PosWhatsAppInboundMessage[]> {
+    const snap = await this.db.collection('pos_whatsapp_inbox').orderBy('receivedAt', 'desc').limit(50).get();
+    return snap.docs.map(doc => doc.data() as PosWhatsAppInboundMessage);
   }
 
   public async getAll(): Promise<DurableWhatsAppOutboxRecord[]> {

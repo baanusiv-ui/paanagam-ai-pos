@@ -1324,6 +1324,18 @@ function posWhatsAppStatus() {
   };
 }
 
+app.get('/api/integrations/whatsapp/inbox', async (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    return res.status(403).json({ error: 'WhatsApp inbox is restricted to administrators.' });
+  }
+  if (!firestoreOutboxRepo) return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+  try {
+    return res.json({ messages: await firestoreOutboxRepo.getRecentInbound() });
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+  }
+});
+
 app.get('/api/integrations/whatsapp/status', (req: Request, res: Response) => {
   if (!whatsappManagementAllowed(req)) {
     res.status(403).json({ error: 'WhatsApp status is restricted to management roles.' });
@@ -3839,8 +3851,30 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     if (!entry || entry.id !== sender.wabaId) continue;
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
-      const value = change.value as { metadata?: { phone_number_id?: string }; statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[] } | undefined;
+      if (!change || change.field !== 'messages') continue;
+      const value = change.value as {
+        metadata?: { phone_number_id?: string };
+        statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[];
+        messages?: { id?: unknown; from?: unknown; type?: unknown; text?: { body?: unknown } }[];
+      } | undefined;
       if (value?.metadata?.phone_number_id !== sender.phoneId) continue;
+      for (const message of Array.isArray(value.messages) ? value.messages : []) {
+        if (!message || typeof message.id !== 'string' || !message.id || message.id.length > 512 ||
+            typeof message.from !== 'string' || !/^\d{7,20}$/.test(message.from) ||
+            typeof message.type !== 'string' || !/^[a-z_]{1,40}$/.test(message.type)) continue;
+        try {
+          await firestoreOutboxRepo.saveInbound({
+            providerMessageId: message.id,
+            senderPhone: message.from,
+            type: message.type,
+            ...(message.type === 'text' && typeof message.text?.body === 'string'
+              ? { text: message.text.body.slice(0, 4096) } : {}),
+            receivedAt: new Date().toISOString(),
+          });
+        } catch {
+          return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+        }
+      }
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
         if (typeof st.id !== 'string' || !st.id || st.id.length > 512 || typeof st.status !== 'string') continue;
