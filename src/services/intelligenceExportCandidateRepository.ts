@@ -1,9 +1,10 @@
 import type { Firestore, QuerySnapshot } from 'firebase-admin/firestore';
-import type { Ingredient, JournalEntry, PurchaseBatch, Sale } from '../types/domain';
+import type { Ingredient, JournalEntry, PurchaseBatch, Sale, StockMovement } from '../types/domain';
 import type { LedgerRefund } from '../engines/sharedLedgerReport';
 import type { InventoryBaselineManifest } from './posInventoryBaseline';
 import { projectInventoryCandidate, projectSalesCandidate } from './intelligenceExportProjection';
 import { compareExportFinancialValues } from './intelligenceExportValueReconciliation';
+import { compareRawStockMovements } from './intelligenceExportStockMovement';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
 
 const branchId='branch_valayapatty';
@@ -40,6 +41,17 @@ export class IntelligenceExportCandidateRepository {
       const refunds=bounded<LedgerRefund>(await tx.get(root.collection('refundRecords').limit(1001)),1000);
       const journals=bounded<JournalEntry>(await tx.get(root.collection('journals').limit(5001)),5000);
       return projectSalesCandidate({branchId,day,sales,refunds,journals});
+    },{readOnly:true});
+  }
+  async inventoryMovementCoverage(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      const manifest=(await tx.get(root)).data() as InventoryBaselineManifest|undefined;
+      const ingredients=bounded<Ingredient>(await tx.get(this.db.collection('ingredients').limit(501)),500);
+      const lots=bounded<PurchaseBatch>(await tx.get(root.collection('lots').limit(1001)),1000);
+      const movements=bounded<StockMovement>(await tx.get(root.collection('movements').limit(5001)),5000);
+      return compareRawStockMovements({branchId,day,manifest,ingredients,lots,movements});
     },{readOnly:true});
   }
   async inventory(requestedBranch:string,day:string) {
