@@ -6,10 +6,9 @@ const scope = 'paanagam-cafe:valayapatty-namakkal';
 const keyId = 'pbos-pos-export-v1';
 const maxNonces = 10000;
 
-// Instance-local replay defense. Multi-instance production needs durable shared replay state.
-export function createIntelligenceExportVerifier() {
-  const nonces = new Map<string, number>();
-  return (input: { secret: string; headers: Record<string, unknown>; method: string; path: string; body: string; nowSec?: number }): ExportAuthResult => {
+export type ExportAuthInput = { secret: string; headers: Record<string, unknown>; method: string; path: string; body: string; nowSec?: number };
+type ValidatedClaim = { ok:true; nonce:string; expiresAtSec:number; nowSec:number };
+function validateExportSignature(input: ExportAuthInput): ValidatedClaim | Exclude<ExportAuthResult,{ok:true}> {
     const secret = input.secret.trim();
     if (!secret) return {ok:false,status:503,error:'Intelligence export signing credential is not configured.'};
     const header = (name: string) => typeof input.headers[name] === 'string' ? input.headers[name] as string : '';
@@ -25,10 +24,37 @@ export function createIntelligenceExportVerifier() {
     const canonical = [timestamp,nonce,keyId,scope,'GET',input.path,createHash('sha256').update('').digest('hex')].join('.');
     const expected = createHmac('sha256',secret).update(canonical).digest();
     if (!timingSafeEqual(Buffer.from(signature,'hex'),expected)) return {ok:false,status:401,error:'Invalid HMAC signature.'};
+    return {ok:true,nonce,expiresAtSec:ts+300,nowSec:now};
+}
+
+// Local mode remains for isolated development and existing handshake compatibility.
+export function createIntelligenceExportVerifier() {
+  const nonces = new Map<string, number>();
+  return (input: ExportAuthInput): ExportAuthResult => {
+    const claim = validateExportSignature(input);
+    if (claim.ok === false) return claim;
+    const {nonce,expiresAtSec,nowSec:now}=claim;
     for (const [value,expires] of nonces) if (expires<now) nonces.delete(value);
     if (nonces.has(nonce)) return {ok:false,status:401,error:'HMAC nonce replay detected.'};
     if (nonces.size>=maxNonces) return {ok:false,status:503,error:'Export replay protection capacity reached.'};
-    nonces.set(nonce,ts+300);
+    nonces.set(nonce,expiresAtSec);
     return {ok:true};
+  };
+}
+
+export type SharedNonceClaim = (claim: {nonce:string;expiresAtSec:number;nowSec:number}) => Promise<boolean>;
+
+// The store must atomically claim a nonce across all instances. Never fall back
+// to local replay state when shared protection is unavailable.
+export function createSharedIntelligenceExportVerifier(claimNonce: SharedNonceClaim) {
+  return async (input: ExportAuthInput): Promise<ExportAuthResult> => {
+    const claim=validateExportSignature(input);
+    if(claim.ok===false)return claim;
+    try {
+      if(!await claimNonce(claim))return {ok:false,status:401,error:'HMAC nonce replay detected.'};
+      return {ok:true};
+    } catch {
+      return {ok:false,status:503,error:'Shared export replay protection unavailable.'};
+    }
   };
 }
