@@ -3,6 +3,7 @@ import type { Ingredient, JournalEntry, PurchaseBatch, Sale } from '../types/dom
 import type { LedgerRefund } from '../engines/sharedLedgerReport';
 import type { InventoryBaselineManifest } from './posInventoryBaseline';
 import { projectInventoryCandidate, projectSalesCandidate } from './intelligenceExportProjection';
+import { assessExportCoverage } from './intelligenceExportCoverage';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
 
 const branchId='branch_valayapatty';
@@ -19,6 +20,17 @@ export class IntelligenceExportCandidateRepository {
     if(!sharedRehearsalEnabled(process.env)) throw Error('Candidate snapshot requires an enabled emulator rehearsal.');
     if(requestedBranch!==branchId) throw Error('Foreign export outlet.');
     if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day) throw Error('Invalid IST business date.');
+  }
+  async coverage(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      type Identity={id:string;branchId:string};
+      const sales={legacy:bounded<Identity>(await tx.get(this.db.collection('sales').where('branchId','==',branchId).limit(1001)),1000),shared:bounded<Identity>(await tx.get(root.collection('sales').limit(1001)),1000)};
+      const refunds={legacy:bounded<Identity>(await tx.get(this.db.collection('returnRefunds').where('branchId','==',branchId).limit(1001)),1000),shared:bounded<Identity>(await tx.get(root.collection('refundRecords').limit(1001)),1000)};
+      const journals={legacy:bounded<Identity>(await tx.get(this.db.collection('journalEntries').where('branchId','==',branchId).limit(5001)),5000),shared:bounded<Identity>(await tx.get(root.collection('journals').limit(5001)),5000)};
+      return assessExportCoverage(branchId,{sales,refunds,journals});
+    },{readOnly:true});
   }
   async sales(requestedBranch:string,day:string) {
     this.assertScope(requestedBranch,day);
