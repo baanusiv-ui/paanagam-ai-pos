@@ -52,7 +52,16 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       const path = '/api/v1/intelligence-export/handshake';
       const headers = signed(path);
       expect((await fetch(baseUrl + path, { headers: { ...headers, 'x-signature': 'invalid' } })).status).toBe(401);
-      expect((await fetch(baseUrl + path, { headers })).status).toBe(200);
+      const handshake = await fetch(baseUrl + path, { headers });
+      expect(handshake.status).toBe(200);
+      expect(handshake.headers.get('cache-control')).toBe('no-store');
+      expect(await handshake.json()).toMatchObject({
+        status: 'ok', service: 'paanagam-ai-pos', orgId: 'paanagam-cafe', outletId: 'valayapatty-namakkal',
+        timezone: 'Asia/Kolkata', currency: 'INR', monetaryUnit: 'integer_paise', readOnly: true, exportContractVersion: 1,
+        authentication: { scheme: 'HMAC-SHA256', keyId: 'pbos-pos-export-v1', timestampToleranceSeconds: 300, replayProtection: 'instance_local' },
+        salesExport: { status: 'unavailable', authoritative: false },
+        inventoryExport: { status: 'unavailable', authoritative: false },
+      });
       expect((await fetch(baseUrl + path, { headers })).status).toBe(401);
       for (const dataset of ['sales', 'inventory']) {
         const route = '/api/v1/intelligence-export/' + dataset;
