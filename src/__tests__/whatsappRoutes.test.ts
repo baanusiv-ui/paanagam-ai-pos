@@ -45,7 +45,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     try {
       const signed = (path: string, nonce = randomUUID()) => {
         const timestamp = String(Math.floor(Date.now() / 1000));
-        const scope = 'paanagam-cafe:valayapatty-namakkal', keyId = 'test-key';
+        const scope = 'paanagam-cafe:valayapatty-namakkal', keyId = 'pbos-pos-export-v1';
         const canonical = [timestamp, nonce, keyId, scope, 'GET', path, createHash('sha256').update('').digest('hex')].join('.');
         return { 'x-timestamp': timestamp, 'x-nonce': nonce, 'x-key-id': keyId, 'x-tenant-scope': scope, 'x-signature': createHmac('sha256', secret).update(canonical).digest('hex') };
       };
