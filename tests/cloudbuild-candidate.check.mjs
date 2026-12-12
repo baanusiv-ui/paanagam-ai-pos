@@ -11,7 +11,7 @@ assert.equal(yaml.split(marker).length, 2, 'Expected exactly one deployment shel
 const shell = yaml.split(marker)[1].split('\n').filter((line, i, all) => i < all.findIndex(x=>x==='images:')).map(line=>line.replace(/^        /,'')).join('\n').replaceAll('$$','$');
 assert.ok(shell.startsWith('set -euo pipefail'));
 const defaults = {
-  DEPLOY_CANDIDATE:'false', TARGET_SERVICE:'paanagampos',
+  DEPLOY_CANDIDATE:'false', DEDICATED_RUNTIME:'false', TARGET_SERVICE:'paanagampos',
   TARGET_REGION:'asia-southeast1', TARGET_PROJECT:'cryptic-form-279508',
   TARGET_IMAGE:'fixture-image:fixture-tag', DESCRIBE_STATUS:'0',
 };
@@ -59,4 +59,15 @@ test('explicit candidate invokes only describe and zero-traffic image deployment
   assert.equal(result.calls.length,2);
   assert.match(result.calls[0],/^run services describe paanagampos /);
   assert.equal(result.calls[1],'run deploy paanagampos --image=fixture-image:fixture-tag --project=cryptic-form-279508 --region=asia-southeast1 --platform=managed --no-traffic --quiet');
+});
+
+test('dedicated candidate is explicit and keeps live traffic unchanged',()=>{
+  assert.match(yaml,/^  _DEDICATED_RUNTIME: "false"$/m);
+  const r=simulate({DEPLOY_CANDIDATE:'true',DEDICATED_RUNTIME:'true'});
+  assert.equal(r.status,0);
+  assert.equal(r.calls.length,2);
+  assert.equal(r.calls[1],'run deploy paanagampos --image=fixture-image:fixture-tag --project=cryptic-form-279508 --region=asia-southeast1 --platform=managed --no-traffic --service-account=paanagam-pos-runtime@cryptic-form-279508.iam.gserviceaccount.com --quiet');
+  const invalid=simulate({DEPLOY_CANDIDATE:'true',DEDICATED_RUNTIME:'yes'});
+  assert.notEqual(invalid.status,0);assert.deepEqual(invalid.calls,[]);
+  assert.deepEqual(simulate({DEDICATED_RUNTIME:'true'}),{status:0,calls:[]});
 });
