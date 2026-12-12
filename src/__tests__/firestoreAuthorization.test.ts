@@ -148,6 +148,27 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     await expect(getDoc(doc(client(inactive), 'onlineOrderRequests', prefix + '_orderA'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
 
+  it('denies all browser access to backend-only export replay claims', async () => {
+    const admin = createFirestoreOutboxClient(projectId, '(default)');
+    const owner = prefix + '_replay_owner';
+    const claimId = prefix + '_replay_claim';
+    const claims = 'posIntelligenceExportNonces';
+    const batch = admin.batch();
+    batch.set(admin.collection('users').doc(owner), { uid: owner, role: 'OWNER', active: true, branchId: branchA });
+    batch.set(admin.collection('admins').doc(owner), { uid: owner });
+    batch.set(admin.collection(claims).doc(claimId), { expiresAtSec: 1800000000 });
+    await batch.commit();
+    for (const uid of [undefined, cashier, manager, owner]) {
+      const db = client(uid);
+      const existing = doc(db, claims, claimId);
+      await expect(getDoc(existing)).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(getDocs(collection(db, claims))).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(updateDoc(existing, { expiresAtSec: 1 })).rejects.toMatchObject({ code: 'permission-denied' });
+      await expect(setDoc(doc(db, claims, prefix + '_forged'), { expiresAtSec: 1 })).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+    expect((await admin.collection(claims).doc(claimId).get()).get('expiresAtSec')).toBe(1800000000);
+  }, 30000);
+
   it('denies anonymous access to the connection test document', async () => {
     await expect(getDoc(doc(client(), 'test', 'connection'))).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
