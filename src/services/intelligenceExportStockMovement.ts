@@ -28,6 +28,7 @@ export function compareRawStockMovements(input:{branchId:string;day:string;manif
     const rows=grouped.get(lot.id)??[];rows.push(m);grouped.set(lot.id,rows);
   }
   let matchedLotCount=0,mismatchedLotCount=0,uncomparableLotCount=0;
+  let impossibleChronologyLotCount=0,ambiguousChronologyLotCount=0;
   for(const lot of input.lots){
     if(!zoned(lot.receivedAt)||istDateKey(lot.receivedAt)>input.day)throw Error('Invalid raw lot receipt date.');
     const rows=grouped.get(lot.id)??[];
@@ -38,8 +39,26 @@ export function compareRawStockMovements(input:{branchId:string;day:string;manif
     const opening=lot.sourceType==='OPENING';
     const expected=lot.sourceType==='PURCHASE'?'GRN_IN':'PRODUCTION_OUTPUT';
     if((opening&&receipts.length!==0)||(!opening&&(receipts.length!==1||receipts[0].movementType!==expected||micros(receipts[0].qtyDeltaBase)!==initial))){uncomparableLotCount++;continue;}
-    const calculated=rows.reduce((n,m)=>n+micros(m.qtyDeltaBase),opening?initial:0n);
-    if(calculated===remaining)matchedLotCount++;else mismatchedLotCount++;
+    // Group simultaneous events: timestamps alone cannot establish their order.
+    // A boundary violation at the end of a timestamp group is conclusive;
+    // a violation only under some possible intra-group orders is ambiguous.
+    const timeline=new Map<number,{positive:bigint;negative:bigint}>();
+    for(const m of rows){
+      const t=Date.parse(m.createdAt),q=micros(m.qtyDeltaBase);
+      const g=timeline.get(t)??{positive:0n,negative:0n};
+      if(q>0n)g.positive+=q;else g.negative+=q;
+      timeline.set(t,g);
+    }
+    let balance=opening?initial:0n,impossible=false,ambiguous=false;
+    for(const [,g] of [...timeline].sort((a,b)=>a[0]-b[0])){
+      const next=balance+g.positive+g.negative;
+      if(next<0n||next>initial)impossible=true;
+      else if(balance+g.negative<0n||balance+g.positive>initial)ambiguous=true;
+      balance=next;
+    }
+    if(impossible)impossibleChronologyLotCount++;
+    else if(ambiguous)ambiguousChronologyLotCount++;
+    if(balance===remaining)matchedLotCount++;else mismatchedLotCount++;
   }
-  return {status:'candidate_raw_movement_comparison' as const,outletId:'valayapatty-namakkal',day:input.day,lotCount:input.lots.length,matchedLotCount,mismatchedLotCount,uncomparableLotCount,outsideRawLotCount,hasDiscrepancies:mismatchedLotCount>0||uncomparableLotCount>0||outsideRawLotCount>0,sourceCompletenessVerified:false as const,movementReconciliationVerified:false as const,fifoSequenceVerified:false as const,authoritative:false as const};
+  return {status:'candidate_raw_movement_comparison' as const,outletId:'valayapatty-namakkal',day:input.day,lotCount:input.lots.length,matchedLotCount,mismatchedLotCount,uncomparableLotCount,outsideRawLotCount,impossibleChronologyLotCount,ambiguousChronologyLotCount,hasDiscrepancies:mismatchedLotCount>0||uncomparableLotCount>0||outsideRawLotCount>0||impossibleChronologyLotCount>0,chronologyRequiresEvidence:ambiguousChronologyLotCount>0,sourceCompletenessVerified:false as const,movementReconciliationVerified:false as const,fifoSequenceVerified:false as const,authoritative:false as const};
 }
