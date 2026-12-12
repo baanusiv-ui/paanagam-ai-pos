@@ -19,5 +19,8 @@ describe('Resale drafts and stock preview',()=>{
   expect(p.availableUnits).toBe(10);expect(p.costPaise).toBe(1600);expect(p.marginBeforeOtherCostsPaise).toBe(2400);expect(batch.remainingQty).toBe(10);
   expect(previewResale(d,rows,[ing],11,'2026-12-10').costPaise).toBeNull();
   expect(previewResale(d,[{...batch,unitCostPaise:0}],[ing],1,'2026-12-10').costPaise).toBeNull();
+  const uncosted={...batch,id:'uncosted',receivedAt:'2026-12-08',unitCostPaise:0};
+  expect(previewResale(d,[batch,uncosted],[ing],1,'2026-12-10')).toMatchObject({verified:false,costPaise:null,availableUnits:20,allocations:[]});
+  expect(uncosted.remainingQty).toBe(10);
  });
 });
