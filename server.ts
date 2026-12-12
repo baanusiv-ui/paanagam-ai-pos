@@ -1,3 +1,4 @@
+import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
 import { getAuth } from 'firebase-admin/auth';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
@@ -2885,41 +2886,38 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
     }));
   }
 
-  serverIntelligenceState.lastSyncedAt = new Date().toISOString();
-
-  // If connected to live Paanagam Intelligence, forward telemetry with HMAC + cold-start retry
+  // Locally staged snapshots are not authoritative sales or stock, and do not prove remote delivery.
   const secret = getEffectiveIntelligenceSharedSecret();
-  if (serverIntelligenceState.endpointUrl && secret) {
-    const telemetryBody = JSON.stringify({
-      sourceProjectId: 'paanagam-pos',
-      posOriginUri: serverIntelligenceState.posOriginUri,
-      telemetry: {
-        pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
-        pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
-        pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
-        pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
-        pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
-        pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
-        pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
-      },
-    });
-    try {
-      await fetchWithColdStartRetry(
-        `${serverIntelligenceState.endpointUrl}/api/hub/telemetry`,
-        {
-          method: 'POST',
-          headers: buildSignedOutboundHeaders('POST', '/api/hub/telemetry', telemetryBody),
-          body: telemetryBody,
-        },
-        15000
-      );
-    } catch {
-      // Non-blocking telemetry dispatch
-    }
+  const telemetryBody = JSON.stringify({
+    sourceProjectId: 'paanagam-pos',
+    posOriginUri: serverIntelligenceState.posOriginUri,
+    telemetry: {
+      pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
+      pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
+      pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
+      pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
+      pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
+      pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
+      pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
+    },
+  });
+  const delivery = await deliverLegacyTelemetry({
+    endpointUrl: serverIntelligenceState.endpointUrl,
+    configured: Boolean(secret),
+    headers: buildSignedOutboundHeaders('POST', '/api/hub/telemetry', telemetryBody),
+    body: telemetryBody,
+  });
+  if (!delivery.ok) {
+    res.status(delivery.statusCode).json({ ok: false, deliveryStatus: delivery.deliveryStatus, locallyStaged: true, durable: false, authoritative: false, lastSyncedAt: serverIntelligenceState.lastSyncedAt, error: delivery.error });
+    return;
   }
+  serverIntelligenceState.lastSyncedAt = new Date().toISOString();
+  saveCachedIntelligenceMetadata(serverIntelligenceState);
 
   res.json({
     ok: true,
+    deliveryStatus: 'acknowledged',
+    authoritative: false,
     lastSyncedAt: serverIntelligenceState.lastSyncedAt,
     counts: {
       salesSummaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries.length,
