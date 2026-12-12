@@ -14,11 +14,14 @@ export function verifyFinishedStock(lots:ValuedFinishedLot[],production:Producti
  }
 }
 export function consumeFinishedStock(lots:ValuedFinishedLot[],branch:string,productId:string,qty:number,day:string){
+ if(!Number.isSafeInteger(qty)||qty<0||!branch||branch==='ALL'||!productId)throw Error('Invalid finished stock demand.');
+ if(new Set(lots.map(l=>l.id)).size!==lots.length)throw Error('Duplicate finished stock lot.');
  let remaining=qty;const updates=new Map<string,ValuedFinishedLot>(),allocations:{lot:ValuedFinishedLot;qty:number;costPaise:number}[]=[];
  for(const l of lots.filter(l=>l.productId===productId&&isBatchEligibleForConsumption(l,branch,day)).sort((a,b)=>a.expiryDate.localeCompare(b.expiryDate)||a.producedAt.localeCompare(b.producedAt)||a.id.localeCompare(b.id))){
   if(remaining===0)break;
+  if(!Number.isSafeInteger(l.qtyAvailable)||l.qtyAvailable<=0||!money(l.remainingValuePaise))throw Error('Invalid finished stock balance.');
   const take=Math.min(remaining,l.qtyAvailable),costPaise=take===l.qtyAvailable?l.remainingValuePaise:Math.round(l.remainingValuePaise*take/l.qtyAvailable);
-  if(costPaise<=0||costPaise>l.remainingValuePaise)throw Error('Unverified finished stock value.');
+  if(!money(costPaise)||costPaise<=0||costPaise>l.remainingValuePaise)throw Error('Unverified finished stock value.');
   updates.set(l.id,{...l,qtyAvailable:l.qtyAvailable-take,remainingValuePaise:l.remainingValuePaise-costPaise});allocations.push({lot:l,qty:take,costPaise});remaining-=take;
  }
  if(remaining!==0)throw Error('Insufficient eligible finished goods; fresh BOM fallback is disabled.');
