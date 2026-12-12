@@ -2,11 +2,13 @@
 import { spawnSync } from 'node:child_process';
 const project='cryptic-form-279508', region='asia-southeast1', service='paanagampos';
 const args=process.argv.slice(2);
-if(args.length!==2 || args[0]===args[1] || args.some(s=>!/^paanagampos-[a-z0-9-]{1,49}$/.test(s))) {
-  console.error('Usage: node scripts/pos-runtime-preflight.mjs <expected-live-revision> <expected-zero-traffic-candidate>');
+const [live,candidate,mode]=args;
+const dedicatedIdentity='paanagam-pos-runtime@cryptic-form-279508.iam.gserviceaccount.com';
+const dedicatedMode=mode==='--dedicated-runtime';
+if((args.length!==2 && (args.length!==3 || !dedicatedMode)) || live===candidate || [live,candidate].some(s=>typeof s!=='string'||!/^paanagampos-[a-z0-9-]{1,49}$/.test(s))) {
+  console.error('Usage: node scripts/pos-runtime-preflight.mjs <expected-live-revision> <expected-zero-traffic-candidate> [--dedicated-runtime]');
   process.exit(2);
 }
-const [live,candidate]=args;
 function describe(kind,name,fields){
   const result=spawnSync('gcloud',['run',kind,'describe',name,'--project='+project,'--region='+region,'--format=json('+fields.join(',')+')'],{encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
   if(result.status!==0 || result.error) throw Error('Authorized Cloud Run '+kind+' describe unavailable.');
@@ -28,10 +30,10 @@ try {
     onlyLiveReceivesTraffic:traffic.length>0&&traffic.every(t=>Number.isInteger(t.percent)&&t.percent>=0&&t.percent<=100&&(t.percent===0||t.revision===live))&&traffic.reduce((n,t)=>n+t.percent,0)===100,
     candidateTrafficZero:traffic.filter(t=>t.revision===candidate).every(t=>t.percent===0),
     revisionsReady:revisions.every(r=>r.identityMatches&&r.ready&&r.runtimeIdentity&&r.imageDigest),
-    sameRuntimeIdentity:!!revisions[0].runtimeIdentity&&revisions[0].runtimeIdentity===revisions[1].runtimeIdentity,
+    expectedRuntimeIdentity:dedicatedMode ? revisions[1].runtimeIdentity===dedicatedIdentity : !!revisions[0].runtimeIdentity&&revisions[0].runtimeIdentity===revisions[1].runtimeIdentity,
   };
   const passed=Object.values(checks).every(Boolean);
-  console.log(JSON.stringify({project,region,service,checkedAt:new Date().toISOString(),traffic,revisions,checks,metadataPreflightPassed:passed,productionClearance:false},null,2));
+  console.log(JSON.stringify({project,region,service,checkedAt:new Date().toISOString(),traffic,revisions,checks,identityMode:dedicatedMode?'dedicated_candidate':'unchanged_identity',dedicatedCandidateVerified:revisions[1].runtimeIdentity===dedicatedIdentity,metadataPreflightPassed:passed,adcVerified:false,productionClearance:false},null,2));
   if(!passed)process.exitCode=1;
 } catch(e) {
   // Do not relay raw CLI output, which may include sensitive configuration.
