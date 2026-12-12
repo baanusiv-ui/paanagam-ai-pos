@@ -8,6 +8,7 @@ import { compareRawStockMovements } from './intelligenceExportStockMovement';
 import { compareFinishedStock } from './intelligenceExportFinishedCoverage';
 import type { ValuedFinishedLot } from '../engines/sharedFinishedStock';
 import { partitionStockMovements, summarizeExportReadiness } from './intelligenceExportReadiness';
+import { assessAllocationOrder } from './intelligenceExportAllocationOrder';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
 
 const branchId='branch_valayapatty';
@@ -90,7 +91,8 @@ export class IntelligenceExportCandidateRepository {
       const financial=compareExportFinancialValues(branchId,{sales:{legacy:legacySales,shared:sharedSales},refunds:{legacy:legacyRefunds,shared:sharedRefunds},journals:{legacy:legacyJournals,shared:journalRows}});
       const raw=compareRawStockMovements({branchId,day,manifest,ingredients,lots:rawLots,movements:parts.raw});
       const finished=compareFinishedStock({branchId,day,manifest,lots:finishedLots,production,journals:journalRows as unknown as JournalEntry[],movements:parts.finished});
-      return summarizeExportReadiness({day,financial,raw,finished,unclassifiedMovementCount:parts.unclassifiedCount});
+      const allocation=assessAllocationOrder({rawLots,finishedLots,rawMovements:parts.raw,finishedMovements:parts.finished});
+      return summarizeExportReadiness({day,financial,raw,finished,allocation,unclassifiedMovementCount:parts.unclassifiedCount});
     },{readOnly:true});
   }
   async inventory(requestedBranch:string,day:string) {
