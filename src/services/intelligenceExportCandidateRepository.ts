@@ -1,0 +1,43 @@
+import type { Firestore, QuerySnapshot } from 'firebase-admin/firestore';
+import type { Ingredient, JournalEntry, PurchaseBatch, Sale } from '../types/domain';
+import type { LedgerRefund } from '../engines/sharedLedgerReport';
+import type { InventoryBaselineManifest } from './posInventoryBaseline';
+import { projectInventoryCandidate, projectSalesCandidate } from './intelligenceExportProjection';
+import { sharedRehearsalEnabled } from './sharedRehearsalGate';
+
+const branchId='branch_valayapatty';
+function bounded<T>(snapshot: QuerySnapshot, limit: number): T[] {
+  if(snapshot.size>limit) throw Error('Candidate source exceeds reconciliation capacity; no partial export.');
+  return snapshot.docs.map(d=>({...d.data(),id:d.id} as T));
+}
+
+// Internal rehearsal-only reader. No public or production route is registered.
+// This does not grant new Firebase permissions or promote the shared ledger.
+export class IntelligenceExportCandidateRepository {
+  constructor(private readonly db: Firestore) {}
+  private assertScope(requestedBranch: string, day:string) {
+    if(!sharedRehearsalEnabled(process.env)) throw Error('Candidate snapshot requires an enabled emulator rehearsal.');
+    if(requestedBranch!==branchId) throw Error('Foreign export outlet.');
+    if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day) throw Error('Invalid IST business date.');
+  }
+  async sales(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      const sales=bounded<Sale>(await tx.get(root.collection('sales').limit(1001)),1000);
+      const refunds=bounded<LedgerRefund>(await tx.get(root.collection('refundRecords').limit(1001)),1000);
+      const journals=bounded<JournalEntry>(await tx.get(root.collection('journals').limit(5001)),5000);
+      return projectSalesCandidate({branchId,day,sales,refunds,journals});
+    },{readOnly:true});
+  }
+  async inventory(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      const manifest=(await tx.get(root)).data() as InventoryBaselineManifest|undefined;
+      const ingredients=bounded<Ingredient>(await tx.get(this.db.collection('ingredients').limit(501)),500);
+      const lots=bounded<PurchaseBatch>(await tx.get(root.collection('lots').limit(1001)),1000);
+      return projectInventoryCandidate({branchId,day,manifest,ingredients,lots});
+    },{readOnly:true});
+  }
+}
