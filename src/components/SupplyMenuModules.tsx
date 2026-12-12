@@ -22,7 +22,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { effectiveBranch } from '../utils/navigation';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { PackingWorkspace } from './PackingWorkspace';
+import { RecipePlanningPanel } from './RecipePlanningPanel';
+import { ResaleWorkspace } from './ResaleWorkspace';
+import { ProcurementWorkspace } from './ProcurementWorkspace';
+import { StockAuditWorkspace } from './StockAuditWorkspace';
 import { MasterSopImporterPanel } from './MasterSopImporterPanel';
 import { DocumentScannerButton } from './DocumentScannerModal';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from 'recharts';
@@ -119,13 +125,12 @@ export const InventoryModule: React.FC = () => {
     softDeactivateIngredient,
     updateBatchStatus,
     expireBatchToWastage,
-    recordPhysicalStockCount,
     resolveMappingException,
     runDryRunMigration,
     applyInventoryMigration,
   } = useBusinessOS();
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
   const canEditStock = sessionUser ? canManageWastageAndStock(sessionUser.role) : false;
 
@@ -166,11 +171,6 @@ export const InventoryModule: React.FC = () => {
   // Migration UI State
   const [confirmMarkExpired, setConfirmMarkExpired] = useState(true);
   const [migrationStatusMsg, setMigrationStatusMsg] = useState('');
-
-  // Physical Audit State
-  const [auditIngId, setAuditIngId] = useState(ingredients[0]?.id || '');
-  const [countedQty, setCountedQty] = useState('');
-  const [auditFeedback, setAuditFeedback] = useState('');
 
   const referenceDateIso = useMemo(() => new Date().toISOString(), []);
 
@@ -505,23 +505,6 @@ export const InventoryModule: React.FC = () => {
     e.target.value = '';
   };
 
-  const handleAuditSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const val = Number(countedQty);
-    if (Number.isNaN(val) || val < 0) return;
-    const res = recordPhysicalStockCount({ ingredientId: auditIngId, countedQtyBase: val });
-    if (!res.ok) {
-      setAuditFeedback(res.error || 'Failed to record count.');
-      return;
-    }
-    setAuditFeedback(
-      `Audit logged. Variance: ${res.record?.varianceQtyBase} units (${
-        canFinancial ? formatINR(res.record?.varianceCostPaise || 0) : 'Recorded'
-      }).`
-    );
-    setCountedQty('');
-  };
-
   const filteredBatches = useMemo(() => {
     return batches.filter((b) => {
       if (batchStatusFilter === 'ALL') return true;
@@ -620,7 +603,7 @@ export const InventoryModule: React.FC = () => {
             </div>
           </div>
 
-          <MasterSopImporterPanel defaultExpanded={false} />
+          <p className="text-xs opacity-70">Master SOP import is managed in Menu &amp; Recipes → Recipes &amp; SOP.</p>
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1049,7 +1032,7 @@ export const InventoryModule: React.FC = () => {
                     onChange={(e) => setSupId(e.target.value)}
                     className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
                   >
-                    {suppliers.map((s) => (
+                    {suppliers.filter(s=>s.active!==false).map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
@@ -1299,14 +1282,14 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {productionBatches.length === 0 ? (
+              {productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-6 text-center text-[#6B5D57]">
                     No semi-finished production lots logged yet.
                   </td>
                 </tr>
               ) : (
-                productionBatches.map((pb) => {
+                productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).map((pb) => {
                   const sfIng = ingredients.find((i) => i.id === pb.semiFinishedIngredientId);
                   return (
                     <tr key={pb.id}>
@@ -1357,14 +1340,14 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {finishedGoodsBatches.length === 0 ? (
+              {finishedGoodsBatches.filter(fg=>branchId==='ALL'||fg.branchId===branchId).length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-[#6B5D57]">
                     No finished goods batch stock lots logged.
                   </td>
                 </tr>
               ) : (
-                finishedGoodsBatches.map((fg) => {
+                finishedGoodsBatches.filter(fg=>branchId==='ALL'||fg.branchId===branchId).map((fg) => {
                   const eligible = isBatchEligibleForConsumption(fg, fg.branchId, referenceDateIso);
                   return (
                     <tr key={fg.id} className={!eligible ? 'opacity-65 bg-red-500/5' : ''}>
@@ -1402,52 +1385,7 @@ export const InventoryModule: React.FC = () => {
       {/* 6. PHYSICAL AUDIT */}
       {tab === 'audit' && (
         <div className="space-y-5">
-          {canEditStock && (
-            <form
-              onSubmit={handleAuditSubmit}
-              className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
-            >
-              <div className="sm:col-span-2">
-                <label className="block text-xs text-[#6B5D57] mb-1">Ingredient to Count</label>
-                <select
-                  value={auditIngId}
-                  onChange={(e) => setAuditIngId(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs"
-                >
-                  {ingredients
-                    .filter((i) => i.active !== false)
-                    .map((i) => (
-                      <option key={i.id} value={i.id}>
-                        {i.name} (Eligible System: {stockByIngredient.get(i.id) ?? 0}{' '}
-                        {normalizeUnit(i.storageUnit || i.unit)})
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs text-[#6B5D57] mb-1">Physical Count (Storage Unit)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={countedQty}
-                  onChange={(e) => setCountedQty(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 text-xs font-mono-tabular"
-                />
-              </div>
-              <button
-                type="submit"
-                className="py-2 px-3 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center justify-center gap-1"
-              >
-                <ClipboardCheck className="w-3.5 h-3.5" /> Record Physical Audit
-              </button>
-              {auditFeedback && (
-                <div className="sm:col-span-4 text-xs text-[#1E4D3B] dark:text-[#6EE7B7]">
-                  {auditFeedback}
-                </div>
-              )}
-            </form>
-          )}
+          <StockAuditWorkspace />
 
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] overflow-x-auto">
             <h3 className="text-sm font-semibold mb-3">Physical Closing Stock Audit Log</h3>
@@ -1463,14 +1401,14 @@ export const InventoryModule: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-                {physicalCounts.length === 0 ? (
+                {physicalCounts.filter(c => c.branchId === branchId).length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-6 text-center text-[#6B5D57]">
                       No physical counts recorded yet for this shift.
                     </td>
                   </tr>
                 ) : (
-                  physicalCounts.map((c) => {
+                  physicalCounts.filter(c => c.branchId === branchId).map((c) => {
                     const ing = ingredients.find((i) => i.id === c.ingredientId);
                     return (
                       <tr key={c.id}>
@@ -1514,7 +1452,7 @@ export const InventoryModule: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-              {stockMovements.slice(0, 60).map((m) => {
+              {stockMovements.filter(m=>branchId==='ALL'||m.branchId===branchId).slice(0,60).map((m) => {
                 const ing = ingredients.find((i) => i.id === m.ingredientId);
                 return (
                   <tr key={m.id}>
@@ -1995,74 +1933,9 @@ export const InventoryModule: React.FC = () => {
   );
 };
 
-export const ProcurementSuppliersModule: React.FC<{ mode: 'procurement' | 'suppliers' }> = ({
-  mode,
-}) => {
-  const { suppliers, purchaseOrders, ingredients } = useBusinessOS();
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold">
-          {mode === 'procurement' ? 'Procurement & Purchase Orders' : 'Supplier Master & Quality'}
-        </h1>
-        <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-          Supplier credit terms, GSTIN validation, delivery ratings & BOM-driven reorder tracking
-        </p>
-      </div>
+export const ProcurementSuppliersModule: React.FC<{ mode: 'procurement' | 'suppliers' }> = ({mode}) => <ProcurementWorkspace key={mode} mode={mode} />;
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-          <h2 className="text-sm font-semibold">Approved Tamil Nadu Suppliers</h2>
-          <div className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {suppliers.map((s) => (
-              <div key={s.id} className="py-3 flex items-center justify-between text-xs">
-                <div>
-                  <p className="font-semibold text-sm">{s.name}</p>
-                  <p className="text-[#6B5D57]">
-                    GSTIN: {s.gstin} · Credit {s.creditDays}d · On-Time {s.onTimePercent}%
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="font-mono-tabular font-bold">{formatINR(s.outstandingPaise)}</p>
-                  <p className="text-[#6B5D57]">Rating {s.qualityRating}/5</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-          <h2 className="text-sm font-semibold">Purchase Orders (Supplier + Auto BOM Drafts)</h2>
-          <div className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-            {purchaseOrders.map((po) => {
-              const sup = suppliers.find((s) => s.id === po.supplierId);
-              return (
-                <div key={po.id} className="py-3 space-y-1 text-xs">
-                  <div className="flex justify-between font-semibold">
-                    <span className="font-mono-tabular">{po.poNumber}</span>
-                    <span>{po.status}</span>
-                  </div>
-                  <p className="text-[#6B5D57]">{sup?.name || po.supplierId}</p>
-                  <p className="font-mono-tabular">
-                    {po.items
-                      .map(
-                        (i) =>
-                          `${ingredients.find((x) => x.id === i.ingredientId)?.name || i.ingredientId}: ${i.qty}`
-                      )
-                      .join(', ')}{' '}
-                    · Total {formatINR(po.totalPaise)}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-export const RecipesProductionModule: React.FC = () => {
+export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'production' }> = ({ workspace = 'recipes' }) => {
   const {
     sessionUser,
     recipes,
@@ -2105,7 +1978,7 @@ export const RecipesProductionModule: React.FC = () => {
 
   const [forceReapplySop, setForceReapplySop] = useState(false);
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
   const canFinancial = sessionUser ? canViewFinancialSecrets(sessionUser.role) : false;
   const canEditBom = sessionUser ? canManageBomAndCosting(sessionUser.role) : false;
   const canProduce = sessionUser ? canExecuteProduction(sessionUser.role) : false;
@@ -2113,8 +1986,8 @@ export const RecipesProductionModule: React.FC = () => {
   const canApproveAi = sessionUser ? canApproveAiBomChanges(sessionUser.role) : false;
 
   const [subTab, setSubTab] = useState<
-    'bom' | 'production' | 'planning' | 'wastage' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
-  >('bom');
+    'bom' | 'production' | 'planning' | 'wastage' | 'packing' | 'ai' | 'unit_audit' | 'sop_diff' | 'images_allergens'
+  >(workspace === 'production' ? 'production' : 'bom');
   const [sopApprovalMsg, setSopApprovalMsg] = useState('');
   const [imageFilter, setImageFilter] = useState<'ALL' | 'MISSING'>('ALL');
   const [manualImageInputs, setManualImageInputs] = useState<Record<string, string>>({});
@@ -2384,29 +2257,25 @@ export const RecipesProductionModule: React.FC = () => {
   };
 
   const handleCreateAutoPo = () => {
-    const shortages = planning.ingredientPlans.filter((p) => p.recommendedPurchaseBase > 0);
-    if (shortages.length === 0) {
-      setPoFeedback('All BOM ingredients have sufficient stock.');
-      return;
+    const shortages = planning.ingredientPlans.filter(p => p.recommendedPurchaseBase > 0);
+    const first=shortages.map(s=>ingredients.find(i=>i.id===s.ingredientId)).find(i=>i?.supplierId&&i.costStatus==='VERIFIED_GRN'&&Number(i.pricePerStorageUnitPaise)>0);
+    if (!first?.supplierId || !suppliers.some(s=>s.id===first.supplierId&&s.active!==false)) {
+      setPoFeedback('No shortage with verified storage-unit price and active assigned supplier. Review pricing and supplier mapping.'); return;
     }
-    const res = createDraftPurchaseOrder({
-      supplierId: suppliers[0]?.id || 'sup_1',
-      items: shortages.slice(0, 5).map((s) => ({
-        ingredientId: s.ingredientId,
-        qty: s.recommendedPurchaseBase,
-        unitCostPaise: 20,
-      })),
+    const items=shortages.flatMap(s=>{
+      const i=ingredients.find(x=>x.id===s.ingredientId);
+      return i && i.active!==false && i.supplierId===first.supplierId && i.costStatus==='VERIFIED_GRN' && Number(i.pricePerStorageUnitPaise)>0
+        ? [{ingredientId:i.id,qty:s.recommendedPurchaseBase,unitCostPaise:i.pricePerStorageUnitPaise!}] : [];
     });
-    if (res.ok && res.po) {
-      setPoFeedback(`Created Draft PO ${res.po.poNumber} for ${res.po.items.length} BOM shortage items.`);
-    }
+    const res=createDraftPurchaseOrder({supplierId:first.supplierId,items:items.slice(0,200)});
+    setPoFeedback(res.ok&&res.po ? 'Demo draft '+res.po.poNumber+' for '+res.po.items.length+' items. Other suppliers / unresolved costs require separate review.' : res.error||'Could not create draft.');
   };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold">Multi-Level BOM, Recipes & Kitchen Production</h1>
+          <h1 className="text-xl font-bold">{workspace === 'production' ? 'Batch Production & Planning' : 'Menu Recipes & BOM'}</h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
             Nested semi-finished BOMs · Cycle guard · Channel packaging & sizes · Batch production · AI cost approvals
           </p>
@@ -2416,6 +2285,7 @@ export const RecipesProductionModule: React.FC = () => {
             [
               { id: 'bom', label: '1. Recipe & BOM Editor' },
               { id: 'production', label: '2. Batch Production' },
+              { id: 'packing', label: 'Packing' },
               { id: 'planning', label: '3. Planning & Alerts' },
               { id: 'wastage', label: '4. Wastage & Variance' },
               { id: 'ai', label: '5. AI BOM Approvals' },
@@ -2426,7 +2296,7 @@ export const RecipesProductionModule: React.FC = () => {
               },
               { id: 'images_allergens', label: '8. Recipe Images & Allergens' },
             ] as const
-          ).map((t) => (
+          ).filter(t => (['production','planning','wastage','packing'].includes(t.id)) === (workspace === 'production')).map((t) => (
             <button
               key={t.id}
               onClick={() => setSubTab(t.id)}
@@ -2446,7 +2316,7 @@ export const RecipesProductionModule: React.FC = () => {
       {subTab === 'bom' && (
         <div className="space-y-5">
           {/* Master SOP Sheet Fetcher, Gemini AI Analyzer & Auto-Updater */}
-          <MasterSopImporterPanel defaultExpanded={true} />
+          {canEditBom&&<MasterSopImporterPanel defaultExpanded={false} />}
 
           {/* ChefCost & SOP Cloud Sync Bar (Auto-applies to Recipe & BOM + Ingredient Master) */}
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
@@ -2749,6 +2619,7 @@ export const RecipesProductionModule: React.FC = () => {
                 </table>
               </div>
 
+              <RecipePlanningPanel key={activeRecipe.id+':'+activeRecipe.version} recipe={activeRecipe} />
               {/* Financial Costing & Margin Breakdown (Blocked for Cashiers/Non-Financial) */}
               {canFinancial ? (
                 <div className="p-4 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
@@ -2763,7 +2634,7 @@ export const RecipesProductionModule: React.FC = () => {
                         </span>
                       )}
                       <span className="font-mono-tabular text-xs font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                        Food Cost {activeCosting.foodCostPercent}% (Target{' '}
+                        Food Cost {activeCosting.isFullyCosted && activeCosting.sellingPricePaise > 0 ? activeCosting.foodCostPercent+'%' : 'Unavailable'} (Target{' '}
                         {activeCosting.targetFoodCostPercent}%)
                       </span>
                     </div>
@@ -2805,7 +2676,7 @@ export const RecipesProductionModule: React.FC = () => {
                     <div>
                       <span className="text-[#6B5D57] block">Total Cost / Serving</span>
                       <span className="font-mono-tabular font-bold">
-                        {formatINR(activeCosting.totalProductionCostPerServingPaise)}
+                        {activeCosting.isFullyCosted ? formatINR(activeCosting.totalProductionCostPerServingPaise) : 'Incomplete'}
                       </span>
                     </div>
                     <div>
@@ -2817,13 +2688,13 @@ export const RecipesProductionModule: React.FC = () => {
                     <div>
                       <span className="text-[#6B5D57] block">Gross Profit / Serving</span>
                       <span className="font-mono-tabular font-bold text-[#1E4D3B] dark:text-[#6EE7B7]">
-                        {formatINR(activeCosting.grossProfitPerServingPaise)}
+                        {activeCosting.isFullyCosted && activeCosting.sellingPricePaise>0 ? formatINR(activeCosting.grossProfitPerServingPaise) : 'Unavailable'}
                       </span>
                     </div>
                     <div>
-                      <span className="text-[#6B5D57] block">Rec. Price (Target Margin)</span>
+                      <span className="text-[#6B5D57] block">Net Price (Target Total-Cost Ratio)</span>
                       <span className="font-mono-tabular font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-                        {formatINR(activeCosting.recommendedSellingPricePaise)}
+                        {activeCosting.isFullyCosted ? formatINR(activeCosting.recommendedSellingPricePaise) : 'Unavailable'}
                       </span>
                     </div>
                   </div>
@@ -3082,7 +2953,7 @@ export const RecipesProductionModule: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E6DDD0]/60 dark:divide-[#2E2422]">
-                {productionBatches.map((pb) => {
+                {productionBatches.filter(pb=>branchId==='ALL'||pb.branchId===branchId).map((pb) => {
                   const sfIng = ingredients.find((i) => i.id === pb.semiFinishedIngredientId);
                   return (
                     <tr key={pb.id}>
@@ -3116,6 +2987,8 @@ export const RecipesProductionModule: React.FC = () => {
           </div>
         </div>
       )}
+
+      {subTab === 'packing' && <PackingWorkspace />}
 
       {/* TAB 3: INVENTORY PLANNING & ALERTS */}
       {subTab === 'planning' && (
@@ -4144,13 +4017,13 @@ export const RecipesProductionModule: React.FC = () => {
 };
 
 export const MenuEngineeringModule: React.FC = () => {
-  const { products, recipes, ingredients, batches, sales, selectedBranchId } = useBusinessOS();
+  const { products, recipes, ingredients, batches, sales, selectedBranchId, sessionUser } = useBusinessOS();
   const [thresholdPct, setThresholdPct] = useState(70);
 
   const matrix = useMemo(
     () =>
       computeMenuEngineeringMatrix({
-        products,
+        products: products.filter(p=>p.productType!=='RESALE' && recipes.some(r=>r.productId===p.id)),
         recipes,
         ingredients,
         batches,
@@ -4161,8 +4034,11 @@ export const MenuEngineeringModule: React.FC = () => {
     [products, recipes, ingredients, batches, sales, selectedBranchId, thresholdPct]
   );
 
+  if (!sessionUser || !canViewFinancialSecrets(sessionUser.role)) return <p>Menu financial analysis is restricted to authorized roles.</p>;
   return (
     <div className="space-y-6">
+      <ResaleWorkspace />
+      <p className="text-xs opacity-70">Margin matrix excludes recipe-less and resale items until verified costing is available; no assumed percentage cost is displayed for these products.</p>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold">Menu Engineering Intelligence Matrix</h1>

@@ -436,6 +436,8 @@ export function explodeAndConsumeBomForOrder(params: {
   idempotencyPrefix: string;
   actorUid: string;
   referenceDateIso?: string;
+  // Shared checkout only: consume already-stocked intermediate lots, never recursively produce them.
+  stockedSemiFinishedOnly?: boolean;
 }): {
   updatedBatches: PurchaseBatch[];
   allocations: FIFOAllocation[];
@@ -468,12 +470,13 @@ export function explodeAndConsumeBomForOrder(params: {
       (grossQtyBase / Math.max(1, recipeYieldPortions)) *
       (isPackagingOrConsumable === 'PACKAGING' ? 1 : sizeMult);
     const requiredBaseQty = perPortionQty * portionsToConsume;
+    if(params.stockedSemiFinishedOnly&&(!Number.isFinite(requiredBaseQty)||requiredBaseQty<=0||Number(requiredBaseQty.toFixed(6))<=0))throw Error('Invalid shared BOM storage quantity.');
 
     if (requiredBaseQty <= 0) return;
 
     const subRecipe = resolveSemiFinishedRecipe(line, params.recipes, params.ingredients);
 
-    if (subRecipe && !visitedIds.has(subRecipe.id)) {
+    if (subRecipe && !params.stockedSemiFinishedOnly && !visitedIds.has(subRecipe.id)) {
       // SEMI-FINISHED PRIORITY RULE:
       // If non-expired, ACTIVE semi-finished product is already produced & stocked, deduct that stock ONLY!
       const availableSemiStock = runningBatches
@@ -699,6 +702,7 @@ export function explodeAndConsumeBomForOrder(params: {
 
 export function reverseStockForCancelledSale(params: {
   sale: Sale;
+  restoreUnpreparedStock?: boolean;
   movementsForSale: StockMovement[];
   batches: PurchaseBatch[];
   ingredients: Ingredient[];
@@ -712,7 +716,7 @@ export function reverseStockForCancelledSale(params: {
   newWastageRecords: WastageRecord[];
 } {
   const prepStatus: KdsStatus = params.sale.kdsStatus;
-  const restoredMode = prepStatus === 'NEW'; // Before preparation -> restore usable stock
+  const restoredMode = prepStatus === 'NEW' && params.restoreUnpreparedStock !== false; // Caller must confirm unprepared stock when no live preparation tracking exists.
   const now = new Date().toISOString();
 
   if (restoredMode) {
@@ -772,7 +776,7 @@ export function reverseStockForCancelledSale(params: {
         qtyBase,
         unit: normalizeUnit(ing?.storageUnit || ing?.unit),
         estimatedLossPaise: m.totalCostPaise,
-        reason: `Post-prep (${prepStatus}) cancellation: ${params.reason}`,
+        reason: `${prepStatus === 'NEW' ? 'Unconfirmed preparation' : `Post-prep (${prepStatus})`} cancellation: ${params.reason}`,
         relatedReferenceId: params.sale.billNumber,
         recordedByUid: params.actorUid,
         recordedByName: params.actorName,

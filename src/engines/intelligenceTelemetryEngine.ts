@@ -18,6 +18,7 @@ import {
 } from '../types/domain';
 import { isBatchEligibleForConsumption, getReferenceDateDay } from './fifoEngine';
 import { toIngredientStorageQty } from './unitConversionEngine';
+import { istDateKey } from '../utils/navigation';
 
 export interface PosDailySalesSummary {
   branchId: string;
@@ -77,9 +78,11 @@ export interface PosFifoPurchaseLot {
 export interface PosStockMovementsWastageSnapshot {
   branchId: string;
   ingredientId: string;
-  openingQty: number;
-  closingQty: number;
-  reorderThreshold: number;
+  openingQty: number | null;
+  closingQty: number | null;
+  reorderThreshold: number | null;
+  netMovementQty: number;
+  stockBaselineStatus: 'UNVERIFIED';
   dailyWastageQty: number;
   spoilageLogsCount: number;
 }
@@ -129,7 +132,8 @@ export function buildPosDailySalesSummaries(sales: Sale[], branchId: string): Po
   const byDate = new Map<string, Sale[]>();
 
   filtered.forEach((s) => {
-    const d = s.createdAt.slice(0, 10);
+    const d = istDateKey(s.createdAt);
+    if (!d) throw Error('Invalid sales telemetry date.');
     const list = byDate.get(d) || [];
     list.push(s);
     byDate.set(d, list);
@@ -144,7 +148,7 @@ export function buildPosDailySalesSummaries(sales: Sale[], branchId: string): Po
     const split = { DINE_IN: 0, TAKEAWAY: 0, WEBSITE: 0, DELIVERY: 0, QR_TABLE: 0 };
 
     dateSales.forEach((s) => {
-      gross += s.subtotalPaise + s.discountPaise;
+      gross += s.subtotalPaise;
       discount += s.discountPaise;
       tax += s.taxPaise;
       net += s.totalPaise;
@@ -294,29 +298,36 @@ export function buildPosStockMovementsWastage(
   const filteredMovs = stockMovements.filter((m) => selectedBranchMatch(m.branchId, branchId));
   const filteredWastage = wastageRecords.filter((w) => selectedBranchMatch(w.branchId, branchId));
 
-  const byIng = new Map<string, { netDelta: number; wastageQty: number; wastageCount: number }>();
-
-  filteredMovs.forEach((m) => {
-    const cur = byIng.get(m.ingredientId) || { netDelta: 0, wastageQty: 0, wastageCount: 0 };
-    cur.netDelta += m.qtyDeltaBase;
-    byIng.set(m.ingredientId, cur);
+  // Movement history is not a reconciled stock baseline. Never fabricate an opening,
+  // closing quantity or reorder threshold, nor subtract logged wastage twice.
+  const byIng = new Map<string, { branchId: string; ingredientId: string; netDelta: number; wastageQty: number; wastageCount: number }>();
+  const row = (outlet: string, ingredientId: string) => {
+    const key = JSON.stringify([outlet, ingredientId]);
+    const current = byIng.get(key) ?? { branchId: outlet, ingredientId, netDelta: 0, wastageQty: 0, wastageCount: 0 };
+    byIng.set(key, current);
+    return current;
+  };
+  filteredMovs.forEach(m => {
+    if (!Number.isFinite(m.qtyDeltaBase)) throw Error('Invalid stock movement quantity.');
+    row(m.branchId, m.ingredientId).netDelta += m.qtyDeltaBase;
   });
-
-  filteredWastage.forEach((w) => {
-    const cur = byIng.get(w.ingredientId) || { netDelta: 0, wastageQty: 0, wastageCount: 0 };
-    cur.wastageQty += w.qtyBase;
-    cur.wastageCount += 1;
-    byIng.set(w.ingredientId, cur);
+  filteredWastage.forEach(w => {
+    if (!Number.isFinite(w.qtyBase) || w.qtyBase < 0) throw Error('Invalid wastage quantity.');
+    const current = row(w.branchId, w.ingredientId);
+    current.wastageQty += w.qtyBase;
+    current.wastageCount++;
   });
-
   const result: PosStockMovementsWastageSnapshot[] = [];
-  byIng.forEach((val, ingredientId) => {
+  byIng.forEach(val => {
+    if (!Number.isFinite(val.netDelta) || !Number.isFinite(val.wastageQty)) throw Error('Invalid stock movement aggregate.');
     result.push({
-      branchId,
-      ingredientId,
-      openingQty: 100, // baseline reference
-      closingQty: Math.max(0, 100 + val.netDelta - val.wastageQty),
-      reorderThreshold: 10,
+      branchId: val.branchId,
+      ingredientId: val.ingredientId,
+      openingQty: null,
+      closingQty: null,
+      reorderThreshold: null,
+      netMovementQty: val.netDelta,
+      stockBaselineStatus: 'UNVERIFIED',
       dailyWastageQty: val.wastageQty,
       spoilageLogsCount: val.wastageCount,
     });
@@ -462,7 +473,8 @@ export function buildPosPublicMenuStock(
     }
 
     const totalAvail = Math.floor(fgQty + produciblePortions);
-    const isAvail = Boolean(p.available && verified && totalAvail > 0);
+    const resaleBlocked = p.productType === 'RESALE';
+    const isAvail = Boolean(!resaleBlocked && p.available && verified && totalAvail > 0);
 
     return {
       itemId: p.id,
@@ -472,9 +484,9 @@ export function buildPosPublicMenuStock(
       category: p.category,
       sellingPriceInr: Number((p.pricePaise / 100).toFixed(2)),
       isAvailable: isAvail,
-      availableStockCount: totalAvail,
-      lowStockBadge: verified && totalAvail > 0 && totalAvail < 5,
-      stockVerified: verified,
+      availableStockCount: resaleBlocked ? 0 : totalAvail,
+      lowStockBadge: !resaleBlocked && verified && totalAvail > 0 && totalAvail < 5,
+      stockVerified: !resaleBlocked && verified,
       dietaryTags: p.allergens,
       approvedImageUrl: p.imageUrl || '',
     };
@@ -619,7 +631,7 @@ export function buildSalesAnalysisSummary(
   let net = 0;
 
   activeSales.forEach((s) => {
-    gross += s.subtotalPaise + s.discountPaise;
+    gross += s.subtotalPaise;
     discount += s.discountPaise;
     gst += s.taxPaise;
     net += s.totalPaise;

@@ -27,7 +27,7 @@ import {
   WhatsAppOutboxItem,
   WhatsAppOutboxStatus,
 } from '../types/domain';
-import { formatINR, formatISTDate, formatISTTime, normalizeIndianPhone } from '../utils/formatters';
+import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
 import {
   canAccessModule,
   canConfigureWhatsApp,
@@ -661,7 +661,7 @@ interface SystemHealthProbe {
   geminiConfigured?: boolean;
   whatsappEnabled?: boolean;
   whatsappMockMode?: boolean;
-  intelligenceGatewayConfigured?: boolean;
+  whatsappCredentialsConfigured?: boolean;
   timestampIST?: string;
 }
 
@@ -681,7 +681,6 @@ export const IntegrationControlModule: React.FC = () => {
     updateWhatsAppConfig,
     toggleWhatsAppAutomation,
     disableAllWhatsAppAutomations,
-    appendWhatsAppOutboxItem,
     retryWhatsAppMessage,
     reconcileUnknownWhatsApp,
     syncedSopRecipes,
@@ -704,9 +703,6 @@ export const IntegrationControlModule: React.FC = () => {
   const [branchFilter, setBranchFilter] = useState('ALL');
 
   // Send Approved Test Message state
-  const [testPhoneInput, setTestPhoneInput] = useState('+91 7871797171');
-  const [testConsentChecked, setTestConsentChecked] = useState(false);
-  const [testSendFeedback, setTestSendFeedback] = useState<string | null>(null);
 
   const isAdmin = sessionUser ? canConfigureWhatsApp(sessionUser.role) : false;
   const canSendOps = sessionUser ? canSendOperationalWhatsApp(sessionUser.role) : false;
@@ -790,8 +786,8 @@ export const IntegrationControlModule: React.FC = () => {
       const data = await resp.json();
       setTestResult(
         data.ok
-          ? `Success (${data.mode}): ${data.message}`
-          : `Check Result: ${data.error || 'Unable to verify'}`
+          ? data.message
+          : `Check Result: ${data.error || data.message || 'Unable to verify'}`
       );
       await refreshServerStatus();
     } catch {
@@ -800,7 +796,7 @@ export const IntegrationControlModule: React.FC = () => {
   };
 
   const handleReconnectAuth = async () => {
-    setTestResult('Refreshing Paanagam Intelligence gateway authorization...');
+    setTestResult('Checking POS Meta permissions...');
     try {
       const resp = await fetch('/api/integrations/whatsapp/reconnect', {
         method: 'POST',
@@ -810,50 +806,10 @@ export const IntegrationControlModule: React.FC = () => {
         }),
       });
       const data = await resp.json();
-      setTestResult(data.ok ? data.message : data.error || 'Authorization refresh failed.');
+      setTestResult(data.ok ? data.message : data.error || data.message || 'Permission check failed.');
       await refreshServerStatus();
     } catch {
       setTestResult('Unable to reach server for authorization refresh.');
-    }
-  };
-
-  const handleSendApprovedTest = async () => {
-    if (!isAdmin) return;
-    const phoneCheck = normalizeIndianPhone(testPhoneInput);
-    if (!phoneCheck.valid) {
-      setTestSendFeedback(phoneCheck.error || 'Invalid Indian mobile number.');
-      return;
-    }
-    if (!testConsentChecked) {
-      setTestSendFeedback('Check recipient consent before dispatching a test template message.');
-      return;
-    }
-    try {
-      const resp = await fetch('/api/integrations/whatsapp/send-test', {
-        method: 'POST',
-        headers: getApiAuthHeaders({
-          'Content-Type': 'application/json',
-          'x-paanagam-role': sessionUser?.role || 'CASHIER',
-          'x-paanagam-uid': sessionUser?.uid || 'admin',
-        }),
-        body: JSON.stringify({
-          recipientPhone: phoneCheck.e164,
-          consentVerified: true,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setTestSendFeedback(data.error || 'Test dispatch failed.');
-        return;
-      }
-      if (data.message) {
-        appendWhatsAppOutboxItem(data.message as WhatsAppOutboxItem);
-        setTestSendFeedback(
-          `Logged test dispatch as ${data.message.status} to ${phoneCheck.display}.`
-        );
-      }
-    } catch {
-      setTestSendFeedback('Offline or server unavailable.');
     }
   };
 
@@ -874,7 +830,7 @@ export const IntegrationControlModule: React.FC = () => {
             Ecosystem Integration Hub & Communications Gateway
           </h1>
           <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-            Paanagam Intelligence Central Connection · Official Meta WhatsApp Cloud API delegated exclusively to Paanagam Intelligence · Zero client-side secret exposure
+            Manage direct POS WhatsApp and the separate Intelligence analytics connection.
           </p>
         </div>
         <div className="flex flex-wrap gap-1 p-1 rounded-lg bg-[#F3ECE1] dark:bg-[#261E1D]">
@@ -1052,10 +1008,10 @@ export const IntegrationControlModule: React.FC = () => {
                 <MessageSquare className="w-6 h-6 text-[#1E4D3B]" />
                 <div>
                   <h2 className="text-base font-bold">
-                    Paanagam Intelligence — Official Meta WhatsApp Cloud API ({whatsappConfig.displayNumber})
+                    Direct Meta WhatsApp Cloud API ({whatsappConfig.displayNumber})
                   </h2>
                   <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    {whatsappConfig.mockMode ? 'Sandbox Safe Mode Active' : 'Live Paanagam Intelligence Gateway'} · Routing: {whatsappConfig.routingChannel}
+                    {whatsappConfig.mockMode ? 'Sandbox Safe Mode Active' : 'Direct Meta mode'} · POS receipt delivery
                   </p>
                 </div>
               </div>
@@ -1082,27 +1038,6 @@ export const IntegrationControlModule: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Central Intelligence Hub Status</label>
-                <div className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular flex items-center justify-between gap-2">
-                  <span>{intelligenceConnection.status}</span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('ECOSYSTEM_HUB')}
-                    className="text-[#6B1D2F] dark:text-[#EAB344] font-semibold hover:underline"
-                  >
-                    Manage Hub
-                  </button>
-                </div>
-              </div>
-              <div>
-                <label className="block text-[#6B5D57] mb-1">Active Gateway Endpoint</label>
-                <input
-                  disabled
-                  value={intelligenceConnection.endpointUrl || whatsappConfig.gatewayBaseUrl || 'Connect in Ecosystem Hub'}
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular opacity-80"
-                />
-              </div>
               <div>
                 <label className="block text-[#6B5D57] mb-1">Display Phone Number</label>
                 <input
@@ -1194,65 +1129,7 @@ export const IntegrationControlModule: React.FC = () => {
             </div>
           </div>
 
-          {/* 2. Centralized Meta Cloud API Delegation Notice */}
-          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-start gap-2.5 max-w-2xl">
-              <KeyRound className="w-5 h-5 text-[#6B1D2F] dark:text-[#EAB344] shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold">
-                  Meta WhatsApp Cloud API Credentials Managed by Paanagam Intelligence
-                </h3>
-                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                  WABA IDs, Meta Business secrets, and Webhook tokens reside solely inside Paanagam Intelligence. POS stores only your receipt preferences and delivery outbox status (Hub Secret Vault: {serverStatus?.vaultFlags?.intelligenceSharedSecretConfigured ? 'Sealed' : 'Managed via Hub'}).
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setActiveTab('ECOSYSTEM_HUB')}
-              className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              Open Intelligence Connection
-            </button>
-          </div>
-
-          {/* 3. Send Approved Test Message */}
-          <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-3">
-            <h3 className="text-base font-bold">Send Approved Test Message</h3>
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center text-xs">
-              <div className="md:col-span-4">
-                <input
-                  disabled={!isAdmin}
-                  value={testPhoneInput}
-                  onChange={(e) => setTestPhoneInput(e.target.value)}
-                  placeholder="+91 9842211001"
-                  className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
-                />
-              </div>
-              <label className="md:col-span-5 flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  disabled={!isAdmin}
-                  checked={testConsentChecked}
-                  onChange={(e) => setTestConsentChecked(e.target.checked)}
-                />
-                <span>Recipient opted in for test template ({whatsappConfig.selectedReceiptTemplate})</span>
-              </label>
-              <div className="md:col-span-3">
-                <button
-                  type="button"
-                  disabled={!isAdmin}
-                  onClick={handleSendApprovedTest}
-                  className="w-full py-2 px-3 rounded-lg bg-[#1E4D3B] text-white font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  <Send className="w-3.5 h-3.5" /> Send Test Template
-                </button>
-              </div>
-            </div>
-            {testSendFeedback && (
-              <p className="text-xs text-[#6B1D2F] dark:text-[#EAB344]">{testSendFeedback}</p>
-            )}
-          </div>
+          <p className="text-sm">POS Meta credentials are managed in the server deployment. Use the permission check to verify the configured sender without sending a message.</p>
 
           {/* 4. 17 Independent Automation Switches (ALL OFF BY DEFAULT) */}
           <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-5">
@@ -1544,13 +1421,11 @@ export const IntegrationControlModule: React.FC = () => {
                   : 'GEMINI_API_KEY not set in runtime environment (SOP fallback heuristics active)',
               },
               {
-                name: 'Central Hub & WhatsApp Outbox Gateway',
-                ok: Boolean(healthProbe?.intelligenceGatewayConfigured) || intelligenceConnection.status === 'CONNECTED',
+                name: 'Intelligence analytics connection',
+                ok: intelligenceConnection.status === 'CONNECTED',
                 status: !healthProbe
                   ? 'Probing /api/health...'
-                  : `Hub: ${intelligenceConnection.status} · Gateway Vault: ${
-                      healthProbe.intelligenceGatewayConfigured ? 'Sealed & Ready' : healthProbe.whatsappMockMode ? 'Sandbox Mock Mode' : 'Awaiting Pairing'
-                    }`,
+                  : intelligenceConnection.status,
               },
               {
                 name: 'Local POS Peripherals (Thermal Printer / Scale / Drawer)',
@@ -1653,14 +1528,15 @@ export const BackupSelfHealingAdminModule: React.FC<{
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
-            <p className="font-semibold text-sm">1. Browser Encrypted Local Outbox</p>
-            <p className="text-[#6B5D57]">AES-GCM 256 encrypted · {offlineOutbox.length} event(s)</p>
+            <p className="font-semibold text-sm">1. Legacy local outbox — reconciliation required</p>
+            <p className="text-[#6B5D57]">Legacy storage · {offlineOutbox.length} event(s) · not verified for secure replay</p>
             <button
               type="button"
               onClick={() => syncOfflineOutboxNow()}
-              className="mt-2 px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
+              disabled
+              className="mt-2 px-3 py-1.5 rounded border opacity-50 font-semibold"
             >
-              Verify &amp; Sync Outbox
+              Sync unavailable — server acknowledgement required
             </button>
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
@@ -1672,8 +1548,8 @@ export const BackupSelfHealingAdminModule: React.FC<{
           </div>
           <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] space-y-1">
             <p className="font-semibold text-sm">3. Cloud Firestore Persistence</p>
-            <p className="text-[#1E4D3B] font-semibold">Online Persistence Active</p>
-            <p className="text-[#6B5D57]">Supports hardware-independent restore.</p>
+            <p className="font-semibold">Shared transaction replay unverified</p>
+            <p className="text-[#6B5D57]">Queued events are retained until authoritative acknowledgement; do not assume hardware-independent restore.</p>
           </div>
         </div>
 

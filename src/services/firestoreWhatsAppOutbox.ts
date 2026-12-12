@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { Firestore, getFirestore } from 'firebase-admin/firestore';
 import {
@@ -54,6 +55,14 @@ function omitUndefined<T extends Record<string, unknown>>(obj: T): T {
   return cleaned as T;
 }
 
+export interface PosWhatsAppInboundMessage {
+  providerMessageId: string;
+  senderPhone: string;
+  type: string;
+  text?: string;
+  receivedAt: string;
+}
+
 export class FirestoreWhatsAppOutboxRepository {
   private readonly db: Firestore;
   private readonly outboxCol = 'whatsapp_outbox';
@@ -61,6 +70,20 @@ export class FirestoreWhatsAppOutboxRepository {
 
   constructor(db?: Firestore) {
     this.db = db || createFirestoreOutboxClient();
+  }
+
+  public async saveInbound(message: PosWhatsAppInboundMessage): Promise<void> {
+    const id = createHash('sha256').update(message.providerMessageId).digest('hex');
+    const ref = this.db.collection('pos_whatsapp_inbox').doc(id);
+    await this.db.runTransaction(async tx => {
+      if ((await tx.get(ref)).exists) return;
+      tx.set(ref, omitUndefined({ ...message }));
+    });
+  }
+
+  public async getRecentInbound(): Promise<PosWhatsAppInboundMessage[]> {
+    const snap = await this.db.collection('pos_whatsapp_inbox').orderBy('receivedAt', 'desc').limit(50).get();
+    return snap.docs.map(doc => doc.data() as PosWhatsAppInboundMessage);
   }
 
   public async getAll(): Promise<DurableWhatsAppOutboxRecord[]> {
@@ -91,15 +114,55 @@ export class FirestoreWhatsAppOutboxRepository {
     });
   }
 
+  public async finishDispatch(
+    id: string,
+    patch: Pick<DurableWhatsAppOutboxRecord, 'status' | 'providerMessageId' | 'errorMessage'>
+  ): Promise<DurableWhatsAppOutboxRecord | null> {
+    const ref = this.db.collection(this.outboxCol).doc(id);
+    return this.db.runTransaction(async tx => {
+      const snap = await tx.get(ref);
+      if (!snap.exists) return null;
+      const current = snap.data() as DurableWhatsAppOutboxRecord;
+      if (current.status !== 'SENDING') return current;
+      const updated = omitUndefined({ ...current, ...patch, updatedAt: new Date().toISOString() });
+      tx.set(ref, updated);
+      return updated;
+    });
+  }
+
+  public async reconcileProviderStatus(
+    providerMessageId: string,
+    status: 'DELIVERED' | 'READ' | 'FAILED' | 'SENT',
+    callbackId?: string
+  ): Promise<void> {
+    if (callbackId && /^wa_[a-f0-9-]{36}$/.test(callbackId)) {
+      await this.reconcileStatus(callbackId, status, providerMessageId);
+      return;
+    }
+    const result = await this.db.collection(this.outboxCol).where('providerMessageId', '==', providerMessageId).limit(2).get();
+    if (result.size === 1) await this.reconcileStatus(result.docs[0].id, status, providerMessageId);
+  }
+
   public async claimCreateOrGet(
     record: Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>,
-    initialStatus: WhatsAppDeliveryStatus
+    initialStatus: WhatsAppDeliveryStatus,
+    legacyKey?: string
   ): Promise<{ deduplicated: boolean; record: DurableWhatsAppOutboxRecord }> {
     const idemRef = this.db.collection(this.idemCol).doc(record.idempotencyKey);
     const outboxRef = this.db.collection(this.outboxCol).doc(record.id);
 
     return this.db.runTransaction(async (tx) => {
       const idemSnap = await tx.get(idemRef);
+      if (!idemSnap.exists && legacyKey && /^[^/]{1,256}$/.test(legacyKey) && !['.', '..'].includes(legacyKey) &&
+          !/^__.*__$/.test(legacyKey) && legacyKey !== record.idempotencyKey) {
+        const previous = await tx.get(this.db.collection(this.idemCol).doc(legacyKey));
+        const previousId = previous.data()?.outboxId;
+        if (typeof previousId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(previousId)) {
+          const saved = await tx.get(this.db.collection(this.outboxCol).doc(previousId));
+          const existing = saved.data() as DurableWhatsAppOutboxRecord | undefined;
+          if (existing?.branchId === record.branchId) return { deduplicated: true, record: existing };
+        }
+      }
       if (idemSnap.exists) {
         const existingId = (idemSnap.data() as { outboxId: string }).outboxId;
         const existingSnap = await tx.get(this.db.collection(this.outboxCol).doc(existingId));
@@ -145,6 +208,9 @@ export class FirestoreWhatsAppOutboxRepository {
             'Retry blocked: status is UNKNOWN. Run delivery reconciliation first to confirm previous outcome.',
           record: msg,
         };
+      }
+      if (msg.providerMessageId) {
+        return { ok: false, statusCode: 409, error: 'Provider-accepted messages require reconciliation.', record: msg };
       }
       if (msg.status !== 'FAILED' && msg.status !== 'QUEUED') {
         return {
@@ -198,8 +264,11 @@ export class FirestoreWhatsAppOutboxRepository {
       if (!snap.exists) return null;
       const msg = snap.data() as DurableWhatsAppOutboxRecord;
 
+      if (msg.providerMessageId && providerMessageId && msg.providerMessageId !== providerMessageId) return msg;
       // Prevent out-of-order acknowledgements from downgrading delivery status
-      if (STATUS_RANK[providerStatus] < STATUS_RANK[msg.status]) {
+      if (msg.status === 'FAILED' && msg.providerMessageId && providerStatus === 'SENT') return msg;
+      const deliveryFailureAfterAcceptance = providerStatus === 'FAILED' && msg.status === 'SENT';
+      if (!deliveryFailureAfterAcceptance && STATUS_RANK[providerStatus] < STATUS_RANK[msg.status]) {
         return msg;
       }
 

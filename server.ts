@@ -1,3 +1,10 @@
+import { filterLegacyTelemetry, safeCsvCell } from './src/services/legacyTelemetryRead';
+import { createIntelligenceExportVerifier, createSharedIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
+import { createFirestoreExportNonceClaim } from './src/services/intelligenceExportReplayStore';
+import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
+import { jsPDF } from 'jspdf';
+import { getAuth } from 'firebase-admin/auth';
+import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
@@ -8,7 +15,12 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { PAANAGAM_DEMO_DATASET } from './src/data/demoChatDataSource';
 import { CURATED_101_SOP_RECIPES } from './src/data/curated101SopRecipes';
 import { SEED_PRODUCTS } from './src/data/seedData';
-import { DurableWhatsAppOutboxStore } from './src/services/whatsappOutboxStore';
+import { PosSharedCheckoutRepository } from './src/services/posSharedCheckoutRepository';
+import { sharedRehearsalEnabled, assertRehearsalSession, approvedPostingKey } from './src/services/sharedRehearsalGate';
+import { PosStockAuditRepository } from './src/services/posStockAuditRepository';
+import { PosProcurementRepository, ProcurementError } from './src/services/posProcurementRepository';
+import type { UserRole } from './src/types/domain';
+import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
 
 const app = express();
@@ -55,7 +67,11 @@ app.use(
 );
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+// The production bundle also runs in production mode when NODE_ENV is unset.
+const IS_PRODUCTION = process.env.NODE_ENV === 'production' || import.meta.url.endsWith('/server.mjs');
+if (IS_PRODUCTION && (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST)) {
+  throw new Error('Firebase emulators cannot be used by the production server.');
+}
 
 // Provider exceptions may contain secrets, request bodies or customer data.
 function safeProviderError(err: unknown, fallback: string): string {
@@ -159,8 +175,6 @@ const serverWhatsAppState = {
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059',
   metaAppId: process.env.META_APP_ID || '1141437475556104',
   businessPortfolioId: process.env.META_BUSINESS_PORTFOLIO_ID || '1220162205109484',
-  gatewayProjectId: 'paanagam-meta-cloud' as const,
-  gatewayBaseUrl: `https://graph.facebook.com/v21.0/${process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059'}`,
   selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
   lastHealthCheckAt: null as string | null,
   backendReachable: false,
@@ -281,6 +295,7 @@ interface ScopedAuthClaims {
   kind: 'SCOPED_SESSION' | 'SERVICE_TOKEN' | 'HMAC';
   iat: number;
   exp: number;
+  firebaseAuthTime?: number;
 }
 
 const replayNonceWindowMs = 5 * 60 * 1000;
@@ -301,6 +316,7 @@ function issueScopedToken(params: {
   branchId: string;
   scopes: string[];
   ttlSeconds?: number;
+  firebaseAuthTime?: number;
 }): { token: string; expiresInSeconds: number } {
   const ttl = params.ttlSeconds || 3600;
   const nowSec = Math.floor(Date.now() / 1000);
@@ -312,6 +328,7 @@ function issueScopedToken(params: {
     kind: 'SCOPED_SESSION',
     iat: nowSec,
     exp: nowSec + ttl,
+    firebaseAuthTime: params.firebaseAuthTime,
   };
   const payload = Buffer.from(JSON.stringify(claims), 'utf8').toString('base64url');
   const sig = crypto.createHmac('sha256', SERVER_VAULT_KEY).update(payload).digest('base64url');
@@ -341,87 +358,32 @@ function verifyScopedToken(token: string): ScopedAuthClaims | null {
   }
 }
 
-let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } = {
-  certs: {},
-  expiresAt: 0,
-};
-
-async function getFirebasePublicCerts(): Promise<Record<string, string>> {
-  if (Date.now() < cachedFirebaseCerts.expiresAt && Object.keys(cachedFirebaseCerts.certs).length > 0) {
-    return cachedFirebaseCerts.certs;
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const resp = await fetch(
-      'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com',
-      { signal: controller.signal }
-    );
-    clearTimeout(timer);
-    if (!resp.ok) {
-      throw new Error(`Unable to fetch Firebase public keys (HTTP ${resp.status})`);
-    }
-    const certs = (await resp.json()) as Record<string, string>;
-    const cc = resp.headers.get('cache-control') || '';
-    const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
-    const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
-    cachedFirebaseCerts = { certs, expiresAt: Date.now() + maxAgeSec * 1000 };
-    return certs;
-  } catch (err) {
-    clearTimeout(timer);
-    throw err;
-  }
+function posFirebaseAuth() {
+  const projectId = process.env.FIREBASE_AUTH_EMULATOR_HOST && !IS_PRODUCTION
+    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
+    : FIREBASE_APP_META.projectId;
+  const app = getApps().find(candidate => candidate.name === 'paanagam-pos-auth') ??
+    initializeApp({ projectId, credential: applicationDefault() }, 'paanagam-pos-auth');
+  return getAuth(app);
 }
 
-async function verifyFirebaseIdToken(idToken: string): Promise<{
-  uid: string;
-  email: string;
-  emailVerified: boolean;
-}> {
-  const parts = idToken.split('.');
-  if (parts.length !== 3) throw new Error('Malformed Firebase ID token.');
-  const [headerB64, payloadB64, sigB64] = parts;
-  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-    iss?: string;
-    aud?: string;
-    sub?: string;
-    exp?: number;
-    iat?: number;
-    email?: string;
-    email_verified?: boolean;
-  };
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Invalid Firebase ID token algorithm or key ID.');
+const posStaffRoles = new Set([
+  'SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER',
+  'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER',
+  'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR',
+]);
+
+async function getActivePosStaff(uid: string) {
+  const db = createFirestoreOutboxClient();
+  const profile = (await db.collection('users').doc(uid).get()).data();
+  if (!profile || profile.uid !== uid || profile.active !== true ||
+      !posStaffRoles.has(profile.role) || typeof profile.branchId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.branchId) || profile.branchId === 'ALL') {
+    return null;
   }
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (
-    payload.aud !== FIREBASE_APP_META.projectId ||
-    payload.iss !== `https://securetoken.google.com/${FIREBASE_APP_META.projectId}` ||
-    !payload.sub ||
-    typeof payload.exp !== 'number' ||
-    payload.exp <= nowSec ||
-    typeof payload.iat !== 'number' ||
-    payload.iat > nowSec + 300
-  ) {
-    throw new Error('Firebase ID token claims validation failed.');
-  }
-  const certs = await getFirebasePublicCerts();
-  const cert = certs[header.kid];
-  if (!cert) throw new Error('Signing certificate not found for Firebase token.');
-  const verified = crypto
-    .createVerify('RSA-SHA256')
-    .update(`${headerB64}.${payloadB64}`)
-    .verify(cert, Buffer.from(sigB64, 'base64url'));
-  if (!verified) throw new Error('Firebase ID token signature invalid.');
-  return {
-    uid: payload.sub,
-    email: String(payload.email || ''),
-    emailVerified: Boolean(payload.email_verified),
-  };
+  const branch = await db.collection('branches').doc(profile.branchId).get();
+  if (!branch.exists || branch.get('active') === false) return null;
+  return { role: profile.role as string, branchId: profile.branchId as string };
 }
 
 function buildHmacSignature(params: {
@@ -527,7 +489,7 @@ function verifyHmacRequest(req: Request): {
 
 type AuthenticatedRequest = Request & { authClaims?: ScopedAuthClaims };
 
-function requireProtectedAuth(req: Request, res: Response, next: NextFunction): void {
+async function requireProtectedAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
   const hmacCheck = verifyHmacRequest(req);
   if (hmacCheck.present) {
     if (!hmacCheck.ok) {
@@ -559,6 +521,31 @@ function requireProtectedAuth(req: Request, res: Response, next: NextFunction): 
   const bearerToken = authHeader.slice(7).trim();
   const scoped = verifyScopedToken(bearerToken);
   if (scoped) {
+    if (scoped.scopes.includes('pos:human')) {
+      try {
+        const user = await posFirebaseAuth().getUser(scoped.sub);
+        const authTime = scoped.firebaseAuthTime;
+        // Firebase omits the revocation timestamp until one is set for the account.
+        const validAfter = user.tokensValidAfterTime ? Date.parse(user.tokensValidAfterTime) / 1000 : 0;
+        if (user.disabled || !user.emailVerified || !Number.isFinite(validAfter) ||
+            typeof authTime !== 'number' || !Number.isSafeInteger(authTime) || authTime < validAfter) {
+          res.status(401).json({ error: 'Firebase session is no longer valid.' });
+          return;
+        }
+        const staff = await getActivePosStaff(scoped.sub);
+        if (!staff || staff.role !== scoped.role || staff.branchId !== scoped.branchId) {
+          res.status(403).json({ error: 'Staff authorization has changed.' });
+          return;
+        }
+      } catch {
+        res.status(401).json({ error: 'Firebase session could not be revalidated.' });
+        return;
+      }
+    }
+    if (IS_PRODUCTION && scoped.scopes.includes('dev:ui')) {
+      res.status(401).json({ error: 'Invalid authentication token.' });
+      return;
+    }
     (req as AuthenticatedRequest).authClaims = scoped;
     next();
     return;
@@ -600,7 +587,7 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
       return {
         ok: false,
         error:
-          'Standalone WhatsApp CRM / Auth0 M2M endpoints are permanently excluded. Route WhatsApp exclusively through Paanagam Intelligence.',
+          'Standalone WhatsApp CRM / Auth0 M2M endpoints are permanently excluded. POS receipt delivery uses direct Meta Cloud API.',
       };
     }
     const host = parsed.hostname.toLowerCase();
@@ -619,8 +606,76 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
   }
 }
 
-function hasIntelligenceGatewayCredentials(): boolean {
-  return Boolean(getEffectiveIntelligenceSharedSecret());
+const PRODUCTION_POS_META_SENDER = { phoneId: '1538899789298059', wabaId: '1153607770460877' };
+
+function getConfiguredPosMetaSender() {
+  const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const wabaId = (process.env.WHATSAPP_WABA_ID || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
+  if (!/^\d+$/.test(phoneId) || !/^\d+$/.test(wabaId) || (IS_PRODUCTION &&
+      (phoneId !== PRODUCTION_POS_META_SENDER.phoneId || wabaId !== PRODUCTION_POS_META_SENDER.wabaId))) return null;
+  return { phoneId, wabaId };
+}
+
+function getPosMetaCredentials() {
+  const token = (process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_CLOUD_API_KEY || '').trim();
+  const sender = getConfiguredPosMetaSender();
+  const version = (process.env.META_GRAPH_API_VERSION || process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
+  return token && sender && /^v\d+\.\d+$/.test(version)
+    ? { token, ...sender, base: `https://graph.facebook.com/${version}` }
+    : null;
+}
+
+function getPosMetaManagementCredentials() {
+  const credentials = getPosMetaCredentials();
+  const appId = process.env.META_APP_ID?.trim();
+  const secret = process.env.META_APP_SECRET?.trim();
+  return credentials && appId && /^\d+$/.test(appId) && secret
+    ? { ...credentials, appId, secret }
+    : null;
+}
+
+function whatsappManagementAllowed(req: Request) {
+  const role = getCallerRole(req);
+  return isAdminRole(role) || role === 'BRANCH_MANAGER';
+}
+
+async function verifyPosMetaCredentials() {
+  serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
+  serverWhatsAppState.backendReachable = false;
+  serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
+  const credentials = getPosMetaManagementCredentials();
+  if (!credentials) return false;
+  try {
+    const debug = new URL(credentials.base + '/debug_token');
+    debug.searchParams.set('input_token', credentials.token);
+    const result = await fetch(debug, {
+      headers: { Authorization: `Bearer ${credentials.appId}|${credentials.secret}` },
+      redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    const { data } = await result.json() as {
+      data?: { app_id?: string; is_valid?: boolean; scopes?: string[]; granular_scopes?: { scope: string; target_ids?: string[] }[] };
+    };
+    const required = ['whatsapp_business_messaging', 'whatsapp_business_management'];
+    if (!result.ok || !data?.is_valid || data.app_id !== credentials.appId ||
+        !required.every(scope => data.scopes?.includes(scope) &&
+          !data.granular_scopes?.some(item => item.scope === scope && item.target_ids?.length && !item.target_ids.includes(credentials.wabaId)))) return false;
+    const numbers = await fetch(`${credentials.base}/${credentials.wabaId}/phone_numbers?fields=id,display_phone_number,verified_name&limit=100`, {
+      headers: { Authorization: `Bearer ${credentials.token}` }, redirect: 'error', signal: AbortSignal.timeout(8000),
+    });
+    const collection = await numbers.json() as {
+      data?: { id: string; display_phone_number?: string; verified_name?: string }[];
+    };
+    const expectedNumber = serverWhatsAppState.displayNumber.replace(/\D/g, '');
+    const expectedName = serverWhatsAppState.displayName.trim();
+    if (!numbers.ok || !collection.data?.some(phone => phone.id === credentials.phoneId &&
+        phone.display_phone_number?.replace(/\D/g, '') === expectedNumber &&
+        phone.verified_name?.trim() === expectedName)) return false;
+    serverWhatsAppState.backendReachable = true;
+    serverWhatsAppState.tokenStatus = 'VALID';
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function getCallerRole(req: Request): string {
@@ -690,46 +745,29 @@ app.post('/api/auth/session', async (req: Request, res: Response) => {
   // 1. Verify Firebase ID Token (Works in Production & Preview)
   if (typeof idToken === 'string' && idToken.trim().length > 0) {
     try {
-      const fbUser = await verifyFirebaseIdToken(idToken.trim());
-      if (!fbUser.emailVerified) {
-        res.status(403).json({ error: 'Verified email required for API session.' });
+      const fbUser = await posFirebaseAuth().verifyIdToken(idToken.trim(), true);
+      if (fbUser.email_verified !== true || fbUser.firebase.sign_in_provider !== 'google.com') {
+        res.status(403).json({ error: 'Verified Google sign-in required for API session.' });
         return;
       }
-      const isOwner = fbUser.email.toLowerCase() === 'jothifintech@gmail.com';
-      // Existing bootstrap owner is retained until the UID-based owner migration.
-      // Every other verified identity must have an active, server-provisioned staff profile.
-      let role = 'OWNER';
-      let authorizedBranch = String(branchId || 'branch_valayapatty');
-      if (!isOwner) {
-        let profile;
-        try {
-          const db = createFirestoreOutboxClient();
-          const snapshot = await db.collection('users').doc(fbUser.uid).get();
-          profile = snapshot.data();
-        } catch {
-          res.status(503).json({ error: 'Staff authorization service unavailable.' });
-          return;
-        }
-        const staffRoles = new Set([
-          'SUPER_ADMIN', 'OWNER', 'ADMIN', 'FRANCHISE_OWNER', 'BRANCH_MANAGER',
-          'ACCOUNTANT', 'INVENTORY_MANAGER', 'PURCHASE_MANAGER', 'MARKETING_MANAGER',
-          'CASHIER', 'KITCHEN_STAFF', 'HOUSEKEEPING_STAFF', 'MAINTENANCE_STAFF', 'AUDITOR',
-        ]);
-        if (!profile || profile.uid !== fbUser.uid || profile.active !== true ||
-            typeof profile.role !== 'string' || !staffRoles.has(profile.role) ||
-            typeof profile.branchId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(profile.branchId)) {
-          res.status(403).json({ error: 'Active authorized staff membership required.' });
-          return;
-        }
-        role = profile.role;
-        authorizedBranch = profile.branchId;
+      const staff = await getActivePosStaff(fbUser.uid);
+      if (!staff) {
+        res.status(403).json({ error: 'Active authorized staff membership required.' });
+        return;
+      }
+      const { role, branchId: authorizedBranch } = staff;
+      const ttlSeconds = Math.min(3600, fbUser.exp - Math.floor(Date.now() / 1000));
+      if (ttlSeconds < 1) {
+        res.status(401).json({ error: 'Firebase ID token expired.' });
+        return;
       }
       const issued = issueScopedToken({
         sub: fbUser.uid,
         role,
         branchId: authorizedBranch,
-        scopes: isOwner ? ['*'] : ['pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
-        ttlSeconds: 3600,
+        scopes: ['pos:human', 'pos:read', 'pos:write', 'telemetry:push', 'ai:chat'],
+        ttlSeconds,
+        firebaseAuthTime: fbUser.auth_time,
       });
       res.json({
         ok: true,
@@ -822,6 +860,129 @@ app.use('/api/integrations', requireProtectedAuth);
 app.use('/api/ai', requireProtectedAuth);
 app.use('/api/bom', requireProtectedAuth);
 
+// Enabled only after explicit provisioning and emulator/production review. No service
+// token, wildcard scope or client role header can authorize these staff commands.
+app.use('/api/pos/procurement', requireProtectedAuth);
+function procurementActor(req:Request){
+ const claims=(req as AuthenticatedRequest).authClaims;
+ if(!claims||claims.kind!=='SCOPED_SESSION'||!claims.scopes.includes('pos:human'))throw new ProcurementError(403,'Verified staff session required.');
+ if(process.env.POS_PROCUREMENT_ENABLED!=='true')throw new ProcurementError(503,'Shared procurement is not enabled.');
+ const branch=String(req.method==='GET'?req.query.branchId??'':req.body?.branchId??'');
+ if(branch!==claims.branchId)throw new ProcurementError(403,'Select the assigned staff outlet.');
+ return {uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId};
+}
+function respondProcurementError(res:Response,e:unknown){
+ if(e instanceof ProcurementError){res.status(e.status).json({error:e.message});return;}
+ res.status(503).json({error:'Procurement repository unavailable; no acknowledgement received.'});
+}
+app.get('/api/pos/procurement',async(req:Request,res:Response)=>{
+ try{const actor=procurementActor(req);const data=await new PosProcurementRepository(createFirestoreOutboxClient()).read(actor);res.json({ok:true,...data});}catch(e){respondProcurementError(res,e);}
+});
+app.post('/api/pos/procurement/commands',async(req:Request,res:Response)=>{
+ try{const actor=procurementActor(req);const ack=await new PosProcurementRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command);res.json(ack);}catch(e){respondProcurementError(res,e);}
+});
+
+app.use('/api/pos/stock-audit', requireProtectedAuth);
+function stockAuditActor(req:Request){
+ const claims=(req as AuthenticatedRequest).authClaims;
+ if(!claims||claims.kind!=='SCOPED_SESSION'||!claims.scopes.includes('pos:human'))throw new ProcurementError(403,'Verified staff session required.');
+ if(process.env.POS_STOCK_AUDIT_ENABLED!=='true')throw new ProcurementError(503,'Shared stock audit is disabled pending inventory reconciliation.');
+ const branch=String(req.method==='GET'?req.query.branchId??'':req.body?.branchId??'');
+ if(branch!==claims.branchId)throw new ProcurementError(403,'Select the assigned staff outlet.');
+ return {uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId};
+}
+app.get('/api/pos/stock-audit',async(req:Request,res:Response)=>{
+ try{const actor=stockAuditActor(req);res.json({ok:true,...await new PosStockAuditRepository(createFirestoreOutboxClient()).read(actor)});}catch(e){respondProcurementError(res,e);}
+});
+app.post('/api/pos/stock-audit/commands',async(req:Request,res:Response)=>{
+ try{const actor=stockAuditActor(req);res.json(await new PosStockAuditRepository(createFirestoreOutboxClient()).execute(actor,String(req.body?.idempotencyKey??''),req.body?.command));}catch(e){respondProcurementError(res,e);}
+});
+
+// Explicit development-only transport. Never allow live writes through this route.
+app.use('/api/pos/rehearsal',requireProtectedAuth);
+// Dedicated rehearsal routes do not fall through to production procurement or audit routes.
+for(const resource of ['procurement','stock-audit'] as const){
+ const route='/api/pos/rehearsal/'+resource;
+ app.get(route,async(req:Request,res:Response)=>{
+  res.setHeader('Cache-Control','no-store');
+  if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+  let claims;
+  try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.query.branchId??''));}
+  catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+  try{
+   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId},db=createFirestoreOutboxClient();
+   const data=resource==='procurement'?await new PosProcurementRepository(db).read(actor):await new PosStockAuditRepository(db).read(actor);
+   res.json({ok:true,...data});
+  }catch(e){respondProcurementError(res,e);}
+ });
+ app.post(route+'/commands',async(req:Request,res:Response)=>{
+  res.setHeader('Cache-Control','no-store');
+  if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+  let claims;
+  try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.body?.branchId??''));}
+  catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+  const command=req.body?.command,key=req.body?.idempotencyKey;
+  if(!command||typeof command!=='object'||Array.isArray(command)||typeof key!=='string'||Buffer.byteLength(JSON.stringify(command),'utf8')>64000){res.status(400).json({error:'Invalid rehearsal command.'});return;}
+  try{
+   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId},db=createFirestoreOutboxClient();
+   if(resource==='procurement'){
+    const repo=new PosProcurementRepository(db);
+    if(command.kind==='POST_APPROVED'){
+     const ack=await repo.postApprovedReceipt(actor,approvedPostingKey('receipt',command.id),command.id);
+     res.json(ack);return;
+    }
+    res.json(await repo.execute(actor,key,command));return;
+   }
+   const repo=new PosStockAuditRepository(db);
+   if(command.kind==='POST_APPROVED'){
+    res.json(await repo.postApprovedAudit(actor,approvedPostingKey('audit',command.id),command.id));return;
+   }
+   res.json(await repo.execute(actor,key,command));
+  }catch(e){respondProcurementError(res,e);}
+ });
+}
+app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
+ res.setHeader('Cache-Control','no-store');
+ if(!sharedRehearsalEnabled(process.env)){res.status(503).json({error:'Shared POS rehearsal is disabled.'});return;}
+ let claims;
+ try{claims=assertRehearsalSession((req as AuthenticatedRequest).authClaims,String(req.body?.branchId??''));}
+ catch{res.status(403).json({error:'Verified staff session and assigned outlet required.'});return;}
+ try{
+  const db=createFirestoreOutboxClient(),repo=new PosSharedCheckoutRepository(db);
+  const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
+  const action=req.body?.action,input=req.body?.input;
+  if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='DAILY_REPORT'){res.json({ok:true,report:await repo.dailyReport(actor,String(input?.day??''))});return;}
+  if(action==='SETTLEMENT_CONTEXT'){res.json({ok:true,...await repo.settlementContext(actor)});return;}
+  if(action==='ATTRIBUTE_REFUND_DRAWER'){res.json(await repo.attributeDrawer(actor,input?.refundId,input?.shiftId,input?.evidenceRef));return;}
+  if(action==='SHIFT_REVIEW_CONTEXT'){res.json({ok:true,shifts:await repo.shiftReviewContext(actor)});return;}
+  if(action==='SUBMIT_BLIND_COUNT'){res.json(await repo.submitBlindShiftCount(actor,input?.shiftId,input?.countedSalesCashPaise));return;}
+  if(action==='ADJUSTMENT_CONTEXT'){res.json({ok:true,reviews:await repo.adjustmentContext(actor)});return;}
+  if(action==='REFUND_CONTEXT'){res.json({ok:true,sales:await repo.refundContext(actor)});return;}
+  if(['SUBMIT_ADJUSTMENT','REVIEW_ADJUSTMENT','REFUND_PARTIAL'].includes(action)){
+   if(!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>32000){res.status(400).json({error:'Invalid adjustment or refund command.'});return;}
+   if(action==='SUBMIT_ADJUSTMENT'){res.json(await repo.submitAdjustment(actor,input.key,input.cart,input.adjustment));return;}
+   if(action==='REVIEW_ADJUSTMENT'){res.json(await repo.reviewAdjustment(actor,input.reviewId,input.decision,input.note));return;}
+   res.json(await repo.refundPartial(actor,input.saleId,input.key,input.refund));return;
+  }
+  if(action==='PRODUCTION_CONTEXT'){res.json({ok:true,...await repo.productionContext(actor)});return;}
+  if(action==='PRODUCE'||action==='PACK'){
+   const key=req.body?.idempotencyKey;
+   if(typeof key!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(key)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>32000||(action==='PRODUCE'&&!Number.isSafeInteger(input.expectedRecipeVersion))){res.status(400).json({error:'Invalid production or packing command.'});return;}
+   res.json(action==='PRODUCE'?await repo.produce(actor,key,input):await repo.pack(actor,key,input));return;
+  }
+  if(!['CHECKOUT','RECONCILE','REPLAY'].includes(action)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>64000||typeof input.expectedQuoteFingerprint!=='string'||!input.expectedQuoteFingerprint){res.status(400).json({error:'Invalid scoped checkout command.'});return;}
+  if(action==='CHECKOUT'){
+   await repo.checkout(actor,input);
+   res.json(await repo.reconcileCheckout(actor,input));return;
+  }
+  res.json(action==='RECONCILE'?await repo.reconcileCheckout(actor,input):await repo.replayCheckout(actor,input));
+ }catch{
+  // Ambiguous write failures must never be represented as confirmed or a fresh sale.
+  res.status(409).json({error:'Rehearsal command not acknowledged. Verify staff, shift, stock and original quote; reconcile the same transaction before retrying.'});
+ }
+});
+
 // =====================================================================
 // HEALTH & SELF-HEALING ENDPOINT (Public, Zero Cookie Gate)
 // =====================================================================
@@ -845,7 +1006,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     geminiConfigured: Boolean(getGeminiClient()),
     whatsappEnabled: serverWhatsAppState.enabled,
     whatsappMockMode: serverWhatsAppState.mockMode,
-    intelligenceGatewayConfigured: hasIntelligenceGatewayCredentials(),
+    whatsappCredentialsConfigured: Boolean(getPosMetaCredentials()),
   });
 });
 
@@ -1149,35 +1310,42 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
 // =====================================================================
 // WHATSAPP BUSINESS INTEGRATION ENDPOINTS (Via Paanagam Intelligence Only)
 // =====================================================================
-app.get('/api/integrations/whatsapp/status', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  const canSeeFull = isAdminRole(role) || role === 'BRANCH_MANAGER';
-  const adminOnly = isAdminRole(role);
-  const gatewayConfigured = hasIntelligenceGatewayCredentials();
-  res.json({
+function posWhatsAppStatus() {
+  const credentialsConfigured = Boolean(getPosMetaManagementCredentials());
+  const verified = credentialsConfigured && serverWhatsAppState.tokenStatus === 'VALID' &&
+    Date.now() - Date.parse(serverWhatsAppState.lastHealthCheckAt ?? '') < 300_000;
+  return {
     enabled: serverWhatsAppState.enabled,
     mockMode: serverWhatsAppState.mockMode,
-    gatewayProjectId: serverWhatsAppState.gatewayProjectId,
-    gatewayBaseUrl: canSeeFull ? serverWhatsAppState.gatewayBaseUrl : undefined,
     routingChannel: serverWhatsAppState.routingChannel,
     displayNumber: serverWhatsAppState.displayNumber,
-    credentialsConfigured: gatewayConfigured,
-    readPermissionReady: serverWhatsAppState.mockMode || gatewayConfigured,
-    sendPermissionReady: serverWhatsAppState.mockMode || gatewayConfigured,
-    tokenStatus: gatewayConfigured
-      ? 'VALID'
-      : serverWhatsAppState.mockMode
-      ? 'MOCK'
-      : 'NOT_CONFIGURED',
-    backendReachable: serverWhatsAppState.backendReachable,
+    credentialsConfigured,
+    readPermissionReady: verified,
+    sendPermissionReady: verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    tokenStatus: serverWhatsAppState.mockMode ? 'MOCK' : verified ? 'VALID' : 'NOT_CONFIGURED',
+    backendReachable: verified,
     lastHealthCheckAt: serverWhatsAppState.lastHealthCheckAt,
-    vaultFlags: adminOnly
-      ? {
-          intelligenceSharedSecretConfigured: Boolean(getEffectiveIntelligenceSharedSecret()),
-        }
-      : undefined,
-    pdfDocumentSupport: 'PAANAGAM_INTELLIGENCE_GATEWAY',
-  });
+  };
+}
+
+app.get('/api/integrations/whatsapp/inbox', async (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    return res.status(403).json({ error: 'WhatsApp inbox is restricted to administrators.' });
+  }
+  if (!firestoreOutboxRepo) return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+  try {
+    return res.json({ messages: await firestoreOutboxRepo.getRecentInbound() });
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+  }
+});
+
+app.get('/api/integrations/whatsapp/status', (req: Request, res: Response) => {
+  if (!whatsappManagementAllowed(req)) {
+    res.status(403).json({ error: 'WhatsApp status is restricted to management roles.' });
+    return;
+  }
+  res.json(posWhatsAppStatus());
 });
 
 app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
@@ -1187,234 +1355,50 @@ app.post('/api/integrations/whatsapp/config', (req: Request, res: Response) => {
     return;
   }
   const body = req.body ?? {};
-  if (typeof body.gatewayBaseUrl === 'string' && body.gatewayBaseUrl.trim()) {
-    const check = validateSafeHttpsUrl(body.gatewayBaseUrl);
-    if (!check.ok) {
-      res.status(400).json({ error: `gatewayBaseUrl: ${check.error}` });
-      return;
-    }
-    serverWhatsAppState.gatewayBaseUrl = check.normalized!;
+  // Sender identity is deployment-managed, not a mutable UI preference.
+  if (body.displayNumber !== undefined &&
+      (typeof body.displayNumber !== 'string' ||
+        body.displayNumber.replace(/\D/g, '') !== serverWhatsAppState.displayNumber.replace(/\D/g, ''))) {
+    return res.status(400).json({ error: 'POS WhatsApp sender number is managed by the server deployment.' });
   }
   if (typeof body.enabled === 'boolean') serverWhatsAppState.enabled = body.enabled;
   if (typeof body.mockMode === 'boolean') serverWhatsAppState.mockMode = body.mockMode;
-  if (typeof body.displayNumber === 'string') serverWhatsAppState.displayNumber = body.displayNumber.trim();
   if (typeof body.selectedReceiptTemplate === 'string') {
     serverWhatsAppState.selectedReceiptTemplate = body.selectedReceiptTemplate.trim();
   }
   serverWhatsAppState.auditLog.unshift({
     id: `wa_aud_${Date.now()}`,
     actorRole: role,
-    action: `INTELLIGENCE_WHATSAPP_PREFS_UPDATED (enabled=${serverWhatsAppState.enabled}, mockMode=${serverWhatsAppState.mockMode})`,
+    action: `POS_WHATSAPP_PREFS_UPDATED (enabled=${serverWhatsAppState.enabled}, mockMode=${serverWhatsAppState.mockMode})`,
     at: new Date().toISOString(),
   });
   res.json({ ok: true, enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode });
 });
 
-app.post('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may store Intelligence connection credentials.' });
+app.all('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) {
+    res.status(403).json({ error: 'Only Administrators may manage POS WhatsApp credentials.' });
     return;
   }
-  const { intelligenceSharedSecret } = req.body ?? {};
-  if (typeof intelligenceSharedSecret !== 'string' || intelligenceSharedSecret.trim().length === 0) {
-    res.status(400).json({
-      error:
-        'Provide intelligenceSharedSecret. Meta App/WABA secrets live exclusively inside Paanagam Intelligence.',
-    });
-    return;
-  }
-
-  encryptedCredentialVault.intelligenceSharedSecret = sealSecret(intelligenceSharedSecret.trim());
-
-  serverWhatsAppState.tokenStatus = hasIntelligenceGatewayCredentials()
-    ? 'VALID'
-    : serverWhatsAppState.mockMode
-    ? 'MOCK'
-    : 'NOT_CONFIGURED';
-
-  serverWhatsAppState.auditLog.unshift({
-    id: `wa_aud_${Date.now()}`,
-    actorRole: role,
-    action: 'INTELLIGENCE_HUB_SECRET_SEALED',
-    at: new Date().toISOString(),
-  });
-
-  res.json({
-    ok: true,
-    vaultFlags: {
-      intelligenceSharedSecretConfigured: Boolean(getEffectiveIntelligenceSharedSecret()),
-    },
-  });
+  res.status(405).json({ error: 'Configure POS Meta credentials in the server deployment environment.' });
 });
 
-app.delete('/api/integrations/whatsapp/credentials', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may clear vaulted credentials.' });
+async function checkPosWhatsApp(req: Request, res: Response) {
+  if (!whatsappManagementAllowed(req)) {
+    res.status(403).json({ error: 'WhatsApp verification is restricted to management roles.' });
     return;
   }
-  delete encryptedCredentialVault.intelligenceSharedSecret;
-  serverWhatsAppState.tokenStatus = hasIntelligenceGatewayCredentials() ? 'VALID' : 'NOT_CONFIGURED';
-  serverWhatsAppState.auditLog.unshift({
-    id: `wa_aud_${Date.now()}`,
-    actorRole: role,
-    action: 'INTELLIGENCE_HUB_SECRET_CLEARED',
-    at: new Date().toISOString(),
-  });
-  res.json({ ok: true });
-});
+  const ok = serverWhatsAppState.mockMode || await verifyPosMetaCredentials();
+  res.status(ok ? 200 : 503).json({ ok, ...posWhatsAppStatus(),
+    message: ok ? 'POS WhatsApp configuration checked.' : 'POS Meta permissions could not be verified.' });
+}
 
-app.post('/api/integrations/whatsapp/reconnect', async (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may reconnect Paanagam Intelligence gateway authorization.' });
-    return;
-  }
-
-  if (serverWhatsAppState.mockMode) {
-    serverWhatsAppState.tokenStatus = 'MOCK';
-    res.json({
-      ok: true,
-      mode: 'MOCK_SANDBOX',
-      tokenStatus: 'MOCK',
-      message: 'Sandbox authorization refreshed. Connect to live Paanagam Intelligence & disable Mock Safe Mode for live dispatch.',
-    });
-    return;
-  }
-
-  if (!hasIntelligenceGatewayCredentials()) {
-    serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
-    res.status(401).json({
-      ok: false,
-      tokenStatus: 'NOT_CONFIGURED',
-      error: 'Paanagam Intelligence connection secret is not configured.',
-    });
-    return;
-  }
-
-  serverWhatsAppState.tokenStatus = 'VALID';
-  res.json({
-    ok: true,
-    mode: 'PAANAGAM_INTELLIGENCE_META_CLOUD',
-    tokenStatus: 'VALID',
-    message: 'Paanagam Intelligence messaging delegation verified.',
-  });
-});
+app.post('/api/integrations/whatsapp/reconnect', checkPosWhatsApp);
+app.post('/api/integrations/whatsapp/test', checkPosWhatsApp);
 
 app.post('/api/integrations/whatsapp/send-test', (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  const uid = getCallerUid(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may send approved test messages.' });
-    return;
-  }
-  const { recipientPhone, consentVerified } = req.body ?? {};
-  if (consentVerified !== true) {
-    res.status(400).json({ error: 'Explicit recipient consent is required before sending a test message.' });
-    return;
-  }
-  if (!recipientPhone || !/^\+91[6-9]\d{9}$/.test(String(recipientPhone))) {
-    res.status(400).json({ error: 'Enter a valid +91 Indian mobile number for test dispatch.' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const record: ServerWhatsAppOutboxRecord = {
-    id: `wa_test_${Date.now()}`,
-    idempotencyKey: `test:pos:${recipientPhone}:${Date.now()}`,
-    branchId: 'branch_valayapatty',
-    billNumber: 'TEST-VERIFY',
-    recipientPhone: String(recipientPhone),
-    purpose: 'admin_test_message',
-    category: 'TRANSACTIONAL',
-    format: 'TEMPLATE',
-    language: 'bilingual',
-    templateName: serverWhatsAppState.selectedReceiptTemplate,
-    messageBody: 'பானகம் | PAANAGAM CAFÉ — Paanagam Intelligence Receipt Routing Verification',
-    status: !serverWhatsAppState.enabled ? 'DISABLED' : serverWhatsAppState.mockMode ? 'SENT' : 'QUEUED',
-    consentVerified: true,
-    within24hWindow: false,
-    providerMessageId:
-      serverWhatsAppState.enabled && serverWhatsAppState.mockMode
-        ? `wamid.test.${Date.now()}`
-        : undefined,
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  serverWhatsAppState.outbox.unshift(record);
-  res.status(201).json({ ok: true, message: record });
-});
-
-app.post('/api/integrations/whatsapp/test', async (req: Request, res: Response) => {
-  const role = getCallerRole(req);
-  if (!isAdminRole(role)) {
-    res.status(403).json({ error: 'Only Administrators may test Paanagam Intelligence WhatsApp delegation.' });
-    return;
-  }
-  serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
-
-  if (serverWhatsAppState.mockMode) {
-    res.json({
-      ok: true,
-      mode: 'MOCK_SANDBOX',
-      message:
-        'Mock sandbox verification passed. Receipt routing delegates via Paanagam Intelligence when live.',
-    });
-    return;
-  }
-
-  if (!serverWhatsAppState.gatewayBaseUrl) {
-    serverWhatsAppState.backendReachable = false;
-    res.status(400).json({
-      ok: false,
-      error: 'Connect POS to Paanagam Intelligence first in Integration Hub.',
-    });
-    return;
-  }
-
-  const urlCheck = validateSafeHttpsUrl(serverWhatsAppState.gatewayBaseUrl);
-  if (!urlCheck.ok || !urlCheck.normalized) {
-    res.status(400).json({ ok: false, error: urlCheck.error || 'Unsafe Intelligence URL.' });
-    return;
-  }
-
-  const sharedSecret = getEffectiveIntelligenceSharedSecret();
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
-    const probe = await fetch(`${urlCheck.normalized}/api/health`, {
-      method: 'GET',
-      headers: {
-        'X-Paanagam-Source': 'paanagam-pos',
-        ...(sharedSecret ? { Authorization: `Bearer ${sharedSecret}` } : {}),
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    serverWhatsAppState.backendReachable = probe.ok;
-    res.json({
-      ok: probe.ok,
-      status: probe.status,
-      mode: 'PAANAGAM_INTELLIGENCE_GATEWAY',
-      message: probe.ok
-        ? 'Connected to Paanagam Intelligence messaging gateway.'
-        : `Paanagam Intelligence responded with HTTP ${probe.status}.`,
-    });
-  } catch (err) {
-    serverWhatsAppState.backendReachable = false;
-    res.status(502).json({
-      ok: false,
-      error:
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach Paanagam Intelligence gateway.',
-    });
-  }
+  if (!isAdminRole(getCallerRole(req))) return res.status(403).json({ error: 'Administrator required.' });
+  return res.status(405).json({ error: 'Use the read-only Meta permission check to verify configuration.' });
 });
 
 app.get('/api/integrations/whatsapp/templates', (_req: Request, res: Response) => {
@@ -1424,31 +1408,31 @@ app.get('/api/integrations/whatsapp/templates', (_req: Request, res: Response) =
         name: 'paanagam_pos_receipt_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_order_ready_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_refund_notice_utility_v1',
         category: 'UTILITY',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_admin_shift_summary_v1',
         category: 'UTILITY',
         languages: ['en'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
       {
         name: 'paanagam_loyalty_festival_promo_v1',
         category: 'MARKETING',
         languages: ['en', 'ta'],
-        status: 'APPROVED',
+        status: 'UNVERIFIED',
       },
     ],
   });
@@ -1520,153 +1504,87 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
 
-  if (format === 'PDF' && !serverWhatsAppState.mockMode && !serverWhatsAppState.gatewayBaseUrl) {
-    res.status(501).json({
-      error:
-        'PDF document dispatch requires configuring Paanagam Intelligence gateway URL.',
-    });
+  if (!['TEXT', 'TEMPLATE', 'LINK', 'PDF'].includes(format) || !['TRANSACTIONAL', 'MARKETING'].includes(category) ||
+      !['en', 'ta', 'bilingual'].includes(language)) {
+    res.status(400).json({ error: 'Unsupported WhatsApp receipt format, category, or language.' });
+    return;
+  }
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 256 ||
+      typeof messageBody !== 'string' || messageBody.length > 4096 ||
+      (templateName !== undefined && (typeof templateName !== 'string' || !/^[a-z0-9_]{1,128}$/.test(templateName)))) {
+    res.status(400).json({ error: 'Invalid receipt body, template, or idempotency key.' });
     return;
   }
 
-  if (!idempotencyKey || typeof idempotencyKey !== 'string') {
-    res.status(400).json({ error: 'Unique idempotencyKey is required.' });
+  const documentTemplate = format === 'PDF' && within24hWindow !== true
+    ? process.env.WHATSAPP_PDF_RECEIPT_TEMPLATE?.trim() : undefined;
+  if (format === 'PDF' && (!messageBody.trim() || (within24hWindow !== true &&
+      !serverWhatsAppState.mockMode && !isMetaTemplateName(documentTemplate)))) {
+    res.status(422).json({ error: 'A PDF receipt needs receipt text and an approved document template outside the customer service window.' });
+    return;
+  }
+  if (!serverWhatsAppState.mockMode && format !== 'PDF' && (format === 'TEMPLATE' || within24hWindow !== true) && !templateName) {
+    res.status(400).json({ error: 'An approved Meta template is required outside the customer service window.' });
     return;
   }
 
-  const existing = serverWhatsAppState.outbox.find(
-    (m) => m.idempotencyKey === idempotencyKey && m.status !== 'FAILED' && m.status !== 'CANCELLED'
-  );
-  if (existing) {
-    res.status(200).json({ deduplicated: true, message: existing });
+  const scope = branchId || callerBranch;
+  if (typeof scope !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(scope)) {
+    res.status(400).json({ error: 'Invalid receipt branch.' });
     return;
   }
-
-  const now = new Date().toISOString();
-  const record: ServerWhatsAppOutboxRecord = {
-    id: `wa_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    idempotencyKey,
-    branchId: branchId || callerBranch,
-    billId,
-    billNumber,
-    recipientPhone,
-    purpose,
-    category,
-    format,
-    language,
-    templateName,
-    messageBody: String(messageBody || ''),
-    status: serverWhatsAppState.enabled ? 'QUEUED' : 'DISABLED',
-    consentVerified: Boolean(consentVerified),
-    within24hWindow: Boolean(within24hWindow),
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  if (!serverWhatsAppState.enabled) {
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(202).json({
-      message: record,
-      note: 'WhatsApp integration is disabled by default. Saved with DISABLED status without blocking POS.',
-    });
+  const legacy = serverWhatsAppState.outbox.find(row => row.idempotencyKey === idempotencyKey && row.branchId === scope);
+  if (legacy) {
+    res.status(200).json({ deduplicated: true, message: legacy });
     return;
   }
-
-  // Mock / Sandbox safe execution unless live Paanagam Intelligence Gateway is configured & mockMode=false
-  if (serverWhatsAppState.mockMode) {
-    record.status = 'SENT';
-    record.providerMessageId = `wamid.mock.${Date.now()}`;
-    record.updatedAt = new Date().toISOString();
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(201).json({ message: record, mode: 'MOCK_SANDBOX' });
+  const live = serverWhatsAppState.enabled && !serverWhatsAppState.mockMode;
+  if (live && (!getPosMetaCredentials() || !firestoreOutboxRepo)) {
+    res.status(503).json({ error: 'Direct Meta credentials and a durable outbox are required.' });
     return;
   }
-
-  const gatewaySecret = getEffectiveIntelligenceSharedSecret();
-  if (!serverWhatsAppState.gatewayBaseUrl || !gatewaySecret) {
-    record.status = 'FAILED';
-    record.errorMessage =
-      'POS is not connected to Paanagam Intelligence gateway URL or secret.';
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(401).json({ error: record.errorMessage, message: record });
-    return;
-  }
-
-  const urlCheck = validateSafeHttpsUrl(serverWhatsAppState.gatewayBaseUrl);
-  if (!urlCheck.ok || !urlCheck.normalized) {
-    record.status = 'FAILED';
-    record.errorMessage = urlCheck.error || 'Invalid Paanagam Intelligence gateway URL.';
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(400).json({ error: record.errorMessage, message: record });
-    return;
-  }
-
+  const entry = {
+    id: `wa_${crypto.randomUUID()}`,
+    idempotencyKey: crypto.createHash('sha256').update(JSON.stringify([scope, idempotencyKey])).digest('hex'),
+    branchId: scope, recipientPhone, purpose, category, format, language, messageBody,
+    ...(typeof billId === 'string' ? { billId } : {}),
+    ...(typeof billNumber === 'string' ? { billNumber } : {}),
+    ...(documentTemplate ? { templateName: documentTemplate } : templateName && format !== 'PDF' ? { templateName } : {}),
+    consentVerified: true, within24hWindow: within24hWindow === true,
+    createdByUid: uid, createdByRole: role,
+  } as Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>;
   try {
-    // Route exclusively via Paanagam Intelligence Official Meta WhatsApp Cloud API Gateway
-    const response = await fetch(`${urlCheck.normalized}/api/whatsapp/dispatch`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${gatewaySecret}`,
-        'X-Paanagam-Source': 'paanagam-pos',
-        'Idempotency-Key': idempotencyKey,
-      },
-      body: JSON.stringify({
-        messageId: idempotencyKey,
-        orderId: record.billId || record.billNumber || idempotencyKey,
-        customerPhone: recipientPhone,
-        customerName: req.body?.customerName || 'Valued Customer',
-        messageType: record.purpose === 'pos_receipt' ? 'RECEIPT' : 'ORDER_STATUS',
-        lineItems: req.body?.lineItems || [],
-        grandTotal: req.body?.grandTotal || 0,
-        paymentMode: req.body?.paymentMode || 'CASH',
-        branchId: record.branchId,
-        billId: record.billId,
-        billNumber: record.billNumber,
-        to: recipientPhone,
-        templateName: within24hWindow ? undefined : templateName,
-        language,
-        format,
-        body: messageBody,
-      }),
-    });
-
-    if (response.status >= 500 || response.status === 504) {
-      record.status = 'UNKNOWN';
-      record.errorMessage = `Ambiguous Intelligence gateway response (${response.status}). Awaiting reconciliation.`;
-      serverWhatsAppState.outbox.unshift(record);
-      res.status(202).json({ message: record });
+    if (!IS_PRODUCTION && !process.env.FIRESTORE_EMULATOR_HOST && !live) {
+      const result = await whatsappOutboxStore.enqueueAndDispatch(entry, {
+        enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode, dispatcher: dispatchMetaCloudReceipt,
+      });
+      res.status(result.deduplicated ? 200 : 201).json({ message: result.record, deduplicated: result.deduplicated });
       return;
     }
-
-    if (!response.ok) {
-      record.status = 'FAILED';
-      record.errorMessage = `Paanagam Intelligence rejected dispatch (${response.status}).`;
-      serverWhatsAppState.outbox.unshift(record);
-      res.status(response.status).json({ message: record, error: record.errorMessage });
+    if (!firestoreOutboxRepo) {
+      res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
       return;
     }
-
-    const result = (await response.json()) as { messageId?: string };
-    record.status = 'SENT';
-    record.providerMessageId = result.messageId || `wamid.intel.${Date.now()}`;
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(201).json({ message: record });
-  } catch (err) {
-    record.status = 'UNKNOWN';
-    record.errorMessage =
-      safeProviderError(err, 'Network ambiguity — reconcile before retry.');
-    serverWhatsAppState.outbox.unshift(record);
-    res.status(202).json({ message: record });
+    const claim = await firestoreOutboxRepo.claimCreateOrGet(entry, live ? 'SENDING' :
+      serverWhatsAppState.enabled ? 'SENT' : 'DISABLED', idempotencyKey);
+    const record = live && !claim.deduplicated ? await completePosMetaDispatch(claim.record) : claim.record;
+    res.status(claim.deduplicated ? 200 : record.status === 'UNKNOWN' ? 202 : 201)
+      .json({ message: record, deduplicated: claim.deduplicated });
+  } catch {
+    res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable. Preserve the original idempotency key.' });
   }
 });
 
-app.get('/api/integrations/whatsapp/messages', (req: Request, res: Response) => {
+app.get('/api/integrations/whatsapp/messages', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const callerBranch = getCallerBranch(req);
-  const items = serverWhatsAppState.outbox.filter((item) => {
+  let shared: DurableWhatsAppOutboxRecord[] = [];
+  try {
+    if (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST) shared = await firestoreOutboxRepo?.getAll() ?? [];
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
+  }
+  const items = [...shared, ...serverWhatsAppState.outbox].filter((item) => {
     if (isAdminRole(role)) return true;
     if (item.branchId !== callerBranch) return false;
     if (role === 'CASHIER') {
@@ -1681,10 +1599,17 @@ app.get('/api/integrations/whatsapp/messages', (req: Request, res: Response) => 
   res.json({ messages: items });
 });
 
-app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response) => {
+app.get('/api/integrations/whatsapp/messages/:id', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const callerBranch = getCallerBranch(req);
-  const msg = serverWhatsAppState.outbox.find((m) => m.id === req.params.id);
+  const id = String(req.params.id);
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return res.status(400).json({ error: 'Invalid outbox ID.' });
+  let msg: DurableWhatsAppOutboxRecord | null | undefined = serverWhatsAppState.outbox.find(m => m.id === id);
+  try {
+    if (!msg && (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST)) msg = await firestoreOutboxRepo?.getById(id);
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
+  }
   if (!msg) {
     res.status(404).json({ error: 'Message not found.' });
     return;
@@ -1703,131 +1628,125 @@ app.get('/api/integrations/whatsapp/messages/:id', (req: Request, res: Response)
   res.json({ message: msg });
 });
 
-async function dispatchMetaCloudReceipt(params: {
-  recipientPhone: string;
-  messageBody: string;
-  templateName?: string;
-  language?: 'en' | 'ta' | 'bilingual';
-}): Promise<{ ok: boolean; statusCode: number; providerMessageId?: string; errorMessage?: string }> {
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!accessToken) {
-    return { ok: false, statusCode: 503, errorMessage: 'WHATSAPP_ACCESS_TOKEN not configured.' };
-  }
-  const graphVersion = (process.env.META_GRAPH_API_VERSION || 'v21.0').trim();
-  const to = params.recipientPhone.replace(/[^0-9]/g, '');
-  const endpoint = `https://graph.facebook.com/${graphVersion}/${serverWhatsAppState.phoneNumberId}/messages`;
-  const payload = params.templateName
-    ? {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'template',
-        template: {
-          name: params.templateName,
-          language: { code: params.language === 'ta' ? 'ta' : 'en' },
-        },
-      }
-    : {
-        messaging_product: 'whatsapp',
-        to,
-        type: 'text',
-        text: { body: params.messageBody },
-      };
+function isMetaTemplateName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_]{1,128}$/.test(value);
+}
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${accessToken}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    messages?: { id?: string }[];
-    error?: { message?: string };
-  };
-  if (!res.ok) {
-    return {
-      ok: false,
-      statusCode: res.status,
-      errorMessage: data.error?.message || `Meta Cloud API HTTP ${res.status}`,
-    };
+function makePosReceiptPdf(body: string) {
+  // The embedded PDF font is Latin. The POS supplies the English receipt text for PDFs.
+  const printable = body.replaceAll('₹', 'Rs. ').replace(/[–—]/g, '-').replace(/[^\x20-\x7E\n\r]/g, '');
+  const pdf = new jsPDF({ unit: 'mm', format: 'a5' });
+  pdf.setFontSize(11);
+  const lines: string[] = pdf.splitTextToSize(printable, 124);
+  for (let first = 0; first < lines.length; first += 36) {
+    if (first > 0) pdf.addPage();
+    pdf.text(lines.slice(first, first + 36), 12, 14, { lineHeightFactor: 1.18 });
   }
-  return {
-    ok: true,
-    statusCode: res.status,
-    providerMessageId: data.messages?.[0]?.id,
+  return pdf.output('arraybuffer');
+}
+
+async function uploadPosReceiptPdf(record: DurableWhatsAppOutboxRecord, credentials: NonNullable<ReturnType<typeof getPosMetaCredentials>>) {
+  const filename = 'Paanagam-receipt.pdf';
+  const form = new FormData();
+  form.append('messaging_product', 'whatsapp');
+  form.append('file', new Blob([makePosReceiptPdf(record.messageBody)], { type: 'application/pdf' }), filename);
+  const response = await fetch(`${credentials.base}/${credentials.phoneId}/media`, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+    headers: { Authorization: `Bearer ${credentials.token}` }, body: form,
+  });
+  const data = await response.json().catch(() => null) as { id?: string } | null;
+  if (!response.ok || !/^\d+$/.test(data?.id ?? '')) throw Error('PDF upload failed');
+  return { id: data!.id!, filename };
+}
+
+async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
+  const credentials = getPosMetaCredentials();
+  if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
+  const useTemplate = record.format === 'TEMPLATE' || !record.within24hWindow;
+  if (useTemplate && !isMetaTemplateName(record.templateName)) {
+    return { ok: false, statusCode: 422, errorMessage: 'An approved Meta template is required.' };
+  }
+  let document: Awaited<ReturnType<typeof uploadPosReceiptPdf>> | undefined;
+  if (record.format === 'PDF') {
+    try {
+      document = await uploadPosReceiptPdf(record, credentials);
+    } catch {
+      // A media upload cannot send a message. Explicit retry is safe before dispatch begins.
+      return { ok: false, statusCode: 502, errorMessage: 'Meta receipt PDF upload failed before message dispatch.' };
+    }
+  }
+  const payload = {
+    messaging_product: 'whatsapp',
+    to: record.recipientPhone.replace(/\D/g, ''),
+    biz_opaque_callback_data: record.id,
+    ...(useTemplate ? {
+      type: 'template',
+      template: {
+        name: record.templateName,
+        language: { code: record.language === 'ta' ? 'ta' : 'en' },
+        ...(document && { components: [{ type: 'header', parameters: [{ type: 'document', document }] }] }),
+      },
+    } : document ? { type: 'document', document } : { type: 'text', text: { body: record.messageBody } }),
   };
+  try {
+    const response = await fetch(`${credentials.base}/${credentials.phoneId}/messages`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${credentials.token}` },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => null) as { messages?: { id?: string }[]; error?: { code?: number } } | null;
+    const providerMessageId = data?.messages?.[0]?.id;
+    if (response.ok && providerMessageId) return { ok: true, statusCode: response.status, providerMessageId };
+    const definitive = response.status >= 400 && response.status < 500 && response.status !== 408 &&
+      typeof data?.error?.code === 'number';
+    return { ok: false, statusCode: response.status, ambiguous: !definitive,
+      errorMessage: definitive ? `Meta rejected the request (HTTP ${response.status}).` : 'Meta acceptance is unknown. Reconcile before retrying.' };
+  } catch {
+    return { ok: false, statusCode: 503, ambiguous: true, errorMessage: 'Meta acceptance is unknown. Reconcile before retrying.' };
+  }
+}
+
+async function completePosMetaDispatch(record: DurableWhatsAppOutboxRecord) {
+  const result = await dispatchMetaCloudReceipt(record);
+  const status = result.ok ? 'SENT' : result.ambiguous ? 'UNKNOWN' : 'FAILED';
+  return await firestoreOutboxRepo!.finishDispatch(record.id, {
+    status, providerMessageId: result.providerMessageId, errorMessage: result.errorMessage,
+  }) ?? record;
 }
 
 app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response) => {
   const role = getCallerRole(req);
   const { id } = req.body ?? {};
-  const msg = serverWhatsAppState.outbox.find((m) => m.id === id);
-  if (!msg) {
-    res.status(404).json({ error: 'Message not found.' });
-    return;
-  }
-  if (
-    role === 'CASHIER' &&
-    !['pos_receipt', 'customerReceiptSending'].includes(msg.purpose)
-  ) {
-    res.status(403).json({ error: 'Cashiers may only retry eligible customer receipts.' });
-    return;
-  }
-  if (msg.status === 'UNKNOWN') {
-    res.status(409).json({
-      error:
-        'Retry blocked: status is UNKNOWN. Run delivery reconciliation first to confirm previous outcome.',
-    });
-    return;
-  }
-  if (msg.status !== 'FAILED' && msg.status !== 'QUEUED') {
-    res.status(400).json({ error: `Cannot retry message in state ${msg.status}.` });
-    return;
-  }
-
-  msg.retryCount += 1;
-  msg.updatedAt = new Date().toISOString();
-
-  if (serverWhatsAppState.enabled && !serverWhatsAppState.mockMode && serverWhatsAppState.gatewayBaseUrl) {
-    msg.status = 'SENDING';
-    try {
-      const dispatchRes = await fetch(`${serverWhatsAppState.gatewayBaseUrl.replace(/\/$/, '')}/api/whatsapp/dispatch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          idempotencyKey: msg.idempotencyKey,
-          branchId: msg.branchId,
-          recipientPhone: msg.recipientPhone,
-          purpose: msg.purpose,
-          format: msg.format,
-          language: msg.language,
-          templateName: msg.templateName,
-          messageBody: msg.messageBody,
-        }),
-      });
-      if (dispatchRes.ok) {
-        const data = (await dispatchRes.json().catch(() => ({}))) as { providerMessageId?: string };
-        msg.status = 'SENT';
-        msg.providerMessageId = data.providerMessageId || msg.providerMessageId;
-        msg.errorMessage = undefined;
-      } else {
-        msg.status = dispatchRes.status >= 500 ? 'UNKNOWN' : 'FAILED';
-        msg.errorMessage = `Gateway returned HTTP ${dispatchRes.status}`;
-      }
-    } catch (err) {
-      msg.status = 'FAILED';
-      msg.errorMessage = safeProviderError(err, 'Retry dispatch failed.');
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return res.status(400).json({ error: 'Invalid outbox ID.' });
+  try {
+    const local = serverWhatsAppState.outbox.find(row => row.id === id);
+    const message = local ?? (IS_PRODUCTION || process.env.FIRESTORE_EMULATOR_HOST ? await firestoreOutboxRepo?.getById(id) : null);
+    if (!message) return res.status(404).json({ error: 'Message not found.' });
+    if ((!isAdminRole(role) && message.branchId !== getCallerBranch(req)) ||
+        (!['BRANCH_MANAGER', 'CASHIER'].includes(role) && !isAdminRole(role)) ||
+        (role === 'CASHIER' && !['pos_receipt', 'customerReceiptSending', 'refund_receipt'].includes(message.purpose))) {
+      return res.status(403).json({ error: 'Retry forbidden.' });
     }
-    msg.updatedAt = new Date().toISOString();
-  } else {
-    msg.status = serverWhatsAppState.enabled ? 'QUEUED' : 'DISABLED';
+    if (message.status === 'UNKNOWN' || message.status === 'SENDING') {
+      return res.status(409).json({ error: 'Reconcile the previous attempt before retrying.' });
+    }
+    if (local && !IS_PRODUCTION && (!serverWhatsAppState.enabled || serverWhatsAppState.mockMode)) {
+      const result = await whatsappOutboxStore.retryDelivery(id, {
+        enabled: serverWhatsAppState.enabled, mockMode: serverWhatsAppState.mockMode, dispatcher: dispatchMetaCloudReceipt,
+      });
+      return res.status(result.statusCode).json({ ok: result.ok, message: result.record, error: result.error });
+    }
+    if (local || message.providerMessageId) return res.status(409).json({ error: 'Reconcile legacy or provider-accepted receipts before creating another send.' });
+    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !getPosMetaCredentials()) {
+      return res.status(503).json({ error: 'Live POS Meta dispatch is unavailable.' });
+    }
+    const claim = await firestoreOutboxRepo.claimRetry(id);
+    if (!claim.ok || !claim.record) return res.status(claim.statusCode).json({ error: claim.error });
+    return res.json({ ok: true, message: await completePosMetaDispatch(claim.record) });
+  } catch {
+    return res.status(503).json({ error: 'Durable WhatsApp outbox is unavailable.' });
   }
-
-  res.json({ ok: true, message: msg });
 });
-
-
 
 // =====================================================================
 // PAANAGAM INTELLIGENCE CENTRAL HUB CONNECTION & EXCHANGE (/api/intelligence/*)
@@ -1915,9 +1834,6 @@ function saveCachedIntelligenceMetadata(state: ServerIntelligenceConnectionState
 const cachedMeta = loadCachedIntelligenceMetadata();
 const envHubUrl = (process.env.PAANAGAM_INTELLIGENCE_URL || '').trim().replace(/\/$/, '');
 const initialHubUrl = envHubUrl || cachedMeta.endpointUrl || '';
-if (initialHubUrl && !serverWhatsAppState.gatewayBaseUrl) {
-  serverWhatsAppState.gatewayBaseUrl = initialHubUrl;
-}
 
 const serverIntelligenceState: ServerIntelligenceConnectionState = {
   hubProjectId: 'paanagam-intelligence',
@@ -2186,7 +2102,6 @@ app.post('/api/ecosystem/register', async (req: Request, res: Response) => {
       return;
     }
     serverIntelligenceState.endpointUrl = check.normalized;
-    serverWhatsAppState.gatewayBaseUrl = check.normalized;
   }
   const result = await registerWithIntelligenceHub(
     typeof endpointUrl === 'string' && endpointUrl.trim() ? endpointUrl : undefined
@@ -2337,7 +2252,7 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
     : 'MANUAL_URL') as ServerIntelligenceConnectionState['connectionMethod'];
   serverIntelligenceState.connectionCodeUsed = connectionCode ? String(connectionCode) : undefined;
   serverIntelligenceState.autoReconnect = true;
-  serverWhatsAppState.gatewayBaseUrl = urlCheck.normalized;
+
 
   if (!verifyRemote) {
     serverIntelligenceState.status = 'PENDING_VERIFICATION';
@@ -2358,8 +2273,8 @@ app.post('/api/intelligence/connect', async (req: Request, res: Response) => {
   serverIntelligenceState.lastError = probe.verified ? undefined : probe.message;
   if (probe.verified) {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
-    serverWhatsAppState.backendReachable = true;
-    serverWhatsAppState.lastHealthCheckAt = serverIntelligenceState.lastVerifiedAt;
+
+
     await registerWithIntelligenceHub(currentOrigin).catch(() => {});
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
@@ -2397,9 +2312,8 @@ app.post('/api/intelligence/test', async (req: Request, res: Response) => {
   serverIntelligenceState.lastError = probe.verified ? undefined : probe.message;
   if (probe.verified) {
     serverIntelligenceState.lastVerifiedAt = new Date().toISOString();
-    serverWhatsAppState.backendReachable = true;
   } else {
-    serverWhatsAppState.backendReachable = false;
+
   }
   saveCachedIntelligenceMetadata(serverIntelligenceState);
   res.json({
@@ -2436,7 +2350,7 @@ app.post('/api/intelligence/reconnect', async (req: Request, res: Response) => {
     return;
   }
   serverIntelligenceState.endpointUrl = urlCheck.normalized;
-  serverWhatsAppState.gatewayBaseUrl = urlCheck.normalized;
+
 
   const probe = await verifyRemoteIntelligenceHealth(urlCheck.normalized);
   serverIntelligenceState.status = probe.status;
@@ -2469,8 +2383,7 @@ app.post('/api/intelligence/disconnect', (req: Request, res: Response) => {
   serverIntelligenceState.lastVerifiedAt = null;
   serverIntelligenceState.lastError = undefined;
   serverIntelligenceState.autoReconnect = false;
-  serverWhatsAppState.gatewayBaseUrl = '';
-  serverWhatsAppState.backendReachable = false;
+
   delete encryptedCredentialVault.intelligenceSharedSecret;
   try {
     if (fs.existsSync(INTELLIGENCE_LINK_CACHE_FILE)) {
@@ -2648,7 +2561,8 @@ app.post('/api/intelligence/orders/inbound', (req: Request, res: Response) => {
     branchId,
     items,
     totalPaise: Number(totalPaise || 0),
-    status: 'PENDING_POS_REVIEW',
+    // The inbox uses the POS domain status; keep the legacy POST acknowledgement unchanged.
+    status: 'PENDING_REVIEW',
     createdAt: new Date().toISOString(),
   };
   serverIntelligenceState.inboundOrders.unshift(newOrder);
@@ -2864,8 +2778,7 @@ app.post('/api/intelligence/data/download', (req: Request, res: Response) => {
         return s;
       }, new Set<string>())
     );
-    const esc = (v: unknown) =>
-      `"${String(v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : v).replace(/"/g, '""')}"`;
+    const esc = safeCsvCell;
     content = [headers.map(esc).join(','), ...rows.map((r) => headers.map((h) => esc(r[h])).join(','))].join('\n');
   }
   const checksum = crypto.createHash('sha256').update(content).digest('hex');
@@ -2975,41 +2888,38 @@ app.post('/api/intelligence/telemetry/push', async (req: Request, res: Response)
     }));
   }
 
-  serverIntelligenceState.lastSyncedAt = new Date().toISOString();
-
-  // If connected to live Paanagam Intelligence, forward telemetry with HMAC + cold-start retry
+  // Locally staged snapshots are not authoritative sales or stock, and do not prove remote delivery.
   const secret = getEffectiveIntelligenceSharedSecret();
-  if (serverIntelligenceState.endpointUrl && secret) {
-    const telemetryBody = JSON.stringify({
-      sourceProjectId: 'paanagam-pos',
-      posOriginUri: serverIntelligenceState.posOriginUri,
-      telemetry: {
-        pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
-        pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
-        pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
-        pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
-        pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
-        pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
-        pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
-      },
-    });
-    try {
-      await fetchWithColdStartRetry(
-        `${serverIntelligenceState.endpointUrl}/api/hub/telemetry`,
-        {
-          method: 'POST',
-          headers: buildSignedOutboundHeaders('POST', '/api/hub/telemetry', telemetryBody),
-          body: telemetryBody,
-        },
-        15000
-      );
-    } catch {
-      // Non-blocking telemetry dispatch
-    }
+  const telemetryBody = JSON.stringify({
+    sourceProjectId: 'paanagam-pos',
+    posOriginUri: serverIntelligenceState.posOriginUri,
+    telemetry: {
+      pos_daily_sales_summaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries,
+      pos_menu_item_sales_mix: serverIntelligenceState.datasetSnapshots.pos_menu_item_sales_mix,
+      pos_cash_upi_reconciliation: serverIntelligenceState.datasetSnapshots.pos_cash_upi_reconciliation,
+      pos_fifo_purchase_lots: serverIntelligenceState.datasetSnapshots.pos_fifo_purchase_lots,
+      pos_stock_movements_wastage: serverIntelligenceState.datasetSnapshots.pos_stock_movements_wastage,
+      pos_operating_labour_lpg_expenses: serverIntelligenceState.datasetSnapshots.pos_operating_labour_lpg_expenses,
+      pos_public_menu_stock: serverIntelligenceState.datasetSnapshots.pos_public_menu_stock,
+    },
+  });
+  const delivery = await deliverLegacyTelemetry({
+    endpointUrl: serverIntelligenceState.endpointUrl,
+    configured: Boolean(secret),
+    headers: buildSignedOutboundHeaders('POST', '/api/hub/telemetry', telemetryBody),
+    body: telemetryBody,
+  });
+  if (!delivery.ok) {
+    res.status(delivery.statusCode).json({ ok: false, deliveryStatus: delivery.deliveryStatus, locallyStaged: true, durable: false, authoritative: false, lastSyncedAt: serverIntelligenceState.lastSyncedAt, error: delivery.error });
+    return;
   }
+  serverIntelligenceState.lastSyncedAt = new Date().toISOString();
+  saveCachedIntelligenceMetadata(serverIntelligenceState);
 
   res.json({
     ok: true,
+    deliveryStatus: 'acknowledged',
+    authoritative: false,
     lastSyncedAt: serverIntelligenceState.lastSyncedAt,
     counts: {
       salesSummaries: serverIntelligenceState.datasetSnapshots.pos_daily_sales_summaries.length,
@@ -3044,28 +2954,15 @@ app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) =>
     res.status(404).json({ error: `Unknown operational telemetry dataset '${dataset}'.` });
     return;
   }
-  let rows = serverIntelligenceState.datasetSnapshots[match] || [];
-
-  // Filter by branchId if provided
-  const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
-  if (branchId && branchId !== 'ALL') {
-    rows = rows.filter((r: any) => !r.branchId || r.branchId === branchId);
-  }
-
-  // Filter by date range if provided
-  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
-  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
-  if (startDate || endDate) {
-    rows = rows.filter((r: any) => {
-      const itemDate = r.date || r.batchDate || r.createdAt;
-      if (!itemDate) return true;
-      const dStr = String(itemDate).slice(0, 10);
-      if (startDate && dStr < startDate) return false;
-      if (endDate && dStr > endDate) return false;
-      return true;
+  let rows: Record<string, unknown>[];
+  try {
+    rows = filterLegacyTelemetry(serverIntelligenceState.datasetSnapshots[match] || [], {
+      branchId: req.query.branchId, startDate: req.query.startDate, endDate: req.query.endDate,
     });
+  } catch {
+    res.status(400).json({ error: 'Invalid telemetry branch or IST date filter.' });
+    return;
   }
-
   const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
   const pageSize = Math.max(1, Math.min(500, parseInt(String(req.query.pageSize || '100'), 10) || 100));
   const totalCount = rows.length;
@@ -3076,6 +2973,8 @@ app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) =>
     ok: true,
     dataset: match,
     sourceProjectId: 'paanagam-pos',
+    authoritative: false,
+    source: 'legacy_staged_snapshot',
     totalCount,
     page,
     pageSize,
@@ -3238,108 +3137,9 @@ app.get('/api/intelligence/menu-stock', (_req: Request, res: Response) => {
 });
 
 // 3. Route All POS WhatsApp Messages Exclusively Through Intelligence
-// Writes structured payload to Intelligence's intelligence_whatsapp_outbox queue
-app.post('/api/intelligence/whatsapp/outbox', async (req: Request, res: Response) => {
-  if (!isAdminRole(getCallerRole(req))) {
-    res.status(403).json({ error: 'Administrator or authorized integration required.' });
-    return;
-  }
-  const role = getCallerRole(req);
-  const uid = getCallerUid(req);
-  const callerBranch = getCallerBranch(req);
-
-  const {
-    messageId,
-    orderId,
-    customerPhone,
-    customerName = 'Guest',
-    messageType = 'RECEIPT',
-    lineItems = [],
-    grandTotal,
-    paymentMode = 'CASH',
-  } = req.body ?? {};
-
-  if (typeof messageId !== 'string' || !/^[A-Za-z0-9_.:-]{1,128}$/.test(messageId) || typeof customerPhone !== 'string' || !/^\+91[6-9]\d{9}$/.test(customerPhone) || typeof messageType !== 'string' || messageType.length > 40 || !Array.isArray(lineItems) || lineItems.length > 200 || lineItems.some(item => !item || typeof item !== 'object')) {
-    res.status(400).json({ error: 'Invalid messageId, customerPhone or receipt details.' });
-    return;
-  }
-
-  const existing = serverWhatsAppState.outbox.find((m) => m.idempotencyKey === messageId);
-  if (existing) {
-    res.json({ ok: true, deduplicated: true, status: existing.status, message: existing });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const summaryBody = `பானகம் | PAANAGAM CAFÉ — Order ${orderId || messageId} for ₹${grandTotal ?? '0'} (${paymentMode}). Items: ${(lineItems as Array<{ name?: string }>).map((i) => i.name || 'item').join(', ')}`;
-  const outboxItem: ServerWhatsAppOutboxRecord = {
-    id: `wa_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-    idempotencyKey: messageId,
-    branchId: callerBranch,
-    billId: orderId,
-    billNumber: orderId,
-    recipientPhone: customerPhone,
-    purpose: messageType.toLowerCase(),
-    category: 'TRANSACTIONAL',
-    format: 'TEMPLATE',
-    language: 'bilingual',
-    templateName: serverWhatsAppState.selectedReceiptTemplate,
-    messageBody: summaryBody,
-    status: !serverWhatsAppState.enabled ? 'DISABLED' : serverWhatsAppState.mockMode ? 'SENT' : 'QUEUED',
-    consentVerified: true,
-    within24hWindow: false,
-    providerMessageId: serverWhatsAppState.mockMode ? `wamid.mock.${Date.now()}` : undefined,
-    retryCount: 0,
-    createdByUid: uid,
-    createdByRole: role,
-    createdAt: now,
-    updatedAt: now,
-  };
-
-  serverWhatsAppState.outbox.unshift(outboxItem);
-
-  const secret = getEffectiveIntelligenceSharedSecret();
-  if (serverWhatsAppState.enabled && !serverWhatsAppState.mockMode && serverIntelligenceState.endpointUrl && secret) {
-    try {
-      const resp = await fetch(`${serverIntelligenceState.endpointUrl}/api/hub/whatsapp-outbox`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Paanagam-Source': 'paanagam-pos',
-          'Idempotency-Key': messageId,
-          Authorization: `Bearer ${secret}`,
-        },
-        body: JSON.stringify({
-          messageId,
-          orderId,
-          customerPhone,
-          customerName,
-          messageType,
-          lineItems,
-          grandTotal,
-          paymentMode,
-        }),
-      });
-      if (resp.ok) {
-        const result = (await resp.json()) as { status?: ServerWhatsAppOutboxRecord['status']; providerMessageId?: string };
-        outboxItem.status = result.status || 'SENT';
-        outboxItem.providerMessageId = result.providerMessageId || `wamid.intel.${Date.now()}`;
-        outboxItem.updatedAt = new Date().toISOString();
-      }
-    } catch (err) {
-      outboxItem.status = 'UNKNOWN';
-      outboxItem.errorMessage = safeProviderError(err, 'Network ambiguity reaching Intelligence outbox.');
-    }
-  }
-
-  res.status(201).json({
-    ok: true,
-    messageId,
-    orderId,
-    status: outboxItem.status,
-    deliveryState: outboxItem.status,
-    message: outboxItem,
-  });
+app.post('/api/intelligence/whatsapp/outbox', (req: Request, res: Response) => {
+  if (!isAdminRole(getCallerRole(req))) return res.status(403).json({ error: 'Administrator or authorized integration required.' });
+  return res.status(410).json({ error: 'Use the POS WhatsApp receipts endpoint for consent-verified dispatch.' });
 });
 
 app.get('/api/intelligence/whatsapp/status/:messageId', (req: Request, res: Response) => {
@@ -3825,58 +3625,31 @@ Always convert Indian dates (DD/MM/YYYY or DD-MM-YYYY) cleanly to YYYY-MM-DD, st
 // =====================================================================
 // READ-ONLY HMAC INTELLIGENCE HANDSHAKE & EXPORT API (/api/v1/intelligence-export/*)
 // =====================================================================
-const intelligenceExportNonceCache = new Map<string, number>();
+const verifyExportRequest = createIntelligenceExportVerifier();
+// Default is the existing handshake-only behavior. Shared replay mode is an
+// explicit runtime release gate; no fallback when its store is unavailable.
+const exportReplayMode = process.env.POS_EXPORT_REPLAY_MODE || 'instance_local';
+const verifySharedExportRequest = createSharedIntelligenceExportVerifier(claim =>
+  createFirestoreExportNonceClaim(createFirestoreOutboxClient())(claim));
 
-function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): void {
-  const secret = (process.env.INTELLIGENCE_HMAC_SECRET || '').trim();
-  if (!secret) {
-    res.status(503).json({ error: 'INTELLIGENCE_HMAC_SECRET is not configured.' });
+async function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store');
+  if (exportReplayMode !== 'instance_local' && exportReplayMode !== 'firestore') {
+    res.status(503).json({error:'Invalid export replay protection configuration.'});
     return;
   }
-
-  const signature = String(req.headers['x-signature'] || '').trim();
-  const timestampStr = String(req.headers['x-timestamp'] || '').trim();
-  const nonce = String(req.headers['x-nonce'] || '').trim();
-  const keyId = String(req.headers['x-key-id'] || '').trim();
-  const tenantScope = String(req.headers['x-tenant-scope'] || '').trim();
-
-  if (!signature || !timestampStr || !nonce || !keyId || !tenantScope) {
-    res.status(401).json({ error: 'Missing required HMAC authentication headers.' });
+  const verify = exportReplayMode === 'firestore' ? verifySharedExportRequest : verifyExportRequest;
+  const result = await verify({
+    secret: process.env.INTELLIGENCE_HMAC_SECRET || '',
+    headers: req.headers,
+    method: req.method,
+    path: req.originalUrl,
+    body: (req as Request & { rawBody?: string }).rawBody || '',
+  });
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error });
     return;
   }
-  if (tenantScope !== 'paanagam-cafe:valayapatty-namakkal') {
-    res.status(403).json({ error: 'Invalid tenantScope.' });
-    return;
-  }
-
-  const ts = Number(timestampStr);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(ts) || Math.abs(nowSec - ts) > 300) {
-    res.status(401).json({ error: 'HMAC timestamp expired or invalid.' });
-    return;
-  }
-
-  for (const [k, exp] of intelligenceExportNonceCache.entries()) {
-    if (exp < nowSec) intelligenceExportNonceCache.delete(k);
-  }
-  if (intelligenceExportNonceCache.has(nonce)) {
-    res.status(401).json({ error: 'HMAC nonce replay detected.' });
-    return;
-  }
-  intelligenceExportNonceCache.set(nonce, nowSec + 300);
-
-  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
-  const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
-  const canonical = `${timestampStr}.${nonce}.${keyId}.${tenantScope}.${req.method.toUpperCase()}.${req.originalUrl}.${bodyHash}`;
-  const expected = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
-
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    res.status(401).json({ error: 'Invalid HMAC signature.' });
-    return;
-  }
-
   next();
 }
 
@@ -3953,6 +3726,7 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
 });
 
 app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     status: 'ok',
     service: 'paanagam-ai-pos',
@@ -3961,48 +3735,28 @@ app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (
     timezone: 'Asia/Kolkata',
     currency: 'INR',
     monetaryUnit: 'integer_paise',
+    readOnly: true,
+    exportContractVersion: 1,
+    authentication: { scheme: 'HMAC-SHA256', keyId: 'pbos-pos-export-v1', timestampToleranceSeconds: 300, replayProtection: exportReplayMode === 'firestore' ? 'firestore_atomic' : 'instance_local' },
+    salesExport: { status: 'unavailable', authoritative: false },
+    inventoryExport: { status: 'unavailable', authoritative: false },
   });
 });
 
-app.get('/api/v1/intelligence-export/sales', verifyIntelligenceExportHmac, (req: Request, res: Response) => {
-  const from = String(req.query.from || '').trim();
-  const to = String(req.query.to || '').trim();
-  res.json({
-    orgId: 'paanagam-cafe',
-    outletId: 'valayapatty-namakkal',
-    currency: 'INR',
-    monetaryUnit: 'integer_paise',
-    from: from || null,
-    to: to || null,
-    summary: {
-      grossSalesPaise: 0,
-      discountsPaise: 0,
-      refundsPaise: 0,
-      netSalesPaise: 0,
-      transactionCount: 0,
-      channelSplit: {},
-      paymentMethods: {},
-      hourlySales: [],
-    },
-  });
+// Never represent an unwired authoritative export as real zero sales or empty stock.
+app.get('/api/v1/intelligence-export/sales', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(503).json({ status: 'unavailable', error: 'Authoritative sales export is not connected.', dataset: 'sales' });
 });
 
 app.get('/api/v1/intelligence-export/inventory', verifyIntelligenceExportHmac, (_req: Request, res: Response) => {
-  res.json({
-    orgId: 'paanagam-cafe',
-    outletId: 'valayapatty-namakkal',
-    currency: 'INR',
-    monetaryUnit: 'integer_paise',
-    ingredients: [],
-    closingStock: [],
-    wastage: [],
-  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(503).json({ status: 'unavailable', error: 'Authoritative inventory export is not connected.', dataset: 'inventory' });
 });
 
 // =====================================================================
 // META WHATSAPP CLOUD API WEBHOOKS (GET challenge + POST signature-verified)
 // =====================================================================
-const processedWebhookEventIds = new Set<string>();
 
 app.get('/api/webhooks/whatsapp', (req: Request, res: Response) => {
   const mode = String(req.query['hub.mode'] || '');
@@ -4035,19 +3789,45 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
     return;
   }
 
+  const sender = getConfiguredPosMetaSender();
+  if (!sender || !firestoreOutboxRepo) {
+    return res.status(503).json({ error: 'POS webhook sender or durable outbox is unavailable.' });
+  }
+
   const entries = Array.isArray((req.body as { entry?: unknown[] })?.entry)
     ? ((req.body as { entry: Record<string, unknown>[] }).entry)
     : [];
   for (const entry of entries) {
+    if (!entry || entry.id !== sender.wabaId) continue;
     const changes = Array.isArray(entry.changes) ? (entry.changes as Record<string, unknown>[]) : [];
     for (const change of changes) {
-      const value = change.value as { statuses?: { id?: string; status?: string }[] } | undefined;
+      if (!change || change.field !== 'messages') continue;
+      const value = change.value as {
+        metadata?: { phone_number_id?: string };
+        statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[];
+        messages?: { id?: unknown; from?: unknown; type?: unknown; text?: { body?: unknown } }[];
+      } | undefined;
+      if (value?.metadata?.phone_number_id !== sender.phoneId) continue;
+      for (const message of Array.isArray(value.messages) ? value.messages : []) {
+        if (!message || typeof message.id !== 'string' || !message.id || message.id.length > 512 ||
+            typeof message.from !== 'string' || !/^\d{7,20}$/.test(message.from) ||
+            typeof message.type !== 'string' || !/^[a-z_]{1,40}$/.test(message.type)) continue;
+        try {
+          await firestoreOutboxRepo.saveInbound({
+            providerMessageId: message.id,
+            senderPhone: message.from,
+            type: message.type,
+            ...(message.type === 'text' && typeof message.text?.body === 'string'
+              ? { text: message.text.body.slice(0, 4096) } : {}),
+            receivedAt: new Date().toISOString(),
+          });
+        } catch {
+          return res.status(503).json({ error: 'Durable WhatsApp inbox is unavailable.' });
+        }
+      }
       const statuses = Array.isArray(value?.statuses) ? value.statuses : [];
       for (const st of statuses) {
-        if (!st.id || !st.status) continue;
-        const dedupKey = `${st.id}:${st.status}`;
-        if (processedWebhookEventIds.has(dedupKey)) continue;
-        processedWebhookEventIds.add(dedupKey);
+        if (typeof st.id !== 'string' || !st.id || st.id.length > 512 || typeof st.status !== 'string') continue;
 
         const mapped =
           st.status === 'delivered'
@@ -4060,7 +3840,11 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
                   ? 'SENT'
                   : null;
         if (mapped && firestoreOutboxRepo) {
-          await firestoreOutboxRepo.reconcileStatus(st.id, mapped, st.id).catch(() => {});
+          try {
+            await firestoreOutboxRepo.reconcileProviderStatus(st.id, mapped, st.biz_opaque_callback_data);
+          } catch {
+            return res.status(503).json({ error: 'Delivery status reconciliation unavailable.' });
+          }
         }
       }
     }
