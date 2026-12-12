@@ -1,10 +1,12 @@
 import type { Firestore, QuerySnapshot } from 'firebase-admin/firestore';
-import type { Ingredient, JournalEntry, PurchaseBatch, Sale, StockMovement } from '../types/domain';
+import type { Ingredient, JournalEntry, PurchaseBatch, Sale, StockMovement, ProductionBatch } from '../types/domain';
 import type { LedgerRefund } from '../engines/sharedLedgerReport';
 import type { InventoryBaselineManifest } from './posInventoryBaseline';
 import { projectInventoryCandidate, projectSalesCandidate } from './intelligenceExportProjection';
 import { compareExportFinancialValues } from './intelligenceExportValueReconciliation';
 import { compareRawStockMovements } from './intelligenceExportStockMovement';
+import { compareFinishedStock } from './intelligenceExportFinishedCoverage';
+import type { ValuedFinishedLot } from '../engines/sharedFinishedStock';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
 
 const branchId='branch_valayapatty';
@@ -52,6 +54,18 @@ export class IntelligenceExportCandidateRepository {
       const lots=bounded<PurchaseBatch>(await tx.get(root.collection('lots').limit(1001)),1000);
       const movements=bounded<StockMovement>(await tx.get(root.collection('movements').limit(5001)),5000);
       return compareRawStockMovements({branchId,day,manifest,ingredients,lots,movements});
+    },{readOnly:true});
+  }
+  async finishedStockCoverage(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      const manifest=(await tx.get(root)).data() as InventoryBaselineManifest|undefined;
+      const lots=bounded<ValuedFinishedLot>(await tx.get(root.collection('finishedGoods').limit(501)),500);
+      const production=bounded<ProductionBatch>(await tx.get(this.db.collection('productionBatches').where('branchId','==',branchId).limit(501)),500);
+      const journals=bounded<JournalEntry>(await tx.get(root.collection('journals').limit(5001)),5000);
+      const movements=bounded<StockMovement>(await tx.get(root.collection('movements').limit(5001)),5000);
+      return compareFinishedStock({branchId,day,manifest,lots,production,journals,movements});
     },{readOnly:true});
   }
   async inventory(requestedBranch:string,day:string) {
