@@ -20,6 +20,7 @@ function simulate(options={}) {
     const a=revision(live),b=revision(candidate);
     if(options.unready)b.status.conditions=[{type:'Ready',status:'False'}];
     if(options.differentIdentity)b.spec.serviceAccountName='other@example.invalid';
+    if(options.dedicatedIdentity)b.spec.serviceAccountName='paanagam-pos-runtime@cryptic-form-279508.iam.gserviceaccount.com';
     if(options.foreign)b.metadata.labels['serving.knative.dev/service']='other';
     if(options.noDigest)delete b.status.imageDigest;
     writeFileSync(fixture,JSON.stringify({service,a,b,deny:!!options.deny}));
@@ -68,4 +69,22 @@ test('invalid revision arguments never invoke gcloud; denied access is sanitized
   assert.equal(invalid.status,2);assert.deepEqual(invalid.calls,[]);
   const denied=simulate({deny:true});assert.equal(denied.status,1);
   assert.equal(denied.stdout,'');assert.ok(!denied.stderr.includes('synthetic-private-output'));
+});
+
+test('dedicated runtime migration requires the exact candidate identity, not merely a different account',()=>{
+  const args=[live,candidate,'--dedicated-runtime'];
+  const ok=simulate({args,dedicatedIdentity:true});
+  assert.equal(ok.status,0);
+  const report=JSON.parse(ok.stdout);
+  assert.equal(report.identityMode,'dedicated_candidate');
+  assert.equal(report.dedicatedCandidateVerified,true);
+  assert.equal(report.adcVerified,false);
+  assert.equal(report.productionClearance,false);
+  for(const options of [{args},{args,differentIdentity:true}]){
+    const r=simulate(options);assert.equal(r.status,1);assert.equal(JSON.parse(r.stdout).metadataPreflightPassed,false);
+  }
+  const noOptIn=simulate({dedicatedIdentity:true});
+  assert.equal(noOptIn.status,1);
+  const unknown=simulate({args:[live,candidate,'--unknown']});
+  assert.equal(unknown.status,2);assert.deepEqual(unknown.calls,[]);
 });
