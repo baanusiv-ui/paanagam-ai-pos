@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev
       - run: npm run lint
+      - name: Check signed runtime probe in isolation
+        run: node --test tests/pos-signed-runtime-probe.check.mjs
       - name: Check runtime preflight in isolation
         run: node --test tests/pos-runtime-preflight.check.mjs
       - name: Check Cloud Build candidate safety in isolation
