@@ -3725,7 +3725,10 @@ app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (
     currency: 'INR',
     monetaryUnit: 'integer_paise',
     readOnly: true,
+    exportContractVersion: 1,
+    authentication: { scheme: 'HMAC-SHA256', keyId: 'pbos-pos-export-v1', timestampToleranceSeconds: 300, replayProtection: 'instance_local' },
     salesExport: { status: 'unavailable', authoritative: false },
+    inventoryExport: { status: 'unavailable', authoritative: false },
   });
 });
 
