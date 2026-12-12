@@ -31,3 +31,24 @@ describe('raw movement comparison',()=>{
     expect(compare([lot('opening','OPENING')],[move('o','opening','GRN_IN',10)])).toMatchObject({uncomparableLotCount:1});
   });
 });
+
+describe('raw movement chronology',()=>{
+  it('detects negative intermediate stock even when the closing balance matches',()=>{
+    const movements=[move('consume','opening','POS_CONSUME',-12),{...move('reverse','opening','POS_REVERSAL',8),createdAt:'2026-12-02T00:00:00Z'}];
+    expect(compare([lot('opening','OPENING')],movements)).toMatchObject({matchedLotCount:1,impossibleChronologyLotCount:1,hasDiscrepancies:true,fifoSequenceVerified:false});
+  });
+  it('detects intermediate stock above the original lot quantity',()=>{
+    const movements=[move('reverse','opening','POS_REVERSAL',2),{...move('consume','opening','POS_CONSUME',-6),createdAt:'2026-12-02T00:00:00Z'}];
+    expect(compare([lot('opening','OPENING')],movements)).toMatchObject({matchedLotCount:1,impossibleChronologyLotCount:1,hasDiscrepancies:true});
+  });
+  it('marks simultaneous event order ambiguous instead of sorting by arbitrary IDs',()=>{
+    const movements=[move('a','purchase','GRN_IN',10),move('b','purchase','POS_CONSUME',-4)];
+    for(const rows of [movements,[...movements].reverse()]){
+      expect(compare([lot('purchase','PURCHASE')],rows)).toMatchObject({matchedLotCount:1,impossibleChronologyLotCount:0,ambiguousChronologyLotCount:1,chronologyRequiresEvidence:true,fifoSequenceVerified:false});
+    }
+  });
+  it('accepts bounded intermediate quantities as a candidate only',()=>{
+    const movements=[move('consume','opening','POS_CONSUME',-6),{...move('reverse','opening','POS_REVERSAL',2),createdAt:'2026-12-02T00:00:00Z'}];
+    expect(compare([lot('opening','OPENING')],movements)).toMatchObject({matchedLotCount:1,impossibleChronologyLotCount:0,ambiguousChronologyLotCount:0,authoritative:false});
+  });
+});
