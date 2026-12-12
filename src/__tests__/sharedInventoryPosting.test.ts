@@ -1,4 +1,5 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
+import {IntelligenceExportCandidateRepository} from '../services/intelligenceExportCandidateRepository';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import {PosProcurementRepository,applyProcurementCommand} from '../services/posProcurementRepository';
@@ -11,8 +12,8 @@ import {istDateKey} from '../utils/navigation';
 import type {Ingredient,PurchaseBatch,Product,Recipe,Shift} from '../types/domain';
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic posting rehearsal',()=>{
  it('posts GRN, shortage, production, checkout and partial refund with exact acknowledgement',async()=>{
-  const suffix=crypto.randomUUID(),app=initializeApp({projectId:'demo-pos-posting'},'posting-'+suffix),db=getFirestore(app);
-  const branchId='b-'+suffix,buyer={uid:'buyer-'+suffix,role:'PURCHASE_MANAGER' as const,branchId},manager={uid:'manager-'+suffix,role:'BRANCH_MANAGER' as const,branchId},receiver={uid:'receiver-'+suffix,role:'INVENTORY_MANAGER' as const,branchId};
+  const suffix=crypto.randomUUID(),app=initializeApp({projectId:'demo-pos-export-'+suffix.slice(0,8)},'posting-'+suffix),db=getFirestore(app);
+  const branchId='branch_valayapatty',buyer={uid:'buyer-'+suffix,role:'PURCHASE_MANAGER' as const,branchId},manager={uid:'manager-'+suffix,role:'BRANCH_MANAGER' as const,branchId},receiver={uid:'receiver-'+suffix,role:'INVENTORY_MANAGER' as const,branchId};
   const i:Ingredient={id:'i-'+suffix,name:'Bread',tamilName:'',unit:'nos',category:'food',perishable:false,reorderLevel:1,safetyStock:1};
   const cashier={uid:'cashier-'+suffix,role:'CASHIER' as const,branchId,name:'Cashier'},staff={uid:'staff-'+suffix,role:'KITCHEN_STAFF' as const,branchId,name:'Staff'},managerActor={...manager,name:'Manager'};
   const productId='product-'+suffix,recipeId='recipe-'+suffix,shiftId='shift-'+suffix,productionId='prod-'+suffix;
@@ -85,6 +86,19 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    const daily=await shared.dailyReport(managerActor,day);
    expect(daily.grossCollectedPaise).toBe(2100);expect(daily.refundPaise).toBe(1050);expect(daily.netCollectionsPaise).toBe(1050);expect(daily.netTaxPaise).toBe(50);expect(daily.netRevenuePaise).toBe(1000);expect(daily.discardedCostPaise).toBe(600);
    await expect(shared.dailyReport(cashier,day)).rejects.toThrow();
+   // Exercise actual persisted records through the export reader in an isolated demo project.
+   vi.stubEnv('POS_SHARED_REHEARSAL_ENABLED','true');
+   try{
+    const exportReader=new IntelligenceExportCandidateRepository(db);
+    const salesExport=await exportReader.sales(branchId,day);
+    expect(salesExport).toMatchObject({authoritative:false,status:'candidate_reconciled',totals:{bills:1,refundEvents:1,grossCollectedPaise:2100,refundPaise:1050,netCollectionsPaise:1050,netRevenuePaise:1000,netTaxPaise:50}});
+    const inventoryExport=await exportReader.inventory(branchId,day);
+    expect(inventoryExport).toMatchObject({authoritative:false,coverage:'raw_ingredient_stock_only',rows:[{ingredientId:i.id,unit:'nos',eligibleQuantity:2}]});
+    await expect(exportReader.sales('foreign-outlet',day)).rejects.toThrow();
+    expect((await root.collection('sales').get()).size).toBe(1);
+    expect((await root.collection('journals').get()).size).toBe(7);
+   }finally{vi.unstubAllEnvs();}
+
    const counts=await shared.shiftReviewContext(cashier);expect(counts.find(s=>s.id===shiftId)?.review).toBeUndefined();
    const blind=await Promise.all([shared.submitBlindShiftCount(cashier,shiftId,500),other.submitBlindShiftCount(cashier,shiftId,500)]);expect(blind.filter(x=>x.deduplicated)).toHaveLength(1);
    const review=(await shared.shiftReviewContext(managerActor)).find(s=>s.id===shiftId);expect(review?.countedSalesCashPaise).toBe(500);expect(review?.review?.cashRefundsRequiringAttributionPaise).toBe(500);expect(review?.review?.finalSettlementAllowed).toBe(false);
