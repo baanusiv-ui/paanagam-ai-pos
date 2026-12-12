@@ -1,5 +1,6 @@
 import { filterLegacyTelemetry, safeCsvCell } from './src/services/legacyTelemetryRead';
-import { createIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
+import { createIntelligenceExportVerifier, createSharedIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
+import { createFirestoreExportNonceClaim } from './src/services/intelligenceExportReplayStore';
 import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
 import { getAuth } from 'firebase-admin/auth';
@@ -3625,10 +3626,20 @@ Always convert Indian dates (DD/MM/YYYY or DD-MM-YYYY) cleanly to YYYY-MM-DD, st
 // READ-ONLY HMAC INTELLIGENCE HANDSHAKE & EXPORT API (/api/v1/intelligence-export/*)
 // =====================================================================
 const verifyExportRequest = createIntelligenceExportVerifier();
+// Default is the existing handshake-only behavior. Shared replay mode is an
+// explicit runtime release gate; no fallback when its store is unavailable.
+const exportReplayMode = process.env.POS_EXPORT_REPLAY_MODE || 'instance_local';
+const verifySharedExportRequest = createSharedIntelligenceExportVerifier(claim =>
+  createFirestoreExportNonceClaim(createFirestoreOutboxClient())(claim));
 
-function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): void {
+async function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
-  const result = verifyExportRequest({
+  if (exportReplayMode !== 'instance_local' && exportReplayMode !== 'firestore') {
+    res.status(503).json({error:'Invalid export replay protection configuration.'});
+    return;
+  }
+  const verify = exportReplayMode === 'firestore' ? verifySharedExportRequest : verifyExportRequest;
+  const result = await verify({
     secret: process.env.INTELLIGENCE_HMAC_SECRET || '',
     headers: req.headers,
     method: req.method,
@@ -3726,7 +3737,7 @@ app.get('/api/v1/intelligence-export/handshake', verifyIntelligenceExportHmac, (
     monetaryUnit: 'integer_paise',
     readOnly: true,
     exportContractVersion: 1,
-    authentication: { scheme: 'HMAC-SHA256', keyId: 'pbos-pos-export-v1', timestampToleranceSeconds: 300, replayProtection: 'instance_local' },
+    authentication: { scheme: 'HMAC-SHA256', keyId: 'pbos-pos-export-v1', timestampToleranceSeconds: 300, replayProtection: exportReplayMode === 'firestore' ? 'firestore_atomic' : 'instance_local' },
     salesExport: { status: 'unavailable', authoritative: false },
     inventoryExport: { status: 'unavailable', authoritative: false },
   });
