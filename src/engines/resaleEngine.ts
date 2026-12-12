@@ -27,5 +27,8 @@ export function previewResale(draft:ResaleDraft,batches:PurchaseBatch[],ingredie
  try { allocation=consumeIngredientFIFO(eligible,draft.branchId,ing.id,need,'preview',true,day); } catch { /* no verified cost */ }
  const verified=allocation!==null&&allocation.shortfallQty===0&&allocation.allocations.length>0&&allocation.allocations.every(a=>Number.isFinite(a.unitCostPaise)&&a.unitCostPaise>0);
  const netUnitPaise=p.taxInclusive?Math.round(p.pricePaise*100/(100+p.taxRatePercent)):p.pricePaise;
- return {storageUnit:normalizeUnit(ing.storageUnit||ing.unit),availableUnits,quantity,stock,verified,costPaise:verified?allocation!.totalCostPaise:null,netRevenuePaise:netUnitPaise*quantity,marginBeforeOtherCostsPaise:verified?netUnitPaise*quantity-allocation.totalCostPaise:null,allocations:verified?allocation!.allocations:[]};
+ const verifiedAllocation=verified?allocation:null;
+ const costPaise=verifiedAllocation?.totalCostPaise??null;
+ const netRevenuePaise=netUnitPaise*quantity;
+ return {storageUnit:normalizeUnit(ing.storageUnit||ing.unit),availableUnits,quantity,stock,verified:verifiedAllocation!==null,costPaise,netRevenuePaise,marginBeforeOtherCostsPaise:costPaise===null?null:netRevenuePaise-costPaise,allocations:verifiedAllocation?.allocations??[]};
 }
