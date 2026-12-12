@@ -1,3 +1,4 @@
+import { filterLegacyTelemetry, safeCsvCell } from './src/services/legacyTelemetryRead';
 import { createIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
 import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
@@ -2776,8 +2777,7 @@ app.post('/api/intelligence/data/download', (req: Request, res: Response) => {
         return s;
       }, new Set<string>())
     );
-    const esc = (v: unknown) =>
-      `"${String(v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : v).replace(/"/g, '""')}"`;
+    const esc = safeCsvCell;
     content = [headers.map(esc).join(','), ...rows.map((r) => headers.map((h) => esc(r[h])).join(','))].join('\n');
   }
   const checksum = crypto.createHash('sha256').update(content).digest('hex');
@@ -2953,28 +2953,15 @@ app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) =>
     res.status(404).json({ error: `Unknown operational telemetry dataset '${dataset}'.` });
     return;
   }
-  let rows = serverIntelligenceState.datasetSnapshots[match] || [];
-
-  // Filter by branchId if provided
-  const branchId = typeof req.query.branchId === 'string' ? req.query.branchId : undefined;
-  if (branchId && branchId !== 'ALL') {
-    rows = rows.filter((r: any) => !r.branchId || r.branchId === branchId);
-  }
-
-  // Filter by date range if provided
-  const startDate = typeof req.query.startDate === 'string' ? req.query.startDate : undefined;
-  const endDate = typeof req.query.endDate === 'string' ? req.query.endDate : undefined;
-  if (startDate || endDate) {
-    rows = rows.filter((r: any) => {
-      const itemDate = r.date || r.batchDate || r.createdAt;
-      if (!itemDate) return true;
-      const dStr = String(itemDate).slice(0, 10);
-      if (startDate && dStr < startDate) return false;
-      if (endDate && dStr > endDate) return false;
-      return true;
+  let rows: Record<string, unknown>[];
+  try {
+    rows = filterLegacyTelemetry(serverIntelligenceState.datasetSnapshots[match] || [], {
+      branchId: req.query.branchId, startDate: req.query.startDate, endDate: req.query.endDate,
     });
+  } catch {
+    res.status(400).json({ error: 'Invalid telemetry branch or IST date filter.' });
+    return;
   }
-
   const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
   const pageSize = Math.max(1, Math.min(500, parseInt(String(req.query.pageSize || '100'), 10) || 100));
   const totalCount = rows.length;
@@ -2985,6 +2972,8 @@ app.get('/api/intelligence/telemetry/:dataset', (req: Request, res: Response) =>
     ok: true,
     dataset: match,
     sourceProjectId: 'paanagam-pos',
+    authoritative: false,
+    source: 'legacy_staged_snapshot',
     totalCount,
     page,
     pageSize,
