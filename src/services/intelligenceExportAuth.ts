@@ -18,7 +18,7 @@ export function createIntelligenceExportVerifier() {
     const signature = header('x-signature');
     if (input.method !== 'GET' || !allowedPaths.has(input.path) || input.body !== '') return {ok:false,status:403,error:'Unsupported read-only export request.'};
     if (header('x-tenant-scope') !== scope || header('x-key-id') !== keyId) return {ok:false,status:403,error:'Invalid export identity.'};
-    if (!/^\\d{1,12}$/.test(timestamp) || !/^[a-zA-Z0-9_-]{16,128}$/.test(nonce) || !/^[a-f0-9]{64}$/.test(signature)) return {ok:false,status:401,error:'Invalid HMAC authentication headers.'};
+    if (!/^\d{1,12}$/.test(timestamp) || !/^[a-zA-Z0-9_-]{16,128}$/.test(nonce) || !/^[a-f0-9]{64}$/.test(signature)) return {ok:false,status:401,error:'Invalid HMAC authentication headers.'};
     const now = input.nowSec ?? Math.floor(Date.now()/1000);
     const ts = Number(timestamp);
     if (!Number.isSafeInteger(ts) || Math.abs(now-ts)>300) return {ok:false,status:401,error:'HMAC timestamp expired or invalid.'};
