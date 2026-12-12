@@ -5,7 +5,10 @@ const keyId='pbos-pos-export-v1', scope='paanagam-cafe:valayapatty-namakkal';
 const prefix='/api/v1/intelligence-export/';
 const cacheSafe=r=>/(?:^|,)\s*no-store(?:\s*,|$)/i.test(r.headers.get('cache-control')??'');
 async function readSmallJson(response) {
-  if(!response.body)throw Error('Missing response body.');
+  if(!response.body||!/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type')??'')){
+    await response.body?.cancel().catch(()=>{});
+    throw Error('Unexpected response content type.');
+  }
   const reader=response.body.getReader(),chunks=[];
   let size=0;
   try {
@@ -33,15 +36,17 @@ export async function probeSignedPos(origin,secret,request=fetch) {
   const contractVerified=handshake.status===200&&cacheSafe(handshake)&&identity?.status==='ok'&&identity.service==='paanagam-ai-pos'&&identity.orgId==='paanagam-cafe'&&identity.outletId==='valayapatty-namakkal'&&identity.timezone==='Asia/Kolkata'&&identity.currency==='INR'&&identity.monetaryUnit==='integer_paise'&&identity.readOnly===true&&identity.exportContractVersion===1&&identity.authentication?.scheme==='HMAC-SHA256'&&identity.authentication?.keyId===keyId&&identity.authentication?.timestampToleranceSeconds===300;
   const datasets={sales:null,inventory:null};
   if(contractVerified)for(const dataset of Object.keys(datasets)){
+    let httpStatus=null;
     try{
       const r=await call(dataset);
+      httpStatus=r.status;
       let body=null;
       if(r.status===503)body=await readSmallJson(r);else await r.body?.cancel();
       const capability=identity[dataset+'Export'];
       datasets[dataset]={httpStatus:r.status,unavailableContractVerified:r.status===503&&cacheSafe(r)&&body?.status==='unavailable'&&body?.dataset===dataset&&capability?.status==='unavailable'&&capability?.authoritative===false};
-    }catch{datasets[dataset]={httpStatus:null,unavailableContractVerified:false};}
+    }catch{datasets[dataset]={httpStatus,unavailableContractVerified:false};}
   }
-  return {checkedAt:new Date().toISOString(),handshakeHttpStatus:handshake.status,contractVerified,replayProtection:identity?.authentication?.replayProtection==='instance_local'?'instance_local':'unverified',datasets,failClosedContractVerified:contractVerified&&Object.values(datasets).every(x=>x?.unavailableContractVerified===true),authoritativeExportsVerified:false,productionClearance:false};
+  return {checkedAt:new Date().toISOString(),handshakeHttpStatus:handshake.status,contractVerified,replayProtection:contractVerified&&['firestore_atomic','instance_local'].includes(identity?.authentication?.replayProtection)?identity.authentication.replayProtection:'unverified',sharedReplayVerified:false,datasets,failClosedContractVerified:contractVerified&&Object.values(datasets).every(x=>x?.unavailableContractVerified===true),authoritativeExportsVerified:false,productionClearance:false};
 }
 import {pathToFileURL} from 'node:url';
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
