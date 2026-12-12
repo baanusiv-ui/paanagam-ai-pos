@@ -21,8 +21,11 @@ export function previewResale(draft:ResaleDraft,batches:PurchaseBatch[],ingredie
  const stock=eligible.reduce((s,b)=>s+b.remainingQty,0);
  const availableUnits=Math.floor((stock+1e-9)/p.resaleStorageQtyPerSale);
  const need=Number((quantity*p.resaleStorageQtyPerSale).toFixed(6));
- const allocation=consumeIngredientFIFO(eligible,draft.branchId,ing.id,need,'preview',true,day);
- const verified=allocation.shortfallQty===0&&allocation.allocations.length>0&&allocation.allocations.every(a=>Number.isFinite(a.unitCostPaise)&&a.unitCostPaise>0);
+ // Preview is non-posting: invalid or uncosted stock must remain visible as
+ // unverified, not be silently skipped in favour of a later costed batch.
+ let allocation:ReturnType<typeof consumeIngredientFIFO>|null=null;
+ try { allocation=consumeIngredientFIFO(eligible,draft.branchId,ing.id,need,'preview',true,day); } catch { /* no verified cost */ }
+ const verified=allocation!==null&&allocation.shortfallQty===0&&allocation.allocations.length>0&&allocation.allocations.every(a=>Number.isFinite(a.unitCostPaise)&&a.unitCostPaise>0);
  const netUnitPaise=p.taxInclusive?Math.round(p.pricePaise*100/(100+p.taxRatePercent)):p.pricePaise;
- return {storageUnit:normalizeUnit(ing.storageUnit||ing.unit),availableUnits,quantity,stock,verified,costPaise:verified?allocation.totalCostPaise:null,netRevenuePaise:netUnitPaise*quantity,marginBeforeOtherCostsPaise:verified?netUnitPaise*quantity-allocation.totalCostPaise:null,allocations:verified?allocation.allocations:[]};
+ return {storageUnit:normalizeUnit(ing.storageUnit||ing.unit),availableUnits,quantity,stock,verified,costPaise:verified?allocation!.totalCostPaise:null,netRevenuePaise:netUnitPaise*quantity,marginBeforeOtherCostsPaise:verified?netUnitPaise*quantity-allocation.totalCostPaise:null,allocations:verified?allocation!.allocations:[]};
 }
