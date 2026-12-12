@@ -39,6 +39,29 @@ jobs:
       - name: Run Firebase Auth and Firestore Emulator Integration Tests
         run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
 
+  container-artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated POS image with synthetic browser key
+        run: docker build --build-arg VITE_FIREBASE_WEB_API_KEY=synthetic-ci-firebase-browser-key --tag pos-ci:local .
+      - name: Verify image startup contract and packaged probe
+        run: |
+          set -euo pipefail
+          docker image inspect pos-ci:local --format '{{json .Config.Cmd}}' | grep -Fx '["node","dist/server.mjs"]'
+          docker image inspect pos-ci:local --format '{{.Config.User}}' | grep -Fx 'node'
+          docker run --rm --network none --entrypoint node pos-ci:local --check /app/dist/server.mjs
+          docker run --rm --network none --entrypoint node pos-ci:local --check /app/scripts/pos-adc-read-probe.mjs
+          set +e
+          output=$(docker run --rm --network none --entrypoint node pos-ci:local /app/scripts/pos-adc-read-probe.mjs 2>&1)
+          status=$?
+          set -e
+          test "$status" -eq 1
+          test "$output" = 'ADC preflight incomplete. Check the isolated job identity, approved named database and read permission. No raw diagnostic output emitted.'
+
   browser-storage:
     # Playwright 1.56.1 does not support the Ubuntu 26.04 hosted image.
     runs-on: ubuntu-24.04
