@@ -41,3 +41,18 @@ describe('PBOS signed export authorization',()=>{
     expect(createIntelligenceExportVerifier()({...input,headers:{...input.headers,'x-nonce':[nonce,nonce]}})).toMatchObject({ok:false,status:401});
   });
 });
+
+describe('empty request framing',()=>{
+  it('rejects body-bearing GET framing before claiming the nonce',()=>{
+    const verify=createIntelligenceExportVerifier(), input=fixture();
+    for(const headers of [{'content-length':'1'},{'transfer-encoding':'chunked'},{'content-length':['0','0']},{'content-length':'invalid'}]){
+      expect(verify({...input,headers:{...input.headers,...headers}})).toMatchObject({ok:false,status:403});
+    }
+    expect(verify({...input,headers:{...input.headers,'content-length':'0'}})).toEqual({ok:true});
+  });
+  it('rejects invalid local clocks',()=>{
+    for(const nowSec of [NaN,Infinity,-1,now+0.5]){
+      expect(createIntelligenceExportVerifier()({...fixture(),nowSec})).toMatchObject({ok:false,status:401});
+    }
+  });
+});
