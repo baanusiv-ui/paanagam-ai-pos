@@ -7,6 +7,7 @@ import { compareExportFinancialValues } from './intelligenceExportValueReconcili
 import { compareRawStockMovements } from './intelligenceExportStockMovement';
 import { compareFinishedStock } from './intelligenceExportFinishedCoverage';
 import type { ValuedFinishedLot } from '../engines/sharedFinishedStock';
+import { partitionStockMovements, summarizeExportReadiness } from './intelligenceExportReadiness';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
 
 const branchId='branch_valayapatty';
@@ -66,6 +67,30 @@ export class IntelligenceExportCandidateRepository {
       const journals=bounded<JournalEntry>(await tx.get(root.collection('journals').limit(5001)),5000);
       const movements=bounded<StockMovement>(await tx.get(root.collection('movements').limit(5001)),5000);
       return compareFinishedStock({branchId,day,manifest,lots,production,journals,movements});
+    },{readOnly:true});
+  }
+  async readiness(requestedBranch:string,day:string) {
+    this.assertScope(requestedBranch,day);
+    const root=this.db.collection('posInventory').doc(branchId);
+    return this.db.runTransaction(async tx=>{
+      type Identity={id:string;branchId:string;[key:string]:unknown};
+      const legacySales=bounded<Identity>(await tx.get(this.db.collection('sales').where('branchId','==',branchId).limit(1001)),1000);
+      const legacyRefunds=bounded<Identity>(await tx.get(this.db.collection('returnRefunds').where('branchId','==',branchId).limit(1001)),1000);
+      const legacyJournals=bounded<Identity>(await tx.get(this.db.collection('journalEntries').where('branchId','==',branchId).limit(5001)),5000);
+      const sharedSales=bounded<Identity>(await tx.get(root.collection('sales').limit(1001)),1000);
+      const sharedRefunds=bounded<Identity>(await tx.get(root.collection('refundRecords').limit(1001)),1000);
+      const journalRows=bounded<Identity>(await tx.get(root.collection('journals').limit(5001)),5000);
+      const manifest=(await tx.get(root)).data() as InventoryBaselineManifest|undefined;
+      const ingredients=bounded<Ingredient>(await tx.get(this.db.collection('ingredients').limit(501)),500);
+      const rawLots=bounded<PurchaseBatch>(await tx.get(root.collection('lots').limit(1001)),1000);
+      const finishedLots=bounded<ValuedFinishedLot>(await tx.get(root.collection('finishedGoods').limit(501)),500);
+      const production=bounded<ProductionBatch>(await tx.get(this.db.collection('productionBatches').where('branchId','==',branchId).limit(501)),500);
+      const movements=bounded<StockMovement>(await tx.get(root.collection('movements').limit(5001)),5000);
+      const parts=partitionStockMovements(rawLots,finishedLots,movements);
+      const financial=compareExportFinancialValues(branchId,{sales:{legacy:legacySales,shared:sharedSales},refunds:{legacy:legacyRefunds,shared:sharedRefunds},journals:{legacy:legacyJournals,shared:journalRows}});
+      const raw=compareRawStockMovements({branchId,day,manifest,ingredients,lots:rawLots,movements:parts.raw});
+      const finished=compareFinishedStock({branchId,day,manifest,lots:finishedLots,production,journals:journalRows as unknown as JournalEntry[],movements:parts.finished});
+      return summarizeExportReadiness({day,financial,raw,finished,unclassifiedMovementCount:parts.unclassifiedCount});
     },{readOnly:true});
   }
   async inventory(requestedBranch:string,day:string) {
