@@ -1,6 +1,7 @@
 import type {compareExportFinancialValues} from './intelligenceExportValueReconciliation';
 import type {compareRawStockMovements} from './intelligenceExportStockMovement';
 import type {compareFinishedStock} from './intelligenceExportFinishedCoverage';
+import type {assessAllocationOrder} from './intelligenceExportAllocationOrder';
 import type {StockMovement} from '../types/domain';
 
 export function partitionStockMovements(rawLots:{id:string}[],finishedLots:{id:string}[],movements:StockMovement[]){
@@ -23,8 +24,9 @@ export function summarizeExportReadiness(input:{
  raw:ReturnType<typeof compareRawStockMovements>;
  finished:ReturnType<typeof compareFinishedStock>;
  unclassifiedMovementCount:number;
+ allocation?:ReturnType<typeof assessAllocationOrder>;
 }){
- const {financial,raw,finished,day,unclassifiedMovementCount}=input;
+ const {financial,raw,finished,day,unclassifiedMovementCount,allocation}=input;
  if(raw.day!==day||finished.day!==day||!Number.isSafeInteger(unclassifiedMovementCount)||unclassifiedMovementCount<0||[financial,raw,finished].some(r=>r.outletId!=='valayapatty-namakkal'))throw Error('Inconsistent candidate readiness scope.');
  const sharedOnly=Object.values(financial.datasets).some(d=>d.sharedOnlyCount>0);
  const discrepancies=financial.hasLegacyOnlyRecords||sharedOnly||financial.hasValueDiscrepancies||raw.hasDiscrepancies||finished.hasDiscrepancies||unclassifiedMovementCount>0;
@@ -33,6 +35,9 @@ export function summarizeExportReadiness(input:{
  if(!hasEvidence)blockers.push('NO_BUSINESS_EVIDENCE');
  if(discrepancies)blockers.push('CANDIDATE_DISCREPANCIES');
  if(raw.chronologyRequiresEvidence)blockers.push('AMBIGUOUS_MOVEMENT_ORDER');
+ if(allocation?.hasPotentialMismatches)blockers.push('POTENTIAL_FIFO_FEFO_ALLOCATION_MISMATCH');
+ if(allocation&&(allocation.raw.ambiguousGroupCount>0||allocation.finished.ambiguousGroupCount>0))blockers.push('ALLOCATION_GROUP_ORDER_AMBIGUOUS');
+ if(!allocation)blockers.push('ALLOCATION_DIAGNOSTIC_NOT_RUN');
  blockers.push('PRODUCTION_SOURCE_COMPLETENESS_UNVERIFIED','FULL_VALUE_RECONCILIATION_UNVERIFIED','FIFO_FEFO_ORDER_UNVERIFIED','LIVE_EXPORT_ACCEPTANCE_PENDING');
- return {status:'candidate_readiness_only' as const,outletId:'valayapatty-namakkal',day,hasEvidence,hasDiscrepancies:discrepancies,unclassifiedMovementCount,financial,raw,finished,blockers,authoritative:false as const,productionExportAllowed:false as const};
+ return {status:'candidate_readiness_only' as const,outletId:'valayapatty-namakkal',day,hasEvidence,hasDiscrepancies:discrepancies,unclassifiedMovementCount,financial,raw,finished,allocation:allocation??null,blockers,authoritative:false as const,productionExportAllowed:false as const};
 }
