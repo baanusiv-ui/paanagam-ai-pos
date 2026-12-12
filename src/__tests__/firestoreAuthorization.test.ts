@@ -7,6 +7,10 @@ import { createFirestoreOutboxClient } from '../services/firestoreWhatsAppOutbox
 const emulator = process.env.FIRESTORE_EMULATOR_HOST;
 const projectId = 'demo-paanagam-pos';
 
+if (emulator !== undefined && !/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(emulator)) {
+  throw new Error('Firestore authorization tests require a loopback emulator.');
+}
+
 describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => {
   const prefix = 'sec_' + randomUUID().replace(/-/g, '');
   const branchA = prefix + '_a';
@@ -146,5 +150,32 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
 
   it('denies anonymous access to the connection test document', async () => {
     await expect(getDoc(doc(client(), 'test', 'connection'))).rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
+  it('denies anonymous sale reads, writes and enumeration', async () => {
+    const db = client();
+    const id = prefix + '_anonymous_sale';
+    await expect(getDoc(doc(db, 'sales', prefix + '_existingA'))).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(db, 'sales', id), sale(id, branchA, cashier))).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(getDocs(collection(db, 'sales'))).rejects.toMatchObject({ code: 'permission-denied' });
+  }, 20000);
+
+  it('accepts audit events only with the active staff profile role and outlet', async () => {
+    const id = prefix + '_audit';
+    const event = { id, actorUid: cashier, actorRole: 'CASHIER', branchId: branchA, action: 'test', createdAt: now };
+    const db = client(cashier);
+    await expect(setDoc(doc(db, 'auditLogs', id), event)).resolves.toBeUndefined();
+    for (const [suffix, override] of [
+      ['role', { actorRole: 'OWNER' }],
+      ['outlet', { branchId: branchB }],
+    ] as const) {
+      const forgedId = id + '_' + suffix;
+      await expect(setDoc(doc(db, 'auditLogs', forgedId), { ...event, id: forgedId, ...override }))
+        .rejects.toMatchObject({ code: 'permission-denied' });
+    }
+    const customerId = id + '_customer';
+    await expect(setDoc(doc(client(customer), 'auditLogs', customerId), {
+      ...event, id: customerId, actorUid: customer, actorRole: 'CUSTOMER',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
   }, 20000);
 });

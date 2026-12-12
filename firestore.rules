@@ -570,7 +570,10 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get, list: if isBranchAdmin(resource.data.branchId) || hasBranchRole(resource.data.branchId, ['OWNER', 'AUDITOR']);
       allow create: if isValidId(logId) && isVerified() && isValidAuditLog(incoming()) &&
-        incoming().actorUid == request.auth.uid;
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().actorRole != 'CUSTOMER' &&
+        hasBranchRole(incoming().branchId, [incoming().actorRole]);
       allow update, delete: if false;
     }
 
