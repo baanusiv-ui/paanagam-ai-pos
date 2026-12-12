@@ -22,6 +22,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 COPY --from=builder /app/metadata.json ./metadata.json
+COPY --from=builder /app/scripts/pos-adc-read-probe.mjs ./scripts/pos-adc-read-probe.mjs
 
 EXPOSE 8080
 
