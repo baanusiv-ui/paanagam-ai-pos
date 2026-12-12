@@ -17,7 +17,7 @@ describe('read-only POS candidate projections',()=>{
   });
   it('only projects reconciled eligible raw stock without costs or supplier details',()=>{
     const r=projectInventoryCandidate({branchId,day,manifest:baseline(),ingredients:[ingredient],lots});
-    expect(r).toEqual({outletId:'valayapatty-namakkal',day,authoritative:false,status:'candidate_reconciled',coverage:'raw_ingredient_stock_only',rows:[{ingredientId:'coffee',unit:'g',eligibleQuantity:12}]});
+    expect(r).toEqual({outletId:'valayapatty-namakkal',day,authoritative:false,status:'candidate_reconciled',coverage:'raw_ingredient_stock_only',snapshotKind:'current_balances_with_eligibility_day',historicalBalanceVerified:false,movementReconciliationVerified:false,rows:[{ingredientId:'coffee',unit:'g',eligibleQuantity:12}]});
   });
   it('rejects missing independent verification and changed inventory',()=>{
     const input={branchId,day,ingredients:[ingredient],lots};
@@ -25,5 +25,22 @@ describe('read-only POS candidate projections',()=>{
     expect(()=>projectInventoryCandidate({...input,manifest:{...baseline(),legacyWritesFrozen:false}})).toThrow();
     expect(()=>projectInventoryCandidate({...input,manifest:baseline(),lots:lots.slice(0,2)})).toThrow();
     expect(()=>projectInventoryCandidate({...input,manifest:baseline(),lots:[{...lots[0],branchId:'other'},...lots.slice(1)]})).toThrow();
+  });
+});
+
+describe('inventory snapshot boundaries',()=>{
+  it('rejects missing units rather than guessing a count unit',()=>{
+    const invalid={...ingredient,unit:undefined} as unknown as Ingredient;
+    expect(()=>projectInventoryCandidate({branchId,day,manifest:baseline(),ingredients:[invalid],lots})).toThrow('Explicit valid inventory unit required');
+  });
+  it('rejects future receipts relative to IST eligibility day and timestamps without offsets',()=>{
+    for(const receivedAt of ['2026-12-20T19:00:00Z','2026-12-01T00:00:00']){
+      const changed=[{...lots[0],receivedAt},...lots.slice(1)];
+      expect(()=>projectInventoryCandidate({branchId,day,manifest:baseline(),ingredients:[ingredient],lots:changed})).toThrow('Inventory lot receipt falls outside');
+    }
+  });
+  it('rejects quantities exceeding safe micro-unit representation',()=>{
+    const changed=[{...lots[0],initialQty:1e10,remainingQty:1e10},...lots.slice(1)];
+    expect(()=>projectInventoryCandidate({branchId,day,manifest:baseline(),ingredients:[ingredient],lots:changed})).toThrow('Unsafe inventory quantity precision');
   });
 });
