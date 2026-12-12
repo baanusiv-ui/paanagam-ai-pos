@@ -2,7 +2,8 @@ import type { Ingredient, JournalEntry, PurchaseBatch, Sale } from '../types/dom
 import { dailySharedReport, type LedgerRefund } from '../engines/sharedLedgerReport';
 import { assertInventoryBaseline, type InventoryBaselineManifest } from './posInventoryBaseline';
 import { isBatchEligibleForConsumption } from '../engines/fifoEngine';
-import { normalizeUnit } from '../engines/unitConversionEngine';
+import { parseUnitOfMeasure } from '../engines/unitConversionEngine';
+import { istDateKey } from '../utils/navigation';
 
 const branchId = 'branch_valayapatty';
 const outletId = 'valayapatty-namakkal';
@@ -26,12 +27,26 @@ export function projectSalesCandidate(input: { branchId:string; day:string; sale
 // Raw ingredient stock only; never infer finished goods or sellable menu availability.
 export function projectInventoryCandidate(input:{branchId:string;day:string;manifest:InventoryBaselineManifest|undefined;ingredients:Ingredient[];lots:PurchaseBatch[]}) {
   scope(input.branchId,input.day);
+  // A mutable balance is not a historical snapshot. The day controls eligibility only.
+  for(const ingredient of input.ingredients) {
+    if(!parseUnitOfMeasure(ingredient.storageUnit||ingredient.unit)) throw Error('Explicit valid inventory unit required.');
+  }
+  for(const lot of input.lots) {
+    if(typeof lot.receivedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(lot.receivedAt)||!istDateKey(lot.receivedAt)||istDateKey(lot.receivedAt)>input.day) throw Error('Inventory lot receipt falls outside the requested eligibility day.');
+    for(const qty of [lot.initialQty,lot.remainingQty]) {
+      if(!Number.isSafeInteger(Math.round(qty*1e6))) throw Error('Unsafe inventory quantity precision.');
+    }
+  }
   assertInventoryBaseline(input.manifest,branchId,input.ingredients,input.lots);
   const eligible = input.lots.filter(l=>isBatchEligibleForConsumption(l,branchId,input.day));
   const rows=input.ingredients.filter(i=>i.active!==false).map(i=>{
-    const micros=eligible.filter(l=>l.ingredientId===i.id).reduce((n,l)=>n+Math.round(l.remainingQty*1e6),0);
+    const micros=eligible.filter(l=>l.ingredientId===i.id).reduce((n,l)=>{
+      const next=n+Math.round(l.remainingQty*1e6);
+      if(!Number.isSafeInteger(next)) throw Error('Unsafe aggregate inventory quantity.');
+      return next;
+    },0);
     if(!Number.isSafeInteger(micros)||micros<0) throw Error('Unsafe inventory quantity.');
-    return {ingredientId:i.id,unit:normalizeUnit(i.storageUnit||i.unit),eligibleQuantity:micros/1e6};
+    return {ingredientId:i.id,unit:parseUnitOfMeasure(i.storageUnit||i.unit)!,eligibleQuantity:micros/1e6};
   });
-  return {outletId,day:input.day,authoritative:false as const,status:'candidate_reconciled' as const,coverage:'raw_ingredient_stock_only' as const,rows};
+  return {outletId,day:input.day,authoritative:false as const,status:'candidate_reconciled' as const,coverage:'raw_ingredient_stock_only' as const,snapshotKind:'current_balances_with_eligibility_day' as const,historicalBalanceVerified:false as const,movementReconciliationVerified:false as const,rows};
 }
