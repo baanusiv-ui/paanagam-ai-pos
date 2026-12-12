@@ -15,12 +15,16 @@ function validateExportSignature(input: ExportAuthInput): ValidatedClaim | Exclu
     const timestamp = header('x-timestamp');
     const nonce = header('x-nonce');
     const signature = header('x-signature');
+    // A GET with an unparsed non-JSON body must not authenticate as an empty body.
+    const length=input.headers['content-length'];
+    const transfer=input.headers['transfer-encoding'];
+    if ((length!==undefined&&length!=='0')||transfer!==undefined) return {ok:false,status:403,error:'Unsupported read-only export request.'};
     if (input.method !== 'GET' || !allowedPaths.has(input.path) || input.body !== '') return {ok:false,status:403,error:'Unsupported read-only export request.'};
     if (header('x-tenant-scope') !== scope || header('x-key-id') !== keyId) return {ok:false,status:403,error:'Invalid export identity.'};
     if (!/^\d{1,12}$/.test(timestamp) || !/^[a-zA-Z0-9_-]{16,128}$/.test(nonce) || !/^[a-f0-9]{64}$/.test(signature)) return {ok:false,status:401,error:'Invalid HMAC authentication headers.'};
     const now = input.nowSec ?? Math.floor(Date.now()/1000);
     const ts = Number(timestamp);
-    if (!Number.isSafeInteger(ts) || Math.abs(now-ts)>300) return {ok:false,status:401,error:'HMAC timestamp expired or invalid.'};
+    if (!Number.isSafeInteger(now) || now<0 || !Number.isSafeInteger(ts) || Math.abs(now-ts)>300) return {ok:false,status:401,error:'HMAC timestamp expired or invalid.'};
     const canonical = [timestamp,nonce,keyId,scope,'GET',input.path,createHash('sha256').update('').digest('hex')].join('.');
     const expected = createHmac('sha256',secret).update(canonical).digest();
     if (!timingSafeEqual(Buffer.from(signature,'hex'),expected)) return {ok:false,status:401,error:'Invalid HMAC signature.'};
