@@ -46,3 +46,30 @@ test('rejects unsafe origin or empty secret before making a request',async()=>{
   await assert.rejects(probeSignedPos(origin,'',s.request));
   assert.equal(s.calls.length,0);
 });
+
+test('recognizes shared replay declaration without treating it as runtime evidence',async()=>{
+ const s=setup({identity:{...identity,authentication:{...identity.authentication,replayProtection:'firestore_atomic'}}});
+ const r=await probeSignedPos(origin,secret,s.request);
+ assert.equal(r.replayProtection,'firestore_atomic');
+ assert.equal(r.sharedReplayVerified,false);
+ assert.equal(r.productionClearance,false);
+});
+test('rejects non-JSON handshake and retains dataset HTTP status on malformed body',async()=>{
+ const s=setup();
+ const wrongType=async(url,init)=>{
+  const r=await s.request(url,init);
+  if(new URL(url).pathname.endsWith('/handshake'))return new Response(await r.text(),{status:200,headers:{'cache-control':'no-store','content-type':'text/plain'}});
+  return r;
+ };
+ const invalid=await probeSignedPos(origin,secret,wrongType);
+ assert.equal(invalid.contractVerified,false);
+ assert.equal(s.calls.length,1);
+ const t=setup();
+ const malformed=async(url,init)=>{
+  const r=await t.request(url,init);
+  return new URL(url).pathname.endsWith('/sales')?new Response('{',{status:503,headers:{'cache-control':'no-store','content-type':'application/json'}}):r;
+ };
+ const result=await probeSignedPos(origin,secret,malformed);
+ assert.deepEqual(result.datasets.sales,{httpStatus:503,unavailableContractVerified:false});
+ assert.equal(result.failClosedContractVerified,false);
+});
