@@ -1,3 +1,4 @@
+import { createIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
 import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
 import { getAuth } from 'firebase-admin/auth';
@@ -3634,58 +3635,21 @@ Always convert Indian dates (DD/MM/YYYY or DD-MM-YYYY) cleanly to YYYY-MM-DD, st
 // =====================================================================
 // READ-ONLY HMAC INTELLIGENCE HANDSHAKE & EXPORT API (/api/v1/intelligence-export/*)
 // =====================================================================
-const intelligenceExportNonceCache = new Map<string, number>();
+const verifyExportRequest = createIntelligenceExportVerifier();
 
 function verifyIntelligenceExportHmac(req: Request, res: Response, next: NextFunction): void {
-  const secret = (process.env.INTELLIGENCE_HMAC_SECRET || '').trim();
-  if (!secret) {
-    res.status(503).json({ error: 'INTELLIGENCE_HMAC_SECRET is not configured.' });
+  res.setHeader('Cache-Control', 'no-store');
+  const result = verifyExportRequest({
+    secret: process.env.INTELLIGENCE_HMAC_SECRET || '',
+    headers: req.headers,
+    method: req.method,
+    path: req.originalUrl,
+    body: (req as Request & { rawBody?: string }).rawBody || '',
+  });
+  if (result.ok === false) {
+    res.status(result.status).json({ error: result.error });
     return;
   }
-
-  const signature = String(req.headers['x-signature'] || '').trim();
-  const timestampStr = String(req.headers['x-timestamp'] || '').trim();
-  const nonce = String(req.headers['x-nonce'] || '').trim();
-  const keyId = String(req.headers['x-key-id'] || '').trim();
-  const tenantScope = String(req.headers['x-tenant-scope'] || '').trim();
-
-  if (!signature || !timestampStr || !nonce || !keyId || !tenantScope) {
-    res.status(401).json({ error: 'Missing required HMAC authentication headers.' });
-    return;
-  }
-  if (tenantScope !== 'paanagam-cafe:valayapatty-namakkal') {
-    res.status(403).json({ error: 'Invalid tenantScope.' });
-    return;
-  }
-
-  const ts = Number(timestampStr);
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(ts) || Math.abs(nowSec - ts) > 300) {
-    res.status(401).json({ error: 'HMAC timestamp expired or invalid.' });
-    return;
-  }
-
-  for (const [k, exp] of intelligenceExportNonceCache.entries()) {
-    if (exp < nowSec) intelligenceExportNonceCache.delete(k);
-  }
-  if (intelligenceExportNonceCache.has(nonce)) {
-    res.status(401).json({ error: 'HMAC nonce replay detected.' });
-    return;
-  }
-  const rawBody = (req as Request & { rawBody?: string }).rawBody || '';
-  const bodyHash = crypto.createHash('sha256').update(rawBody).digest('hex');
-  const canonical = `${timestampStr}.${nonce}.${keyId}.${tenantScope}.${req.method.toUpperCase()}.${req.originalUrl}.${bodyHash}`;
-  const expected = crypto.createHmac('sha256', secret).update(canonical).digest('hex');
-
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-    res.status(401).json({ error: 'Invalid HMAC signature.' });
-    return;
-  }
-
-  // Only authenticated requests may reserve a nonce, for the entire timestamp validity window.
-  intelligenceExportNonceCache.set(nonce, ts + 300);
   next();
 }
 
