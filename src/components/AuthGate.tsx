@@ -166,13 +166,13 @@ export const AuthGate: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#FAF6F0] dark:bg-[#141010] text-[#231917] dark:text-[#F7F1E8] flex flex-col">
-      <header className="flex items-center justify-between gap-8 px-6 py-4 border-b border-[#E6DDD0] dark:border-[#2E2422] bg-white/80 dark:bg-[#1D1716]/80 backdrop-blur">
-        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-4 sm:flex-nowrap sm:gap-8 sm:px-6 border-b border-[#E6DDD0] dark:border-[#2E2422] bg-white/80 dark:bg-[#1D1716]/80 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-3">
           <img
             src="/src/assets/images/paanagam_brand_logo_1795600408911.jpg"
             alt="Paanagam Cafe emblem"
             referrerPolicy="no-referrer"
-            className="w-9 h-9 rounded-lg object-cover border border-[#D99B26]/40"
+            className="w-9 h-9 shrink-0 rounded-lg object-cover border border-[#D99B26]/40"
           />
           <span className="font-display text-lg font-bold text-[#6B1D2F] dark:text-[#EAB344]">
             Paanagam Business OS
