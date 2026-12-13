@@ -1,4 +1,8 @@
 import {afterEach,describe,it,expect,vi} from 'vitest';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {parsePosRehearsalSnapshot} from './__fixtures__/pbos-pos-rehearsal-contract';
+import {posRehearsalFixture} from './__fixtures__/pbos-pos-rehearsal-snapshot';
 import type {Firestore} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
 import {planSharedCheckout,type CheckoutInput} from '../engines/sharedCheckoutEngine';
@@ -53,5 +57,45 @@ describe('isolated combined POS export snapshot',()=>{
   it('rejects line totals that do not conserve the original paid amount',async()=>{
     const s=setup();const sale=s.data[s.root+'/sales'][0];s.data[s.root+'/sales']=[{...sale,items:[{...sale.items[0],lineTotalPaise:1}]}];
     await expect(s.repo.rehearseExport(branchId,day)).rejects.toThrow();
+  });
+});
+
+describe('cross-repository POS–PBOS synthetic contract',()=>{
+  it('pins the exact PBOS PR #54 parser and fixture blobs',()=>{
+    for(const [path,expected] of [
+      ['./__fixtures__/pbos-pos-rehearsal-contract.ts','f34036fce3e7a5903644c3a0a885a0caf212f3ef'],
+      ['./__fixtures__/pbos-pos-rehearsal-snapshot.ts','095d5971d0c4ac3c729850d8764000bf32ce7033']
+    ]){
+      const bytes=readFileSync(new URL(path,import.meta.url));
+      const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+      expect(hash).toBe(expected);
+    }
+  });
+  it('round-trips actual POS synthetic checkout output through the exact PBOS consumer',async()=>{
+    const {repo}=setup();
+    const wire=JSON.parse(JSON.stringify(await repo.rehearseExport(branchId,day)));
+    expect(wire).toEqual(posRehearsalFixture);
+    const accepted=parsePosRehearsalSnapshot(wire,day);
+    expect(accepted).toMatchObject({
+      contract:'pos-candidate-snapshot-v1',mode:'synthetic_rehearsal_only',
+      authoritative:false,recordsImported:false,productionExportAllowed:false,
+      totals:{bills:1,grossCollectedPaise:1890,netRevenuePaise:1800},
+      productDemand:[{productId:'p',grossUnitsSold:2}],
+      inventory:[{ingredientId:'i',unit:'ml',eligibleQuantity:80}],
+      dailyMovements:[{kind:'ingredient',itemId:'i',unit:'ml',movementType:'POS_CONSUME',quantityDelta:-20}]
+    });
+  });
+  it('rejects corrupted producer output before PBOS consumption',async()=>{
+    const {repo}=setup();
+    const wire=JSON.parse(JSON.stringify(await repo.rehearseExport(branchId,day)));
+    for(const invalid of [
+      {...wire,outletId:'foreign-outlet'},
+      {...wire,authoritative:true},
+      {...wire,productionExportAllowed:true},
+      {...wire,blockers:[]},
+      {...wire,customerPhone:'synthetic'},
+      {...wire,sales:{...wire.sales,totals:{...wire.sales.totals,netRevenuePaise:1}}}
+    ])expect(()=>parsePosRehearsalSnapshot(invalid,day)).toThrow();
+    expect(()=>parsePosRehearsalSnapshot(wire,'2026-12-11')).toThrow();
   });
 });
