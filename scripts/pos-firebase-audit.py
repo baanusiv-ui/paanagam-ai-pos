@@ -46,7 +46,7 @@ def digest(text):
 def audit(get, expected, now):
     out = {"project": PROJECT, "database": DB, "runtime_account_expected": SA}
     db = get("database metadata", FS + DB)
-    valid = isinstance(db, dict) and db.get("name") == DB and bool(db.get("uid"))
+    valid = isinstance(db, dict) and db.get("name") == DB and isinstance(db.get("uid"), str) and bool(db["uid"])
     out["database_metadata_verified"] = valid
     if valid:
         for key in ("locationId", "type", "databaseEdition", "deleteProtectionState",
@@ -56,7 +56,7 @@ def audit(get, expected, now):
     prefix = "projects/" + PROJECT + "/rulesets/"
     name = release.get("rulesetName", "") if isinstance(release, dict) else ""
     out["rules_parity"] = "UNVERIFIED"
-    if isinstance(name, str) and release.get("name") == RELEASE and name.startswith(prefix) and re.fullmatch(r"[A-Za-z0-9_-]+", name[len(prefix):]):
+    if isinstance(release, dict) and isinstance(name, str) and release.get("name") == RELEASE and name.startswith(prefix) and re.fullmatch(r"[A-Za-z0-9_-]+", name[len(prefix):]):
         rules = get("active ruleset", RULES + name)
         files = rules.get("source", {}).get("files", []) if isinstance(rules, dict) and rules.get("name") == name else []
         if len(files) == 1 and files[0].get("name") == "firestore.rules" and isinstance(files[0].get("content"), str):
