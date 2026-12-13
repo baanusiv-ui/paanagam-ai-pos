@@ -1,6 +1,8 @@
 [build]
   command = "npm run build"
   publish = "dist"
+  # PR browser checks run in CI. This site proxies /api to the production POS.
+  ignore = "test \"$CONTEXT\" = deploy-preview"
 
 [[redirects]]
   from = "/api/*"

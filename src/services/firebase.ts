@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, type FirebaseOptions } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
   doc,
@@ -8,7 +8,9 @@ import {
   persistentLocalCache,
   persistentMultipleTabManager,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import firebaseAppMetadata from '../../firebase-applet-config.json';
+
+const firebaseConfig: FirebaseOptions & typeof firebaseAppMetadata = firebaseAppMetadata;
 
 const app = initializeApp(firebaseConfig);
 
@@ -319,4 +321,3 @@ export async function runOwnFirebaseDiagnostics(): Promise<{
     checks,
   };
 }
-
