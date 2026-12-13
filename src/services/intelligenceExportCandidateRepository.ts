@@ -10,6 +10,7 @@ import type { ValuedFinishedLot } from '../engines/sharedFinishedStock';
 import { partitionStockMovements, summarizeExportReadiness } from './intelligenceExportReadiness';
 import { assessAllocationOrder } from './intelligenceExportAllocationOrder';
 import { sharedRehearsalEnabled } from './sharedRehearsalGate';
+import { buildReconciledExportSnapshot } from './intelligenceExportSnapshot';
 
 const branchId='branch_valayapatty';
 function bounded<T>(snapshot: QuerySnapshot, limit: number): T[] {
@@ -70,7 +71,7 @@ export class IntelligenceExportCandidateRepository {
       return compareFinishedStock({branchId,day,manifest,lots,production,journals,movements});
     },{readOnly:true});
   }
-  async readiness(requestedBranch:string,day:string) {
+  private async reconciliationSnapshot(requestedBranch:string,day:string) {
     this.assertScope(requestedBranch,day);
     const root=this.db.collection('posInventory').doc(branchId);
     return this.db.runTransaction(async tx=>{
@@ -92,8 +93,18 @@ export class IntelligenceExportCandidateRepository {
       const raw=compareRawStockMovements({branchId,day,manifest,ingredients,lots:rawLots,movements:parts.raw});
       const finished=compareFinishedStock({branchId,day,manifest,lots:finishedLots,production,journals:journalRows as unknown as JournalEntry[],movements:parts.finished});
       const allocation=assessAllocationOrder({rawLots,finishedLots,rawMovements:parts.raw,finishedMovements:parts.finished});
-      return summarizeExportReadiness({day,financial,raw,finished,allocation,unclassifiedMovementCount:parts.unclassifiedCount});
+      const readiness=summarizeExportReadiness({day,financial,raw,finished,allocation,unclassifiedMovementCount:parts.unclassifiedCount});
+      return {branchId,day,readiness,manifest,ingredients,rawLots,finishedLots,movements,
+        sales:sharedSales as unknown as Sale[],refunds:sharedRefunds as unknown as LedgerRefund[],journals:journalRows as unknown as JournalEntry[]};
     },{readOnly:true});
+  }
+  async readiness(requestedBranch:string,day:string) {
+    return (await this.reconciliationSnapshot(requestedBranch,day)).readiness;
+  }
+  // Internal only: all inputs are from one consistent read-only transaction.
+  // No HTTP route is enabled and the existing emulator guard is retained.
+  async rehearseExport(requestedBranch:string,day:string) {
+    return buildReconciledExportSnapshot(await this.reconciliationSnapshot(requestedBranch,day));
   }
   async inventory(requestedBranch:string,day:string) {
     this.assertScope(requestedBranch,day);
