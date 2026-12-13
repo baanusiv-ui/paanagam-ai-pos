@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
   AlertTriangle,
@@ -30,6 +30,8 @@ import {
   calculatePosTotals,
   CartLineInput,
   formatWhatsAppReceiptText,
+  parseTenderRupees,
+  validateSplitPayments,
   resolveUnitPriceForSize,
 } from '../engines/posEngine';
 import {
@@ -44,6 +46,8 @@ import {
   Sale,
   WhatsAppOutboxItem,
 } from '../types/domain';
+import { visibleSales, effectiveBranch, visibleHeldBills } from '../utils/navigation';
+import { BillAdjustmentPanel } from './BillAdjustmentPanel';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
 
 export const PosBillingModule: React.FC = () => {
@@ -74,9 +78,10 @@ export const PosBillingModule: React.FC = () => {
     sessionUser,
   } = useBusinessOS();
 
-  const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+  const branchId=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
+  const scopedHeldBills=sessionUser?visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid):[];
   const activeBranch = branches.find((b) => b.id === branchId) || branches[0];
-  const isShiftOpen = Boolean(activeShift && activeShift.status === 'OPEN');
+  const isShiftOpen = Boolean(branchId && branchId!=='ALL' && activeShift && activeShift.branchId===branchId && activeShift.status === 'OPEN');
 
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
@@ -106,12 +111,14 @@ export const PosBillingModule: React.FC = () => {
   const [selectedSubs, setSelectedSubs] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const checkoutInFlight = useRef(false);
 
   // Returns & Refunds Modal
   const [showRefundModal, setShowRefundModal] = useState(false);
   const [refundSaleId, setRefundSaleId] = useState('');
   const [refundMethod, setRefundMethod] = useState<ReturnRefundRecord['refundMethod']>('UPI');
   const [refundReason, setRefundReason] = useState('');
+  const [unpreparedConfirmed, setUnpreparedConfirmed] = useState(false);
   const [refundStatusMsg, setRefundStatusMsg] = useState('');
 
   // Thermal Printer Settings Modal
@@ -274,7 +281,7 @@ export const PosBillingModule: React.FC = () => {
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
-      if (!p.available) return false;
+      if (!p.available || p.productType === 'RESALE') return false;
       if (catalogMode === 'FAVORITES' && !favoriteIds.includes(p.id)) return false;
       if (catalogMode === 'RECENT' && !recentProductIds.includes(p.id)) return false;
       const catMatch = selectedCategory === 'ALL' || p.category === selectedCategory;
@@ -420,7 +427,7 @@ export const PosBillingModule: React.FC = () => {
 
   const handleHoldCart = () => {
     if (lines.length === 0) return;
-    holdPosCart({
+    const held=holdPosCart({
       label:
         effectiveOrderType === 'DINE_IN_TAKEAWAY'
           ? `Dine In + Takeaway (${tableNumber})`
@@ -432,13 +439,16 @@ export const PosBillingModule: React.FC = () => {
       discountPercent,
       lines,
     });
+    if(!held){setError('Select an authorized outlet before holding this cart.');return;}
     setLines([]);
     setDiscountPercent(0);
   };
 
   const handleResumeCart = (held: HeldBill) => {
-    const restored = resumeHeldBill(held.id);
-    const target = restored || held;
+    if(lines.length){setError('Hold or clear the current cart before resuming another.');return;}
+    if(held.lines.some(l=>!products.some(p=>p.id===l.productId&&p.available&&p.productType!=='RESALE'&&l.modifierIds.every(id=>p.modifiers.some(m=>m.id===id))))){setError('Held cart contains unavailable items or changed modifiers. Review it before resuming.');return;}
+    const target=resumeHeldBill(held.id);
+    if(!target){setError('Held cart is unavailable in this outlet or session.');return;}
     const restoredLines: CartLineInput[] = [];
     const fallbackType: 'DINE_IN' | 'TAKEAWAY' =
       target.orderType === 'TAKEAWAY' ? 'TAKEAWAY' : 'DINE_IN';
@@ -462,6 +472,7 @@ export const PosBillingModule: React.FC = () => {
   };
 
   const handleCompleteSale = async (opts?: { forceCash?: boolean; autoPrint?: boolean }) => {
+    if (checkoutInFlight.current) return;
     if (!isShiftOpen) {
       setError('Shift check failed: An active cashier shift must be opened before billing.');
       setShowOpenShiftModal(true);
@@ -471,9 +482,11 @@ export const PosBillingModule: React.FC = () => {
       setError('Add at least one menu item before billing.');
       return;
     }
+    checkoutInFlight.current = true;
     setError('');
     setSubmitting(true);
 
+    try {
     const isQuickCash = Boolean(opts?.forceCash);
     if (isQuickCash) {
       setPaymentMode('CASH');
@@ -483,14 +496,25 @@ export const PosBillingModule: React.FC = () => {
     if (isQuickCash) {
       splits = [{ method: 'CASH', amountPaise: totals.totalPaise }];
     } else if (paymentMode === 'SPLIT') {
-      const cashP = Math.round((Number(cashSplitRupees) || 0) * 100);
-      const upiP = Math.round((Number(upiSplitRupees) || 0) * 100);
+      let cashP: number, upiP: number;
+      try {
+        cashP = parseTenderRupees(cashSplitRupees);
+        upiP = parseTenderRupees(upiSplitRupees);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Invalid split payment.');
+        return;
+      }
       if (cashP > 0) splits.push({ method: 'CASH', amountPaise: cashP });
       if (upiP > 0) splits.push({ method: 'UPI', amountPaise: upiP });
     } else {
       splits = [{ method: paymentMode, amountPaise: totals.totalPaise }];
     }
 
+    const paymentCheck = validateSplitPayments(totals.totalPaise, splits);
+    if (!paymentCheck.valid) {
+      setError(paymentCheck.error || 'Payment does not match the bill total.');
+      return;
+    }
     const txId = `tx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const normalizedLines = lines.map((l) => ({
       ...l,
@@ -504,8 +528,6 @@ export const PosBillingModule: React.FC = () => {
       splits,
       txId,
     });
-    setSubmitting(false);
-
     if (!res.ok || !res.sale) {
       setError(res.error || 'Could not complete sale.');
       return;
@@ -519,6 +541,12 @@ export const PosBillingModule: React.FC = () => {
     setDiscountPercent(0);
     if (opts?.autoPrint || receiptPrinterConfig.autoPrintOnSale) {
       handlePrintReceipt(res.sale);
+    }
+    } catch {
+      setError('Checkout or receipt action did not finish. Review bill history and pending transactions before attempting another payment.');
+    } finally {
+      checkoutInFlight.current = false;
+      setSubmitting(false);
     }
   };
 
@@ -574,7 +602,6 @@ export const PosBillingModule: React.FC = () => {
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')}</body></html>`;
-    document.body.appendChild(iframe);
     iframe.onload = () => {
       try {
         iframe.contentWindow?.focus();
@@ -583,6 +610,7 @@ export const PosBillingModule: React.FC = () => {
         setTimeout(() => iframe.remove(), 1500);
       }
     };
+    document.body.appendChild(iframe);
   };
 
   const handleDownloadPdf = async (sale: Sale) => {
@@ -632,8 +660,8 @@ export const PosBillingModule: React.FC = () => {
   };
 
   const refundableSales = useMemo(
-    () => sales.filter((s) => s.paymentStatus !== 'REFUNDED' && s.kdsStatus !== 'CANCELLED'),
-    [sales]
+    () => sessionUser ? visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid).filter(s => s.paymentStatus !== 'REFUNDED' && s.kdsStatus !== 'CANCELLED') : [],
+    [sales, sessionUser, selectedBranchId]
   );
 
   const handleProcessRefund = async (e: React.FormEvent) => {
@@ -648,6 +676,7 @@ export const PosBillingModule: React.FC = () => {
       saleId: targetId,
       reason: refundReason.trim() || 'Guest return at POS counter',
       refundMethod,
+      unpreparedConfirmed,
     });
     if (!res.ok) {
       setRefundStatusMsg(res.error || 'Refund failed.');
@@ -657,6 +686,7 @@ export const PosBillingModule: React.FC = () => {
       `Refund ${res.record?.billNumber} posted (${formatINR(res.record?.amountPaise || 0)} · ${res.record?.stockAction}).`
     );
     setRefundReason('');
+    setUnpreparedConfirmed(false);
   };
 
   return (
@@ -769,7 +799,8 @@ export const PosBillingModule: React.FC = () => {
             onClick={() => {
               setRefundStatusMsg('');
               setRefundSaleId(refundableSales[0]?.id || '');
-              setShowRefundModal(true);
+              setUnpreparedConfirmed(false);
+                setShowRefundModal(true);
             }}
             className="min-h-[44px] px-3 py-2 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold flex items-center gap-1.5 hover:border-[#6B1D2F]"
           >
@@ -790,12 +821,12 @@ export const PosBillingModule: React.FC = () => {
           </button>
         </div>
 
-        {heldBills.length > 0 && (
+        {scopedHeldBills.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-[#D99B26]/10 border border-[#D99B26]/30">
             <span className="text-[11px] font-semibold text-[#6B1D2F] dark:text-[#EAB344]">
-              Held Bills ({heldBills.length}):
+              Held Bills ({scopedHeldBills.length}):
             </span>
-            {heldBills.map((h) => (
+            {scopedHeldBills.map((h) => (
               <div
                 key={h.id}
                 className="flex items-center gap-1 rounded-lg bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] px-2.5 py-1 text-xs"
@@ -1135,6 +1166,7 @@ export const PosBillingModule: React.FC = () => {
               className="w-20 rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-1 text-right font-mono-tabular"
             />
           </div>
+          {lines.length>0&&<BillAdjustmentPanel lines={lines}/>}
           <div className="space-y-1 text-sm">
             <div className="flex justify-between text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
               <span>Taxable Subtotal</span>
@@ -1175,14 +1207,20 @@ export const PosBillingModule: React.FC = () => {
           {paymentMode === 'SPLIT' && (
             <div className="grid grid-cols-2 gap-2 text-xs">
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="Cash ₹"
                 placeholder="Cash ₹"
                 value={cashSplitRupees}
                 onChange={(e) => setCashSplitRupees(e.target.value)}
                 className="rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2.5 py-2 font-mono-tabular"
               />
               <input
-                type="number"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                aria-label="UPI ₹"
                 placeholder="UPI ₹"
                 value={upiSplitRupees}
                 onChange={(e) => setUpiSplitRupees(e.target.value)}
@@ -1221,7 +1259,7 @@ export const PosBillingModule: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setLines([])}
+                onClick={() => {setLines([]);setDiscountPercent(0);}}
                 disabled={lines.length === 0}
                 aria-label="Clear bill"
                 className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold disabled:opacity-40"
@@ -1435,7 +1473,7 @@ export const PosBillingModule: React.FC = () => {
                     Sale Completed · {completedSale.billNumber}
                   </h3>
                   <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-                    Total {formatINR(completedSale.totalPaise)} · {completedSale.paymentMethod} · KDS Ticket Sent
+                    Total {formatINR(completedSale.totalPaise)} · {completedSale.paymentMethod}
                   </p>
                 </div>
               </div>
@@ -1596,12 +1634,12 @@ export const PosBillingModule: React.FC = () => {
                 <label className="block font-semibold text-[#6B5D57] mb-1">Select Paid Bill</label>
                 <select
                   value={refundSaleId}
-                  onChange={(e) => setRefundSaleId(e.target.value)}
+                  onChange={(e) => { setRefundSaleId(e.target.value); setUnpreparedConfirmed(false); }}
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 font-mono-tabular"
                 >
                   {refundableSales.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.billNumber} · {formatINR(s.totalPaise)} · {s.kdsStatus}
+                      {s.billNumber} · {formatINR(s.totalPaise)}
                     </option>
                   ))}
                 </select>
@@ -1634,6 +1672,12 @@ export const PosBillingModule: React.FC = () => {
                   className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2"
                 />
               </div>
+              {(refundableSales.find((s) => s.id === (refundSaleId || refundableSales[0]?.id))?.kdsStatus === 'NEW') && (
+                <label className="flex items-start gap-2">
+                  <input type="checkbox" checked={unpreparedConfirmed} onChange={(e) => setUnpreparedConfirmed(e.target.checked)} />
+                  <span>Confirm preparation never began and ingredients are still usable. Otherwise stock will not be restored.</span>
+                </label>
+              )}
               {refundStatusMsg && (
                 <div className="p-2.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#D99B26]/40 text-xs">
                   {refundStatusMsg}

@@ -18,7 +18,6 @@ import {
   FileSpreadsheet,
   Globe,
   HardDrive,
-  Home,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -34,19 +33,19 @@ import {
   Search,
   Settings,
   ShieldAlert,
-  ShoppingBag,
   Sparkles,
   Store,
   Sun,
   Truck,
   Users,
-  UtensilsCrossed,
   Wallet,
   Wrench,
   X,
   Zap,
 } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
+import { DashboardOverview } from './components/DashboardOverview';
+import { getQuickModules, isNavigableModule, rehearsalNavigable, rehearsalQuickModules, NAVIGABLE_MODULES, visibleSales, branchRecords, canReviewIncomingOrders } from './utils/navigation';
 import {
   FinanceAccountingModule,
   InvestmentAssetsModule,
@@ -64,10 +63,16 @@ import {
 } from './components/GrowthAIModules';
 import {
   DailyExpensesModule,
-  OrdersKitchenModule,
+  SalesRecordsModule,
   PettyCashModule,
   ShiftCashModule,
 } from './components/OperationsModules';
+import { LiveProcurementWorkspace } from './components/LiveProcurementWorkspace';
+import { LiveStockAuditWorkspace } from './components/LiveStockAuditWorkspace';
+import { SharedProductionRehearsal } from './components/SharedProductionRehearsal';
+import { SharedSalesReviewRehearsal } from './components/SharedSalesReviewRehearsal';
+import { SharedFinancialRehearsal } from './components/SharedFinancialRehearsal';
+import { SharedCheckoutRehearsal } from './components/SharedCheckoutRehearsal';
 import { PosBillingModule } from './components/PosBillingModule';
 import { OfflineOutboxBanner, PWAInstallButton } from './components/PWAInstallBanner';
 import {
@@ -82,12 +87,12 @@ import {
 import { labelModule, NAV_GROUPS, UI_COPY } from './i18n/translations';
 import { useBusinessOS } from './store/BusinessOSContext';
 import { ModuleId, UserRole } from './types/domain';
-import { canAccessModule, getAllowedModules } from './utils/rbac';
+import { canAccessModule } from './utils/rbac';
 
 const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   executive_dashboard: LayoutDashboard,
   pos_billing: CreditCard,
-  orders_kitchen: UtensilsCrossed,
+  orders_kitchen: ReceiptIndianRupee,
   shift_cash: Coins,
   petty_cash: Wallet,
   daily_expenses: ReceiptIndianRupee,
@@ -95,6 +100,7 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   procurement: PackageCheck,
   suppliers: Truck,
   recipes_production: ClipboardCheck,
+  production: PackageCheck,
   menu_engineering: BarChart3,
   finance_accounting: Calculator,
   investment_assets: Briefcase,
@@ -119,7 +125,11 @@ const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>
   system_admin: Settings,
 };
 
-function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.ReactNode {
+const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
+const navigationAllowed=sharedRehearsal?rehearsalNavigable:isNavigableModule;
+const quickForRole=sharedRehearsal?rehearsalQuickModules:getQuickModules;
+
+function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?: { billId?: string; online?: boolean; revision: number }): React.ReactNode {
   if (role && !canAccessModule(role, activeModule)) {
     return (
       <div className="p-8 text-center bg-white dark:bg-[#1D1716] rounded-2xl border border-red-200 dark:border-red-900 shadow-sm space-y-2">
@@ -131,13 +141,26 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
       </div>
     );
   }
+  // Rehearsal builds must not silently switch to the browser-local transaction writers.
+  if(import.meta.env.VITE_POS_SHARED_REHEARSAL==='true'){
+    if(!import.meta.env.DEV)return <p>Shared checkout rehearsal is unavailable in production builds.</p>;
+    if(!role||!rehearsalNavigable(role,activeModule))return <p>Choose an authorized shared rehearsal module.</p>;
+    if(activeModule==='pos_billing')return <SharedCheckoutRehearsal/>;
+    if(activeModule==='orders_kitchen')return <SharedSalesReviewRehearsal/>;
+    if(activeModule==='procurement'||activeModule==='suppliers')return <LiveProcurementWorkspace mode={activeModule} rehearsal/>;
+    if(activeModule==='inventory')return <LiveStockAuditWorkspace rehearsal/>;
+    if(activeModule==='production')return <SharedProductionRehearsal/>;
+    if(activeModule==='reports')return <SharedFinancialRehearsal mode="report"/>;
+    if(activeModule==='shift_cash')return <SharedFinancialRehearsal mode="shift"/>;
+    return <p>Legacy module disabled in shared transaction rehearsal. Select Billing, Purchases, Suppliers, Inventory or Production according to your role.</p>;
+  }
   switch (activeModule) {
     case 'executive_dashboard':
-      return <PosBillingModule />;
+      return <DashboardOverview />;
     case 'pos_billing':
       return <PosBillingModule />;
     case 'orders_kitchen':
-      return <OrdersKitchenModule />;
+      return <SalesRecordsModule key={salesFocus?.revision ?? 0} initialBillId={salesFocus?.billId} openOnline={salesFocus?.online} />;
     case 'shift_cash':
       return <ShiftCashModule />;
     case 'petty_cash':
@@ -151,7 +174,9 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
     case 'suppliers':
       return <ProcurementSuppliersModule mode="suppliers" />;
     case 'recipes_production':
-      return <RecipesProductionModule />;
+      return <RecipesProductionModule key="recipes" workspace="recipes" />;
+    case 'production':
+      return <RecipesProductionModule key="production" workspace="production" />;
     case 'menu_engineering':
       return <MenuEngineeringModule />;
     case 'finance_accounting':
@@ -185,7 +210,7 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole): React.Reac
     case 'system_admin':
       return <BackupSelfHealingAdminModule mode="system_admin" />;
     default:
-      return <PosBillingModule />;
+      return <div role="status" className="p-6">This workspace is not available in the current navigation.</div>;
   }
 }
 
@@ -212,15 +237,19 @@ export default function App() {
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [globalQuery, setGlobalQuery] = useState('');
-  const [expandedGroupId, setExpandedGroupId] = useState<string>('executive');
+  const [salesFocus, setSalesFocus] = useState<{ billId?: string; online?: boolean; revision: number }>({ revision: 0 });
+  const [expandedGroupId, setExpandedGroupId] = useState<string>('dashboard');
   const [pinnedModules, setPinnedModules] = useState<ModuleId[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_pinned_modules');
-      if (saved) return JSON.parse(saved);
+      if (saved) {
+        const parsed: unknown = JSON.parse(saved);
+        if (Array.isArray(parsed)) return [...new Set(parsed.filter((id): id is ModuleId => typeof id === 'string' && NAVIGABLE_MODULES.has(id as ModuleId) && id !== 'orders_kitchen'))].slice(0, 6);
+      }
     } catch {
       // ignore
     }
-    return ['executive_dashboard', 'pos_billing', 'orders_kitchen', 'recipes_production'];
+    return ['executive_dashboard', 'pos_billing', 'inventory', 'recipes_production'];
   });
 
   // Auto-collapse inactive groups when switching activeModule
@@ -233,8 +262,8 @@ export default function App() {
 
   // Ensure activeModule is authorized for the current user role
   useEffect(() => {
-    if (sessionUser && !canAccessModule(sessionUser.role, activeModule)) {
-      const allowed = getAllowedModules(sessionUser.role);
+    if (sessionUser && !navigationAllowed(sessionUser.role, activeModule)) {
+      const allowed = quickForRole(sessionUser.role);
       if (allowed.length > 0) {
         setActiveModule(allowed[0]);
       }
@@ -261,7 +290,7 @@ export default function App() {
     return NAV_GROUPS.map((group) => ({
       ...group,
       items: group.items.filter((m) => {
-        if (!canAccessModule(sessionUser.role, m)) return false;
+        if (!navigationAllowed(sessionUser.role, m)) return false;
         if (!q) return true;
         return (
           labelModule(m, 'en').toLowerCase().includes(q) ||
@@ -274,7 +303,7 @@ export default function App() {
   // Global cross-entity search results (Bills, SKUs, Customers, SOPs)
   const globalDataMatches = useMemo(() => {
     const q = globalQuery.trim().toLowerCase();
-    if (q.length < 2 || !sessionUser) return [];
+    if (sharedRehearsal || q.length < 2 || !sessionUser) return [];
     const hits: { id: string; title: string; subtitle: string; target: ModuleId }[] = [];
 
     products
@@ -289,14 +318,14 @@ export default function App() {
         })
       );
 
-    sales
+    visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid)
       .filter((s) => s.billNumber.toLowerCase().includes(q))
       .slice(0, 3)
       .forEach((s) =>
         hits.push({
           id: `bill_${s.id}`,
           title: `Bill ${s.billNumber}`,
-          subtitle: `${s.orderType} · ₹${(s.totalPaise / 100).toFixed(0)} -> Orders`,
+          subtitle: `${s.orderType} · ₹${(s.totalPaise / 100).toFixed(0)} -> Sales Records`,
           target: 'orders_kitchen',
         })
       );
@@ -326,24 +355,25 @@ export default function App() {
       );
 
     return hits.filter((h) => canAccessModule(sessionUser.role, h.target)).slice(0, 6);
-  }, [globalQuery, sessionUser, products, sales, customers, recipes]);
+  }, [globalQuery, sessionUser, products, sales, customers, recipes, selectedBranchId]);
 
   if (!sessionUser) {
     return <AuthGate />;
   }
 
   const copy = UI_COPY[language];
-  const canMultiBranch =
+  const canMultiBranch = !sharedRehearsal && (
     sessionUser.role === 'OWNER' ||
     sessionUser.role === 'SUPER_ADMIN' ||
     sessionUser.role === 'ACCOUNTANT' ||
-    sessionUser.role === 'AUDITOR';
+    sessionUser.role === 'AUDITOR');
 
   const currentModuleTitle = labelModule(activeModule, language);
   const canOpenPos = canAccessModule(sessionUser.role, 'pos_billing');
-  const pendingOnlineCount = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
+  const pendingOnlineCount = !sharedRehearsal && canReviewIncomingOrders(sessionUser.role) ? branchRecords(onlineOrderRequests, sessionUser.role, sessionUser.branchId, selectedBranchId).filter(o => o.status === 'PENDING_REVIEW').length : 0;
 
-  const visiblePinned = pinnedModules.filter((m) => canAccessModule(sessionUser.role, m));
+  const visiblePinned = pinnedModules.filter((m) => navigationAllowed(sessionUser.role, m));
+  const quickModules = quickForRole(sessionUser.role);
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-white dark:bg-[#1D1716] border-r border-[#E6DDD0] dark:border-[#2E2422]">
@@ -391,7 +421,7 @@ export default function App() {
           </select>
         ) : (
           <div className="px-2.5 py-1.5 rounded-lg bg-[#FAF6F0] dark:bg-[#261E1D] text-xs font-medium truncate">
-            {branches.find((b) => b.id === selectedBranchId)?.name || 'Valayapatty'}
+            {branches.find((b) => b.id === selectedBranchId)?.name || selectedBranchId}
           </div>
         )}
 
@@ -417,6 +447,7 @@ export default function App() {
                 key={hit.id}
                 type="button"
                 onClick={() => {
+                  if (hit.target === 'orders_kitchen' && hit.id.startsWith('bill_')) setSalesFocus(prev => ({ billId: hit.id.slice(5), revision: prev.revision + 1 }));
                   setActiveModule(hit.target);
                   setGlobalQuery('');
                   setMobileNavOpen(false);
@@ -465,8 +496,13 @@ export default function App() {
           </div>
         )}
 
-        {/* 8 Collapsible Navigation Groups (Auto-collapse inactive groups) */}
+        {/* Single-workspace groups open directly; multi-workspace groups expand. */}
         {visibleGroups.map((group) => {
+          if (group.items.length === 1) {
+            const id = group.items[0];
+            const Icon = MODULE_ICONS[id] || Cpu;
+            return <button key={group.id} type="button" aria-current={activeModule === id ? 'page' : undefined} onClick={() => { setActiveModule(id); setMobileNavOpen(false); }} className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-left ${activeModule === id ? 'bg-[#6B1D2F] text-white' : 'hover:bg-[#FAF6F0] dark:hover:bg-[#261E1D]'}`}><Icon className="w-4 h-4 shrink-0"/><span className="truncate">{language === 'ta' ? group.ta : group.en}</span></button>;
+          }
           const isSearching = globalQuery.trim().length > 0;
           const isOpen = isSearching || expandedGroupId === group.id;
           return (
@@ -601,7 +637,7 @@ export default function App() {
             {pendingOnlineCount > 0 && canAccessModule(sessionUser.role, 'orders_kitchen') && (
               <button
                 type="button"
-                onClick={() => setActiveModule('orders_kitchen')}
+                onClick={() => { setSalesFocus(prev => ({ online: true, revision: prev.revision + 1 })); setActiveModule('orders_kitchen'); }}
                 className="hidden sm:flex items-center gap-1.5 rounded-lg bg-[#D99B26]/15 border border-[#D99B26]/40 px-2.5 py-1.5 text-xs font-semibold text-[#231917] dark:text-[#F7F1E8]"
               >
                 {pendingOnlineCount} Online Order(s)
@@ -610,7 +646,7 @@ export default function App() {
             <span className="hidden md:inline text-xs text-[#6B5D57] dark:text-[#B6A9A2] whitespace-nowrap">
               {isOnline ? copy.online : copy.offline}
             </span>
-            <PWAInstallButton />
+            {!sharedRehearsal&&<PWAInstallButton />}
             {canOpenPos && activeModule !== 'pos_billing' && (
               <button
                 onClick={() => setActiveModule('pos_billing')}
@@ -624,30 +660,25 @@ export default function App() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
-          {renderActiveModule(activeModule, sessionUser?.role)}
+          <React.Fragment key={JSON.stringify([sessionUser?.uid,sessionUser?.role,sessionUser?.branchId,selectedBranchId])}>{renderActiveModule(activeModule, sessionUser?.role, salesFocus)}</React.Fragment>
         </main>
       </div>
 
       {/* Fixed Mobile Bottom Navigation Bar (44px+ touch targets) */}
       <nav
         aria-label="Mobile quick navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white dark:bg-[#1D1716] border-t border-[#E6DDD0] dark:border-[#2E2422] grid grid-cols-5 items-center px-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white dark:bg-[#1D1716] border-t border-[#E6DDD0] dark:border-[#2E2422] grid items-center px-1"
+        style={{ gridTemplateColumns: `repeat(${quickModules.length + 1}, minmax(0, 1fr))` }}
       >
-        {[
-          { id: 'executive_dashboard' as ModuleId, label: 'Home', icon: Home },
-          { id: 'pos_billing' as ModuleId, label: 'Billing', icon: CreditCard },
-          { id: 'orders_kitchen' as ModuleId, label: 'Orders', icon: ShoppingBag },
-          { id: 'recipes_production' as ModuleId, label: 'Kitchen', icon: UtensilsCrossed },
-        ].map((item) => {
-          const allowed = canAccessModule(sessionUser.role, item.id);
-          const active = activeModule === item.id;
-          const Icon = item.icon;
+        {quickModules.map((id) => {
+          const active = activeModule === id;
+          const Icon = MODULE_ICONS[id] || Cpu;
           return (
             <button
-              key={item.id}
+              key={id}
               type="button"
-              disabled={!allowed}
-              onClick={() => setActiveModule(item.id)}
+              aria-current={active ? 'page' : undefined}
+              onClick={() => setActiveModule(id)}
               className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium disabled:opacity-30 ${
                 active
                   ? 'text-[#6B1D2F] dark:text-[#EAB344] font-semibold'
@@ -655,7 +686,7 @@ export default function App() {
               }`}
             >
               <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
+              <span className="max-w-full truncate">{labelModule(id, language)}</span>
             </button>
           );
         })}
@@ -669,7 +700,7 @@ export default function App() {
         </button>
       </nav>
 
-      <OfflineOutboxBanner />
+      {!sharedRehearsal&&<OfflineOutboxBanner />}
     </div>
   );
 }

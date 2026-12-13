@@ -7,11 +7,23 @@ import {
   Recipe,
 } from '../types/domain';
 
+// Date-only input is an IST business day; zoned timestamps are converted to IST.
+function validDay(day:string):boolean {
+  const d=new Date(day+'T00:00:00Z');
+  return /^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===day;
+}
 export function getReferenceDateDay(referenceDateIso?: string): string {
-  if (referenceDateIso && referenceDateIso.trim().length >= 10) {
-    return referenceDateIso.trim().slice(0, 10);
-  }
-  return new Date().toISOString().slice(0, 10);
+  const value=referenceDateIso===undefined?new Date().toISOString():referenceDateIso;
+  if(typeof value!=='string')throw Error('Invalid FIFO reference date.');
+  if(validDay(value))return value;
+  if(!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(value)||!validDay(value.slice(0,10))||!Number.isFinite(Date.parse(value)))throw Error('Invalid FIFO reference date.');
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value));
+  return ['year','month','day'].map(type=>parts.find(p=>p.type===type)?.value??'').join('-');
+}
+function safeMicros(n:number):number {
+  const micros=Math.round(n*1e6);
+  if(!Number.isFinite(n)||n<0||!Number.isSafeInteger(micros))throw Error('Unsafe FIFO quantity.');
+  return micros;
 }
 
 export function isBatchExpired(
@@ -21,6 +33,11 @@ export function isBatchExpired(
   if (batch.status === 'EXPIRED') return true;
   if (!batch.expiryDate || !batch.expiryDate.trim()) return false;
   const expiryDay = batch.expiryDate.trim().slice(0, 10);
+  const parsedExpiry = new Date(expiryDay + 'T00:00:00.000Z');
+  // A malformed expiry must not make perishable stock eligible.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDay) ||
+      !Number.isFinite(parsedExpiry.getTime()) ||
+      parsedExpiry.toISOString().slice(0, 10) !== expiryDay) return true;
   const refDay = getReferenceDateDay(referenceDateIso);
   return expiryDay < refDay;
 }
@@ -32,15 +49,22 @@ export function isBatchEligibleForConsumption(
     qtyAvailable?: number;
     expiryDate?: string;
     status?: PurchaseBatchStatus;
+    receivedAt?: string;
+    producedAt?: string;
   },
   branchId: string,
   referenceDateIso?: string
 ): boolean {
   if (batch.branchId !== branchId) return false;
   const qty = batch.remainingQty ?? batch.qtyAvailable ?? 0;
-  if (qty <= 0) return false;
+  if (!Number.isFinite(qty) || qty <= 0) return false;
   const status = batch.status || 'ACTIVE';
   if (status !== 'ACTIVE') return false;
+  const origin=batch.receivedAt??batch.producedAt;
+  if(origin!==undefined){
+    try { if(getReferenceDateDay(origin)>getReferenceDateDay(referenceDateIso))return false; } catch { return false; }
+    if(referenceDateIso && referenceDateIso.includes('T') && Date.parse(origin)>Date.parse(referenceDateIso))return false;
+  }
   if (isBatchExpired(batch, referenceDateIso)) return false;
   return true;
 }
@@ -92,20 +116,33 @@ export function consumeIngredientFIFO(
   totalCostPaise: number;
   shortfallQty: number;
 } {
+  if (!Number.isFinite(qtyNeeded) || qtyNeeded < 0) throw Error('Invalid FIFO consumption quantity.');
+  const requestedMicros=safeMicros(qtyNeeded);
+  if(qtyNeeded>0&&requestedMicros===0)throw Error('FIFO demand below supported quantity precision.');
   const eligible = batches.filter(
     (b) => b.ingredientId === ingredientId && isBatchEligibleForConsumption(b, branchId, referenceDateIso)
   );
+  const batchIds = new Set<string>();
+  const duplicateIds = new Set<string>();
+  for (const b of batches) {
+    if (batchIds.has(b.id)) duplicateIds.add(b.id);
+    batchIds.add(b.id);
+  }
+  if (eligible.some(b => duplicateIds.has(b.id))) throw Error('Duplicate FIFO batch identity.');
   const candidates = sortBatchesForConsumption(eligible, useFefo);
 
-  let remainingToTake = qtyNeeded;
+  let remainingMicros = requestedMicros;
   const allocations: FIFOAllocation[] = [];
   const consumedMap = new Map<string, { qtyUsed: number; costPaise: number }>();
   let totalCostPaise = 0;
 
   for (const batch of candidates) {
-    if (remainingToTake <= 0) break;
-    const take = Number(Math.min(batch.remainingQty, remainingToTake).toFixed(6));
-    const isFullDepletion = Math.abs(batch.remainingQty - take) < 1e-6;
+    if (remainingMicros <= 0) break;
+    const batchMicros=safeMicros(batch.remainingQty);
+    if(Number(batch.remainingQty.toFixed(6))!==batch.remainingQty||!batchMicros||!Number.isFinite(batch.unitCostPaise)||batch.unitCostPaise<=0)throw Error('Invalid FIFO lot quantity or unit cost.');
+    const takeMicros=Math.min(batchMicros,remainingMicros);
+    const take=takeMicros/1e6;
+    const isFullDepletion=takeMicros===batchMicros;
 
     let costPaise: number;
     if (
@@ -118,9 +155,16 @@ export function consumeIngredientFIFO(
       costPaise = Math.round(take * batch.unitCostPaise);
     }
 
+    if (!Number.isSafeInteger(costPaise) || costPaise < 0 ||
+        !Number.isSafeInteger(totalCostPaise + costPaise) ||
+        (batch.remainingInvoiceValuePaise !== undefined &&
+          (!Number.isSafeInteger(batch.remainingInvoiceValuePaise) ||
+            batch.remainingInvoiceValuePaise < costPaise))) {
+      throw Error('Unreconciled FIFO batch cost or remaining invoice value.');
+    }
     consumedMap.set(batch.id, { qtyUsed: take, costPaise });
     totalCostPaise += costPaise;
-    remainingToTake = Math.max(0, Number((remainingToTake - take).toFixed(6)));
+    remainingMicros -= takeMicros;
     allocations.push({
       id: `fifo_${batch.id}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       batchId: batch.id,
@@ -136,7 +180,7 @@ export function consumeIngredientFIFO(
   const updatedBatches = batches.map((b) => {
     const usage = consumedMap.get(b.id);
     if (!usage) return b;
-    const nextQty = Math.max(0, Number((b.remainingQty - usage.qtyUsed).toFixed(6)));
+    const nextQty = (safeMicros(b.remainingQty)-safeMicros(usage.qtyUsed))/1e6;
     const nextInvoiceValue =
       typeof b.remainingInvoiceValuePaise === 'number'
         ? nextQty <= 0
@@ -154,7 +198,7 @@ export function consumeIngredientFIFO(
     updatedBatches,
     allocations,
     totalCostPaise,
-    shortfallQty: Math.max(0, remainingToTake),
+    shortfallQty: remainingMicros/1e6,
   };
 }
 

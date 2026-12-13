@@ -29,6 +29,7 @@ export type ModuleId =
   | 'procurement'
   | 'suppliers'
   | 'recipes_production'
+  | 'production'
   | 'menu_engineering'
   | 'finance_accounting'
   | 'investment_assets'
@@ -111,6 +112,11 @@ export interface ModifierBomRule {
 
 export interface Product {
   id: string;
+  productType?: 'RECIPE' | 'RESALE';
+  resaleIngredientId?: string;
+  resaleSupplierId?: string;
+  resaleStorageQtyPerSale?: number;
+  sharedPackingPolicy?: {recipeVersion:number;materials:{ingredientId:string;qtyPerPack:number}[]};
   sku: string;
   barcode: string;
   name: string;
@@ -230,6 +236,7 @@ export type StockMovementType =
   | 'GRN_IN'
   | 'PRODUCTION_CONSUME'
   | 'PRODUCTION_OUTPUT'
+  | 'PACKING_CONSUME'
   | 'POS_CONSUME'
   | 'POS_REVERSAL'
   | 'WASTAGE'
@@ -383,6 +390,7 @@ export interface Recipe {
 
 export interface ProductionBatch {
   id: string;
+  recipeVersion?: number;
   batchNumber: string;
   branchId: string;
   targetType?: 'SEMI_FINISHED' | 'FINISHED_PRODUCT';
@@ -524,6 +532,9 @@ export interface Sale {
   items: SaleItem[];
   subtotalPaise: number;
   discountPaise: number;
+  adjustmentApprovalId?: string;
+  adjustmentApprovedByUid?: string;
+  adjustmentReason?: string;
   taxPaise: number;
   totalPaise: number;
   cogsPaise: number;
@@ -535,6 +546,7 @@ export interface Sale {
   offlinePendingSync?: boolean;
   bomConsumptionTxId?: string;
   refundedAt?: string;
+  sharedRefundSummary?: {quantities:number[];netPaise:number;taxPaise:number;cogsPaise:number;tenders:Partial<Record<'CASH'|'UPI'|'CARD',number>>;count:number};
   cancellationReason?: string;
   preparationStateAtCancel?: KdsStatus;
   stockReversalApplied?: 'STOCK_RESTORED' | 'WASTAGE_LOGGED';
@@ -652,6 +664,9 @@ export interface JournalEntry {
 
 export interface Supplier {
   id: string;
+  active?: boolean;
+  category?: string;
+  contactPerson?: string;
   name: string;
   phone: string;
   gstin: string;
@@ -666,9 +681,13 @@ export interface PurchaseOrder {
   poNumber: string;
   branchId: string;
   supplierId: string;
-  status: 'DRAFT' | 'APPROVED' | 'RECEIVED' | 'CANCELLED';
+  status: 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'ORDERED' | 'PARTIALLY_RECEIVED' | 'RECEIVED' | 'CANCELLED';
+  createdByUid?: string;
+  approvedByUid?: string;
+  cancellationReason?: string;
+  updatedAt?: string;
   totalPaise: number;
-  items: { ingredientId: string; qty: number; unitCostPaise: number }[];
+  items: { ingredientId: string; qty: number; unitCostPaise: number; unit?: UnitOfMeasure; receivedQty?: number }[];
   createdAt: string;
 }
 
@@ -1265,6 +1284,7 @@ export interface HeldBillCartLine {
 
 export interface HeldBill {
   id: string;
+  branchId?: string; // Legacy carts without branch provenance remain quarantined.
   label: string;
   orderType: OrderType;
   tableNumber: string;

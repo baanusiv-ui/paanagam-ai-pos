@@ -48,11 +48,11 @@ export const MasterSopImporterPanel: React.FC<{
 
   const [options, setOptions] = useState<MasterSopApplyOptions>({
     segregateCombinedIngredients: true,
-    applyAiRateFixes: true,
-    applyAiMenuPricing: true,
+    applyAiRateFixes: false,
+    applyAiMenuPricing: false,
     preserveExistingMenuPrices: true,
-    initializeOpeningStockForZeroStock: true,
-    includeDraftsAndReviewRecipes: true,
+    initializeOpeningStockForZeroStock: false,
+    includeDraftsAndReviewRecipes: false,
     includeDraftsInMenu: false,
     targetFoodCostPercent: 35,
   });
@@ -60,6 +60,8 @@ export const MasterSopImporterPanel: React.FC<{
   const runCsvAnalysis = async (csvText: string, label: string) => {
     setErrorMsg('');
     setApplyResult(null);
+    setParsedSheet(null);
+    setAiReport(null);
     setSourceLabel(label);
     setLoadingStep('analyzing');
     try {
@@ -95,6 +97,7 @@ export const MasterSopImporterPanel: React.FC<{
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if(file.size>5*1024*1024){setErrorMsg('CSV exceeds 5 MB. Split into smaller reviewed files.');return;}
     const reader = new FileReader();
     reader.onload = async () => {
       const text = typeof reader.result === 'string' ? reader.result : '';

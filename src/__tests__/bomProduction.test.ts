@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { buildPosStockMovementsWastage, buildPosDailySalesSummaries } from '../engines/intelligenceTelemetryEngine';
 import {
   buildJournalEntriesForSaleCancellation,
   buildJournalEntryForProductionBatch,
@@ -37,7 +38,8 @@ import {
   migrateOfflineOutboxSchema,
   OfflineSyncEvent,
 } from '../services/offlineStorage';
-import { Ingredient, Recipe } from '../types/domain';
+import { Ingredient, Recipe, PurchaseBatch } from '../types/domain';
+import { consumeIngredientFIFO, isBatchEligibleForConsumption } from '../engines/fifoEngine';
 import {
   canApproveAiBomChanges,
   canExecuteProduction,
@@ -323,6 +325,18 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
     expect(prePrepRev.newWastageRecords.length).toBe(0);
 
     const beforeSemi = SEED_BATCHES.find((b) => b.id === 'batch_sf_01')!.remainingQty;
+    const unconfirmedRev = reverseStockForCancelledSale({
+      restoreUnpreparedStock: false,
+      sale,
+      movementsForSale: consumed.movements,
+      batches: consumed.updatedBatches,
+      ingredients: SEED_INGREDIENTS,
+      reason: 'Guest changed mind before prep',
+      actorUid: 'u_mgr',
+      actorName: 'Manager',
+    });
+    expect(unconfirmedRev.actionTaken).toBe('WASTAGE_LOGGED');
+    expect(unconfirmedRev.newMovements).toHaveLength(0);
     const restoredSemi = prePrepRev.updatedBatches.find((b) => b.id === 'batch_sf_01')!.remainingQty;
     expect(restoredSemi).toBe(beforeSemi);
 
@@ -481,5 +495,63 @@ describe('Paanagam ERP — Multi-Level BOM, Recipe & Production Suite', () => {
     const migrated = migrateOfflineOutboxSchema(v1Events);
     expect(migrated[0].schemaVersion).toBe(CURRENT_OFFLINE_SCHEMA_VERSION);
     expect(migrated[0].idempotencyKey).toBe('SALE:branch_valayapatty:evt_legacy_1');
+  });
+});
+
+describe('FIFO lot integrity', () => {
+  const lot: PurchaseBatch = { id: 'lot-a', branchId: 'b1', ingredientId: 'milk', supplierId: 's1', batchCode: 'A', initialQty: 10, remainingQty: 10, unitCostPaise: 100, remainingInvoiceValuePaise: 1000, receivedAt: '2026-12-10T00:00:00Z', expiryDate: '2026-12-12', status: 'ACTIVE' };
+  const consume = (lots: PurchaseBatch[], qty: number) => consumeIngredientFIFO(lots, 'b1', 'milk', qty, 'test', true, '2026-12-12');
+  it('blocks expired, malformed, nonfinite and cross-outlet stock', () => {
+    expect(isBatchEligibleForConsumption(lot, 'b1', '2026-12-12')).toBe(true);
+    for (const expiryDate of ['2026-12-11', '2026-02-30', 'not-a-date']) {
+      expect(consume([{ ...lot, expiryDate }], 1).shortfallQty).toBe(1);
+    }
+    expect(consume([{ ...lot, remainingQty: NaN }], 1).allocations).toHaveLength(0);
+    expect(consume([{ ...lot, remainingQty: Infinity }], 1).shortfallQty).toBe(1);
+    expect(consume([{ ...lot, branchId: 'b2' }], 1).shortfallQty).toBe(1);
+  });
+  it('rejects duplicate batch identities and invalid requested quantities', () => {
+    expect(() => consume([lot, { ...lot, branchId: 'b2' }], 1)).toThrow(/Duplicate FIFO/);
+    expect(() => consume([lot, { ...lot }], 1)).toThrow(/Duplicate FIFO/);
+    for (const qty of [-1, NaN, Infinity]) expect(() => consume([lot], qty)).toThrow();
+    expect(consume([lot], 0).allocations).toHaveLength(0);
+  });
+  it('conserves quantity and invoice value without mutating the original lot', () => {
+    const a = consume([lot], 4);
+    expect(a.totalCostPaise).toBe(400);
+    expect(a.updatedBatches[0]).toMatchObject({ remainingQty: 6, remainingInvoiceValuePaise: 600 });
+    const b = consume(a.updatedBatches, 6);
+    expect(b.totalCostPaise).toBe(600);
+    expect(b.updatedBatches[0]).toMatchObject({ remainingQty: 0, remainingInvoiceValuePaise: 0 });
+    expect(lot.remainingQty).toBe(10);
+    expect(() => consume([{ ...lot, remainingInvoiceValuePaise: 50 }], 1)).toThrow(/Unreconciled FIFO/);
+  });
+});
+
+describe('Stock movement analytics integrity', () => {
+  it('keeps outlets separate and never invents stock baseline quantities', () => {
+    const movement = SEED_STOCK_MOVEMENTS[0];
+    const waste = SEED_WASTAGE_RECORDS[0];
+    const rows = buildPosStockMovementsWastage([
+      { ...movement, branchId: 'b1', ingredientId: 'i', qtyDeltaBase: -3 },
+      { ...movement, id: 'second', branchId: 'b2', ingredientId: 'i', qtyDeltaBase: 8 },
+    ], [{ ...waste, branchId: 'b1', ingredientId: 'i', qtyBase: 3 }], 'ALL');
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r => r.branchId === 'b1')).toMatchObject({
+      openingQty: null, closingQty: null, reorderThreshold: null,
+      stockBaselineStatus: 'UNVERIFIED', netMovementQty: -3, dailyWastageQty: 3,
+    });
+    expect(rows.find(r => r.branchId === 'b2')).toMatchObject({ netMovementQty: 8, dailyWastageQty: 0 });
+  });
+});
+
+describe('Daily sales analytics integrity', () => {
+  it('groups by IST business day and does not count a discount twice in gross sales', () => {
+    const sale = { ...SEED_SALES[0], branchId: 'b1', createdAt: '2026-12-19T20:00:00Z', paymentStatus: 'PAID' as const, subtotalPaise: 2000, discountPaise: 200, taxPaise: 90, totalPaise: 1890 };
+    expect(buildPosDailySalesSummaries([sale], 'b1')).toMatchObject([
+      { date: '2026-12-20', grossSalesPaise: 2000, discountPaise: 200, taxPaise: 90, netSalesPaise: 1890, orderCount: 1 }
+    ]);
+    expect(buildPosDailySalesSummaries([sale], 'other')).toEqual([]);
+    expect(() => buildPosDailySalesSummaries([{ ...sale, createdAt: 'invalid-date' }], 'b1')).toThrow(/Invalid sales telemetry date/);
   });
 });

@@ -112,12 +112,33 @@ export function calculatePosTotals(
   };
 }
 
+/** Parse cashier-entered INR exactly, without rounding or accepting scientific notation. */
+export function parseTenderRupees(value: string): number {
+  const cleaned = value.trim();
+  if (!cleaned) return 0;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(cleaned)) throw Error('Enter a nonnegative rupee amount with at most two decimal places.');
+  const [whole, fraction = ''] = cleaned.split('.');
+  const amount = BigInt(whole) * BigInt(100) + BigInt(fraction.padEnd(2, '0'));
+  if (amount > BigInt(Number.MAX_SAFE_INTEGER)) throw Error('Payment amount exceeds supported range.');
+  return Number(amount);
+}
+
 export function validateSplitPayments(
   totalPaise: number,
   splits: PaymentSplit[],
   allowCredit = false
 ): { valid: boolean; paidPaise: number; paymentMethod: PaymentMethod; error?: string } {
-  const paidPaise = splits.reduce((sum, s) => sum + Math.max(0, s.amountPaise), 0);
+  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0 || !Array.isArray(splits)) {
+    return { valid: false, paidPaise: 0, paymentMethod: 'SPLIT', error: 'Invalid payable amount or payment splits.' };
+  }
+  if (splits.some(s => !s || !['CASH', 'UPI', 'CARD', 'ONLINE', 'LOYALTY'].includes(s.method) ||
+      !Number.isSafeInteger(s.amountPaise) || s.amountPaise <= 0)) {
+    return { valid: false, paidPaise: 0, paymentMethod: 'SPLIT', error: 'Payment splits must use valid methods and positive integer paise.' };
+  }
+  const paidPaise = splits.reduce((sum, s) => sum + s.amountPaise, 0);
+  if (!Number.isSafeInteger(paidPaise) || paidPaise > totalPaise) {
+    return { valid: false, paidPaise: Number.isSafeInteger(paidPaise) ? paidPaise : 0, paymentMethod: 'SPLIT', error: 'Payment exceeds the payable amount; record only the settled tender.' };
+  }
   if (splits.length === 0 && !allowCredit) {
     return {
       valid: false,
@@ -323,4 +344,25 @@ export function buildReceiptPdfDocument(
   doc.text('Thank you for visiting Paanagam Cafe!', 40, y, { align: 'center' });
 
   return doc;
+}
+
+/** Rebuild the cart from authoritative local catalog records before transaction planning.
+ * Server authorization and shared atomic commit remain separate requirements. */
+export function validateCanonicalCart(lines:CartLineInput[],catalog:Product[],allowResale=false):CartLineInput[]{
+ if(!lines.length||lines.length>200)throw Error('Cart must contain 1–200 lines.');
+ return lines.map(line=>{
+  const product=catalog.find(p=>p.id===line.product.id);
+  if(!product||!product.available||(!allowResale&&product.productType==='RESALE'))throw Error('Item is unavailable or resale posting is not enabled.');
+  if(!Number.isSafeInteger(line.qty)||line.qty<=0||line.qty>10000)throw Error('Invalid item quantity.');
+  if(line.sizeVariant&&line.sizeVariant!=='REGULAR'&&!product.sizeOptions?.some(s=>s.variant===line.sizeVariant))throw Error('Selected size is no longer available.');
+  if(!Number.isSafeInteger(resolveUnitPriceForSize(product,line.sizeVariant))||resolveUnitPriceForSize(product,line.sizeVariant)<0||!Number.isFinite(product.taxRatePercent)||product.taxRatePercent<0||product.taxRatePercent>100)throw Error('Invalid catalog pricing.');
+  const ids=line.selectedModifiers.map(m=>m.id);
+  if(new Set(ids).size!==ids.length)throw Error('Duplicate modifiers.');
+  const selectedModifiers=ids.map(id=>{
+   const m=product.modifiers.find(m=>m.id===id);
+   if(!m||!Number.isSafeInteger(m.pricePaise)||m.pricePaise<0)throw Error('Invalid or unavailable modifier.');
+   return m;
+  });
+  return {...line,product,selectedModifiers};
+ });
 }

@@ -22,9 +22,72 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev
       - run: npm run lint
+      - name: Check signed runtime probe in isolation
+        run: node --test tests/pos-signed-runtime-probe.check.mjs
+      - name: Check runtime preflight in isolation
+        run: node --test tests/pos-runtime-preflight.check.mjs
+      - name: Check Cloud Build candidate safety in isolation
+        run: node --test tests/cloudbuild-candidate.check.mjs
+      - name: Check Cloudflare proxy in isolation
+        run: node --test tests/cloudflare-pages.check.mjs
       - run: npm test
       - run: npm run build
+        env:
+          VITE_FIREBASE_WEB_API_KEY: synthetic-ci-firebase-browser-key
       - name: Scan browser assets for private credentials
         run: node scripts/check-public-artifacts.mjs dist/assets
-      - name: Run Firestore Emulator Integration Tests
-        run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only firestore "npm test"
+      - name: Run Firebase Auth and Firestore Emulator Integration Tests
+        run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
+
+  container-artifact:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated POS image with synthetic browser key
+        run: docker build --build-arg VITE_FIREBASE_WEB_API_KEY=synthetic-ci-firebase-browser-key --tag pos-ci:local .
+      - name: Verify image startup contract and packaged probe
+        run: |
+          set -euo pipefail
+          docker image inspect pos-ci:local --format '{{json .Config.Cmd}}' | grep -Fx '["node","dist/server.mjs"]'
+          docker image inspect pos-ci:local --format '{{.Config.User}}' | grep -Fx 'node'
+          docker run --rm --network none --entrypoint node pos-ci:local --check /app/dist/server.mjs
+          docker run --rm --network none --entrypoint node pos-ci:local --check /app/scripts/pos-adc-read-probe.mjs
+          set +e
+          output=$(docker run --rm --network none --entrypoint node pos-ci:local /app/scripts/pos-adc-read-probe.mjs 2>&1)
+          status=$?
+          set -e
+          test "$status" -eq 1
+          test "$output" = 'ADC preflight incomplete. Check the isolated job identity, approved named database and read permission. No raw diagnostic output emitted.'
+
+  browser-storage:
+    # Playwright 1.56.1 does not support the Ubuntu 26.04 hosted image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - name: Install isolated pinned browser test runner
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pos-browser-tool" --no-package-lock --ignore-scripts playwright@1.56.1
+          "$RUNNER_TEMP/pos-browser-tool/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Chromium storage recovery test (synthetic local origin only)
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/vite --host 127.0.0.1 --port 4178 --strictPort > "$RUNNER_TEMP/pos-browser-vite.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4178/tests/browser/index.html > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4178/tests/browser/index.html > /dev/null
+          POS_BROWSER_TOOL_PATH="$RUNNER_TEMP/pos-browser-tool/node_modules/playwright" node scripts/browser-checkout-storage.mjs

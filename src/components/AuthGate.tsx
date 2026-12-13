@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import firebaseAppMetadata from '../../firebase-applet-config.json';
 import { CheckCircle2, Globe, Lock, MapPin, Moon, QrCode, ShieldCheck, Sun } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { UserRole } from '../types/domain';
@@ -25,6 +26,7 @@ export const AuthGate: React.FC = () => {
   const [distanceM, setDistanceM] = useState<number | undefined>(undefined);
   const [error, setError] = useState('');
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [loginScreen, setLoginScreen] = useState<'cashier' | 'staff'>('staff');
   const [staffUsername, setStaffUsername] = useState('');
   const [staffPinInput, setStaffPinInput] = useState('');
 
@@ -143,7 +145,10 @@ export const AuthGate: React.FC = () => {
     });
   };
 
+  const layoutOnlyPreview = String((firebaseAppMetadata as { apiKey?: string }).apiKey ?? '').startsWith('synthetic-pages-');
+
   const handleGoogle = async () => {
+    if (layoutOnlyPreview) return;
     setError('');
     setGoogleLoading(true);
     try {
@@ -161,13 +166,13 @@ export const AuthGate: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[#FAF6F0] dark:bg-[#141010] text-[#231917] dark:text-[#F7F1E8] flex flex-col">
-      <header className="flex items-center justify-between gap-8 px-6 py-4 border-b border-[#E6DDD0] dark:border-[#2E2422] bg-white/80 dark:bg-[#1D1716]/80 backdrop-blur">
-        <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 px-4 py-4 sm:flex-nowrap sm:gap-8 sm:px-6 border-b border-[#E6DDD0] dark:border-[#2E2422] bg-white/80 dark:bg-[#1D1716]/80 backdrop-blur">
+        <div className="flex min-w-0 items-center gap-3">
           <img
             src="/src/assets/images/paanagam_brand_logo_1795600408911.jpg"
             alt="Paanagam Cafe emblem"
             referrerPolicy="no-referrer"
-            className="w-9 h-9 rounded-lg object-cover border border-[#D99B26]/40"
+            className="w-9 h-9 shrink-0 rounded-lg object-cover border border-[#D99B26]/40"
           />
           <span className="font-display text-lg font-bold text-[#6B1D2F] dark:text-[#EAB344]">
             Paanagam Business OS
@@ -230,26 +235,53 @@ export const AuthGate: React.FC = () => {
         </div>
 
         <div className="lg:col-span-6 rounded-2xl border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] p-6 sm:p-8 flex flex-col justify-between space-y-6">
-          <div className="space-y-2">
+          <div className="space-y-3">
+            <div role="group" aria-label={language === 'ta' ? 'உள்நுழைவு வகை' : 'Login screen'} className="grid grid-cols-2 gap-2 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] p-1.5">
+              {(['staff', 'cashier'] as const).map((screen) => (
+                <button
+                  key={screen}
+                  type="button"
+                  aria-pressed={loginScreen === screen}
+                  disabled={googleLoading}
+                  onClick={() => { setLoginScreen(screen); setError(''); }}
+                  className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6B1D2F] ${loginScreen === screen ? 'bg-[#6B1D2F] text-white' : 'text-[#6B1D2F] dark:text-[#EAB344]'}`}
+                >
+                  {screen === 'cashier' ? (language === 'ta' ? 'காசாளர்' : 'Cashier') : (language === 'ta' ? 'நிர்வாகம் / பணியாளர்' : 'Admin / Staff')}
+                </button>
+              ))}
+            </div>
             <h2 className="text-2xl font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-              {language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Role-Based Access Gate'}
+              {loginScreen === 'cashier' ? (language === 'ta' ? 'காசாளர் உள்நுழைவு' : 'Cashier Login') : (language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Role-Based Access Gate')}
             </h2>
             <p className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">
-              {import.meta.env.PROD ? 'Sign in using your authorized staff Google account.' : 'Sign in with Firebase Google Authentication or test granular permissions using the instant role switcher.'}
+              {loginScreen === 'cashier'
+                ? (language === 'ta' ? 'அங்கீகரிக்கப்பட்ட Google கணக்கில் உள்நுழையவும். உங்கள் பணிப் பங்கை சேவையகம் உறுதிப்படுத்தும்.' : 'Sign in with your authorized cashier Google account. Your assigned role and branch are verified by the server.')
+                : (language === 'ta' ? 'அங்கீகரிக்கப்பட்ட பணியாளர் Google கணக்கில் உள்நுழையவும்.' : 'Sign in using your authorized staff Google account. Access is determined by your assigned server-side role.')}
             </p>
+            {loginScreen === 'cashier' && <div className="rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] p-3 text-xs leading-relaxed">
+              {language === 'ta' ? 'பில்லிங் மற்றும் ரசீதுகள். நிர்வாக மற்றும் நிதி அணுகல் உங்கள் அனுமதிகளுக்கு உட்பட்டது.' : 'Billing and receipts. Administrative and financial access remain restricted by your assigned permissions.'}
+            </div>}
           </div>
 
           <button
+            type="button"
             onClick={handleGoogle}
-            disabled={googleLoading}
-            className="w-full py-2.5 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2"
+            disabled={googleLoading || layoutOnlyPreview}
+            className="min-h-12 w-full py-3 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <ShieldCheck className="w-4 h-4" />
-            {googleLoading ? 'Connecting to Firebase Auth...' : 'Staff Login with Google (Firebase Auth)'}
+            {layoutOnlyPreview
+              ? (language === 'ta' ? 'முன்னோட்டத்தில் உள்நுழைவு இல்லை' : 'Staff login unavailable in isolated preview')
+              : googleLoading
+                ? (language === 'ta' ? 'இணைக்கிறது...' : 'Connecting to Firebase Auth...')
+                : loginScreen === 'cashier'
+                  ? (language === 'ta' ? 'Google மூலம் காசாளர் உள்நுழைவு' : 'Cashier sign-in with Google')
+                  : (language === 'ta' ? 'Google மூலம் பணியாளர் உள்நுழைவு' : 'Staff Login with Google (Firebase Auth)')}
           </button>
 
-          {import.meta.env.PROD && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-          {!import.meta.env.PROD && <>
+          {layoutOnlyPreview && <p role="status" className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">This layout preview intentionally uses a synthetic Firebase key and has no staff-session backend. Use the <a className="underline font-semibold" href="https://paanagampos-1000670241728.asia-southeast1.run.app/">existing POS service</a> for authorized staff access. No production transactions are enabled in this preview.</p>}
+          {(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+          {!(import.meta.env.PROD||import.meta.env.VITE_POS_SHARED_REHEARSAL==='true') && <>
           <form
             onSubmit={handleStaffCredentialLogin}
             className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422] space-y-2.5"

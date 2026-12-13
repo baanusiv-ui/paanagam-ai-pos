@@ -1,18 +1,23 @@
-# Standalone Cloud Build & Google Cloud Run Deployment for Paanagam AI POS
-# Reuses existing Firebase project (cryptic-form-279508) and Firestore DB (ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3)
-# Scale-to-zero configured (--min-instances=0, --cpu-throttling) to minimize hosting cost.
-
+# Build and publish the POS container. Deploy only an explicitly approved candidate.
+# Never change live traffic, IAM grants or secret bindings. Dedicated candidate identity is explicit.
 substitutions:
   _SERVICE_NAME: paanagam-pos
   _REGION: asia-southeast1
   _REPOSITORY: paanagam-services
+  # Legacy substitutions retained for existing trigger compatibility; not applied.
   _PAANAGAM_INTELLIGENCE_URL: ""
   _PRODUCTION_APP_URL: ""
+  _VITE_FIREBASE_WEB_API_KEY: ""
+  _DEPLOY_CANDIDATE: "false"
+  _TARGET_SERVICE: ""
+  _DEDICATED_RUNTIME: "false"
 
 steps:
   - name: "gcr.io/cloud-builders/docker"
     args:
       - "build"
+      - "--build-arg"
+      - "VITE_FIREBASE_WEB_API_KEY=${_VITE_FIREBASE_WEB_API_KEY}"
       - "-t"
       - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
       - "."
@@ -24,30 +29,43 @@ steps:
 
   - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
     entrypoint: "bash"
+    env:
+      - "DEPLOY_CANDIDATE=${_DEPLOY_CANDIDATE}"
+      - "TARGET_SERVICE=${_TARGET_SERVICE}"
+      - "DEDICATED_RUNTIME=${_DEDICATED_RUNTIME}"
+      - "TARGET_REGION=${_REGION}"
+      - "TARGET_PROJECT=$PROJECT_ID"
+      - "TARGET_IMAGE=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
     args:
       - "-c"
       - |
-        gcloud run deploy ${_SERVICE_NAME} \
-          --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID \
-          --region=${_REGION} \
-          --platform=managed \
-          --allow-unauthenticated \
-          --min-instances=0 \
-          --max-instances=3 \
-          --cpu=1 \
-          --memory=512Mi \
-          --concurrency=80 \
-          --timeout=300 \
-          --cpu-throttling \
-          --set-env-vars="NODE_ENV=production,DISABLE_HMR=true,PAANAGAM_INTELLIGENCE_URL=${_PAANAGAM_INTELLIGENCE_URL},PRODUCTION_APP_URL=${_PRODUCTION_APP_URL}"
-
-        DEPLOYED_URL=$(gcloud run services describe ${_SERVICE_NAME} --region=${_REGION} --format='value(status.url)')
-        echo "Deployed Paanagam POS URL: $$DEPLOYED_URL"
-        if [ -z "${_PRODUCTION_APP_URL}" ] && [ -n "$$DEPLOYED_URL" ]; then
-          gcloud run services update ${_SERVICE_NAME} \
-            --region=${_REGION} \
-            --update-env-vars="PRODUCTION_APP_URL=$$DEPLOYED_URL,APP_URL=$$DEPLOYED_URL"
+        set -euo pipefail
+        case "$$DEPLOY_CANDIDATE" in
+          false) echo "Build-only release: no Cloud Run deployment."; exit 0 ;;
+          true) ;;
+          *) echo "Invalid candidate deployment flag." >&2; exit 1 ;;
+        esac
+        # The existing POS service name is distinct from the artifact image name.
+        if [ "$$TARGET_PROJECT" != "cryptic-form-279508" ] || [ "$$TARGET_REGION" != "asia-southeast1" ] || [ "$$TARGET_SERVICE" != "paanagampos" ]; then
+          echo "Explicit approved existing POS service, project and region required." >&2
+          exit 1
         fi
+        identity_args=()
+        case "$$DEDICATED_RUNTIME" in
+          false) ;;
+          true) identity_args+=(--service-account=paanagam-pos-runtime@cryptic-form-279508.iam.gserviceaccount.com) ;;
+          *) echo "Invalid dedicated runtime flag." >&2; exit 1 ;;
+        esac
+        gcloud run services describe "$$TARGET_SERVICE" --project="$$TARGET_PROJECT" --region="$$TARGET_REGION" --format='value(metadata.name)' >/dev/null
+        gcloud run deploy "$$TARGET_SERVICE" \
+          --image="$$TARGET_IMAGE" \
+          --project="$$TARGET_PROJECT" \
+          --region="$$TARGET_REGION" \
+          --platform=managed \
+          --no-traffic \
+          "$${identity_args[@]}" \
+          --quiet
+        echo "Candidate revision created without traffic. Complete the release gates separately."
 
 images:
   - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"

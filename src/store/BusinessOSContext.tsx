@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import { clearApiSessionToken, establishApiSession, getApiAuthHeaders, setApiSessionToken } from '../lib/apiClient';
 import {
   Account,
@@ -39,7 +39,6 @@ import {
   InvestmentRecord,
   JournalEntry,
   JournalLine,
-  KdsStatus,
   Language,
   LoyaltyLedgerActivity,
   ModuleId,
@@ -121,6 +120,7 @@ import {
 import {
   CartLineInput,
   calculatePosTotals,
+  validateCanonicalCart,
   formatWhatsAppReceiptText,
   isDuplicateSaleTx,
   validateSplitPayments,
@@ -226,6 +226,9 @@ import {
   canManageWastageAndStock,
   canExecuteProduction,
 } from '../utils/rbac';
+import { canReviewIncomingOrders, canRecordFoodSafety, effectiveBranch, visibleSales, istDateKey, visibleHeldBills } from '../utils/navigation';
+import { ReceiptInput, PurchaseReceiptPlan, planPurchaseReceipt } from '../engines/purchaseReceiptEngine';
+import { SupplierInput, canDraftPurchase, canManageSupplier, createPurchaseDraft, transitionPurchase, validateSupplier, assertSupplierDeactivatable } from '../engines/procurementEngine';
 
 interface SessionUser {
   uid: string;
@@ -283,6 +286,8 @@ interface BusinessOSContextValue {
   chartOfAccounts: Account[];
   suppliers: Supplier[];
   purchaseOrders: PurchaseOrder[];
+  purchaseReceiptPlans: PurchaseReceiptPlan[];
+  recordDemoPurchaseReceipt: (poId:string,input:ReceiptInput) => {ok:boolean;plan?:PurchaseReceiptPlan;error?:string};
   customers: Customer[];
   assets: FixedAsset[];
   investments: InvestmentRecord[];
@@ -393,10 +398,9 @@ interface BusinessOSContextValue {
     reason: string;
     deductFromStock?: boolean;
   }) => Promise<{ ok: boolean; record?: WastageRecord; error?: string }>;
-  recordPhysicalStockCount: (params: {
-    ingredientId: string;
-    countedQtyBase: number;
-  }) => { ok: boolean; record?: PhysicalStockCount; error?: string };
+  saveProcurementSupplier: (input: SupplierInput, id?: string) => { ok: boolean; error?: string };
+  deactivateProcurementSupplier: (id: string) => { ok: boolean; error?: string };
+  changePurchaseStatus: (id: string, next: 'SUBMITTED'|'APPROVED'|'ORDERED'|'CANCELLED', reason?: string) => { ok: boolean; error?: string };
   createDraftPurchaseOrder: (params: {
     supplierId: string;
     items: { ingredientId: string; qty: number; unitCostPaise: number }[];
@@ -421,8 +425,8 @@ interface BusinessOSContextValue {
   cancelOrRefundSale: (params: {
     saleId: string;
     reason: string;
+    unpreparedConfirmed?: boolean;
   }) => Promise<{ ok: boolean; actionTaken?: 'STOCK_RESTORED' | 'WASTAGE_LOGGED'; error?: string }>;
-  updateKdsStatus: (saleId: string, status: KdsStatus) => void;
   submitBlindShiftClose: (params: {
     denominations: DenominationCount;
     countedPettyCashPaise: number;
@@ -641,7 +645,7 @@ interface BusinessOSContextValue {
     customerPhone?: string;
     discountPercent?: number;
     lines: CartLineInput[];
-  }) => HeldBill;
+  }) => HeldBill | undefined;
   resumeHeldBill: (heldBillId: string) => HeldBill | undefined;
   deleteHeldBill: (heldBillId: string) => void;
 
@@ -650,6 +654,7 @@ interface BusinessOSContextValue {
     saleId: string;
     reason: string;
     refundMethod: ReturnRefundRecord['refundMethod'];
+    unpreparedConfirmed?: boolean;
   }) => Promise<{ ok: boolean; record?: ReturnRefundRecord; error?: string }>;
 
   onlineOrderRequests: OnlineOrderRequest[];
@@ -690,6 +695,9 @@ interface BusinessOSContextValue {
 export const applySyncedSopsToState = upsertSyncedSopsIntoLocalState;
 
 const BusinessOSContext = createContext<BusinessOSContextValue | null>(null);
+
+const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
+const verifiedSessionOnly=import.meta.env.PROD||sharedRehearsal;
 
 export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -760,6 +768,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   useEffect(() => {
+    if(sharedRehearsal)return;
     const unsub = realtimeAnalysisSyncService.subscribe((s) => {
       setRealtimeSyncState(s);
     });
@@ -918,6 +927,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   useEffect(() => {
+    if(sharedRehearsal)return;
     if (syncedSopRecipes.length < 101) {
       sync101SopRecipes().catch(() => {});
     }
@@ -932,7 +942,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Hydrate encrypted Production Inventory State ONLY for authenticated non-demo sessions
   useEffect(() => {
-    if (!sessionUser || !sessionUser.isFirebaseUser || sessionUser.uid.startsWith('demo_')) {
+    if (sharedRehearsal || !sessionUser || !sessionUser.isFirebaseUser || sessionUser.uid.startsWith('demo_')) {
       prodHydratedRef.current = false;
       return;
     }
@@ -974,7 +984,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   // Persist Production Inventory State automatically for live Firebase sessions (strictly separated from Demo Mode)
   useEffect(() => {
     if (
-      !prodHydratedRef.current ||
+      sharedRehearsal || !prodHydratedRef.current ||
       !sessionUser ||
       !sessionUser.isFirebaseUser ||
       sessionUser.uid.startsWith('demo_') ||
@@ -1018,6 +1028,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [sales, setSales] = useState<Sale[]>([]);
   const [consumedTxIds, setConsumedTxIds] = useState<Set<string>>(() => new Set());
+  const locallyCommittedTxIds=useRef(new Set<string>());
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [pettyCashExpenses, setPettyCashExpenses] =
     useState<PettyCashExpense[]>([]);
@@ -1025,8 +1036,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<DailyExpense[]>([]);
   const [journalEntries, setJournalEntries] =
     useState<JournalEntry[]>([]);
-  const [suppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
+  const [suppliers, setSuppliers] = useState<Supplier[]>(SEED_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([]);
+  const [purchaseReceiptPlans,setPurchaseReceiptPlans] = useState<PurchaseReceiptPlan[]>([]);
+  const receiptPlansRef=useRef<PurchaseReceiptPlan[]>([]);
   const [customers, setCustomers] = useState<Customer[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_loyalty_ledger');
@@ -1278,6 +1291,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Create automatic pre-upgrade recovery snapshot once on first mount
   useEffect(() => {
+    if(sharedRehearsal)return;
     const preSnap = savePreUpgradeBackupIfMissing(
       {
         branches,
@@ -1321,55 +1335,36 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   useEffect(() => {
-    testFirestoreConnection().then((res) => setFirestoreStatus(res.message));
-    loadEncryptedOutbox().then((items) => setOfflineOutbox(items));
+    if(!sharedRehearsal){
+      testFirestoreConnection().then((res) => setFirestoreStatus(res.message));
+      loadEncryptedOutbox().then((items) => setOfflineOutbox(items));
+    }
 
     let mounted = true;
     const unsub = onAuthStateChanged(auth, async (user) => {
-      if (import.meta.env.PROD) {
-        clearApiSessionToken();
-        setSessionUser(null);
-        setFirebaseUser(null);
-        if (!user?.emailVerified) return;
-        try {
-          const result = await establishApiSession({ idToken: await user.getIdToken() }, false);
-          if (!mounted || auth.currentUser?.uid !== user.uid) return;
-          if (!result.ok || !result.token || !result.role || !result.branchId) {
-            clearApiSessionToken();
-            setFirestoreStatus('Staff authorization required. Contact the owner.');
-            await signOut(auth);
-            return;
-          }
-          setApiSessionToken(result.token, result.expiresInSeconds);
-          setSelectedBranchId(result.branchId);
-          setFirebaseUser(user);
-          setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
-        } catch {
-          if (mounted && auth.currentUser?.uid === user.uid) {
-            clearApiSessionToken();
-            setFirestoreStatus('Staff authorization unavailable. Sign in again.');
-            await signOut(auth).catch(() => undefined);
-          }
+      clearApiSessionToken();
+      setSessionUser(null);
+      setFirebaseUser(null);
+      if (!user?.emailVerified) return;
+      try {
+        const result = await establishApiSession({ idToken: await user.getIdToken(true) }, false);
+        if (!mounted || auth.currentUser?.uid !== user.uid) return;
+        if (!result.ok || !result.token || !result.role || !result.branchId) {
+          clearApiSessionToken();
+          setFirestoreStatus('Staff authorization required. Contact the owner.');
+          await signOut(auth);
+          return;
         }
-        return;
-      }
-      setFirebaseUser(user);
-      if (user && user.emailVerified) {
-        const isBootAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
-        setSessionUser((prev) => {
-          if (prev && !prev.isFirebaseUser) return prev;
-          const role: UserRole = isBootAdmin ? 'OWNER' : (prev?.role || 'BRANCH_MANAGER');
-          return {
-            uid: user.uid,
-            name: user.displayName || user.email || (isBootAdmin ? 'Owner' : 'Branch Manager'),
-            email: user.email || '',
-            role,
-            branchId: prev?.branchId || 'branch_valayapatty',
-            isFirebaseUser: true,
-            geofenceVerified: true,
-            storeQrVerified: true,
-          };
-        });
+        setApiSessionToken(result.token, result.expiresInSeconds);
+        setSelectedBranchId(result.branchId);
+        setFirebaseUser(user);
+        setSessionUser({ uid: user.uid, name: user.displayName || user.email || 'Staff', email: user.email || '', role: result.role as UserRole, branchId: result.branchId, isFirebaseUser: true, geofenceVerified: false, storeQrVerified: false });
+      } catch {
+        if (mounted && auth.currentUser?.uid === user.uid) {
+          clearApiSessionToken();
+          setFirestoreStatus('Staff authorization unavailable. Sign in again.');
+          await signOut(auth).catch(() => undefined);
+        }
       }
     });
     return () => { mounted = false; unsub(); };
@@ -1377,15 +1372,14 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Synchronize in-memory scoped Bearer token for authenticated API calls (never stored in cookies/localStorage)
   useEffect(() => {
-    if (import.meta.env.PROD) {
-      if (!firebaseUser || !sessionUser?.isFirebaseUser) return;
+    if (firebaseUser && sessionUser?.isFirebaseUser) {
       let active = true;
       let refreshing = false;
       const refresh = async () => {
         if (!active || refreshing || !navigator.onLine) return;
         refreshing = true;
         try {
-          const result = await establishApiSession({ idToken: await firebaseUser.getIdToken() }, false);
+          const result = await establishApiSession({ idToken: await firebaseUser.getIdToken(true) }, false);
           if (!active || auth.currentUser?.uid !== firebaseUser.uid) return;
           if (!result.ok || !result.token || !result.role || !result.branchId) {
             clearApiSessionToken();
@@ -1408,25 +1402,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     const syncToken = async () => {
-      if (firebaseUser && firebaseUser.emailVerified) {
-        try {
-          const idToken = await firebaseUser.getIdToken();
-          if (active && idToken) {
-            const res = await establishApiSession({
-              idToken,
-              branchId: sessionUser.branchId,
-            });
-            if (active && res.ok && res.role) {
-              setSessionUser((prev) =>
-                prev ? { ...prev, role: res.role as UserRole } : prev
-              );
-            }
-            return;
-          }
-        } catch {
-          // Fall through if Firebase ID token unavailable
-        }
-      }
       if (active && !sessionUser.isFirebaseUser) {
         await establishApiSession({
           demoRole: sessionUser.role,
@@ -1443,7 +1418,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Firestore real-time listeners only when authenticated via Firebase
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    if (sharedRehearsal || !firebaseUser?.emailVerified || !sessionUser?.isFirebaseUser) return;
 
     const unsubWa = onSnapshot(
       collection(db, 'whatsappOutbox'),
@@ -1465,7 +1440,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     const unsubProdBatches = onSnapshot(
-      collection(db, 'productionBatches'),
+      query(collection(db, 'productionBatches'), where('branchId', '==', sessionUser.branchId)),
       (snap) => {
         if (!snap.empty) {
           const docs = snap.docs.map((d) => d.data() as ProductionBatch);
@@ -1484,7 +1459,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     );
 
     let unsubWaConfig: (() => void) | undefined;
-    if (firebaseUser.email?.toLowerCase() === 'jothifintech@gmail.com') {
+    if (sessionUser?.isFirebaseUser && sessionUser.role === 'OWNER') {
       unsubWaConfig = onSnapshot(
         doc(db, 'whatsappConfigs', 'default'),
         (snap) => {
@@ -1536,7 +1511,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       unsubProdBatches();
       if (unsubWaConfig) unsubWaConfig();
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, sessionUser?.isFirebaseUser, sessionUser?.branchId, sessionUser?.role]);
 
   const setActiveModule = (mod: ModuleId) => {
     if (!sessionUser) return;
@@ -1557,7 +1532,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       createdAt: new Date().toISOString(),
     };
     setAuditLogs((prev) => [entry, ...prev]);
-    if (firebaseUser?.emailVerified) {
+    if (!sharedRehearsal && firebaseUser?.emailVerified) {
       setDoc(doc(db, 'auditLogs', entry.id), {
         id: entry.id,
         actorUid: firebaseUser.uid,
@@ -1578,20 +1553,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         'Email verification required. Please verify your email with Google before signing into Paanagam OS.'
       );
     }
-    if (import.meta.env.PROD) return; // Auth observer establishes verified server-side membership.
-    const isAdmin = user.email?.toLowerCase() === 'jothifintech@gmail.com';
-    const role: UserRole = isAdmin ? 'OWNER' : 'BRANCH_MANAGER';
-    setSessionUser({
-      uid: user.uid,
-      name: user.displayName || user.email || (isAdmin ? 'Owner' : 'Branch Manager'),
-      email: user.email || '',
-      role,
-      branchId: 'branch_valayapatty',
-      isFirebaseUser: true,
-      geofenceVerified: true,
-      storeQrVerified: true,
-    });
-    setActiveModuleState(isAdmin ? 'executive_dashboard' : 'pos_billing');
   };
 
   const loginDemoRole = (opts: {
@@ -1601,7 +1562,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     geofenceDistanceMeters?: number;
     storeQrVerified: boolean;
   }) => {
-    if (import.meta.env.PROD) return; // Never create a browser-only privileged session in production.
+    if (verifiedSessionOnly) return; // Never create a browser-only privileged session in production.
     const names: Partial<Record<UserRole, string>> = {
       OWNER: 'Jothi Selvam (Owner)',
       SUPER_ADMIN: 'System Super Admin',
@@ -1625,7 +1586,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       storeQrVerified: opts.storeQrVerified,
     });
     if (opts.role === 'CASHIER') setActiveModuleState('pos_billing');
-    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('orders_kitchen');
+    else if (opts.role === 'KITCHEN_STAFF') setActiveModuleState('production');
     else if (opts.role === 'CUSTOMER') setActiveModuleState('customers_loyalty');
     else if (opts.role === 'ACCOUNTANT') setActiveModuleState('finance_accounting');
     else if (opts.role === 'INVENTORY_MANAGER') setActiveModuleState('inventory');
@@ -1641,13 +1602,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const activeShift = useMemo(() => {
-    const branchTarget =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    return (
-      shifts.find((s) => s.branchId === branchTarget && s.status === 'OPEN') ||
-      shifts.find((s) => s.branchId === branchTarget)
-    );
-  }, [shifts, selectedBranchId]);
+    if(!sessionUser)return undefined;
+    const branchTarget=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchTarget||branchTarget==='ALL')return undefined;
+    const scope=shifts.filter(s=>s.branchId===branchTarget&&(sessionUser.role!=='CASHIER'||s.cashierUid===sessionUser.uid));
+    return scope.find(s=>s.status==='OPEN')||scope[0];
+  }, [shifts, selectedBranchId,sessionUser]);
 
   const queueOfflineEvent = async (
     entityType: OfflineSyncEvent['entityType'],
@@ -2256,11 +2216,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
 
-    if (plannedQtyBase <= 0 || actualYieldQtyBase <= 0) {
+    if (!Number.isFinite(plannedQtyBase)||!Number.isFinite(actualYieldQtyBase)||plannedQtyBase <= 0 || actualYieldQtyBase <= 0) {
       return { ok: false, error: 'Planned quantity and actual yield must be positive.' };
     }
 
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return {ok:false,error:'Select an active specific outlet before production.'};
     const now = new Date().toISOString();
     const refDay = now.slice(0, 10);
     const batchId = `pb_${Date.now()}`;
@@ -2294,6 +2255,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       referenceDateIso: refDay,
     });
 
+    if(bomConsumed.shortfalls.length>0)return {ok:false,error:'Insufficient eligible raw materials for this production batch. Resolve BOM stock shortages first.'};
     let runningBatches = bomConsumed.updatedBatches;
     const newMovements: StockMovement[] = bomConsumed.movements.map((m) => ({
       ...m,
@@ -2624,91 +2586,61 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, record };
   });
 
-  const recordPhysicalStockCount: BusinessOSContextValue['recordPhysicalStockCount'] = ({
-    ingredientId,
-    countedQtyBase,
-  }) => {
-    if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
-      return { ok: false, error: 'Unauthorized to record physical stock audit.' };
-    }
-    const ing = ingredients.find((i) => i.id === ingredientId);
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const refDay = new Date().toISOString().slice(0, 10);
-    const ingBatches = batches.filter(
-      (b) =>
-        b.branchId === branchId &&
-        b.ingredientId === ingredientId &&
-        isBatchEligibleForConsumption(b, branchId, refDay)
-    );
-    const systemQtyBase = Number(ingBatches.reduce((s, b) => s + b.remainingQty, 0).toFixed(4));
-    const varianceQtyBase = Number((countedQtyBase - systemQtyBase).toFixed(4));
-    const unitInfo = getIngredientUnitCostInfoFIFO(batches, branchId, ingredientId, refDay, ing);
-    const unitCost = unitInfo.unitCostPaise ?? 0;
-    const varianceCostPaise =
-      unitInfo.costed && unitInfo.unitCostPaise !== null
-        ? Math.round(Math.abs(varianceQtyBase) * unitCost)
-        : 0;
-
-    const count: PhysicalStockCount = {
-      id: `phy_${Date.now()}`,
-      branchId,
-      ingredientId,
-      systemQtyBase,
-      countedQtyBase,
-      varianceQtyBase,
-      varianceCostPaise,
-      countedByUid: sessionUser.uid,
-      countedAt: new Date().toISOString(),
-    };
-    setPhysicalCounts((prev) => [count, ...prev]);
-
-    if (varianceQtyBase < 0) {
-      const shortage = Math.abs(varianceQtyBase);
-      const consumed = consumeIngredientFIFO(batches, branchId, ingredientId, shortage, count.id, true, refDay);
-      setBatches(consumed.updatedBatches);
-      setStockMovements((prev) => [
-        {
-          id: `sm_adj_${Date.now()}`,
-          idempotencyKey: `AUDIT_ADJUST:${count.id}`,
-          branchId,
-          ingredientId,
-          movementType: 'ADJUSTMENT',
-          qtyDeltaBase: -shortage,
-          unitCostPaise: unitCost,
-          totalCostPaise: consumed.totalCostPaise || varianceCostPaise,
-          referenceId: count.id,
-          notes: 'Physical audit shrinkage adjustment',
-          actorUid: sessionUser.uid,
-          createdAt: count.countedAt,
-        },
-        ...prev,
-      ]);
-    }
-    recordAudit('PHYSICAL_STOCK_AUDIT', `Counted ${ingredientId}: sys=${systemQtyBase}, phys=${countedQtyBase}`);
-    return { ok: true, record: count };
+  // Procurement workflows are staged in demo memory only until shared authorized persistence is integrated.
+  const saveProcurementSupplier: BusinessOSContextValue['saveProcurementSupplier'] = (input,id) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canManageSupplier(sessionUser.role)) return {ok:false,error:'Supplier edits require a demo session or future authorized backend.'};
+    try {
+      const existing=id?suppliers.find(s=>s.id===id):undefined;
+      if (id&&!existing) throw Error('Supplier not found.');
+      const valid=validateSupplier(input,suppliers,id);
+      const supplier:Supplier={...(existing||{id:crypto.randomUUID(),qualityRating:0,onTimePercent:0,outstandingPaise:0,active:true}),...valid};
+      setSuppliers(prev=>existing?prev.map(s=>s.id===id?supplier:s):[supplier,...prev]);
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const deactivateProcurementSupplier: BusinessOSContextValue['deactivateProcurementSupplier'] = id => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canManageSupplier(sessionUser.role)) return {ok:false,error:'Unauthorized or live persistence unavailable.'};
+    try {
+      if (!suppliers.some(s=>s.id===id)) throw Error('Supplier not found.');
+      assertSupplierDeactivatable(id,purchaseOrders);
+      setSuppliers(prev=>prev.map(s=>s.id===id?{...s,active:false}:s));
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const createDraftPurchaseOrder: BusinessOSContextValue['createDraftPurchaseOrder'] = params => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser || !canDraftPurchase(sessionUser.role)) return {ok:false,error:'Draft creation requires authorized demo access until shared backend integration.'};
+    try {
+      const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+      const now=new Date().toISOString(),id=crypto.randomUUID();
+      const po=createPurchaseDraft({...params,id,poNumber:'PO-'+istDateKey(now).replace(/-/g,'')+'-'+id.slice(0,8),branchId,actorUid:sessionUser.uid,suppliers,ingredients,now});
+      setPurchaseOrders(prev=>[po,...prev]);
+      return {ok:true,po};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
+  };
+  const changePurchaseStatus: BusinessOSContextValue['changePurchaseStatus'] = (id,next,reason) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser) return {ok:false,error:'Demo only until authorized backend integration.'};
+    try {
+      const po=purchaseOrders.find(x=>x.id===id);
+      if (!po) throw Error('Order not found.');
+      const updated=transitionPurchase(po,next,{uid:sessionUser.uid,role:sessionUser.role,branchId:effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId)},new Date().toISOString(),reason);
+      setPurchaseOrders(prev=>prev.map(x=>x.id===id?updated:x));
+      return {ok:true};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
   };
 
-  const createDraftPurchaseOrder: BusinessOSContextValue['createDraftPurchaseOrder'] = (params) => {
-    if (!sessionUser) return { ok: false, error: 'Authentication required.' };
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const totalPaise = params.items.reduce((s, i) => s + Math.round(i.qty * i.unitCostPaise), 0);
-    const po: PurchaseOrder = {
-      id: `po_${Date.now()}`,
-      poNumber: `PO-${new Date().getDate().toString().padStart(2, '0')}11-${(
-        purchaseOrders.length + 15
-      )
-        .toString()
-        .padStart(3, '0')}`,
-      branchId,
-      supplierId: params.supplierId,
-      status: 'DRAFT',
-      totalPaise,
-      items: params.items,
-      createdAt: new Date().toISOString(),
-    };
-    setPurchaseOrders((prev) => [po, ...prev]);
-    recordAudit('PURCHASE_ORDER_CREATED', `${po.poNumber} from BOM Planning`);
-    return { ok: true, po };
+  const recordDemoPurchaseReceipt: BusinessOSContextValue['recordDemoPurchaseReceipt'] = (poId,input) => {
+    if (!sessionUser || import.meta.env.PROD || sessionUser.isFirebaseUser) return {ok:false,error:'Shared authorized receipt posting is not connected.'};
+    try {
+      const po=purchaseOrders.find(x=>x.id===poId);
+      if(!po) throw Error('Order not found.');
+      const now=new Date().toISOString();
+      const plan=planPurchaseReceipt({id:crypto.randomUUID(),po,input,suppliers,ingredients,prior:receiptPlansRef.current,actor:{uid:sessionUser.uid,role:sessionUser.role,branchId:effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId)},day:istDateKey(now),now});
+      receiptPlansRef.current=[plan,...receiptPlansRef.current];
+      setPurchaseReceiptPlans(receiptPlansRef.current);
+      setPurchaseOrders(prev=>prev.map(x=>x.id===poId?plan.updatedOrder:x));
+      // Plans are separate from live stock, payables, cost snapshots and telemetry until atomic backend integration.
+      return {ok:true,plan};
+    } catch(e) {return {ok:false,error:e instanceof Error?e.message:String(e)};}
   };
 
   const runBomAiAnalysis: BusinessOSContextValue['runBomAiAnalysis'] = async () => {
@@ -2820,29 +2752,32 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const completePosSale: BusinessOSContextValue['completePosSale'] = async (params) =>
     withInventoryTxLock(async () => {
-    if (!sessionUser) return { ok: false, error: 'Authentication required.' };
-    if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId)) {
+    if (!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')) return { ok: false, error: 'Authorized billing session required.' };
+    if (params.lines.some(line => line.product.productType === 'RESALE' || products.find(p=>p.id===line.product.id)?.productType === 'RESALE')) return {ok:false,error:'Resale billing requires verified shared stock posting and is not activated.'};
+    if(!params.txId?.trim())return {ok:false,error:'Transaction ID required.'};
+    if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId) || locallyCommittedTxIds.current.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }
+    if (!params.lines.length || !Number.isFinite(params.discountPercent ?? 0) || (params.discountPercent ?? 0)<0 || (params.discountPercent ?? 0)>50 || !Number.isSafeInteger(params.loyaltyRedeemPaise ?? 0) || (params.loyaltyRedeemPaise ?? 0)<0) return {ok:false,error:'Invalid cart or discount. Percentage discount must be 0–50%.'};
+    try{params={...params,lines:validateCanonicalCart(params.lines,products)};}catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
     const calc = calculatePosTotals(
       params.lines,
       params.discountPercent ?? 0,
       params.loyaltyRedeemPaise ?? 0
     );
+    if(!Number.isSafeInteger(calc.totalPaise)||calc.totalPaise<=0) return {ok:false,error:'Zero-value or invalid bills require a separate reviewed complimentary workflow.'};
+    if(params.splits.some(s=>!Number.isSafeInteger(s.amountPaise)||s.amountPaise<=0)) return {ok:false,error:'Payment splits must contain positive integer paise.'};
     const splitCheck = validateSplitPayments(calc.totalPaise, params.splits);
     if (!splitCheck.valid) {
       return { ok: false, error: splitCheck.error };
     }
 
-    const branchId =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
-    const shiftId = activeShift?.id || 'unassigned_shift';
-    const refDay = new Date().toISOString().slice(0, 10);
-    const billNumber = `PNG-${new Date().getDate().toString().padStart(2, '0')}11-${(
-      sales.length + 1
-    )
-      .toString()
-      .padStart(3, '0')}`;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return {ok:false,error:'Select an active specific outlet before billing.'};
+    if(!activeShift||activeShift.status!=='OPEN'||activeShift.branchId!==branchId||(sessionUser.role==='CASHIER'&&activeShift.cashierUid!==sessionUser.uid))return {ok:false,error:'Open an authorized shift for this outlet before billing.'};
+    const shiftId=activeShift.id;
+    const refDay=istDateKey(new Date().toISOString());
+    const billNumber='PNG-'+refDay.slice(8,10)+refDay.slice(5,7)+'-'+String(sales.length+1).padStart(3,'0');
 
     let runningBatches = [...batchesRef.current];
     let runningFinishedBatches = [...finishedGoodsBatches];
@@ -2852,6 +2787,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     let totalPackagingCostPaise = 0;
     let totalOverheadCostPaise = 0;
 
+    let stockError='';
     const updatedItems = calc.items.map((item, lineIdx) => {
       const cartLine = params.lines[lineIdx];
       const recipe = recipes.find((r) => r.productId === item.productId);
@@ -2904,7 +2840,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         const bomRes = explodeAndConsumeBomForOrder({
           recipe,
           portionCount: remainingFreshQty,
-          orderType: params.orderType,
+          orderType: cartLine.orderType || params.orderType,
           sizeVariant: item.sizeVariant || 'REGULAR',
           modifierBomRules: cartLine?.product.modifierBomRules,
           selectedModifierIds: item.modifierIds,
@@ -2918,15 +2854,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
           actorUid: sessionUser.uid,
           referenceDateIso: refDay,
         });
+        if(bomRes.shortfalls.length)stockError='Insufficient eligible ingredients for '+item.name+'.';
         runningBatches = bomRes.updatedBatches;
         allNewMovements.push(...bomRes.movements);
-        ingCost += bomRes.ingredientCostPaise + bomRes.consumablesCostPaise;
+        const freshIngCost=bomRes.ingredientCostPaise + bomRes.consumablesCostPaise;
+        ingCost += freshIngCost;
         pkgCost = bomRes.packagingCostPaise || recipe.packagingCostPaise * remainingFreshQty;
         ohCost =
           ((recipe.labourAllocationPaise ?? 0) +
             (recipe.electricityFuelAllocationPaise ?? recipe.energyAllocationPaise)) *
           remainingFreshQty;
-        itemFifoCost += ingCost + bomRes.packagingCostPaise;
+        itemFifoCost += freshIngCost + bomRes.packagingCostPaise;
         if (itemFifoCost > 0) {
           costed = true;
         }
@@ -2949,17 +2887,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     });
 
-    batchesRef.current = runningBatches;
-    setBatches(runningBatches);
-    setFinishedGoodsBatches(runningFinishedBatches);
-    if (allNewMovements.length > 0) {
-      setStockMovements((prev) => [...allNewMovements, ...prev]);
-    }
-    setConsumedTxIds((prev) => {
-      const next = new Set(prev);
-      next.add(params.txId);
-      return next;
-    });
+    if(stockError)return {ok:false,error:stockError};
 
     const netSaleRevenue = calc.totalPaise - calc.taxPaise;
     const now = new Date().toISOString();
@@ -3004,9 +2932,22 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       },
     };
 
-    setSales((prev) => [newSale, ...prev]);
+    let entries:JournalEntry[];
+    try{entries=buildJournalEntriesForSale(newSale);}catch(e){return {ok:false,error:'Sale journal validation failed: '+(e instanceof Error?e.message:String(e))};}
+    locallyCommittedTxIds.current.add(params.txId);
+    batchesRef.current = runningBatches;
+    setBatches(runningBatches);
+    setFinishedGoodsBatches(runningFinishedBatches);
+    if (allNewMovements.length > 0) {
+      setStockMovements((prev) => [...allNewMovements, ...prev]);
+    }
+    setConsumedTxIds((prev) => {
+      const next = new Set(prev);
+      next.add(params.txId);
+      return next;
+    });
 
-    const entries = buildJournalEntriesForSale(newSale);
+    setSales((prev) => [newSale, ...prev]);
     setJournalEntries((prev) => [...entries, ...prev]);
 
     if (params.customerPhone) {
@@ -3092,54 +3033,28 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Non-blocking analysis synchronization
     }
 
-    // Automatic immediate WhatsApp receipt dispatch through Intelligence
-    if (params.customerPhone) {
-      try {
-        fetch('/api/intelligence/whatsapp/outbox', {
-          method: 'POST',
-          headers: getApiAuthHeaders({
-            'Content-Type': 'application/json',
-            'x-paanagam-role': sessionUser?.role || 'CASHIER',
-          }),
-          body: JSON.stringify({
-            messageId: `wa_rcpt_${newSale.id}_${Date.now()}`,
-            orderId: newSale.id,
-            customerPhone: params.customerPhone,
-            customerName: customers.find((c) => c.phone === params.customerPhone)?.name || 'Valued Guest',
-            messageType: 'RECEIPT',
-            lineItems: newSale.items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              pricePaise: it.lineTotalPaise,
-            })),
-            grandTotalPaise: newSale.totalPaise,
-            paymentMode: newSale.paymentMethod,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking receipt dispatch
-      }
-    }
-
+    // Receipt delivery is handled only by the direct POS WhatsApp consent/outbox workflow.
     return { ok: true, sale: newSale };
   });
 
   const cancelOrRefundSale: BusinessOSContextValue['cancelOrRefundSale'] = async ({
     saleId,
     reason,
+    unpreparedConfirmed,
   }) => {
     if (!sessionUser) return { ok: false, error: 'Authentication required.' };
     const sale = sales.find((s) => s.id === saleId);
-    if (!sale) return { ok: false, error: 'Bill not found.' };
+    if (!sale || !canAccessModule(sessionUser.role, 'pos_billing') || !visibleSales([sale], sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid).length) return { ok: false, error: 'Bill not found or access denied.' };
     if (sale.paymentStatus === 'REFUNDED' || sale.kdsStatus === 'CANCELLED') {
       return { ok: false, error: 'Bill is already cancelled/refunded.' };
     }
 
     const movementsForSale = stockMovements.filter(
-      (m) => m.referenceId === sale.billNumber && m.movementType === 'POS_CONSUME'
+      (m) => m.branchId === sale.branchId && m.referenceId === sale.billNumber && m.movementType === 'POS_CONSUME'
     );
     const rev = reverseStockForCancelledSale({
       sale,
+      restoreUnpreparedStock: unpreparedConfirmed === true,
       movementsForSale,
       batches,
       ingredients,
@@ -3148,6 +3063,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       actorName: sessionUser.name,
     });
 
+    let jes:JournalEntry[];
+    try{jes=buildJournalEntriesForSaleCancellation({sale,stockRestored:rev.actionTaken==='STOCK_RESTORED',postedBy:sessionUser.name});}catch(e){return {ok:false,error:'Refund journal validation failed: '+(e instanceof Error?e.message:String(e))};}
+    batchesRef.current=rev.updatedBatches;
     setBatches(rev.updatedBatches);
     if (rev.newMovements.length > 0) {
       setStockMovements((prev) => [...rev.newMovements, ...prev]);
@@ -3173,15 +3091,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       )
     );
 
-    const jes = buildJournalEntriesForSaleCancellation({
-      sale,
-      stockRestored: rev.actionTaken === 'STOCK_RESTORED',
-      postedBy: sessionUser.name,
-    });
     setJournalEntries((prev) => [...jes, ...prev]);
 
     if (!isOnline) {
-      await queueOfflineEvent('POS_CANCELLATION', `CANCEL:${sale.id}`, { saleId, reason });
+      await queueOfflineEvent('POS_CANCELLATION', `CANCEL:${sale.id}`, { saleId, reason, unpreparedConfirmed: unpreparedConfirmed === true });
     }
 
     recordAudit(
@@ -3229,41 +3142,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Non-blocking
     }
 
-    if (sale.customerPhone) {
-      try {
-        fetch('/api/intelligence/whatsapp/outbox', {
-          method: 'POST',
-          headers: getApiAuthHeaders({
-            'Content-Type': 'application/json',
-            'x-paanagam-role': sessionUser?.role || 'CASHIER',
-          }),
-          body: JSON.stringify({
-            messageId: `wa_rfnd_${sale.id}_${Date.now()}`,
-            orderId: sale.id,
-            customerPhone: sale.customerPhone,
-            customerName: customers.find((c) => c.phone === sale.customerPhone)?.name || 'Valued Guest',
-            messageType: 'REFUND',
-            lineItems: sale.items.map((it) => ({
-              name: it.name,
-              qty: it.qty,
-              pricePaise: it.lineTotalPaise,
-            })),
-            grandTotalPaise: sale.totalPaise,
-            paymentMode: sale.paymentMethod,
-          }),
-        }).catch(() => {});
-      } catch {
-        // Non-blocking
-      }
-    }
-
+    // Do not route POS refund notices through Intelligence. A direct approved refund template is pending.
     return { ok: true, actionTaken: rev.actionTaken };
-  };
-
-  const updateKdsStatus = (saleId: string, status: KdsStatus) => {
-    setSales((prev) =>
-      prev.map((s) => (s.id === saleId ? { ...s, kdsStatus: status } : s))
-    );
   };
 
   const submitBlindShiftClose: BusinessOSContextValue['submitBlindShiftClose'] = ({
@@ -3384,8 +3264,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const openNewShift = (openingCashPaise: number, openingPettyCashPaise: number) => {
-    const branchId =
-      selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    if(!sessionUser||!canAccessModule(sessionUser.role,'shift_cash')||!Number.isSafeInteger(openingCashPaise)||openingCashPaise<0||!Number.isSafeInteger(openingPettyCashPaise)||openingPettyCashPaise<0)return;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active)||shifts.some(s=>s.branchId===branchId&&s.cashierUid===sessionUser.uid&&s.status==='OPEN'))return;
     const nextShift: Shift = {
       id: `shift_${Date.now()}`,
       branchId,
@@ -3509,7 +3390,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: 'Active canonical ingredient is required before recording a GRN.' };
     }
     const validSupplier =
-      params.supplierId === 'INTERNAL_KITCHEN' || suppliers.some((s) => s.id === params.supplierId);
+      params.supplierId === 'INTERNAL_KITCHEN' || suppliers.some((s) => s.id === params.supplierId && s.active !== false);
     if (!validSupplier) {
       return { ok: false, error: 'Select a valid approved supplier for GRN receipt.' };
     }
@@ -4038,7 +3919,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     aiReport?: SopSheetAiAnalysisReport | null;
     options: MasterSopApplyOptions;
   }): MasterSopApplyResult => {
-    const branchId = selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId;
+    if(!sessionUser||!canManageBomAndCosting(sessionUser.role))throw Error('Authorized recipe administrator required.');
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL')throw Error('Select a specific outlet before applying SOP changes.');
     const result = applyMasterSopSheetUpdates({
       parsed: params.parsed,
       aiReport: params.aiReport,
@@ -4315,7 +4198,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       // Preserved locally when offline
     }
 
-    if (firebaseUser?.emailVerified && firebaseUser.email === 'jothifintech@gmail.com') {
+    if (firebaseUser?.emailVerified && sessionUser?.isFirebaseUser && sessionUser.role === 'OWNER') {
       const enabledAutomations = (
         Object.keys(next.automations) as WhatsAppAutomationKey[]
       ).filter((k) => next.automations[k].enabled);
@@ -4339,7 +4222,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       );
     }
 
-    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode} via Paanagam Intelligence`);
+    recordAudit('WHATSAPP_CONFIG_UPDATED', `Enabled=${next.enabled}, Mock=${next.mockMode} via direct Meta Cloud API`);
   };
 
   const toggleWhatsAppAutomation = async (
@@ -4405,7 +4288,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       purpose: 'pos_receipt',
     });
 
-    const messageBody = formatWhatsAppReceiptText(sale, language);
+    const messageBody = formatWhatsAppReceiptText(sale, format === 'PDF' ? 'en' : language);
     const now = new Date().toISOString();
 
     if (!whatsappConfig.enabled) {
@@ -4571,53 +4454,10 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const syncOfflineOutboxNow = async (): Promise<number> => {
-    if (!isOnline) return 0;
-    const queued = offlineOutbox.filter((e) => e.status === 'QUEUED');
-    if (queued.length === 0) return 0;
-    const updated = offlineOutbox.map((e) =>
-      e.status === 'QUEUED' ? { ...e, status: 'SYNCED' as const, attempts: e.attempts + 1 } : e
-    );
-    setOfflineOutbox(updated);
-    await saveEncryptedOutbox(updated);
-    setSales((prev) => prev.map((s) => ({ ...s, offlinePendingSync: false })));
-    recordAudit('OFFLINE_OUTBOX_SYNCED', `Synchronized ${queued.length} queued event(s) without duplicate stock deductions.`);
-
-    // Automatically recalculate and dispatch comprehensive analysis after offline transactions sync
-    try {
-      await realtimeAnalysisSyncService.retryFailedEvents();
-      const snapshot = buildComprehensiveAnalysisSnapshot({
-        sales: sales.map((s) => ({ ...s, offlinePendingSync: false })),
-        returns: returnRefunds,
-        products,
-        recipes,
-        shifts,
-        dailyExpenses,
-        pettyCash: pettyCashExpenses,
-        batches,
-        stockMovements,
-        wastageRecords,
-        ingredients,
-        customers,
-        employees,
-        branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
-      });
-      const evt = createAnalysisSyncEvent({
-        eventType: 'pos.analysis.updated',
-        outletId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
-        datasetName: 'offline_sync_reconciliation',
-        recordId: `offline_sync_${Date.now()}`,
-        operationType: 'RECONCILE',
-        payload: {
-          syncedCount: queued.length,
-          analysisSnapshot: snapshot,
-        },
-      });
-      realtimeAnalysisSyncService.dispatchAnalysisEvent(evt).catch(() => {});
-    } catch {
-      // Non-blocking
-    }
-
-    return queued.length;
+    // No authoritative transaction replay/ack endpoint is wired. Never promote queued
+    // or conflict events to SYNCED or clear pending sale flags based on connectivity.
+    if (!sessionUser || !isOnline) return 0;
+    return 0;
   };
 
   const runSelfHealingCheck = () => {
@@ -4874,7 +4714,6 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         lastError: data.verified ? undefined : data.message,
       });
 
-      await updateWhatsAppConfig({ gatewayBaseUrl: parsed.endpointUrl });
       appendHubLog(
         'HUB_CONNECT',
         data.verified ? 'SUCCESS' : 'QUEUED',
@@ -5169,7 +5008,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Automatic startup & hosting-change reconnect to remembered Paanagam Intelligence
   useEffect(() => {
-    if (!intelligenceConnection.endpointUrl || !intelligenceConnection.autoReconnect || !isOnline) {
+    if (sharedRehearsal || !intelligenceConnection.endpointUrl || !intelligenceConnection.autoReconnect || !isOnline) {
       return;
     }
     reconnectIntelligenceOnStartup().catch(() => {
@@ -5234,7 +5073,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Keep non-PII POS datasets ready for mediated Intelligence download & view
   useEffect(() => {
-    if (!sessionUser) return;
+    if (sharedRehearsal || !sessionUser) return;
     const syncTimer = setTimeout(() => {
       fetch('/api/intelligence/data/snapshot', {
         method: 'POST',
@@ -5304,36 +5143,51 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     syncedSopRecipes,
   ]);
 
-  // Poll inbound orders routed via Paanagam Intelligence
+  // Poll only for authorized order reviewers; discard responses from a previous session.
   useEffect(() => {
-    if (!sessionUser) return;
+    if (sharedRehearsal || !sessionUser || !canReviewIncomingOrders(sessionUser.role)) return;
+    const controller = new AbortController();
+    let busy = false;
     const fetchInbound = async () => {
+      if (busy || controller.signal.aborted) return;
+      busy = true;
       try {
         const resp = await fetch('/api/intelligence/orders/inbound', {
+          signal: controller.signal,
           headers: getApiAuthHeaders({
             'x-paanagam-role': sessionUser.role,
           }),
         });
         if (resp.ok) {
           const data = await resp.json();
+          if (controller.signal.aborted) return;
           if (Array.isArray(data.orders) && data.orders.length > 0) {
             setOnlineOrderRequests((prev) => {
-              const prevIds = new Set(prev.map((o) => o.websiteOrderId || o.externalOrderId || o.id));
-              const incoming = data.orders.filter(
-                (o: OnlineOrderRequest) => !prevIds.has(o.websiteOrderId || o.externalOrderId || o.id)
-              );
-              if (incoming.length === 0) return prev;
-              return [...incoming, ...prev];
+              if (controller.signal.aborted) return prev;
+              // Preserve existing checkout identity semantics while deduplicating the incoming batch.
+              const key = (o: OnlineOrderRequest) => o.websiteOrderId || o.externalOrderId || o.id;
+              const seen = new Set(prev.map(key));
+              const incoming = data.orders.filter((o: OnlineOrderRequest) => {
+                if (!o || !o.id || !o.branchId || seen.has(key(o))) return false;
+                seen.add(key(o));
+                return true;
+              });
+              return incoming.length ? [...incoming, ...prev] : prev;
             });
           }
         }
       } catch {
-        // offline
+        // Offline or session changed.
+      } finally {
+        busy = false;
       }
     };
-    fetchInbound();
+    void fetchInbound();
     const interval = setInterval(fetchInbound, 20_000);
-    return () => clearInterval(interval);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
   }, [sessionUser]);
 
   // Non-Destructive SOP Version Proposals & Staff Training
@@ -5605,8 +5459,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const holdPosCart: BusinessOSContextValue['holdPosCart'] = (params) => {
+    if(!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')||!params.lines.length)return undefined;
+    const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+    if(!branchId||branchId==='ALL'||!branches.some(b=>b.id===branchId&&b.active))return undefined;
     const item: HeldBill = {
-      id: `hold_${Date.now()}`,
+      branchId,
+      id: `hold_${crypto.randomUUID()}`,
       label: params.label.trim() || `${params.orderType} ${params.tableNumber || 'Counter'}`,
       orderType: params.orderType,
       tableNumber: params.tableNumber || '',
@@ -5618,8 +5476,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         sizeVariant: l.sizeVariant,
         modifierIds: l.selectedModifiers.map((m) => m.id),
         substitutionOverrides: l.substitutionOverrides,
+        orderType:l.orderType,
       })),
-      createdByUid: sessionUser?.uid || 'cashier',
+      createdByUid: sessionUser.uid,
       createdAt: new Date().toISOString(),
     };
     setHeldBills((prev) => {
@@ -5631,7 +5490,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const resumeHeldBill = (heldBillId: string) => {
-    const found = heldBills.find((h) => h.id === heldBillId);
+    if(!sessionUser)return undefined;
+    const found=visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).find(h=>h.id===heldBillId);
     if (found) {
       setHeldBills((prev) => {
         const next = prev.filter((h) => h.id !== heldBillId);
@@ -5643,6 +5503,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const deleteHeldBill = (heldBillId: string) => {
+    if(!sessionUser||!visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).some(h=>h.id===heldBillId))return;
     setHeldBills((prev) => {
       const next = prev.filter((h) => h.id !== heldBillId);
       persistHeldBills(next);
@@ -5655,10 +5516,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     saleId,
     reason,
     refundMethod,
+    unpreparedConfirmed,
   }) => {
     const sale = sales.find((s) => s.id === saleId);
     if (!sale) return { ok: false, error: 'Sale bill not found.' };
-    const cancelRes = await cancelOrRefundSale({ saleId, reason });
+    const cancelRes = await cancelOrRefundSale({ saleId, reason, unpreparedConfirmed });
     if (!cancelRes.ok) return { ok: false, error: cancelRes.error };
 
     const rec: ReturnRefundRecord = {
@@ -5696,7 +5558,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     orderId
   ) => {
     const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
-    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    if (!reqOrder || !sessionUser || !canReviewIncomingOrders(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== reqOrder.branchId || selectedBranchId !== reqOrder.branchId) return { ok: false, error: 'Order not found or select its authorized branch.' };
+    if (reqOrder.orderType === 'DELIVERY') return { ok: false, error: 'Delivery orders are excluded from this POS.' };
+    if (!activeShift || activeShift.status !== 'OPEN' || activeShift.branchId !== reqOrder.branchId) return { ok: false, error: 'Open the matching branch shift first.' };
     if (reqOrder.status !== 'PENDING_REVIEW') {
       return { ok: false, error: `Order already processed (${reqOrder.status}).` };
     }
@@ -5745,7 +5609,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     reason
   ) => {
     const reqOrder = onlineOrderRequests.find((o) => o.id === orderId);
-    if (!reqOrder) return { ok: false, error: 'Online order not found.' };
+    if (!reqOrder || !sessionUser || !canReviewIncomingOrders(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== reqOrder.branchId) return { ok: false, error: 'Order not found or access denied.' };
+    if (reqOrder.status !== 'PENDING_REVIEW') return { ok: false, error: 'Order already processed.' };
     setOnlineOrderRequests((prev) =>
       prev.map((o) =>
         o.id === orderId ? { ...o, status: 'REJECTED', rejectionReason: reason } : o
@@ -5781,6 +5646,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const submitFoodSafetyChecklist: BusinessOSContextValue['submitFoodSafetyChecklist'] = (
     checklist
   ) => {
+    if (!sessionUser || !canRecordFoodSafety(sessionUser.role) || effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) !== checklist.branchId || checklist.branchId === 'ALL') return;
     const entry: FoodSafetyChecklist = {
       ...checklist,
       id: `fs_${Date.now()}`,
@@ -5877,14 +5743,18 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     }
 
-    const pendingOnline = onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW').length;
+    const pendingOnline = sessionUser && canReviewIncomingOrders(sessionUser.role)
+      ? onlineOrderRequests.filter((o) => o.status === 'PENDING_REVIEW' &&
+          (effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) === 'ALL' ||
+            o.branchId === effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId))).length
+      : 0;
     if (pendingOnline > 0) {
       list.push({
         id: 'alt_online_orders',
         category: 'ONLINE_ORDER',
         severity: 'INFO',
         title: `${pendingOnline} Online Order(s) Awaiting POS Acceptance`,
-        detail: 'Incoming storefront / WhatsApp orders ready for kitchen dispatch.',
+        detail: 'Incoming storefront / WhatsApp orders awaiting billing review.',
         targetModule: 'orders_kitchen',
         status: resolvedAlertIds.has('alt_online_orders')
           ? 'RESOLVED'
@@ -5921,6 +5791,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     onlineOrderRequests,
     intelligenceSyncQueue,
     selectedBranchId,
+    sessionUser,
     acknowledgedAlertIds,
     resolvedAlertIds,
   ]);
@@ -6249,6 +6120,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         chartOfAccounts,
         suppliers,
         purchaseOrders,
+      purchaseReceiptPlans,
+      recordDemoPurchaseReceipt,
         customers,
         assets,
         investments,
@@ -6296,14 +6169,15 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         updateBatchMetadata,
         expireBatchToWastage,
         recordWastage,
-        recordPhysicalStockCount,
-        createDraftPurchaseOrder,
+          saveProcurementSupplier,
+      deactivateProcurementSupplier,
+      changePurchaseStatus,
+      createDraftPurchaseOrder,
         runBomAiAnalysis,
         resolveBomAiRecommendation,
         completePosSale,
         cancelOrRefundSale,
-        updateKdsStatus,
-        submitBlindShiftClose,
+          submitBlindShiftClose,
         openNewShift,
         addPettyCashExpense,
         approvePettyCashExpense,
