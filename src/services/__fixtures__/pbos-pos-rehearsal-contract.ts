@@ -1,4 +1,5 @@
 // Offline consumer proposal for POS PR #9. No fetch, persistence, UI or runtime import.
+import {validatePosSalesCandidate} from './pos-candidate-aggregate-contract';
 export const POS_REHEARSAL_CONTRACT = 'pos-candidate-snapshot-v1' as const;
 const requiredBlockers=['PRODUCTION_SOURCE_COMPLETENESS_UNVERIFIED','FULL_VALUE_RECONCILIATION_UNVERIFIED','FIFO_FEFO_ORDER_UNVERIFIED','LIVE_EXPORT_ACCEPTANCE_PENDING'];
 const units=['kg','g','l','ml','nos','pkt','box','tray','portion'];
@@ -44,9 +45,11 @@ export function parsePosRehearsalSnapshot(value:unknown,expectedDay:string) {
   if(!Array.isArray(root.blockers)||root.blockers.length!==requiredBlockers.length||requiredBlockers.some(k=>!(root.blockers as unknown[]).includes(k)))throw Error('Missing mandatory production blockers.');
   const s=obj(root.sales,['totals','productDemand','productDemandBasis']);
   literal(s.productDemandBasis,'gross_posted_units_before_refunds');
-  const t=obj(s.totals,['bills','refundEvents','subtotalPaise','discountPaise','grossCollectedPaise','refundPaise','netCollectionsPaise','netTaxPaise','netRevenuePaise']);
-  const totals={bills:integer(t.bills,true),refundEvents:integer(t.refundEvents,true),subtotalPaise:integer(t.subtotalPaise,true),discountPaise:integer(t.discountPaise,true),grossCollectedPaise:integer(t.grossCollectedPaise,true),refundPaise:integer(t.refundPaise,true),netCollectionsPaise:integer(t.netCollectionsPaise),netTaxPaise:integer(t.netTaxPaise),netRevenuePaise:integer(t.netRevenuePaise)};
-  if(totals.discountPaise>totals.subtotalPaise||BigInt(totals.grossCollectedPaise)-BigInt(totals.refundPaise)!==BigInt(totals.netCollectionsPaise)||BigInt(totals.netCollectionsPaise)-BigInt(totals.netTaxPaise)!==BigInt(totals.netRevenuePaise))throw Error('Rehearsal totals do not conserve.');
+  // Reuse the established financial invariant validator rather than drift from it.
+  const {totals}=validatePosSalesCandidate({
+    outletId:root.outletId,day:root.day,currency:root.currency,monetaryUnit:root.monetaryUnit,
+    timezone:root.timezone,authoritative:false,status:'candidate_reconciled',totals:s.totals
+  },expectedDay);
   const productDemand=rows(s.productDemand,500000,v=>{const r=obj(v,['productId','grossUnitsSold']);const n=integer(r.grossUnitsSold,true);if(!n)throw Error('Invalid demand count.');return {productId:id(r.productId),grossUnitsSold:n};},r=>r.productId);
   if((totals.bills===0)!==(productDemand.length===0))throw Error('Inconsistent bill and demand coverage.');
   const i=obj(root.inventory,['coverage','snapshotKind','historicalBalanceVerified','rows','dailyMovements']);

@@ -63,8 +63,9 @@ describe('isolated combined POS export snapshot',()=>{
 describe('cross-repository POS–PBOS synthetic contract',()=>{
   it('pins the exact PBOS PR #54 parser and fixture blobs',()=>{
     for(const [path,expected] of [
-      ['./__fixtures__/pbos-pos-rehearsal-contract.ts','f34036fce3e7a5903644c3a0a885a0caf212f3ef'],
-      ['./__fixtures__/pbos-pos-rehearsal-snapshot.ts','095d5971d0c4ac3c729850d8764000bf32ce7033']
+      ['./__fixtures__/pbos-pos-rehearsal-contract.ts','48cc24e39b6dadeb65672aaf37b82396a0f32fee'],
+      ['./__fixtures__/pbos-pos-rehearsal-snapshot.ts','095d5971d0c4ac3c729850d8764000bf32ce7033'],
+      ['./__fixtures__/pos-candidate-aggregate-contract.ts','54796a75497376f50cce480ffac8bc5c2499268c']
     ]){
       const bytes=readFileSync(new URL(path,import.meta.url));
       const hash=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
@@ -94,7 +95,9 @@ describe('cross-repository POS–PBOS synthetic contract',()=>{
       {...wire,productionExportAllowed:true},
       {...wire,blockers:[]},
       {...wire,customerPhone:'synthetic'},
-      {...wire,sales:{...wire.sales,totals:{...wire.sales.totals,netRevenuePaise:1}}}
+      {...wire,sales:{...wire.sales,totals:{...wire.sales.totals,netRevenuePaise:1}}},
+      {...wire,sales:{...wire.sales,totals:{...wire.sales.totals,subtotalPaise:999999}}},
+      {...wire,sales:{...wire.sales,totals:{...wire.sales.totals,refundPaise:100,netCollectionsPaise:1790,netRevenuePaise:1700}}}
     ])expect(()=>parsePosRehearsalSnapshot(invalid,day)).toThrow();
     expect(()=>parsePosRehearsalSnapshot(wire,'2026-12-11')).toThrow();
   });
