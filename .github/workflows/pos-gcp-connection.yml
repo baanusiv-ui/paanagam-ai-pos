@@ -1,0 +1,46 @@
+name: POS Google Cloud connection check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: pos-gcp-connection-check
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository_id == '1472800631' && github.repository_owner_id == '332356229' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Authenticate with short-lived POS identity
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: cryptic-form-279508
+          workload_identity_provider: ${{ vars.POS_GCP_WIF_PROVIDER || 'projects/1000670241728/locations/global/workloadIdentityPools/pos-github/providers/github-main' }}
+          service_account: ${{ vars.POS_GCP_AUDIT_SA || 'pos-github-audit@cryptic-form-279508.iam.gserviceaccount.com' }}
+          token_format: access_token
+          access_token_lifetime: 600s
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Verify POS Cloud Run access without exposing configuration
+        env:
+          CLOUD_ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse
+          base = "https://run.googleapis.com/v2/projects/cryptic-form-279508/locations/asia-southeast1/services/paanagampos"
+          query = urllib.parse.urlencode({"fields": "name,latestReadyRevision,trafficStatuses"})
+          request = urllib.request.Request(base + "?" + query, headers={"Authorization": "Bearer " + os.environ["CLOUD_ACCESS_TOKEN"]})
+          with urllib.request.urlopen(request, timeout=30) as response:
+              data = json.load(response)
+          if data.get("name") != "projects/cryptic-form-279508/locations/asia-southeast1/services/paanagampos":
+              raise SystemExit("Unexpected POS service identity")
+          if not data.get("latestReadyRevision"):
+              raise SystemExit("No ready POS revision returned")
+          print("POS Google Cloud read-only authentication verified")
+          print("Latest ready revision:", data["latestReadyRevision"])
+          for item in data.get("trafficStatuses", []):
+              print("Revision:", item.get("revision", "unknown"), "Traffic:", item.get("percent", 0), "Tag:", item.get("tag", "none"))
+          PY
