@@ -1,6 +1,6 @@
 # Dedicated POS Meta sender activation
 
-The approved POS sender is Paanagam, +91 94887 13616, WABA 1153607770460877 and phone number ID 1538899789298059. Use the existing published Meta app. Its Meta credential variables are inline deployment values; no Secret Manager references were attached, and the Secret Manager API was disabled when checked. Obtain access to the authorized credential store for this sender before changing the deployment. Keep Meta credentials, webhook secrets, and the WABA separate from PBOS and from the Intelligence analytics secret.
+The previous sender has been retired by the owner. Leave POS sender ID unconfigured until Meta confirms the replacement phone ID and WABA membership. Production requires an explicit matching POS_APPROVED_WHATSAPP_PHONE_NUMBER_ID; never reuse the retired sender. Existing receipt and audit records remain intact. Verify the published messaging app ending in 2054 before any runtime changes.
 
 Use an isolated candidate with the approved sender metadata and existing secret references. Use an existing scoped POS management session to run the read-only Meta permission check. Verify token app identity, both WhatsApp permissions, WABA membership, verified display name, and displayed phone number. Check that signed-out requests receive 401 and that authenticated cashier requests receive 403 for management status. Verify Intelligence connection separately using its approved URL and scoped analytics credential.
 
