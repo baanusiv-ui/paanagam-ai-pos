@@ -19,3 +19,10 @@
 7. After approved stabilization, stop/unlink Netlify Git builds in its dashboard, confirm no remaining dependency, then remove netlify.toml and Netlify-specific wiring in a reviewed PR. No site deletion, account-wide GitHub app revocation or credential deletion as part of this preparation.
 
 No DNS changes, deployment changes, production settings, Netlify disconnection, or paid features authorized by this preflight.
+
+## Owner-directed routing migration — 13 December 2026
+
+Owner requested moving POS hosting, redirects and webhook ingress to Cloudflare and stated POS is not live. This authorizes migration preparation and intended domain cutover, not bypassing existing security gates, publishing unverified credentials, or changing Cloud Run traffic.
+- Current source exposes one explicit webhook path: GET/POST /api/webhooks/whatsapp. Existing Netlify rewrites /api/* to the fixed Cloud Run origin and /* to SPA index.html. Existing Pages Worker covers both through the /api prefix and Pages Assets fallback; no separate provider callback URL is required when the same POS hostname is retained.
+- Preserve direct Cloud Run callback until Meta configuration and verification are confirmed; do not change website or PBOS callback URLs. Use the exact POS domain path for future POS ingress only after routing verification. No new webhook secret or provider credential is needed for an edge proxy. Raw request body, signature and challenge query must survive; backend remains responsible for verification, idempotency and persistence. Added synthetic GET challenge, raw POST, rejection and redirect regression checks.
+- Successful immutable preview smoke workflow 49111416390. Cloudflare production config has no environment variables, production deployments remain disabled, and preview builds use a synthetic browser key. Do not attach POS domain to a synthetic build. Need an approved restricted replacement browser build input and protected release review. The existing Netlify site also has SSO access controls; do not unintentionally remove the current access boundary. No actual cutover or provider setting change in this commit.

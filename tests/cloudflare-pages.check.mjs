@@ -58,3 +58,49 @@ test('preview app shell has security headers and must revalidate', async () => {
   assert.equal(response.headers.get('X-Frame-Options'), 'DENY');
   assert.equal(response.headers.get('Cache-Control'), 'no-cache');
 });
+
+test('Meta webhook GET forwards challenge unchanged and never caches', async () => {
+  const query = '?hub.mode=subscribe&hub.verify_token=synthetic%2Btoken&hub.challenge=123456';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.pathname, '/api/webhooks/whatsapp');
+    assert.equal(url.search, query);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'manual');
+    return new Response('123456', { status: 200 });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp' + query), env);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '123456');
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('Meta webhook POST preserves raw bytes, signature and rejection', async () => {
+  const payload = new TextEncoder().encode('{ "entry": [], "object": "whatsapp_business_account" }\n');
+  const signature = 'sha256=' + 'a'.repeat(64);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.pathname, '/api/webhooks/whatsapp');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('x-hub-signature-256'), signature);
+    assert.deepEqual(new Uint8Array(await new Response(options.body).arrayBuffer()), payload);
+    return Response.json({ error: 'Invalid signature' }, { status: 401 });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp', {
+    method: 'POST', headers: {'x-hub-signature-256': signature, 'content-type': 'application/json'}, body: payload,
+  }), env);
+  assert.equal(res.status, 401);
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('upstream redirects are not automatically followed and status is preserved', async () => {
+  let calls = 0;
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, { status: 307, headers: { location: '/api/auth/session' } });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/health'), env);
+  assert.equal(calls, 1);
+  assert.equal(res.status, 307);
+  assert.equal(res.headers.get('location'), '/api/auth/session');
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
