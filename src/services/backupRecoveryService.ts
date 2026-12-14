@@ -1,5 +1,11 @@
 import { WorkspaceBackupSnapshot } from '../types/domain';
 
+// Legacy browser snapshots lack tenant provenance and authoritative recovery evidence.
+export function legacyWorkspaceRecoveryAllowed(production: boolean, sharedRehearsal: boolean): boolean {
+  return !production && !sharedRehearsal;
+}
+export const LEGACY_RECOVERY_BLOCKED = 'Legacy browser recovery is restricted to isolated development. Existing records are preserved; use an approved server-side recovery procedure.';
+
 const PRE_UPGRADE_STORAGE_KEY = 'paanagam_pre_upgrade_backup_v1';
 const LATEST_BACKUP_STORAGE_KEY = 'paanagam_workspace_backups_v1';
 
@@ -70,7 +76,7 @@ export function createWorkspaceBackupSnapshot(params: {
     createdAt: new Date().toISOString(),
     createdByUid: params.createdByUid,
     label: params.label,
-    encrypted: Boolean(params.encrypted),
+    encrypted: false, // The snapshot itself contains plaintext; only the envelope can be encrypted.
     checksum,
     recordCounts: {
       branches: params.payload.branches.length,
@@ -197,16 +203,24 @@ export async function encryptBackupEnvelope(
   passphrase: string
 ): Promise<string> {
   if (typeof crypto === 'undefined' || !crypto.subtle) {
-    return JSON.stringify({ format: 'PAANAGAM_BACKUP_PLAIN_V2', snapshot });
+    throw new Error('Web Crypto is required for encrypted backup. No plaintext fallback.');
+  }
+  if (passphrase.trim().length < 16 || passphrase === 'paanagam-default-backup-key') {
+    throw new Error('Use a unique backup passphrase of at least 16 characters.');
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveAesKey(passphrase || 'paanagam-default-backup-key', salt);
+  const key = await deriveAesKey(passphrase, salt);
   const encoded = new TextEncoder().encode(JSON.stringify(snapshot));
   const cipherBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
 
-  const toB64 = (bytes: Uint8Array) =>
-    btoa(String.fromCharCode(...Array.from(bytes)));
+  const toB64 = (bytes: Uint8Array) => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 8192) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    }
+    return btoa(binary);
+  };
 
   return JSON.stringify(
     {
@@ -240,7 +254,11 @@ export async function decryptOrParseBackupEnvelope(
       const salt = fromB64(parsed.saltB64);
       const iv = fromB64(parsed.ivB64);
       const cipher = fromB64(parsed.cipherB64);
-      const key = await deriveAesKey(passphrase || 'paanagam-default-backup-key', salt);
+      if (!passphrase.trim()) return { ok: false, error: 'Explicit backup passphrase required.' };
+      if (salt.length !== 16 || iv.length !== 12 || cipher.length < 16) {
+        return { ok: false, error: 'Invalid encrypted backup envelope.' };
+      }
+      const key = await deriveAesKey(passphrase, salt);
       const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipher);
       const snap = JSON.parse(new TextDecoder().decode(plainBuf)) as WorkspaceBackupSnapshot;
       if (computeDeterministicChecksum(snap.payloadJson) !== snap.checksum) {
@@ -257,13 +275,10 @@ export async function decryptOrParseBackupEnvelope(
       return { ok: false, error: 'Backup integrity checksum mismatch — restore blocked.' };
     }
     return { ok: true, snapshot: snap };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error:
-        err instanceof Error
-          ? `Could not decrypt/parse backup (${err.message}). Verify passphrase.`
-          : 'Invalid backup file or passphrase.',
+      error: 'Invalid backup file or passphrase.',
     };
   }
 }
