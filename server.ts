@@ -23,7 +23,7 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
-import { validateProductCatalogue } from './src/services/productCatalogue';
+import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
 
 const app = express();
 app.disable('x-powered-by');
@@ -3692,6 +3692,35 @@ app.get('/api/pos/catalogue', requireProtectedAuth, async (req: Request, res: Re
   } catch {
     res.status(503).json({error:'Authoritative product catalogue unavailable.'});
   }
+});
+
+// Review-only; no write route or activation is exposed. Full BOM and stock
+// authority must be completed separately; a header match is not a billable recipe.
+app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control','private, no-store');
+  const c = (req as AuthenticatedRequest).authClaims;
+  if (!c || c.kind !== 'SCOPED_SESSION' || !c.scopes.includes('pos:human') ||
+      !c.scopes.includes('pos:write') || c.role !== 'OWNER' || c.branchId !== 'branch_valayapatty') {
+    res.status(403).json({error:'Verified outlet owner session required.'}); return;
+  }
+  let proposed;
+  try { proposed = validateFiveProductRecoveryPreview(req.body?.products, []); }
+  catch { res.status(400).json({error:'Invalid five-product recovery preview.'}); return; }
+  try {
+    const existing = await readAuthoritativeProductCatalogue();
+    try { validateFiveProductRecoveryPreview(proposed,existing); }
+    catch { res.status(409).json({error:'Existing catalogue conflict; no overwrite permitted.'}); return; }
+    const db = createFirestoreOutboxClient();
+    const checks = await Promise.all(proposed.map(async p => {
+      const snap = await db.collection('bomRecipes').doc(p.recipeId!).get();
+      const r = snap.data();
+      return {productId:p.id, recipeHeaderVerified:!!r && r.id===p.recipeId && r.productId===p.id &&
+        r.targetType==='FINISHED_PRODUCT' && r.approved===true &&
+        Number.isSafeInteger(r.version) && r.version>0 && Number.isSafeInteger(r.yieldPortions) && r.yieldPortions>0,
+        fullBomVerified:false, stockVerified:false};
+    }));
+    res.json({ok:true,reviewOnly:true,productCount:proposed.length,checks,importAllowed:false,activationAllowed:false,productionClearance:false});
+  } catch { res.status(503).json({error:'Recovery preview unavailable; no writes attempted.'}); }
 });
 
 app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
