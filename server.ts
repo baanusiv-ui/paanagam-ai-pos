@@ -956,6 +956,7 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='SET_GST_MODE'){res.json(await repo.setGstMode(actor,input));return;}
   if(action==='DAILY_REPORT'){res.json({ok:true,report:await repo.dailyReport(actor,String(input?.day??''))});return;}
   if(action==='SETTLEMENT_CONTEXT'){res.json({ok:true,...await repo.settlementContext(actor)});return;}
   if(action==='ATTRIBUTE_REFUND_DRAWER'){res.json(await repo.attributeDrawer(actor,input?.refundId,input?.shiftId,input?.evidenceRef));return;}

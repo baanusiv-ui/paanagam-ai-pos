@@ -182,6 +182,10 @@ function formatOrderTypeLabel(orderType: Sale['orderType'], lang: 'en' | 'ta' = 
   return orderType.replace(/_/g, ' ');
 }
 
+function showReceiptTax(sale: Sale): boolean {
+  return sale.gstTreatment?.mode !== 'DORMANT_UNREGISTERED' || sale.taxPaise !== 0;
+}
+
 export function formatWhatsAppReceiptText(
   sale: Sale,
   language: ReceiptLanguage = 'bilingual'
@@ -219,7 +223,7 @@ export function formatWhatsAppReceiptText(
       '',
       `கூட்டுத்தொகை: ₹${rupeesStr(sale.subtotalPaise)}`,
       `தள்ளுபடி: ₹${rupeesStr(sale.discountPaise)}`,
-      `வரி (GST): ₹${rupeesStr(sale.taxPaise)}`,
+      ...(showReceiptTax(sale)?[`வரி (GST): ₹${rupeesStr(sale.taxPaise)}`]:[]),
       `மொத்தம்: ₹${rupeesStr(sale.totalPaise)}`,
       '',
       `கட்டண முறை: ${sale.paymentMethod}`,
@@ -242,7 +246,7 @@ export function formatWhatsAppReceiptText(
       '',
       `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
       `Discount: ₹${rupeesStr(sale.discountPaise)}`,
-      `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+      ...(showReceiptTax(sale)?[`Tax: ₹${rupeesStr(sale.taxPaise)}`]:[]),
       `Total: ₹${rupeesStr(sale.totalPaise)}`,
       '',
       `Payment Mode: ${sale.paymentMethod}`,
@@ -265,7 +269,7 @@ export function formatWhatsAppReceiptText(
     '',
     `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
     `Discount: ₹${rupeesStr(sale.discountPaise)}`,
-    `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+    ...(showReceiptTax(sale)?[`Tax: ₹${rupeesStr(sale.taxPaise)}`]:[]),
     `Total: ₹${rupeesStr(sale.totalPaise)}`,
     '',
     `Payment Mode: ${sale.paymentMethod}`,
@@ -329,9 +333,11 @@ export function buildReceiptPdfDocument(
   doc.text('Discount:', 6, y);
   doc.text(`-Rs.${rupeesStr(sale.discountPaise)}`, 74, y, { align: 'right' });
   y += 4;
-  doc.text('GST:', 6, y);
-  doc.text(`Rs.${rupeesStr(sale.taxPaise)}`, 74, y, { align: 'right' });
-  y += 5;
+  if (showReceiptTax(sale)) {
+    doc.text('GST:', 6, y);
+    doc.text(`Rs.${rupeesStr(sale.taxPaise)}`, 74, y, { align: 'right' });
+    y += 5;
+  }
 
   doc.setFontSize(10);
   doc.text('TOTAL:', 6, y);

@@ -58,8 +58,10 @@ describe('five product recovery preview', () => {
     for (const input of [
       b.slice(1), [...b,product()], b.map((p,i)=>i===0?{...p,pricePaise:1}:p),
       b.map((p,i)=>i===0?{...p,available:true}:p),
+      b.map((p,i)=>i===0?{...p,taxRatePercent:5,taxInclusive:false}:p),
       b.map(p=>({...p,recipeId:'same'})), b.map((p,i)=>i===0?{...p,taxRatePercent:undefined}:p)
     ]) expect(()=>validateFiveProductRecoveryPreview(input,[])).toThrow();
+    expect(validateFiveProductRecoveryPreview(b.map(p=>({...p,taxRatePercent:5,taxInclusive:true})),[])).toHaveLength(5);
   });
   it('rejects existing catalogue conflicts without altering either input', () => {
     const b=batch(), copy=JSON.stringify(b);

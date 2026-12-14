@@ -26,3 +26,11 @@ The import creates five inactive products and five unapproved complete BOMs in o
 The owner workspace reloads stored product IDs, prices, recipe IDs, recipe versions and ingredient line counts from the named database. It reports conflicting or partial stored data instead of substituting a local draft. The stored summary does not establish stock availability or recipe approval.
 
 The runtime import setting is `POS_ENABLE_INACTIVE_CATALOGUE_IMPORT` and defaults to disabled. Before enabling it for an authorized write, coordinate with the Firebase administrator to verify deployed rule parity, including protection against a legacy header-only write replacing a complete BOM. Provide the reviewed workbook-derived payload and verify a ready backup and isolated restore. Activation still requires approved recipes, reconciled stock and release acceptance.
+
+## Selling-price and GST acceptance
+
+The five stated prices are final customer prices. A positive GST rate in a recovery payload must be tax-inclusive. A zero rate must reflect verified tax treatment and must never be inferred from a missing field.
+
+In the authenticated checkout rehearsal, an active Valayapatty owner can record a reference and expiry for evidence of unregistered status, switch GST to dormant, and restore standard GST. Settings changes are versioned. Checkout rechecks the policy in its transaction, and saved quotes made under another treatment or revision require reconciliation. Receipts for new dormant sales omit the GST line. Existing sales retain their stored tax amounts and receipt display. Fixed adjustment approvals require separate review before they can be used in dormant mode.
+
+The GST settings and shared checkout routes are emulator-only. Production activation requires an approved assessment of registration and billing obligations, and acceptance of the server-backed checkout. Do not enable dormant treatment for a registered or composition-taxed outlet based on this rehearsal.

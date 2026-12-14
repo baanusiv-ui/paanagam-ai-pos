@@ -84,9 +84,10 @@ export function validateFiveProductRecoveryPreview(input: unknown, existing: rea
   const names = products.map(p => p.name);
   if (!unique(names) || !products.every(p => Object.prototype.hasOwnProperty.call(fiveRecoveryPrices,p.name) &&
       fiveRecoveryPrices[p.name] === p.pricePaise && p.available === false && p.productType === 'RECIPE' &&
+      (p.taxInclusive || p.taxRatePercent === 0) &&
       p.department === 'BEVERAGE' && p.isVeg && id(p.recipeId) && p.modifiers.length === 0 &&
       !p.sizeOptions?.length && !p.modifierBomRules?.length && p.sharedPackingPolicy === undefined)) {
-    throw Error('Recovery must match the five approved names and prices, with inactive simple recipe products.');
+    throw Error('Recovery requires five inactive recipe products at the approved final selling prices, including any applicable GST.');
   }
   if (!unique(products.map(p => p.recipeId!))) throw Error('Distinct recipe IDs required.');
   const norm = (v: string) => v.trim().toLowerCase();
