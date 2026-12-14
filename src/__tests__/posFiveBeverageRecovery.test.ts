@@ -79,7 +79,6 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    for(const a of [s.owner,s.cashier,counter])seed.set(db.collection('users').doc(a.uid),{...a,active:true});
    seed.set(db.collection('admins').doc(s.owner.uid),{active:true});
    seed.set(db.collection('branches').doc(branchId),{active:true});
-   seed.set(db.collection('shifts').doc(s.shift.id),s.shift);
    seed.set(db.collection('posProcurement').doc(branchId),{suppliers:s.suppliers,orders:[],revision:0});
    await seed.commit();
    await new PosMasterBootstrapRehearsal(app).initialize(s.owner,s.master);
@@ -104,6 +103,16 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    for(const p of s.available)activation.update(db.collection('products').doc(p.id),{available:true});
    await activation.commit();
    const shared=new PosSharedCheckoutRepository(db);
+   const shiftRequest={shiftId:s.shift.id,deviceId:s.shift.deviceId,openingCashPaise:0,openingPettyCashPaise:0,evidenceRef:'fixture-zero-count'};
+   await expect(shared.submitFirstShiftOpening(s.cashier,{...shiftRequest,openingCashPaise:100})).rejects.toThrow();
+   await expect(shared.submitFirstShiftOpening(s.owner,shiftRequest)).rejects.toThrow();
+   expect((await shared.submitFirstShiftOpening(s.cashier,shiftRequest)).deduplicated).toBe(false);
+   expect((await shared.submitFirstShiftOpening(s.cashier,shiftRequest)).deduplicated).toBe(true);
+   await expect(shared.submitFirstShiftOpening(s.cashier,{...shiftRequest,deviceId:'different'})).rejects.toThrow();
+   await expect(shared.approveFirstShiftOpening(s.cashier,s.shift.id,'fixture-opening-review')).rejects.toThrow();
+   expect((await shared.approveFirstShiftOpening(s.owner,s.shift.id,'fixture-opening-review')).deduplicated).toBe(false);
+   expect((await shared.approveFirstShiftOpening(s.owner,s.shift.id,'fixture-opening-review')).deduplicated).toBe(true);
+   await expect(shared.closeFirstShift(s.owner,s.shift.id,'fixture-close','fixture-queue')).rejects.toThrow();
    for(const c of s.commands){
     const result=await shared.produce(s.owner,c.id,c.input);
     expect(result.deduplicated).toBe(false);
@@ -135,10 +144,19 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    expect((await root.collection('journals').get()).docs.every(d=>d.data().totalDebitPaise===d.data().totalCreditPaise)).toBe(true);
    await expect(again.replayCheckout(s.cashier,{...input,discountPercent:5})).rejects.toThrow();
    await again.submitBlindShiftCount(s.cashier,s.shift.id,4000);
+   await expect(again.closeFirstShift(s.cashier,s.shift.id,'fixture-close','fixture-queue')).rejects.toThrow();
+   await expect(again.closeFirstShift(s.owner,s.shift.id,'fixture-close','')).rejects.toThrow();
    await expect(again.checkoutContext(s.cashier)).rejects.toThrow('Shift cash count submitted');
    await expect(again.checkout(s.cashier,{...input,txId:'after-count'})).rejects.toThrow('Shift cash count submitted');
    expect(await again.replayCheckout(s.cashier,input)).toEqual(recovered);
    expect((await root.collection('sales').get()).size).toBe(1);
+   await expect(again.refundPrepared(s.owner,input.txId,'after-count-refund','fixture')).rejects.toThrow('Managed first shift count submitted');
+   const closed=await again.closeFirstShift(s.owner,s.shift.id,'fixture-close','fixture-queue');
+   expect(closed).toMatchObject({deduplicated:false,finalSettlementAllowed:false});
+   expect((await db.collection('shifts').doc(s.shift.id).get()).data()).toMatchObject({status:'CLOSED',cashVariancePaise:0,countedSalesCashPaise:4000});
+   expect((await again.closeFirstShift(s.owner,s.shift.id,'fixture-close','fixture-queue')).deduplicated).toBe(true);
+   await expect(again.closeFirstShift(s.owner,s.shift.id,'different','fixture-queue')).rejects.toThrow();
+   expect(await again.replayCheckout(s.cashier,input)).toEqual(recovered);
   }finally{await deleteApp(app);}
  },90000);
 });
