@@ -69,7 +69,8 @@ def audit(get, expected, now):
     out["backup_schedule_count"] = len(schedules.get("backupSchedules", [])) if schedules is not None else None
     out["ready_unexpired_backup_count"] = None
     if valid and isinstance(db.get("locationId"), str) and re.fullmatch(r"[a-z0-9-]+", db["locationId"]):
-        backups = get("backup metadata", FS + "projects/" + PROJECT + "/locations/" + db["locationId"] + "/backups?" + urlencode({"filter": 'databaseUid = "' + db["uid"] + '"'}))
+        # Filter expressions use the protobuf field name; JSON response fields remain camelCase.
+        backups = get("backup metadata", FS + "projects/" + PROJECT + "/locations/" + db["locationId"] + "/backups?" + urlencode({"filter": 'database_uid = "' + db["uid"] + '"'}))
         if backups is not None and not backups.get("unreachable") and not backups.get("nextPageToken"):
             ready = []
             for b in backups.get("backups", []):
@@ -98,7 +99,7 @@ def self_test():
         RULES + RELEASE: {"name": RELEASE, "rulesetName": ruleset},
         RULES + ruleset: {"name": ruleset, "source": {"files": [{"name": "firestore.rules", "content": "synthetic"}]}},
         FS + DB + "/backupSchedules": {"backupSchedules": [{}]},
-        FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?" + urlencode({"filter": 'databaseUid = "' + uid + '"'}): {"backups": [
+        FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?" + urlencode({"filter": 'database_uid = "' + uid + '"'}): {"backups": [
             {"database": DB, "databaseUid": uid, "state": "READY", "expireTime": "2026-12-20T00:00:00Z", "snapshotTime": "2026-12-12T00:00:00Z"},
             {"database": DB, "databaseUid": uid, "state": "READY", "expireTime": "2026-12-01T00:00:00Z"},
             {"database": "other", "databaseUid": uid, "state": "READY", "expireTime": "2026-12-20T00:00:00Z"}]},
@@ -108,6 +109,16 @@ def self_test():
     out = audit(get, "synthetic", now)
     assert out["rules_parity"] == "MATCH" and out["ready_unexpired_backup_count"] == 1 and out["runtime_user_managed_key_count"] == 0
     assert audit(get, "different", now)["rules_parity"] == "DIFFERENT"
+    backup_url = FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?filter=database_uid+%3D+%22synthetic-db%22"
+    assert backup_url in fixture
+    complete_backups = fixture[backup_url]
+    fixture[backup_url] = {"backups": [], "unreachable": ["asia-southeast1"]}
+    assert audit(get, "synthetic", now)["ready_unexpired_backup_count"] is None
+    fixture[backup_url] = {"backups": [], "nextPageToken": "synthetic"}
+    assert audit(get, "synthetic", now)["ready_unexpired_backup_count"] is None
+    fixture[backup_url] = {"backups": []}
+    assert audit(get, "synthetic", now)["ready_unexpired_backup_count"] == 0
+    fixture[backup_url] = complete_backups
     assert audit(lambda label, url: None, "synthetic", now)["ready_unexpired_backup_count"] is None
     fixture[RULES + RELEASE]["rulesetName"] = "projects/other/rulesets/synthetic"
     assert audit(get, "synthetic", now)["rules_parity"] == "UNVERIFIED"
