@@ -6,8 +6,7 @@ import {
   WhatsAppDeliveryStatus,
 } from './whatsappOutboxStore';
 
-const DEFAULT_PROJECT_ID = 'cryptic-form-279508';
-const DEFAULT_DATABASE_ID = 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3';
+import { POS_FIREBASE_PROJECT as DEFAULT_PROJECT_ID, POS_FIRESTORE_DATABASE as DEFAULT_DATABASE_ID, assertPosFirestoreTarget } from './posFirestoreTarget';
 
 const STATUS_RANK: Record<WhatsAppDeliveryStatus, number> = {
   DISABLED: 0,
@@ -30,7 +29,9 @@ export function createFirestoreOutboxClient(
     ? '(default)'
     : process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID
 ): Firestore {
+  assertPosFirestoreTarget(process.env, projectId, databaseId);
   const existing = getApps().find((a) => a.name === 'paanagam-outbox');
+  if (existing && existing.options.projectId !== projectId) throw Error('POS Firebase Admin app project mismatch.');
   const app =
     existing ||
     initializeApp(

@@ -1968,6 +1968,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       };
     }
 
+    if (authoritativeCatalogueRequired) return {ok:false,error:'Production BOM changes require the reviewed server-side complete-BOM workflow. Local header-only saves are disabled.'};
+
     const cycleCheck = detectCircularBomReference(recipes, recipe, ingredients);
     if (cycleCheck.hasCycle) {
       return {
@@ -2796,6 +2798,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')) return { ok: false, error: 'Authorized billing session required.' };
     if (params.lines.some(line => line.product.productType === 'RESALE' || products.find(p=>p.id===line.product.id)?.productType === 'RESALE')) return {ok:false,error:'Resale billing requires verified shared stock posting and is not activated.'};
     if(!params.txId?.trim())return {ok:false,error:'Transaction ID required.'};
+    // Never post a sale from locally seeded stock/BOMs in an authoritative production workspace.
+    // Remove this hold only when the approved server-backed checkout replaces legacy writers.
+    if (authoritativeCatalogueRequired) return {ok:false,error:'Production checkout is held until authoritative server inventory and billing acceptance are complete. No sale was recorded.'};
     if (isDuplicateSaleTx(sales, params.txId) || consumedTxIds.has(params.txId) || locallyCommittedTxIds.current.has(params.txId)) {
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }

@@ -3674,8 +3674,14 @@ app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
 });
 
 // Both production catalogue consumers read the same named-database collection.
+function authoritativeCatalogueDb() {
+  return IS_PRODUCTION
+    ? createFirestoreOutboxClient(FIREBASE_APP_META.projectId, FIREBASE_APP_META.firestoreDatabaseId)
+    : createFirestoreOutboxClient();
+}
+
 async function readAuthoritativeProductCatalogue() {
-  const snapshot = await createFirestoreOutboxClient().collection('products').get();
+  const snapshot = await authoritativeCatalogueDb().collection('products').get();
   return validateProductCatalogue(snapshot.docs.map(doc => ({id: doc.id, data: doc.data()})));
 }
 
@@ -3697,10 +3703,7 @@ app.get('/api/pos/catalogue', requireProtectedAuth, async (req: Request, res: Re
 });
 
 function catalogueRecoveryRepository() {
-  const db = IS_PRODUCTION
-    ? createFirestoreOutboxClient(FIREBASE_APP_META.projectId, FIREBASE_APP_META.firestoreDatabaseId)
-    : createFirestoreOutboxClient();
-  return new PosCatalogueRecoveryRepository(db);
+  return new PosCatalogueRecoveryRepository(authoritativeCatalogueDb());
 }
 
 app.get('/api/pos/catalogue/recovery', requireProtectedAuth, async (req: Request, res: Response) => {
@@ -3757,7 +3760,7 @@ app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req
     const existing = await readAuthoritativeProductCatalogue();
     try { validateFiveProductRecoveryPreview(proposed,existing); }
     catch { res.status(409).json({error:'Existing catalogue conflict; no overwrite permitted.'}); return; }
-    const db = createFirestoreOutboxClient();
+    const db = authoritativeCatalogueDb();
     const checks = await Promise.all(proposed.map(async p => {
       const snap = await db.collection('bomRecipes').doc(p.recipeId!).get();
       const r = snap.data();

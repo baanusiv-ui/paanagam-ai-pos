@@ -36,7 +36,7 @@ const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest(
 export class PosSharedCheckoutRepository{
  constructor(private db:Firestore){}
  private assertRehearsal(){
-  if(!process.env.FIRESTORE_EMULATOR_HOST||process.env.NODE_ENV==='production')throw Error('Shared checkout is restricted to emulator rehearsal until legacy stock writers are retired.');
+  if(!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.NODE_ENV==='production')throw Error('Shared checkout is restricted to local emulator rehearsal until legacy stock writers are retired.');
  }
  private async auth(tx:Transaction,a:CheckoutActor){
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
