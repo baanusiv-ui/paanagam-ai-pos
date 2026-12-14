@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { committedTamilReceiptFields, type TamilReceiptFields } from './posTamilReceiptTemplate';
+import type { Sale } from '../types/domain';
 import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
 import { Firestore, getFirestore } from 'firebase-admin/firestore';
 import {
@@ -85,7 +86,7 @@ function validOutboxId(value: unknown): value is string {
 }
 function assertSameReceiptIntent(saved: DurableWhatsAppOutboxRecord, requested: ReceiptIntent): void {
   const fields = ['branchId', 'recipientPhone', 'purpose', 'category', 'format', 'language',
-    'billId', 'billNumber', 'templateName', 'messageBody'] as const;
+    'billId', 'billNumber', 'templateName', 'messageBody', 'receiptTransport'] as const;
   if (fields.some(field => saved[field] !== requested[field]) || JSON.stringify(saved.tamilReceiptFields ?? null)!==JSON.stringify(requested.tamilReceiptFields ?? null)) {
     throw Error('WhatsApp idempotency intent conflict. Reconcile the original record.');
   }
@@ -124,14 +125,19 @@ export class FirestoreWhatsAppOutboxRepository {
     return Number.isSafeInteger(timestamp) && timestamp>0 && timestamp<=now && now-timestamp < 24*60*60*1000-30_000;
   }
 
-  public async getCommittedTamilReceiptFields(branch:string,billId:string,recipient:string):Promise<TamilReceiptFields|null>{
-    if(!/^[A-Za-z0-9_-]{1,128}$/.test(branch)||!/^[A-Za-z0-9_-]{1,128}$/.test(billId))return null;
+  public async getCommittedPosReceipt(branch:string,billId:string,recipient:string):Promise<{fields:TamilReceiptFields;sale:Sale}|null>{
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(branch)||branch==='ALL'||!/^[A-Za-z0-9_-]{1,128}$/.test(billId))return null;
     const root=this.db.collection('posInventory').doc(branch);
     return this.db.runTransaction(async tx=>{
       const sale=await tx.get(root.collection('sales').doc(billId));
       const ack=await tx.get(root.collection('checkoutCommands').doc(billId));
-      return committedTamilReceiptFields(sale.data(),ack.data(),branch,billId,recipient);
+      const data=sale.data(),fields=committedTamilReceiptFields(data,ack.data(),branch,billId,recipient);
+      return fields&&data?{fields,sale:data as Sale}:null;
     });
+  }
+
+  public async getCommittedTamilReceiptFields(branch:string,billId:string,recipient:string):Promise<TamilReceiptFields|null>{
+    return (await this.getCommittedPosReceipt(branch,billId,recipient))?.fields??null;
   }
 
   public async getRecentInbound(): Promise<PosWhatsAppInboundMessage[]> {
