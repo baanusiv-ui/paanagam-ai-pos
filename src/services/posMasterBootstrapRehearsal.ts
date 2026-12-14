@@ -57,7 +57,7 @@ export function validateMasterBootstrap(input:unknown){
    !id(line.ingredientId)||!positive(line.qtyPerBatch)||!['g','ml','kg','l'].includes(String(line.unit))||
    line.prepLossPercent!==0||line.cookLossPercent!==0||(line.wastagePercent!==undefined&&line.wastagePercent!==0)||line.lineType!=='INGREDIENT')throw Error('Direct measured raw input required; additional losses not supported in bootstrap.');
    const source=ingredients.find(i=>i.id===line.ingredientId&&i.defaultClassification==='RAW_MATERIAL');
-   if(!source||!positive(convertUnitQty({qty:line.qtyPerBatch,fromUnit:line.unit as string,toUnit:source.storageUnit||source.unit,ingredient:source})))throw Error('Invalid semi-finished raw input conversion.');
+   if(!source||!positive(convertUnitQty({qty:line.qtyPerBatch,fromUnit:line.unit as 'g'|'ml'|'kg'|'l',toUnit:source.storageUnit||source.unit,ingredient:source})))throw Error('Invalid semi-finished raw input conversion.');
    ids.push(line.ingredientId);
   }
   if(!unique(ids))throw Error('Duplicate raw input.');
@@ -82,7 +82,7 @@ export class PosMasterBootstrapRehearsal{
    if(!profile||profile.uid!==actor.uid||profile.active!==true||profile.role!=='OWNER'||profile.branchId!==branchId||!admin.exists||branch.data()?.active!==true)throw Error('Owner authorization changed.');
    const master=await tx.get(db.collection('ingredients').limit(10)),bom=await tx.get(db.collection('bomRecipes').limit(3)),products=await tx.get(db.collection('products').limit(1));
    const auditRef=db.collection('masterBootstrapRehearsals').doc(branchId),audit=await tx.get(auditRef);
-   const identity={actorUid:actor.uid,branchId,reviewReference:plan.reviewReference};
+   const identity={actorUid:actor.uid,branchId,reviewReference:plan.reviewReference,reviewedProducts:plan.products,reviewedRecipes:plan.recipes};
    const same=(docs:typeof master.docs,rows:{id:string}[])=>docs.length===rows.length&&rows.every(r=>isDeepStrictEqual(docs.find(d=>d.id===r.id)?.data(),r));
    const result={ingredientCount:9,semiFinishedCount:2,stockCreated:false,activationAllowed:false,productionClearance:false};
    if(audit.exists){

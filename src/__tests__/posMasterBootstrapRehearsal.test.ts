@@ -51,6 +51,8 @@ describe.skipIf(!emulator)('master bootstrap transaction',()=>{
    expect(await repo.initialize(owner,f)).toMatchObject({alreadyInitialized:false,stockCreated:false,productionClearance:false});
    expect(await repo.initialize(owner,f)).toMatchObject({alreadyInitialized:true});
    await expect(repo.initialize(owner,{...f,reviewReference:'different-review'})).rejects.toThrow();
+   const changed=fixture();changed.recipes[0].energyAllocationPaise=2;
+   await expect(repo.initialize(owner,changed)).rejects.toThrow();
    expect((await db.collection('ingredients').get()).size).toBe(9);
    expect((await db.collection('bomRecipes').get()).size).toBe(2);
    expect((await db.collection('products').get()).size).toBe(0);
