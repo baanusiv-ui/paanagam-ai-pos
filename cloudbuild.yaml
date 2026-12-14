@@ -4,7 +4,7 @@ substitutions:
   _SERVICE_NAME: paanagam-pos
   _REGION: asia-southeast1
   _REPOSITORY: paanagam-services
-  # Legacy substitutions retained for existing trigger compatibility; not applied.
+  # Legacy substitutions retained for existing trigger compatibility; consumed only as ignored environment fields.
   _PAANAGAM_INTELLIGENCE_URL: ""
   _PRODUCTION_APP_URL: ""
   _VITE_FIREBASE_WEB_API_KEY: ""
@@ -31,6 +31,8 @@ steps:
     entrypoint: "bash"
     env:
       - "DEPLOY_CANDIDATE=${_DEPLOY_CANDIDATE}"
+      - "LEGACY_INTELLIGENCE_URL=${_PAANAGAM_INTELLIGENCE_URL}"
+      - "LEGACY_PRODUCTION_URL=${_PRODUCTION_APP_URL}"
       - "TARGET_SERVICE=${_TARGET_SERVICE}"
       - "DEDICATED_RUNTIME=${_DEDICATED_RUNTIME}"
       - "TARGET_REGION=${_REGION}"
