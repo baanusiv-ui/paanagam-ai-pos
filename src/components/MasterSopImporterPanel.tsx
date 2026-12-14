@@ -47,6 +47,9 @@ const CatalogueRecoveryForm: React.FC = () => {
   const [file, setFile] = useState<File>();
   const [previewedBatch, setPreviewedBatch] = useState('');
   const [canImport, setCanImport] = useState(false);
+  const [approvalEnabled,setApprovalEnabled] = useState(false);
+  const [reviewReference,setReviewReference] = useState('');
+  const [reviewConfirmed,setReviewConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -73,7 +76,7 @@ const CatalogueRecoveryForm: React.FC = () => {
     return()=>controller.abort();
   },[refresh]);
 
-  const submit = async (action: 'preview' | 'import') => {
+  const submit = async (action: 'preview' | 'import' | 'approve') => {
     if (pending || !file) return;
     setPending(true);
     setError('');
@@ -81,10 +84,13 @@ const CatalogueRecoveryForm: React.FC = () => {
     if (action === 'preview') {
       setPreviewedBatch('');
       setCanImport(false);
+      setApprovalEnabled(false);
+      setReviewConfirmed(false);
     }
     try {
       if (file.size > 1_000_000) throw Error('Choose a recovery JSON file smaller than 1 MB.');
-      const body = action === 'import' ? previewedBatch : await file.text();
+      const body = action === 'preview' ? await file.text() : action === 'approve' ?
+        JSON.stringify({...JSON.parse(previewedBatch),confirmBomReview:reviewConfirmed,reviewReference:reviewReference.trim()}) : previewedBatch;
       const response = await fetch('/api/pos/catalogue/recovery-' + action, {
         method: 'POST',
         headers: getApiAuthHeaders({'Content-Type':'application/json'}),
@@ -95,13 +101,19 @@ const CatalogueRecoveryForm: React.FC = () => {
       if (action === 'preview') {
         if (result.fullBomVerified !== true || result.recipeCount !== 5) throw Error('Provide five complete product and BOM records.');
         setPreviewedBatch(body);
-        setCanImport(result.importEnabled === true);
+        setCanImport(result.importEnabled === true && !result.alreadyImported);
+        setApprovalEnabled(result.approvalEnabled === true);
         setMessage(result.alreadyImported ? 'This exact batch is already stored.' :
           result.importEnabled ? 'Five inactive products and their BOMs passed validation.' :
           'Five products and their BOMs passed validation. Import is disabled.');
       } else {
         setCanImport(false);
-        setMessage('Five inactive products and their BOMs are stored.');
+        if(action==='approve'){
+          if(result.bomApproved!==true)throw Error('BOM approval acknowledgement unavailable.');
+          setReviewConfirmed(false);
+          setApprovalEnabled(false);
+        }
+        setMessage(action==='approve'?'Five BOMs approved; products remain inactive.':'Five inactive products and their BOMs are stored.');
         setRefresh(current=>current+1);
       }
     } catch (cause) {
@@ -131,6 +143,9 @@ const CatalogueRecoveryForm: React.FC = () => {
             setFile(event.target.files?.[0]);
             setPreviewedBatch('');
             setCanImport(false);
+            setApprovalEnabled(false);
+            setReviewConfirmed(false);
+            setReviewReference('');
             setMessage('');
             setError('');
           }} />
@@ -139,6 +154,14 @@ const CatalogueRecoveryForm: React.FC = () => {
         <button type="button" className={buttonClass} disabled={!file || pending} onClick={() => void submit('preview')}>Validate batch</button>
         <button type="button" className={buttonClass} disabled={!previewedBatch || !canImport || pending} onClick={() => void submit('import')}>Import inactive batch</button>
       </div>
+      {approvalEnabled && previewedBatch && rows?.length===5 && rows.every(row=>!row.available&&!row.approved) && <div className="border-t pt-3 space-y-2 text-sm">
+        <p>Separate BOM review only. Products stay inactive and no stock is created.</p>
+        <label className="block">Reviewed SOP and cost reference
+          <input className="block w-full border rounded px-2 py-1" maxLength={100} value={reviewReference} disabled={pending} onChange={e=>setReviewReference(e.target.value)} />
+        </label>
+        <label className="flex gap-2 items-start"><input type="checkbox" checked={reviewConfirmed} disabled={pending} onChange={e=>setReviewConfirmed(e.target.checked)} />I reviewed all five complete BOMs, measured yields, ingredient quantities and costs against the referenced source.</label>
+        <button type="button" className={buttonClass} disabled={pending||!reviewConfirmed||!reviewReference.trim()} onClick={()=>void submit('approve')}>Approve stored BOMs only</button>
+      </div>}
       {pending && <p role="status">Checking catalogue and BOM data…</p>}
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}

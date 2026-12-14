@@ -128,8 +128,10 @@ export class PosCatalogueRecoveryRepository {
    return {status:'STORED' as const,rows};
   },{readOnly:true});
  }
- async createInactiveBatch(actor:Owner,input:{products:unknown;recipes:unknown},options:{preview?:boolean}={}){
+ async createInactiveBatch(actor:Owner,input:{products:unknown;recipes:unknown},options:{preview?:boolean; approvalReference?:string}={}){
   const db=this.db;
+  const approvalReference=options.approvalReference;
+  if(approvalReference!==undefined&&(options.preview||typeof approvalReference!=='string'||! /^[A-Za-z0-9_.\/-]{1,100}$/.test(approvalReference)))throw new CatalogueRecoveryError(422,'Explicit reviewed BOM source reference required.');
   return db.runTransaction(async tx=>{
    await this.verifyOwner(tx,actor);
    const existing=await tx.get(db.collection('products').limit(501));
@@ -156,8 +158,24 @@ export class PosCatalogueRecoveryRepository {
    }
    const existingProducts=validateProductCatalogue(existing.docs.map(d=>({id:d.id,data:d.data()})));
    const result={productCount:products.length,recipeCount:recipes.length,activationAllowed:false,productionClearance:false};
-   if(products.every(p=>isDeepStrictEqual(existingProducts.find(current=>current.id===p.id),p))&&
-      recipes.every(r=>isDeepStrictEqual(existingRecipes.docs.find(doc=>doc.id===r.id)?.data(),r))){
+   const sameProducts=products.every(p=>isDeepStrictEqual(existingProducts.find(current=>current.id===p.id),p));
+   const sameDrafts=recipes.every(r=>isDeepStrictEqual(existingRecipes.docs.find(doc=>doc.id===r.id)?.data(),r));
+   if(approvalReference!==undefined){
+    const auditRef=db.collection('catalogueRecoveryApprovals').doc(branchId);
+    const audit=await tx.get(auditRef);
+    const identity={branchId,reviewReference:approvalReference,approvedByUid:actor.uid,productIds:products.map(p=>p.id).sort(),recipeIds:recipes.map(r=>r.id).sort()};
+    const sameApproved=recipes.every(r=>isDeepStrictEqual(existingRecipes.docs.find(doc=>doc.id===r.id)?.data(),{...r,approved:true}));
+    if(audit.exists){
+     const saved=audit.data()!;
+     if(!sameProducts||!sameApproved||!Object.entries(identity).every(([k,v])=>isDeepStrictEqual(saved[k],v)))throw new CatalogueRecoveryError(409,'Stored BOM approval conflicts with reviewed batch.');
+     return {...result,alreadyImported:true,bomApproved:true,alreadyApproved:true};
+    }
+    if(!sameProducts||!sameDrafts||existingRecipes.docs.some(d=>recipes.some(r=>d.data().productId===r.productId&&d.id!==r.id)))throw new CatalogueRecoveryError(409,'Exact stored inactive products and draft BOMs required for approval.');
+    for(const recipe of recipes)tx.update(db.collection('bomRecipes').doc(recipe.id),{approved:true});
+    tx.create(auditRef,{...identity,approvedAt:new Date().toISOString()});
+    return {...result,alreadyImported:true,bomApproved:true,alreadyApproved:false};
+   }
+   if(sameProducts&&sameDrafts){
     return {...result,alreadyImported:true};
    }
    try {

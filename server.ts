@@ -3743,7 +3743,7 @@ app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req
         {preview:true},
       );
       res.json({ok:true,reviewOnly:true,fullBomVerified:true,stockVerified:false,
-        importEnabled:process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT==='true',...result});
+        importEnabled:process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT==='true',approvalEnabled:process.env.POS_ENABLE_RECOVERY_BOM_APPROVAL==='true',...result});
     } catch (error) {
       if (error instanceof CatalogueRecoveryError) {
         res.status(error.status).json({error:error.message});
@@ -3797,6 +3797,32 @@ app.post('/api/pos/catalogue/recovery-import', requireProtectedAuth, async (req:
       return;
     }
     res.status(503).json({ error: 'Catalogue import acknowledgement unavailable. Retry the same batch.' });
+  }
+});
+
+// Separately authorized review; never activates products or creates stock.
+app.post('/api/pos/catalogue/recovery-approve', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const c=(req as AuthenticatedRequest).authClaims;
+  if(!c||c.kind!=='SCOPED_SESSION'||!c.scopes.includes('pos:human')||!c.scopes.includes('pos:write')||c.role!=='OWNER'||c.branchId!=='branch_valayapatty'){
+    res.status(403).json({error:'Verified outlet owner session required.'});return;
+  }
+  if(process.env.POS_ENABLE_RECOVERY_BOM_APPROVAL!=='true'){
+    res.status(503).json({error:'Recovery BOM approval is disabled.'});return;
+  }
+  if(req.body?.confirmBomReview!==true||typeof req.body?.reviewReference!=='string'){
+    res.status(400).json({error:'Explicit BOM review confirmation and source reference required.'});return;
+  }
+  try {
+    const result=await catalogueRecoveryRepository().createInactiveBatch(
+      {uid:c.sub,role:c.role,branchId:c.branchId},
+      {products:req.body.products,recipes:req.body.recipes},
+      {approvalReference:req.body.reviewReference},
+    );
+    res.json(result);
+  } catch(error) {
+    if(error instanceof CatalogueRecoveryError){res.status(error.status).json({error:error.message});return;}
+    res.status(503).json({error:'BOM approval acknowledgement unavailable. Reconcile the original review.'});
   }
 });
 

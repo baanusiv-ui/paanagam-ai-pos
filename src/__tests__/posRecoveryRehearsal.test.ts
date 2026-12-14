@@ -116,6 +116,32 @@ describe.skipIf(!recoveryEmulator)('atomic inactive catalogue/BOM rehearsal',()=
  },recoveryIntegrationTimeoutMs);
 });
 
+describe.skipIf(!recoveryEmulator)('owner review of stored inactive BOMs',()=>{
+ it('requires exact stored drafts and records one approval without activating products or creating stock',async()=>{
+  await withRecoveryFixture(async({db,owner})=>{
+   const recovery=new PosCatalogueRecoveryRepository(db),batch={products,recipes},review={approvalReference:'synthetic-reviewed-sop'};
+   const evidence=db.collection('catalogueRecoveryApprovals').doc(branchId);
+   await expect(recovery.createInactiveBatch(owner,batch,review)).rejects.toMatchObject({status:409});
+   await recovery.createInactiveBatch(owner,batch);
+   await expect(recovery.createInactiveBatch({...owner,role:'CASHIER'},batch,review)).rejects.toMatchObject({status:403});
+   await expect(recovery.createInactiveBatch(owner,batch,{approvalReference:''})).rejects.toMatchObject({status:422});
+   await expect(recovery.createInactiveBatch(owner,{products,recipes:[{...recipes[0],yieldPortions:2},...recipes.slice(1)]},review)).rejects.toMatchObject({status:409});
+   expect((await evidence.get()).exists).toBe(false);
+   const approved=await recovery.createInactiveBatch(owner,batch,review);
+   expect(approved).toMatchObject({bomApproved:true,alreadyApproved:false,activationAllowed:false,productionClearance:false});
+   const saved=(await evidence.get()).data();
+   expect(saved).toMatchObject({approvedByUid:owner.uid,reviewReference:review.approvalReference,branchId});
+   expect((await db.collection('bomRecipes').get()).docs.every(d=>d.data().approved===true)).toBe(true);
+   expect((await db.collection('products').get()).docs.every(d=>d.data().available===false)).toBe(true);
+   expect((await db.collection('posInventory').doc(branchId).collection('lots').get()).empty).toBe(true);
+   await expect(recovery.createInactiveBatch(owner,batch,review)).resolves.toMatchObject({bomApproved:true,alreadyApproved:true});
+   await expect(recovery.createInactiveBatch(owner,batch,{approvalReference:'different-review'})).rejects.toMatchObject({status:409});
+   expect((await evidence.get()).data()).toEqual(saved);
+   expect((await recovery.readStoredBatch(owner)).rows.every(r=>r.approved===true&&!r.available)).toBe(true);
+  });
+ },recoveryIntegrationTimeoutMs);
+});
+
 describe('five-product dependency and checkout acceptance (synthetic only)',()=>{
  it('requires a complete approved stored semi-finished recipe and rejects header-only or ambiguous links',()=>{
   const semi:Ingredient={...ingredient,id:'fixture_decoction',unit:'ml',defaultClassification:'SEMI_FINISHED',semiFinishedRecipeId:'fixture_decoction_recipe'};
