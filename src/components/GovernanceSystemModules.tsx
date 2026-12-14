@@ -40,7 +40,7 @@ import {
 import { WhatsAppGeminiChatbot } from './WhatsAppGeminiChatbot';
 import { BrandLoyaltyConfigModule } from './BrandLoyaltyConfigModule';
 import { IntegrationCentre } from './IntegrationCentre';
-import { BackupRestorePreview } from '../services/backupRecoveryService';
+import { BackupRestorePreview, legacyWorkspaceRecoveryAllowed, LEGACY_RECOVERY_BLOCKED } from '../services/backupRecoveryService';
 import { getApiAuthHeaders } from '../lib/apiClient';
 import { DocumentScannerButton } from './DocumentScannerModal';
 
@@ -1486,16 +1486,27 @@ export const BackupSelfHealingAdminModule: React.FC<{
   const canIntegrate = sessionUser ? canConfigureWhatsApp(sessionUser.role) : false;
 
   if (mode === 'backup_recovery') {
+    if (!legacyWorkspaceRecoveryAllowed(import.meta.env.PROD, import.meta.env.VITE_POS_SHARED_REHEARSAL === 'true')) {
+      return (
+        <div className="space-y-4">
+          <h1 className="text-xl font-bold">Backup &amp; Recovery</h1>
+          <div role="status" className="p-4 rounded-xl border border-amber-300 text-sm">
+            {LEGACY_RECOVERY_BLOCKED}
+            <p className="mt-2">Full database backup and restore have not been verified. Do not clear browser storage or offline queues.</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold flex items-center gap-2">
               <HardDrive className="w-5 h-5 text-[#1E4D3B]" />
-              Independent Encrypted Backup &amp; Disaster Recovery
+              Development-only Workspace Snapshot
             </h1>
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">
-              Pre-upgrade recovery guard · Checksummed JSON snapshots · Non-destructive restore preview
+              Legacy local JSON · Not an encrypted or authoritative database backup
             </p>
           </div>
           <button
@@ -1503,7 +1514,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
             disabled={!canRestore}
             onClick={() => {
               const snap = createBackupSnapshotNow('Manual Enterprise Recovery Checkpoint');
-              setBackupNotice(`Created verified snapshot ${snap.backupId} (checksum: ${snap.checksum})`);
+              setBackupNotice(`Created local development snapshot ${snap.backupId} (checksum: ${snap.checksum})`);
             }}
             className="px-4 py-2 rounded-lg bg-[#6B1D2F] text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
           >
@@ -1515,7 +1526,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
           <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs flex items-center gap-2">
             <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
             <span>
-              Read-Only Auditor Access: You can inspect checksums, preview snapshot deltas, and export recovery archives. Only Owner, Admin, or Super Admin can execute a restore.
+              Read-only development auditor: preview snapshot counts only. Export and restore require administrator access.
             </span>
           </div>
         )}
@@ -1580,7 +1591,9 @@ export const BackupSelfHealingAdminModule: React.FC<{
                   </button>
                   <button
                     type="button"
+                    disabled={!canRestore}
                     onClick={() => {
+                      if (!canRestore) return;
                       const json = JSON.stringify(snap, null, 2);
                       const blob = new Blob([json], { type: 'application/json' });
                       const url = URL.createObjectURL(blob);
@@ -1592,7 +1605,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
                     }}
                     className="px-3 py-1.5 rounded bg-[#1E4D3B] text-white font-semibold"
                   >
-                    Download JSON
+                    Download plaintext dev JSON
                   </button>
                 </div>
               </div>
@@ -1638,7 +1651,7 @@ export const BackupSelfHealingAdminModule: React.FC<{
                   const res = applyApprovedBackupRestore(restorePreview.snapshot.backupId);
                   setBackupNotice(
                     res.ok
-                      ? 'Approved snapshot restored cleanly (Products, Ingredients, Recipes, FIFO Batches, Customers) while preserving live POS sales.'
+                      ? 'Development catalog restore applied. This is not a database or FIFO recovery.'
                       : `Error: ${res.error}`
                   );
                   setRestorePreview(null);

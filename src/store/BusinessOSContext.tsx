@@ -195,6 +195,8 @@ import {
   buildRestorePreview,
   createWorkspaceBackupSnapshot,
   loadSavedBackupSnapshots,
+  legacyWorkspaceRecoveryAllowed,
+  LEGACY_RECOVERY_BLOCKED,
   persistBackupSnapshot,
   savePreUpgradeBackupIfMissing,
 } from '../services/backupRecoveryService';
@@ -698,6 +700,7 @@ const BusinessOSContext = createContext<BusinessOSContextValue | null>(null);
 
 const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
 const verifiedSessionOnly=import.meta.env.PROD||sharedRehearsal;
+const legacyRecoveryAllowed=legacyWorkspaceRecoveryAllowed(import.meta.env.PROD, sharedRehearsal);
 
 export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -1286,12 +1289,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const [dailyChecklists, setDailyChecklists] = useState<DailyOperationalChecklist[]>([]);
 
   const [backupSnapshots, setBackupSnapshots] = useState<WorkspaceBackupSnapshot[]>(() =>
-    loadSavedBackupSnapshots()
+    legacyRecoveryAllowed ? loadSavedBackupSnapshots() : []
   );
 
-  // Create automatic pre-upgrade recovery snapshot once on first mount
+  // Legacy snapshots are confined to isolated development; do not read or write them in production.
   useEffect(() => {
-    if(sharedRehearsal)return;
+    if(!legacyRecoveryAllowed)return;
     const preSnap = savePreUpgradeBackupIfMissing(
       {
         branches,
@@ -1303,7 +1306,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         journalEntries,
         customers,
         employees,
-        ecosystemProjects: [intelligenceConnection],
+        ecosystemProjects: [], // Connection credentials are never part of a browser recovery snapshot.
       },
       'system'
     );
@@ -1884,6 +1887,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const applyInventoryMigration: BusinessOSContextValue['applyInventoryMigration'] = async (
     options
   ) => {
+    if (!legacyRecoveryAllowed) return { ok: false, error: LEGACY_RECOVERY_BLOCKED };
     if (!sessionUser || !canManageWastageAndStock(sessionUser.role)) {
       return { ok: false, error: 'Unauthorized: requires Admin or Inventory Manager privileges.' };
     }
@@ -1899,7 +1903,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         customers,
         employees,
         branches,
-        ecosystemProjects: [intelligenceConnection],
+        ecosystemProjects: [],
         actorUid: sessionUser.uid,
         confirmMarkExpiredBatches: Boolean(options?.confirmMarkExpiredBatches),
       });
@@ -6015,6 +6019,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const createBackupSnapshotNow = (notes?: string): WorkspaceBackupSnapshot => {
+    if (!legacyRecoveryAllowed || !sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
+      throw new Error(LEGACY_RECOVERY_BLOCKED);
+    }
     const snap = createWorkspaceBackupSnapshot({
       label: notes || 'Manual Enterprise Backup Snapshot',
       createdByUid: sessionUser?.uid || 'admin',
@@ -6028,7 +6035,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         journalEntries,
         customers,
         employees,
-        ecosystemProjects: [intelligenceConnection],
+        ecosystemProjects: [],
       },
       encrypted: false,
     });
@@ -6039,6 +6046,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const previewRestoreFromSnapshot = (snapshotId: string): BackupRestorePreview | null => {
+    if (!legacyRecoveryAllowed || !sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN', 'AUDITOR'].includes(sessionUser.role)) return null;
     const snap = backupSnapshots.find((s) => s.backupId === snapshotId);
     if (!snap) return null;
     return buildRestorePreview({
@@ -6053,7 +6061,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         journalEntries,
         customers,
         employees,
-        ecosystemProjects: [intelligenceConnection],
+        ecosystemProjects: [],
       },
     });
   };
@@ -6061,6 +6069,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const applyApprovedBackupRestore: BusinessOSContextValue['applyApprovedBackupRestore'] = (
     snapshotId
   ) => {
+    if (!legacyRecoveryAllowed) return { ok: false, error: LEGACY_RECOVERY_BLOCKED };
     if (!sessionUser || !['SUPER_ADMIN', 'OWNER', 'ADMIN'].includes(sessionUser.role)) {
       return { ok: false, error: 'Only Administrators may restore workspace backups.' };
     }
