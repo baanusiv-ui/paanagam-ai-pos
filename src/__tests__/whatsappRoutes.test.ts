@@ -145,12 +145,13 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     vi.stubEnv('META_APP_SECRET', 'synthetic-secret');
     const real = globalThis.fetch;
     let accepted = true;
+    let providerAppId = '1003';
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
       const parsed = new URL(String(url));
       if (parsed.hostname !== 'graph.facebook.com') return real(url, options);
       expect(options?.method).toBeUndefined();
       return Response.json(parsed.pathname.endsWith('/debug_token')
-        ? { data: { app_id: '1003', is_valid: accepted, scopes: ['whatsapp_business_management','whatsapp_business_messaging'] } }
+        ? { data: { app_id: providerAppId, is_valid: accepted, scopes: ['whatsapp_business_management','whatsapp_business_messaging'] } }
         : { data: [{ id: '1001', display_phone_number: serverWhatsAppState.displayNumber, verified_name: serverWhatsAppState.displayName }] });
     });
     try {
@@ -158,6 +159,10 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       expect((await fetch(reconnect, { method: 'POST', headers })).status).toBe(200);
       const state = await (await fetch(baseUrl + path, { headers })).json();
       expect(state).toMatchObject({ routingChannel: 'META_CLOUD_API', tokenStatus: 'VALID', readPermissionReady: true });
+      providerAppId = '9999';
+      expect((await fetch(reconnect, { method: 'POST', headers })).status).toBe(503);
+      expect(await (await fetch(baseUrl + path, { headers })).json()).toMatchObject({ sendPermissionReady: false });
+      providerAppId = '1003';
       accepted = false;
       expect((await fetch(reconnect, { method: 'POST', headers })).status).toBe(503);
       expect(await (await fetch(baseUrl + path, { headers })).json()).toMatchObject({ sendPermissionReady: false });

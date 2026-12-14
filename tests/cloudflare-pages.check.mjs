@@ -1,6 +1,7 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../deploy/cloudflare/worker.mjs';
+import originGateway from '../deploy/cloudflare/origin-gateway.mjs';
 
 const env = {
   POS_PROXY_ENABLED: '1',
@@ -57,4 +58,119 @@ test('preview app shell has security headers and must revalidate', async () => {
   assert.match(response.headers.get('Content-Security-Policy'), /connect-src 'self'/);
   assert.equal(response.headers.get('X-Frame-Options'), 'DENY');
   assert.equal(response.headers.get('Cache-Control'), 'no-cache');
+});
+
+test('Meta webhook GET forwards challenge unchanged and never caches', async () => {
+  const query = '?hub.mode=subscribe&hub.verify_token=synthetic%2Btoken&hub.challenge=123456';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.pathname, '/api/webhooks/whatsapp');
+    assert.equal(url.search, query);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.redirect, 'manual');
+    return new Response('123456', { status: 200 });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp' + query), env);
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '123456');
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('Meta webhook POST preserves raw bytes, signature and rejection', async () => {
+  const payload = new TextEncoder().encode('{ "entry": [], "object": "whatsapp_business_account" }\n');
+  const signature = 'sha256=' + 'a'.repeat(64);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.pathname, '/api/webhooks/whatsapp');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('x-hub-signature-256'), signature);
+    assert.deepEqual(new Uint8Array(await new Response(options.body).arrayBuffer()), payload);
+    return Response.json({ error: 'Invalid signature' }, { status: 401 });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp', {
+    method: 'POST', headers: {'x-hub-signature-256': signature, 'content-type': 'application/json'}, body: payload,
+  }), env);
+  assert.equal(res.status, 401);
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('upstream redirects are not automatically followed and status is preserved', async () => {
+  let calls = 0;
+  globalThis.fetch = async (url, options) => {
+    calls++;
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, { status: 307, headers: { location: '/api/auth/session' } });
+  };
+  const res = await worker.fetch(new Request('https://pos.96degree.co.in/api/health'), env);
+  assert.equal(calls, 1);
+  assert.equal(res.status, 307);
+  assert.equal(res.headers.get('location'), '/api/auth/session');
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('origin gateway rejects unrelated hosts and redirects HTTP without contacting upstream', async () => {
+  globalThis.fetch = async () => assert.fail('unexpected upstream access');
+  const invalid = await originGateway.fetch(new Request('https://other.invalid/api/health'));
+  assert.equal(invalid.status, 404);
+  const redirect = await originGateway.fetch(new Request('http://pos.96degree.co.in/api/health?x=1'));
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('location'), 'https://pos.96degree.co.in/api/health?x=1');
+});
+
+test('origin gateway preserves signed bytes and authorization, strips spoofed headers and disables cache', async () => {
+  const raw = '{ "entry": [] }\n';
+  const signature = 'sha256=' + 'a'.repeat(64);
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.href, 'https://paanagampos-1000670241728.asia-southeast1.run.app/api/webhooks/whatsapp?x=1&x=2');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.get('x-hub-signature-256'), signature);
+    assert.equal(options.headers.get('authorization'), 'Bearer synthetic');
+    assert.equal(options.headers.get('x-forwarded-host'), 'pos.96degree.co.in');
+    assert.equal(options.headers.get('x-forwarded-proto'), 'https');
+    for (const k of ['connection','x-hop','forwarded','x-forwarded-for']) assert.equal(options.headers.get(k), null);
+    assert.equal(await new Response(options.body).text(), raw);
+    assert.equal(options.redirect, 'manual');
+    assert.equal(options.cache, 'no-store');
+    return new Response('rejected', { status: 401, headers: { 'Cache-Control': 'public', Connection: 'x-hop', 'x-hop': 'remove' } });
+  };
+  const res = await originGateway.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp?x=1&x=2', {
+    method: 'POST', body: raw, headers: { 'x-hub-signature-256': signature, Authorization: 'Bearer synthetic', Connection: 'x-hop', 'x-hop': 'remove', Forwarded: 'host=spoof.invalid', 'X-Forwarded-For': '192.0.2.1' }
+  }));
+  assert.equal(res.status, 401);
+  assert.equal(await res.text(), 'rejected');
+  assert.equal(res.headers.get('x-hop'), null);
+  for (const k of ['cache-control','cdn-cache-control','cloudflare-cdn-cache-control']) assert.match(res.headers.get(k), /no-store/);
+});
+
+test('origin gateway preserves verification query and exact challenge', async () => {
+  const query = '?hub.mode=subscribe&hub.verify_token=synthetic%2Btoken&hub.challenge=123456';
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url.pathname, '/api/webhooks/whatsapp');
+    assert.equal(url.search, query);
+    assert.equal(options.method, 'GET');
+    assert.equal(options.body, null);
+    return new Response('123456');
+  };
+  const res = await originGateway.fetch(new Request('https://pos.96degree.co.in/api/webhooks/whatsapp' + query));
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '123456');
+  assert.match(res.headers.get('cache-control'), /no-store/);
+});
+
+test('origin gateway rewrites only origin redirects and handles upstream failure', async () => {
+  for (const [location, expected] of [
+    ['https://paanagampos-1000670241728.asia-southeast1.run.app/login?x=1', 'https://pos.96degree.co.in/login?x=1'],
+    ['/login', '/login'],
+    ['https://example.invalid/login', 'https://example.invalid/login']
+  ]) {
+    globalThis.fetch = async (_url, options) => {
+      assert.equal(options.redirect, 'manual');
+      return new Response(null, { status: 307, headers: { Location: location } });
+    };
+    const res = await originGateway.fetch(new Request('https://pos.96degree.co.in/api/health'));
+    assert.equal(res.status, 307);
+    assert.equal(res.headers.get('location'), expected);
+  }
+  globalThis.fetch = async () => { throw new Error('synthetic upstream failure'); };
+  const failed = await originGateway.fetch(new Request('https://pos.96degree.co.in/api/health'));
+  assert.equal(failed.status, 502);
+  assert.match(failed.headers.get('cache-control'), /no-store/);
 });

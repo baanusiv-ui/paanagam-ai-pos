@@ -173,7 +173,7 @@ const serverWhatsAppState = {
   displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 94887 13616',
   wabaId: process.env.WHATSAPP_WABA_ID || '1153607770460877',
   phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID || '1538899789298059',
-  metaAppId: process.env.META_APP_ID || '1141437475556104',
+  metaAppId: process.env.META_APP_ID || '2778182889262054',
   businessPortfolioId: process.env.META_BUSINESS_PORTFOLIO_ID || '1220162205109484',
   selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
   lastHealthCheckAt: null as string | null,
@@ -606,7 +606,7 @@ function validateSafeHttpsUrl(rawUrl: string): { ok: boolean; normalized?: strin
   }
 }
 
-const PRODUCTION_POS_META_SENDER = { phoneId: '1538899789298059', wabaId: '1153607770460877' };
+const PRODUCTION_POS_META_SENDER = { phoneId: '1538899789298059', wabaId: '1153607770460877', appId: '2778182889262054' };
 
 function getConfiguredPosMetaSender() {
   const phoneId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
@@ -629,7 +629,8 @@ function getPosMetaManagementCredentials() {
   const credentials = getPosMetaCredentials();
   const appId = process.env.META_APP_ID?.trim();
   const secret = process.env.META_APP_SECRET?.trim();
-  return credentials && appId && /^\d+$/.test(appId) && secret
+  return credentials && appId && /^\d+$/.test(appId) && secret &&
+    (!IS_PRODUCTION || appId === PRODUCTION_POS_META_SENDER.appId)
     ? { ...credentials, appId, secret }
     : null;
 }
