@@ -279,7 +279,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     const body = JSON.stringify({ entry: [{ id: '1002', changes: [{ field: 'messages', value: {
       metadata: { phone_number_id: '1001' },
       statuses: [{ id: 'wamid.synthetic', status: 'delivered', biz_opaque_callback_data: id }],
-      messages: [{ id: 'wamid.inbound', from: '919999999999', type: 'text', text: { body: 'Synthetic inbound' } }],
+      messages: [{ id: 'wamid.inbound', from: '919999999999', type: 'text', timestamp:'1760000000', text: { body: 'Synthetic inbound' } }],
     } }] }] });
     const sign = (value: string) => 'sha256=' + createHmac('sha256', value).update(body).digest('hex');
     const callback = (signature: string) => fetch(baseUrl + '/api/webhooks/whatsapp', {
@@ -291,7 +291,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       expect(save).not.toHaveBeenCalled();
       expect((await callback(sign('synthetic-webhook-secret'))).status).toBe(200);
       expect(reconcile).toHaveBeenCalledWith('wamid.synthetic', 'DELIVERED', id);
-      expect(save).toHaveBeenCalledWith(expect.objectContaining({ providerMessageId: 'wamid.inbound', text: 'Synthetic inbound' }));
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ providerMessageId: 'wamid.inbound', text: 'Synthetic inbound', wabaId:'1002',phoneNumberId:'1001',providerTimestampSeconds:'1760000000' }));
     } finally {
       reconcile.mockRestore();
       save.mockRestore();

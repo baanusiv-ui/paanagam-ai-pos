@@ -1687,7 +1687,16 @@ async function uploadPosReceiptPdf(record: DurableWhatsAppOutboxRecord, credenti
 async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
   if (posWhatsAppTransport(process.env) === 'COMPOSIO') {
     const config = getPosComposioConfig(process.env);
-    return config ? dispatchPosComposioReceipt(record,config) : {ok:false,statusCode:503,errorMessage:'Dedicated POS Composio credentials are unavailable.'};
+    const sender = getConfiguredPosMetaSender();
+    if (!config || !sender || !firestoreOutboxRepo) return {ok:false,statusCode:503,errorMessage:'Dedicated POS Composio credentials or durable inbound evidence are unavailable.'};
+    try {
+      if (!await firestoreOutboxRepo.hasRecentInboundForSender(record.recipientPhone,sender.wabaId,sender.phoneId)) {
+        return {ok:false,statusCode:422,errorMessage:'No verified recent inbound message for this POS sender. An approved utility template is required outside the service window.'};
+      }
+    } catch {
+      return {ok:false,statusCode:503,errorMessage:'Unable to verify POS customer service window; no send attempted.'};
+    }
+    return dispatchPosComposioReceipt(record,config);
   }
   const credentials = getPosMetaCredentials();
   if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
@@ -3983,7 +3992,7 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
       const value = change.value as {
         metadata?: { phone_number_id?: string };
         statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[];
-        messages?: { id?: unknown; from?: unknown; type?: unknown; text?: { body?: unknown } }[];
+        messages?: { id?: unknown; from?: unknown; type?: unknown; timestamp?: unknown; text?: { body?: unknown } }[];
       } | undefined;
       if (value?.metadata?.phone_number_id !== sender.phoneId) continue;
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
@@ -3995,6 +4004,9 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
             providerMessageId: message.id,
             senderPhone: message.from,
             type: message.type,
+            wabaId: sender.wabaId,
+            phoneNumberId: sender.phoneId,
+            ...(typeof message.timestamp === 'string' ? {providerTimestampSeconds:message.timestamp.slice(0,32)} : {}),
             ...(message.type === 'text' && typeof message.text?.body === 'string'
               ? { text: message.text.body.slice(0, 4096) } : {}),
             receivedAt: new Date().toISOString(),

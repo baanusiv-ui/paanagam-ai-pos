@@ -55,6 +55,7 @@ service cloud.firestore {
         !exists(/databases/$(database)/documents/posInventory/$(branchId));
     }
 
+    match /pos_whatsapp_windows/{path=**} { allow read, write: if false; }
     match /catalogueRecoveryApprovals/{path=**} { allow read, write: if false; }
     match /posInventory/{path=**} { allow read, write: if false; }
     match /posProcurement/{path=**} { allow read, write: if false; }
