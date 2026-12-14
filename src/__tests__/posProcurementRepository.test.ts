@@ -1,10 +1,27 @@
 import {describe,it,expect} from 'vitest';
-import {applyProcurementCommand,authorizeProcurement,PosProcurementRepository} from '../services/posProcurementRepository';
+import {applyProcurementCommand,authorizeProcurement,PosProcurementRepository,retryClosedProcurementEmulatorTransaction,ProcurementError} from '../services/posProcurementRepository';
 import {createFirestoreOutboxClient} from '../services/firestoreWhatsAppOutbox';
 import type {Ingredient} from '../types/domain';
 const buyer={uid:'buyer',role:'PURCHASE_MANAGER' as const,branchId:'b'},manager={uid:'manager',role:'BRANCH_MANAGER' as const,branchId:'b'};
 const input={name:'Test supplier',phone:'',gstin:'',creditDays:0,category:'',contactPerson:''},now='2026-12-10T00:00:00Z';
 const ing:Ingredient={id:'i',name:'Milk',tamilName:'',unit:'ml',category:'dairy',perishable:false,reorderLevel:1,safetyStock:1};
+describe('Closed emulator transaction recovery',()=>{
+ const env={NODE_ENV:'test',FIRESTORE_EMULATOR_HOST:'127.0.0.1:8080'};
+ const closed=()=>Object.assign(new Error('3 INVALID_ARGUMENT: Transaction is invalid or closed.'),{code:3});
+ it('retries the entire operation and preserves the original result',async()=>{
+  let attempts=0;
+  const result=await retryClosedProcurementEmulatorTransaction(async()=>{if(++attempts===1)throw closed();return {deduplicated:true};},env);
+  expect(attempts).toBe(2);expect(result).toEqual({deduplicated:true});
+ });
+ it('bounds retries and never retries validation, other errors or production failures',async()=>{
+  let attempts=0;
+  await expect(retryClosedProcurementEmulatorTransaction(async()=>{attempts++;throw closed();},env)).rejects.toThrow('Transaction is invalid or closed.');
+  expect(attempts).toBe(3);
+  for(const [error,target] of [[new ProcurementError(409,'Conflict'),env],[Object.assign(new Error('Invalid field'),{code:3}),env],[closed(),{...env,NODE_ENV:'production'}],[closed(),{...env,FIRESTORE_EMULATOR_HOST:'remote.example:8080'}]] as const){
+   attempts=0;await expect(retryClosedProcurementEmulatorTransaction(async()=>{attempts++;throw error;},target)).rejects.toBe(error);expect(attempts).toBe(1);
+  }
+ });
+});
 describe('Shared procurement command validation',()=>{
  it('rejects stale membership, inactive outlet and cashier access',()=>{
   expect(()=>authorizeProcurement({...buyer,active:true},buyer,{active:true})).not.toThrow();
