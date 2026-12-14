@@ -1,9 +1,9 @@
 import type { App } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { isDeepStrictEqual } from 'node:util';
 import type { Ingredient, Product, Recipe } from '../types/domain';
-import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './productCatalogue';
+import { fiveRecoveryPrices, validateFiveProductRecoveryPreview, validateProductCatalogue } from './productCatalogue';
 import { convertUnitQty, parseUnitOfMeasure } from '../engines/unitConversionEngine';
 import { validateStockedRecipeLine } from '../engines/sharedSemiFinishedStock';
 
@@ -95,15 +95,43 @@ export class CatalogueRecoveryError extends Error {
 
 export class PosCatalogueRecoveryRepository {
  constructor(private db:Firestore){}
- async createInactiveBatch(actor:Owner,input:{products:unknown;recipes:unknown},options:{preview?:boolean}={}){
+ private async verifyOwner(tx:Transaction,actor:Owner){
   if(!validId(actor.uid)||actor.role!=='OWNER'||actor.branchId!==branchId)throw new CatalogueRecoveryError(403,'Outlet owner required.');
+  const owner=await tx.get(this.db.collection('users').doc(actor.uid));
+  const branch=await tx.get(this.db.collection('branches').doc(branchId));
+  const admin=await tx.get(this.db.collection('admins').doc(actor.uid));
+  const profile=owner.data();
+  if(!profile||profile.uid!==actor.uid||profile.role!=='OWNER'||profile.active!==true||profile.branchId!==branchId||branch.data()?.active!==true||!admin.exists)throw new CatalogueRecoveryError(403,'Owner authorization changed.');
+ }
+ async readStoredBatch(actor:Owner){
   const db=this.db;
   return db.runTransaction(async tx=>{
-   const owner=await tx.get(db.collection('users').doc(actor.uid));
-   const branch=await tx.get(db.collection('branches').doc(branchId));
-   const admin=await tx.get(db.collection('admins').doc(actor.uid));
-   const profile=owner.data();
-   if(!profile||profile.uid!==actor.uid||profile.role!=='OWNER'||profile.active!==true||profile.branchId!==branchId||branch.data()?.active!==true||!admin.exists)throw new CatalogueRecoveryError(403,'Owner authorization changed.');
+   await this.verifyOwner(tx,actor);
+   const snapshot=await tx.get(db.collection('products').where('name','in',Object.keys(fiveRecoveryPrices)).limit(6));
+   if(snapshot.empty)return {status:'EMPTY' as const,rows:[]};
+   const products=validateProductCatalogue(snapshot.docs.map(doc=>({id:doc.id,data:doc.data()})));
+   if(products.length!==5||new Set(products.map(p=>p.name)).size!==5||
+      new Set(products.map(p=>p.recipeId)).size!==5||
+      products.some(p=>p.pricePaise!==fiveRecoveryPrices[p.name]||!validId(p.recipeId)))
+    throw new CatalogueRecoveryError(409,'Stored recovery rows conflict with the five-product master.');
+   const recipes=await tx.getAll(...products.map(p=>db.collection('bomRecipes').doc(p.recipeId!)));
+   const rows=products.map((product,index)=>{
+    const recipe=recipes[index].data();
+    if(!recipe||recipe.id!==product.recipeId||recipe.productId!==product.id||
+       recipe.targetType!=='FINISHED_PRODUCT'||!Array.isArray(recipe.ingredients)||!recipe.ingredients.length||
+       !Number.isSafeInteger(recipe.version)||recipe.version<1||typeof recipe.approved!=='boolean')
+     throw new CatalogueRecoveryError(409,'A stored product is missing its complete BOM.');
+    return {id:product.id,name:product.name,pricePaise:product.pricePaise,available:product.available,
+     recipeId:product.recipeId,recipeVersion:recipe.version as number,approved:recipe.approved as boolean,
+     ingredientLineCount:recipe.ingredients.length};
+   });
+   return {status:'STORED' as const,rows};
+  },{readOnly:true});
+ }
+ async createInactiveBatch(actor:Owner,input:{products:unknown;recipes:unknown},options:{preview?:boolean}={}){
+  const db=this.db;
+  return db.runTransaction(async tx=>{
+   await this.verifyOwner(tx,actor);
    const existing=await tx.get(db.collection('products').limit(501));
    const existingRecipes=await tx.get(db.collection('bomRecipes').limit(501));
    const master=await tx.get(db.collection('ingredients').limit(501));

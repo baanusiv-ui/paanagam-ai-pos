@@ -23,4 +23,6 @@ In the production recipe workspace, the Valayapatty owner can select a reviewed 
 
 The import creates five inactive products and five unapproved complete BOMs in one transaction in the named database. A repeated request with the exact stored records acknowledges the earlier import. A conflicting product ID, name, SKU, barcode or recipe association rejects the transaction. Product and recipe IDs remain as supplied. Ingredient records, stock, invoice history, tax configuration and product activation are outside this workflow.
 
+The owner workspace reloads stored product IDs, prices, recipe IDs, recipe versions and ingredient line counts from the named database. It reports conflicting or partial stored data instead of substituting a local draft. The stored summary does not establish stock availability or recipe approval.
+
 The runtime import setting is `POS_ENABLE_INACTIVE_CATALOGUE_IMPORT` and defaults to disabled. Before enabling it for an authorized write, coordinate with the Firebase administrator to verify deployed rule parity, including protection against a legacy header-only write replacing a complete BOM. Provide the reviewed workbook-derived payload and verify a ready backup and isolated restore. Activation still requires approved recipes, reconciled stock and release acceptance.

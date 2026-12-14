@@ -46,6 +46,9 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    await db.collection('admins').doc(owner.uid).set({active:true});
    await db.collection('ingredients').doc(ingredient.id).set(ingredient);
    const repo=new PosRecoveryRehearsalRepository(app);
+   const recovery=new PosCatalogueRecoveryRepository(db);
+   await expect(recovery.readStoredBatch(owner)).resolves.toEqual({status:'EMPTY',rows:[]});
+   await expect(recovery.readStoredBatch({...owner,role:'CASHIER'})).rejects.toMatchObject({status:403});
    await expect(repo.createInactiveBatch({...owner,role:'CASHIER'},{products,recipes})).rejects.toThrow();
    await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],ingredients:[]},...recipes.slice(1)]})).rejects.toThrow();
    await expect(new PosCatalogueRecoveryRepository(db).createInactiveBatch(owner,{products,recipes},{preview:true})).resolves.toMatchObject({recipeCount:5});
@@ -58,6 +61,16 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    const readback=await db.collection('bomRecipes').get();
    expect(readback.size).toBe(5);
    for(const d of readback.docs)expect(d.data()).toEqual(recipes.find(r=>r.id===d.id));
+   const restarted=initializeApp({projectId:app.options.projectId},'recovery-restart-'+suffix);
+   try {
+    const stored=await new PosCatalogueRecoveryRepository(getFirestore(restarted)).readStoredBatch(owner);
+    expect(stored.status).toBe('STORED');
+    expect(stored.rows).toHaveLength(5);
+    expect(stored.rows).toEqual(expect.arrayContaining(products.map(product=>({
+     id:product.id,name:product.name,pricePaise:product.pricePaise,available:false,recipeId:product.recipeId,
+     recipeVersion:1,approved:false,ingredientLineCount:1,
+    }))));
+   } finally { await deleteApp(restarted); }
    await expect(new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})).resolves.toMatchObject({alreadyImported:true});
    await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],yieldPortions:2},...recipes.slice(1)]})).rejects.toMatchObject({status:409});
    expect((await db.collection('posInventory').doc(branchId).collection('lots').get()).empty).toBe(true);

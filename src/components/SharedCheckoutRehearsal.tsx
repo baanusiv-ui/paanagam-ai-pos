@@ -16,13 +16,23 @@ import {loadRehearsalContext,rehearsalTransport,sendRehearsalCheckout} from '../
 const store=new IndexedDbCheckoutStore();
 export const SharedCheckoutRehearsal:React.FC=()=>{
  const {sessionUser,selectedBranchId}=useBusinessOS(),branch=sessionUser?effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId):'';
- const [context,setContext]=useState<{scope:OfflineScope;products:Product[]}|null>(null),[cart,setCart]=useState<Record<string,number>>({}),[mode,setMode]=useState<'DINE_IN'|'TAKEAWAY'>('DINE_IN'),[tender,setTender]=useState<'CASH'|'UPI'|'CARD'>('CASH'),[message,setMessage]=useState(''),[pending,setPending]=useState<{txId:string;createdAt:string;locallyAcknowledged:boolean}[]>([]),[busy,setBusy]=useState(false),[storageReady,setStorageReady]=useState(false);
+ const uid=sessionUser?.branchId===branch?sessionUser?.uid:undefined;
+ return <SharedCheckoutWorkspace key={JSON.stringify([uid,branch])} uid={uid} branch={branch}/>;
+};
+const SharedCheckoutWorkspace:React.FC<{uid?:string;branch:string}>=({uid,branch})=>{
+ const [context,setContext]=useState<{scope:OfflineScope;products:Product[]}|null>(null),[cart,setCart]=useState<Record<string,number>>({}),[mode,setMode]=useState<'DINE_IN'|'TAKEAWAY'>('DINE_IN'),[tender,setTender]=useState<'CASH'|'UPI'|'CARD'>('CASH'),[message,setMessage]=useState(''),[pending,setPending]=useState<Awaited<ReturnType<IndexedDbCheckoutStore['listForActor']>>>([]),[busy,setBusy]=useState(false),[storageReady,setStorageReady]=useState(false);
  const [reviews,setReviews]=useState<ReviewSummary[]>([]),[selectedReview,setSelectedReview]=useState(''),[discount,setDiscount]=useState(''),[reason,setReason]=useState(''),[adjustmentKind,setAdjustmentKind]=useState<'FIXED'|'COMPLIMENTARY'>('FIXED');
+ const [refresh,setRefresh]=useState(0);
  const lock=useRef(false);
- const refreshReviews=async()=>{const rows=await readReviews(branch);setReviews(rows.filter(r=>r.requesterUid===sessionUser?.uid));};
- const reload=async(scope:OfflineScope)=>{setStorageReady(false);const list=await store.list(scope);setPending(list);setStorageReady(true);};
- useEffect(()=>{let alive=true;setContext(null);setStorageReady(false);setCart({});setPending([]);setReviews([]);setSelectedReview('');if(!sessionUser||!branch||branch!==sessionUser.branchId)return;
- loadRehearsalContext(branch).then(async c=>{if(c.scope.uid!==sessionUser.uid)throw Error('Session identity differs from server.');const rows=await store.list(c.scope);if(alive){setContext(c);setPending(rows);setStorageReady(true);}}).catch(e=>{if(alive)setMessage(String(e));});return()=>{alive=false;};},[branch,sessionUser?.uid]);
+ const refreshReviews=async()=>{const rows=await readReviews(branch);setReviews(rows.filter(r=>r.requesterUid===uid));};
+ const reload=async(scope:Pick<OfflineScope,'uid'|'branchId'>)=>{setStorageReady(false);const list=await store.listForActor(scope);setPending(list);setStorageReady(true);};
+ useEffect(()=>{let alive=true;if(!uid||!branch)return;
+ const actor={uid,branchId:branch};
+ store.listForActor(actor).then(rows=>{if(alive){setPending(rows);setStorageReady(true);}}).catch(e=>{if(alive)setMessage(String(e));});
+ const refreshContext=()=>loadRehearsalContext(branch).then(c=>{if(c.scope.uid!==actor.uid)throw Error('Session identity differs from server.');if(alive)setContext(c);}).catch(()=>{if(alive)setContext(null);});
+ void refreshContext();
+ window.addEventListener('online',refreshContext);
+ return()=>{alive=false;window.removeEventListener('online',refreshContext);};},[branch,uid,refresh]);
  const lines=context?.products.filter(p=>(cart[p.id]??0)>0).map(product=>({product,qty:cart[product.id],selectedModifiers:[],orderType:mode}))??[];
  const totals=calculatePosTotals(lines),unresolved=pending.some(p=>!p.locallyAcknowledged);
  const approved=reviews.find(r=>r.id===selectedReview&&r.status==='APPROVED'&&r.adjustment.kind==='FIXED'&&r.cart.shiftId===context?.scope.shiftId);
@@ -61,14 +71,16 @@ export const SharedCheckoutRehearsal:React.FC=()=>{
    setMessage('Emulator acknowledged bill '+ack.billNumber+'. No live receipt or payment sent.');
   }catch(e){setMessage(String(e)+' — reconcile the original pending transaction.');try{await reload(context.scope);}catch{setStorageReady(false);}}finally{lock.current=false;setBusy(false);}
  };
- const recover=async(txId:string,replay:boolean)=>{
-  if(!context||lock.current)return;lock.current=true;setBusy(true);
-  try{const r=await recoverOfflineCheckout(store,rehearsalTransport,txId,context.scope,replay);setMessage(r.status==='REVIEW_REQUIRED'?'No committed bill found. Confirm original tender and retry the original command only.':'Server acknowledged bill '+r.billNumber);await reload(context.scope);}catch(e){setMessage(String(e));}finally{lock.current=false;setBusy(false);}
+ const recover=async(txId:string,shiftId:string,replay:boolean)=>{
+  if(!uid||!branch||lock.current||(replay&&shiftId!==context?.scope.shiftId))return;
+  const scope={uid,branchId:branch,shiftId};
+  lock.current=true;setBusy(true);
+  try{const r=await recoverOfflineCheckout(store,rehearsalTransport,txId,scope,replay);setMessage(r.status==='REVIEW_REQUIRED'?(shiftId===context?.scope.shiftId?'No committed bill found. Confirm original tender and retry the original command only.':'No committed bill found for this shift. Keep the original record for review.'):'Server acknowledged bill '+r.billNumber);await reload(scope);}catch(e){setMessage(String(e));}finally{lock.current=false;setBusy(false);}
  };
  return <section className="space-y-4"><h1 className="text-xl font-bold">Shared checkout rehearsal</h1><p className="text-sm">Emulator only. No live payment, receipt, inventory or legacy checkout fallback. Requires a provisioned server-side staff shift.</p><p role="status" className="text-sm">{message}</p>
- {!context?<p>Backend checkout context unavailable. Sign in with verified staff and select the assigned outlet.</p>:<>
+ {uid&&<div className="border rounded p-3 space-y-2"><h2 className="font-semibold">Recovery records</h2>{pending.map(p=><div key={p.txId} className="border rounded p-2 text-xs space-y-1"><p className="break-words">{p.txId} · Shift {p.shiftId} · {p.locallyAcknowledged?'Local acknowledgement (verify on server)':'Pending'}</p><button disabled={busy} className="border rounded p-1 mr-2" onClick={()=>recover(p.txId,p.shiftId,false)}>Reconcile</button>{!p.locallyAcknowledged&&p.shiftId===context?.scope.shiftId&&<button disabled={busy} className="border rounded p-1" onClick={()=>{if(window.confirm('Confirm original tender was recorded; retry this same emulator transaction?'))void recover(p.txId,p.shiftId,true);}}>Retry original</button>}</div>)}{storageReady&&!pending.length&&<p className="text-xs">No stored intents for this outlet.</p>}</div>}
+ {!context?<p>Backend checkout context unavailable. Sign in with verified staff and select the assigned outlet. {uid&&<button type="button" className="underline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>Retry checkout context</button>}</p>:<>
  <p className="text-xs">Server shift: {context.scope.shiftId} · {context.scope.branchId}</p>
- <div className="border rounded p-3 space-y-2"><h2 className="font-semibold">Recovery records</h2>{pending.map(p=><div key={p.txId} className="border rounded p-2 text-xs space-y-1"><p>{p.txId} · {p.locallyAcknowledged?'Local acknowledgement (verify on server)':'Pending'}</p><button disabled={busy} className="border rounded p-1 mr-2" onClick={()=>recover(p.txId,false)}>Reconcile</button>{!p.locallyAcknowledged&&<button disabled={busy} className="border rounded p-1" onClick={()=>{if(window.confirm('Confirm original tender was recorded; retry this same emulator transaction?'))void recover(p.txId,true);}}>Retry original</button>}</div>)}{!pending.length&&<p className="text-xs">No stored intents for this shift.</p>}</div>
  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{context.products.map(p=><button key={p.id} disabled={busy||unresolved||!storageReady||!!selectedReview} className="border rounded p-3 text-left" onClick={()=>setCart(old=>({...old,[p.id]:Math.min(1000,(old[p.id]??0)+1)}))}><strong>{p.name}</strong><p className="text-xs">{p.tamilName}</p><p>{formatINR(p.pricePaise)}</p></button>)}</div>
  <div className="border rounded p-3 space-y-2">{lines.map(l=><div key={l.product.id} className="flex justify-between items-center"><span>{l.product.name} × {l.qty}</span><button disabled={busy||unresolved||!!selectedReview} className="border rounded px-2" onClick={()=>setCart(old=>({...old,[l.product.id]:Math.max(0,l.qty-1)}))}>−</button></div>)}
  <label className="block text-sm">Order type <select disabled={busy||!!selectedReview} className="border rounded p-1 bg-transparent" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="DINE_IN">Dine in</option><option value="TAKEAWAY">Takeaway</option></select></label>

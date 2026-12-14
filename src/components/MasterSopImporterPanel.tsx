@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -33,15 +33,45 @@ export const MasterSopImporterPanel: React.FC<{
 
 const CatalogueRecoveryPanel: React.FC = () => {
   const { sessionUser, selectedBranchId } = useBusinessOS();
+  if (!sessionUser?.isFirebaseUser || sessionUser.role !== 'OWNER' ||
+      sessionUser.branchId !== 'branch_valayapatty' || selectedBranchId !== 'branch_valayapatty') return null;
+  return <CatalogueRecoveryForm key={sessionUser.uid} />;
+};
+
+type StoredRecoveryRow = {
+  id:string; name:string; pricePaise:number; available:boolean; recipeId:string;
+  recipeVersion:number; approved:boolean; ingredientLineCount:number;
+};
+
+const CatalogueRecoveryForm: React.FC = () => {
   const [file, setFile] = useState<File>();
   const [previewedBatch, setPreviewedBatch] = useState('');
   const [canImport, setCanImport] = useState(false);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-
-  if (!sessionUser?.isFirebaseUser || sessionUser.role !== 'OWNER' ||
-      sessionUser.branchId !== 'branch_valayapatty' || selectedBranchId !== 'branch_valayapatty') return null;
+  const [rows,setRows] = useState<StoredRecoveryRow[] | null>(null);
+  const [readError,setReadError] = useState('');
+  const [refresh,setRefresh] = useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setReadError('');
+    setRows(null);
+    const load=async()=>{
+      try {
+        const response=await fetch('/api/pos/catalogue/recovery',{
+          headers:getApiAuthHeaders(),cache:'no-store',signal:controller.signal,
+        });
+        const result=await response.json();
+        if(!response.ok||!Array.isArray(result.rows))throw Error(result.error||'Stored catalogue evidence unavailable.');
+        if(!controller.signal.aborted)setRows(result.rows);
+      } catch(cause) {
+        if(!controller.signal.aborted)setReadError(cause instanceof Error?cause.message:'Stored catalogue evidence unavailable.');
+      }
+    };
+    void load();
+    return()=>controller.abort();
+  },[refresh]);
 
   const submit = async (action: 'preview' | 'import') => {
     if (pending || !file) return;
@@ -72,6 +102,7 @@ const CatalogueRecoveryPanel: React.FC = () => {
       } else {
         setCanImport(false);
         setMessage('Five inactive products and their BOMs are stored.');
+        setRefresh(current=>current+1);
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Catalogue recovery is unavailable.');
@@ -84,6 +115,15 @@ const CatalogueRecoveryPanel: React.FC = () => {
   return (
     <section className="rounded-xl bg-white dark:bg-[#1D1716] border border-[#6B1D2F]/30 p-4 space-y-3">
       <h3 className="font-semibold">Valayapatty catalogue recovery</h3>
+      {readError && <p role="alert">{readError} <button type="button" className="underline" onClick={()=>setRefresh(current=>current+1)}>Retry read</button></p>}
+      {!readError && !rows && <p role="status">Reading the stored catalogue…</p>}
+      {rows?.length === 0 && <p>No recovery products are stored.</p>}
+      {!!rows?.length && <ul className="list-disc pl-5 text-sm space-y-1">
+        {rows.map(row=><li key={row.id} className="break-words">
+          <strong>{row.name}</strong> · ₹{(row.pricePaise/100).toFixed(2)} · {row.available?'Available':'Inactive'} · {row.id}
+          <span className="block">Recipe {row.recipeId} v{row.recipeVersion} · {row.ingredientLineCount} ingredient lines · {row.approved?'Approved':'Draft'}</span>
+        </li>)}
+      </ul>}
       <label className="block text-sm">
         Recovery JSON with five inactive products and full BOMs
         <input className="block max-w-full mt-1" type="file" accept=".json,application/json" disabled={pending}

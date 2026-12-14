@@ -3702,6 +3702,27 @@ function catalogueRecoveryRepository() {
   return new PosCatalogueRecoveryRepository(db);
 }
 
+app.get('/api/pos/catalogue/recovery', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:read') || claims.role !== 'OWNER' || claims.branchId !== 'branch_valayapatty') {
+    res.status(403).json({error:'Verified outlet owner session required.'});
+    return;
+  }
+  try {
+    res.json(await catalogueRecoveryRepository().readStoredBatch({
+      uid:claims.sub,role:claims.role,branchId:claims.branchId,
+    }));
+  } catch (error) {
+    if (error instanceof CatalogueRecoveryError) {
+      res.status(error.status).json({error:error.message});
+      return;
+    }
+    res.status(503).json({error:'Stored catalogue evidence unavailable.'});
+  }
+});
+
 // A header match is not a billable recipe.
 app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req: Request, res: Response) => {
   res.setHeader('Cache-Control','private, no-store');
