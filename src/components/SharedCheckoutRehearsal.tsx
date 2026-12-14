@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {useBusinessOS} from '../store/BusinessOSContext';
 import {effectiveBranch} from '../utils/navigation';
-import {formatINR} from '../utils/formatters';
+import {formatINR,normalizeIndianPhone} from '../utils/formatters';
 import {readReviews,reviewCartMatches} from '../services/sharedBillingReviews';
 import type {ReviewSummary} from '../services/sharedBillingReviews';
 import {request} from '../services/sharedCheckoutTransport';
@@ -24,6 +24,7 @@ export const SharedCheckoutRehearsal:React.FC=()=>{
 const SharedCheckoutWorkspace:React.FC<{uid?:string;branch:string;canSetGst:boolean}>=({uid,branch,canSetGst})=>{
  const [context,setContext]=useState<RehearsalCheckoutContext|null>(null),[cart,setCart]=useState<Record<string,number>>({}),[mode,setMode]=useState<'DINE_IN'|'TAKEAWAY'>('DINE_IN'),[tender,setTender]=useState<'CASH'|'UPI'|'CARD'>('CASH'),[message,setMessage]=useState(''),[pending,setPending]=useState<Awaited<ReturnType<IndexedDbCheckoutStore['listForActor']>>>([]),[busy,setBusy]=useState(false),[storageReady,setStorageReady]=useState(false);
  const [reviewReference,setReviewReference]=useState(''),[reviewExpiry,setReviewExpiry]=useState('');
+ const [receiptPhone,setReceiptPhone]=useState(''),[receiptConsent,setReceiptConsent]=useState(false);
  const [reviews,setReviews]=useState<ReviewSummary[]>([]),[selectedReview,setSelectedReview]=useState(''),[discount,setDiscount]=useState(''),[reason,setReason]=useState(''),[adjustmentKind,setAdjustmentKind]=useState<'FIXED'|'COMPLIMENTARY'>('FIXED');
  const [refresh,setRefresh]=useState(0);
  const lock=useRef(false);
@@ -65,12 +66,14 @@ const SharedCheckoutWorkspace:React.FC<{uid?:string;branch:string;canSetGst:bool
   try{
    const draft=newCart(approved?.cart.txId??crypto.randomUUID());
    if(approved&&!reviewCartMatches(approved,draft))throw Error('Approved cart changed. Restore the exact approved cart.');
-   const input:CheckoutInput={...draft,...(approved?{adjustmentApprovalId:approved.id}:{}),payments:[{method:tender,amountPaise:payable}]};
+   const phone=receiptPhone.trim()?normalizeIndianPhone(receiptPhone):null;
+   if((phone||receiptConsent)&&(!phone?.valid||!receiptConsent))throw Error('Valid test mobile number and explicit receipt consent required, or leave both blank.');
+   const input:CheckoutInput={...draft,...(approved?{adjustmentApprovalId:approved.id}:{}),payments:[{method:tender,amountPaise:payable}],...(phone?.valid&&receiptConsent?{receiptContact:{phone:phone.e164,consent:true as const}}:{})};
    input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,context.products,context.gstRevision);
    const command:OfflineCheckoutCommand={version:1,scope:context.scope,input,createdAt:new Date().toISOString()};
    await store.put(command);
    // Keep the original intent before any network attempt. A lost response cannot create a new bill.
-   setCart({});setSelectedReview('');await reload(context.scope);
+   setCart({});setSelectedReview('');setReceiptPhone('');setReceiptConsent(false);await reload(context.scope);
    const ack=await sendRehearsalCheckout(command);await store.acknowledge(command,ack);await reload(context.scope);
    setMessage('Emulator acknowledged bill '+ack.billNumber+'. No live receipt or payment sent.');
   }catch(e){setMessage(String(e)+' — reconcile the original pending transaction.');try{await reload(context.scope);}catch{setStorageReady(false);}}finally{lock.current=false;setBusy(false);}
@@ -108,6 +111,7 @@ const SharedCheckoutWorkspace:React.FC<{uid?:string;branch:string;canSetGst:bool
  <div className="border rounded p-3 space-y-2">{lines.map(l=><div key={l.product.id} className="flex justify-between items-center"><span>{l.product.name} × {l.qty}</span><button disabled={busy||unresolved||!!selectedReview} className="border rounded px-2" onClick={()=>setCart(old=>({...old,[l.product.id]:Math.max(0,l.qty-1)}))}>−</button></div>)}
  <label className="block text-sm">Order type <select disabled={busy||!!selectedReview} className="border rounded p-1 bg-transparent" value={mode} onChange={e=>setMode(e.target.value as typeof mode)}><option value="DINE_IN">Dine in</option><option value="TAKEAWAY">Takeaway</option></select></label>
  <label className="block text-sm">Recorded tender <select disabled={busy} className="border rounded p-1 bg-transparent" value={tender} onChange={e=>setTender(e.target.value as typeof tender)}><option>CASH</option><option>UPI</option><option>CARD</option></select></label>
+ <fieldset disabled={busy} className="border rounded p-2 space-y-2"><legend className="text-sm font-semibold">Optional WhatsApp receipt (synthetic test only)</legend><label className="block text-sm">Test mobile number <input type="tel" autoComplete="off" maxLength={20} value={receiptPhone} onChange={e=>{setReceiptPhone(e.target.value);setReceiptConsent(false);}} className="border rounded p-1 w-full" /></label><label className="flex gap-2 text-sm"><input type="checkbox" checked={receiptConsent} onChange={e=>setReceiptConsent(e.target.checked)}/>Consent for this purchase receipt only (not marketing)</label><p className="text-xs">Use synthetic numbers only. The original intent is stored in the encrypted device recovery queue. No WhatsApp message is sent by this rehearsal.</p></fieldset>
  {!context.gstRevision&&<div className="border rounded p-2 space-y-2"><h2 className="font-semibold">Bill adjustments</h2><button disabled={busy} className="border rounded p-1" onClick={()=>refreshReviews().catch(e=>setMessage(String(e)))}>Refresh my approvals</button>
  {!selectedReview&&<><label>Adjustment <select value={adjustmentKind} onChange={e=>setAdjustmentKind(e.target.value as typeof adjustmentKind)}><option value="FIXED">Fixed rupee discount</option><option value="COMPLIMENTARY">Complimentary tax review</option></select></label>{adjustmentKind==='FIXED'&&<input aria-label="Discount rupees" type="number" min="0.01" step="0.01" value={discount} onChange={e=>setDiscount(e.target.value)} className="border rounded p-1 w-full"/>}<input aria-label="Adjustment reason" maxLength={500} placeholder="Reason (test data only)" value={reason} onChange={e=>setReason(e.target.value)} className="border rounded p-1 w-full"/><button disabled={busy||unresolved||!lines.length||!reason.trim()||(adjustmentKind==='FIXED'&&(!Number.isFinite(Number(discount))||Number(discount)<=0))} className="border rounded p-1" onClick={()=>submitReview()}>Request independent review</button></>}
  {reviews.map(r=><div className="text-xs border rounded p-1" key={r.id}>{r.adjustment.kind} · {r.status} · {r.quote.totalPaise===null?'Tax review required':formatINR(r.quote.totalPaise)} {r.status==='APPROVED'&&r.adjustment.kind==='FIXED'&&r.cart.shiftId===context.scope.shiftId&&<button disabled={busy||unresolved} className="underline" onClick={()=>selectApproved(r)}>Restore approved cart</button>}</div>)}

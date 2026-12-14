@@ -1,4 +1,5 @@
 import type {CheckoutInput} from '../engines/sharedCheckoutEngine';
+import {validateCheckoutReceiptContact} from '../engines/checkoutReceiptContact';
 export type OfflineScope={uid:string;branchId:string;shiftId:string};
 export type OfflineCheckoutCommand={version:1;scope:OfflineScope;input:CheckoutInput;createdAt:string};
 export type OfflineAck={status:'ACKNOWLEDGED';saleId:string;billNumber:string};
@@ -15,6 +16,7 @@ export interface CheckoutRecoveryTransport{
 const id=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 export function validateOfflineCommand(c:OfflineCheckoutCommand){
  if(!c||c.version!==1||!c.scope||!id(c.scope.uid)||!id(c.scope.branchId)||c.scope.branchId==='ALL'||!id(c.scope.shiftId)||!c.input||!id(c.input.txId)||c.input.shiftId!==c.scope.shiftId||!c.input.expectedQuoteFingerprint||typeof c.input.expectedQuoteFingerprint!=='string'||c.input.expectedQuoteFingerprint.length>32000||!Array.isArray(c.input.lines)||!c.input.lines.length||c.input.lines.length>50||!Number.isFinite(Date.parse(c.createdAt))||JSON.stringify(c).length>64000)throw Error('Invalid or unscoped offline checkout intent.');
+ validateCheckoutReceiptContact(c.input.receiptContact);
  return c;
 }
 export function commandScopeMatches(c:OfflineCheckoutCommand,s:OfflineScope){return c.scope.uid===s.uid&&c.scope.branchId===s.branchId&&c.scope.shiftId===s.shiftId;}

@@ -61,7 +61,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    expect(prr.filter(x=>x.deduplicated)).toHaveLength(1);
    const afterProduction=await shared.productionContext(staff);expect(afterProduction.history.some(r=>r.id===productionId&&r.actualQty===2)).toBe(true);expect(afterProduction.lots.some(l=>l.id==='output-'+productionId&&l.qtyAvailable===2)).toBe(true);
    expect((await root.get()).data()?.valuePaise).toBe(1200);
-   const txId='sale-'+suffix,input:CheckoutInput={txId,shiftId,orderType:'DINE_IN',lines:[{productId,qty:2,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:1100}]};
+   const txId='sale-'+suffix,input:CheckoutInput={txId,shiftId,orderType:'DINE_IN',lines:[{productId,qty:2,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:1100}],receiptContact:{phone:'+919999999999',consent:true}};
    input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,[product]);
    expect((await shared.reconcileCheckout(cashier,input)).status).toBe('UNACKNOWLEDGED');
    await db.collection('products').doc(productId).update({pricePaise:1100});
@@ -73,6 +73,10 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('Shared inventory atomic p
    expect((await root.collection('sales').get()).size).toBe(1);
    expect((await shared.reconcileCheckout(cashier,input)).status).toBe('ACKNOWLEDGED');
    await expect(shared.reconcileCheckout(cashier,{...input,discountPercent:5})).rejects.toThrow();
+   await expect(shared.reconcileCheckout(cashier,{...input,receiptContact:{phone:'+918888888888',consent:true}})).rejects.toThrow();
+   const committed=(await root.collection('sales').doc(txId).get()).data()!;
+   expect(committed.customerPhone).toBe('+919999999999');
+   expect(committed.receiptConsent).toEqual({purpose:'POS_RECEIPT',capturedAt:committed.createdAt,capturedByUid:cashier.uid});
    expect((await root.collection('finishedGoods').get()).docs[0].data().qtyAvailable).toBe(0);
    expect((await root.get()).data()?.valuePaise).toBe(1200);
    const refund={lines:[{index:0,qty:1}],settlements:[{method:'CASH' as const,amountPaise:500,reference:'drawer-test'},{method:'UPI' as const,amountPaise:550,reference:'upi-test'}],reason:'Discarded test return',disposition:'DISCARDED_NO_RESTOCK' as const};

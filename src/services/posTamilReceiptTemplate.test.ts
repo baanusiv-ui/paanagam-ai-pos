@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {committedTamilReceiptFields,isExactApprovedTamilTemplate,validTamilReceiptFields,POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_BODY,POS_TAMIL_RECEIPT_HEADER} from '../services/posTamilReceiptTemplate';
-const sale={id:'bill1',txId:'bill1',branchId:'branch1',billNumber:'DEMO-001',customerPhone:'+919999999999',totalPaise:3500,createdAt:'2026-12-13T20:00:00Z',paymentMethod:'CASH',paymentStatus:'PAID'};
-const ack={saleId:'bill1'};
+const sale={id:'bill1',txId:'bill1',branchId:'branch1',billNumber:'DEMO-001',customerPhone:'+919999999999',totalPaise:3500,createdAt:'2026-12-13T20:00:00Z',paymentMethod:'CASH',paymentStatus:'PAID',cashierUid:'cashier1',receiptConsent:{purpose:'POS_RECEIPT',capturedAt:'2026-12-13T20:00:00Z',capturedByUid:'cashier1'}};
+const ack={saleId:'bill1',actorUid:'cashier1'};
 const template={id:POS_TAMIL_RECEIPT_TEMPLATE_ID,name:POS_TAMIL_RECEIPT_TEMPLATE,language:'ta',category:'UTILITY',status:'APPROVED',components:[{type:'HEADER',format:'TEXT',text:POS_TAMIL_RECEIPT_HEADER},{type:'BODY',text:POS_TAMIL_RECEIPT_BODY}]};
 describe('committed Tamil receipt template',()=>{
  it('derives exact receipt data and IST date',()=>{
@@ -12,7 +12,7 @@ describe('committed Tamil receipt template',()=>{
  it('rejects missing acknowledgement, mismatched recipient, wrong branch, refund, offline or malformed amounts',()=>{
   expect(committedTamilReceiptFields(sale,undefined,'branch1','bill1','+919999999999')).toBeNull();
   expect(committedTamilReceiptFields(sale,ack,'branch1','bill1','+918888888888')).toBeNull();
-  for(const patch of [{branchId:'other'},{refundedAt:'2026-12-14'},{offlinePendingSync:true},{totalPaise:35.5},{paymentStatus:'REFUNDED'},{customerPhone:undefined}])expect(committedTamilReceiptFields({...sale,...patch},ack,'branch1','bill1','+919999999999')).toBeNull();
+  for(const patch of [{branchId:'other'},{refundedAt:'2026-12-14'},{offlinePendingSync:true},{totalPaise:35.5},{paymentStatus:'REFUNDED'},{customerPhone:undefined},{receiptConsent:undefined},{receiptConsent:{...sale.receiptConsent,capturedByUid:'other'}}])expect(committedTamilReceiptFields({...sale,...patch},ack,'branch1','bill1','+919999999999')).toBeNull();
  });
  it('requires exact approved utility template identity and body',()=>{
   expect(isExactApprovedTamilTemplate(template)).toBe(true);

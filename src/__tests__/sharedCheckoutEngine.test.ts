@@ -20,6 +20,13 @@ describe('Shared checkout conservation',()=>{
  it('reconciles discounted line tax, exact split, FIFO cost and journals without mutating source',()=>{
  const p=planSharedCheckout(args);expect(p.sale.totalPaise).toBe(1890);expect(p.sale.taxPaise).toBe(90);expect(p.sale.cogsPaise).toBe(40);expect(p.batches[0].remainingQty).toBe(80);expect(p.batches[0].remainingInvoiceValuePaise).toBe(160);expect(lot.remainingQty).toBe(100);expect(p.journals.every(j=>j.totalDebitPaise===j.totalCreditPaise)).toBe(true);
  });
+ it('binds optional purchase-only receipt consent without changing totals, inventory or journals',()=>{
+ const plain=planSharedCheckout(args),bound=planSharedCheckout({...args,input:{...input,receiptContact:{phone:'+919999999999',consent:true}}});
+ expect(plain.sale.customerPhone).toBeUndefined();expect(plain.sale.receiptConsent).toBeUndefined();
+ expect(bound.sale.customerPhone).toBe('+919999999999');expect(bound.sale.receiptConsent).toEqual({purpose:'POS_RECEIPT',capturedAt:now,capturedByUid:actor.uid});
+ expect(bound.sale.totalPaise).toBe(plain.sale.totalPaise);expect(bound.batches).toEqual(plain.batches);expect(bound.movements).toEqual(plain.movements);expect(bound.journals).toEqual(plain.journals);
+ for(const receiptContact of [{phone:'9999999999',consent:true},{phone:'+919999999999',consent:false},{phone:'+919999999999',consent:true,marketing:true},null])expect(()=>planSharedCheckout({...args,input:{...input,receiptContact} as CheckoutInput})).toThrow();
+ });
  it('rejects short stock, invalid payments, unapproved recipes and unsupported finished stock',()=>{
  expect(()=>planSharedCheckout({...args,batches:[{...lot,remainingQty:1,remainingInvoiceValuePaise:2}]})).toThrow();
  expect(()=>planSharedCheckout({...args,input:{...input,payments:[{method:'CASH',amountPaise:2000}]}})).toThrow();
