@@ -302,6 +302,20 @@ export class PosSharedCheckoutRepository{
   });
  }
  // Full drawer carry-forward only. No new cash, partial withdrawals or petty transfers.
+ async submitNextShiftHandover(a:CheckoutActor,input:{shiftId:string;previousShiftId:string;deviceId:string;openingCashPaise:number;evidenceRef:string}){
+  this.firstShiftEvidence(a,input?.shiftId,input?.evidenceRef);
+  if(a.role!=='CASHIER'||!id(input.previousShiftId)||!id(input.deviceId)||input.shiftId===input.previousShiftId||!Number.isSafeInteger(input.openingCashPaise)||input.openingCashPaise<0)throw Error('Cashier drawer count required.');
+  const request={shiftId:input.shiftId,previousShiftId:input.previousShiftId,cashierUid:a.uid,deviceId:input.deviceId,openingCashPaise:input.openingCashPaise,evidenceRef:input.evidenceRef},hash=digest(request);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('shiftHandoverRequests').doc(input.shiftId),prior=await tx.get(ref);
+   if(prior.exists){if(prior.data()?.hash!==hash)throw Error('Handover request conflict.');return {ok:true,shiftId:input.shiftId,deduplicated:true};}
+   const previous=(await tx.get(this.db.collection('shifts').doc(input.previousShiftId))).data(),claim=await tx.get(root.collection('shiftHandoverClaims').doc(input.previousShiftId)),next=await tx.get(this.db.collection('shifts').doc(input.shiftId));
+   if(!previous||previous.branchId!==a.branchId||previous.status!=='CLOSED'||previous.countedSalesCashPaise!==input.openingCashPaise||claim.exists||next.exists)throw Error('Count must match an unclaimed closed drawer.');
+   tx.create(ref,{...request,hash,submittedAt:new Date().toISOString()});
+   return {ok:true,shiftId:input.shiftId,deduplicated:false};
+  });
+ }
  async openNextShift(a:CheckoutActor,input:{shiftId:string;previousShiftId:string;cashierUid:string;deviceId:string;openingCashPaise:number;evidenceRef:string}){
   this.firstShiftEvidence(a,input?.shiftId,input?.evidenceRef);
   if(a.role!=='OWNER'||!id(input.previousShiftId)||!id(input.cashierUid)||a.uid===input.cashierUid||!id(input.deviceId)||input.shiftId===input.previousShiftId||!Number.isSafeInteger(input.openingCashPaise)||input.openingCashPaise<0)throw Error('Independent owner and exact drawer handover required.');
@@ -316,6 +330,8 @@ export class PosSharedCheckoutRepository{
     if(!prior.exists||!claimed.exists||prior.data()?.hash!==hash||prior.data()?.openedBy!==a.uid||claimed.data()?.nextShiftId!==input.shiftId||!shift.exists||shift.data()?.branchId!==a.branchId||shift.data()?.cashierUid!==input.cashierUid||shift.data()?.openingCashPaise!==input.openingCashPaise)throw Error('Handover command conflict.');
     return {ok:true,shiftId:input.shiftId,deduplicated:true};
    }
+   const submitted=(await tx.get(root.collection('shiftHandoverRequests').doc(input.shiftId))).data();
+   if(!submitted||submitted.hash!==hash||submitted.cashierUid!==input.cashierUid||submitted.shiftId!==input.shiftId)throw Error('Matching independent cashier handover submission required.');
    const previous=(await tx.get(this.db.collection('shifts').doc(input.previousShiftId))).data() as Shift|undefined;
    const first=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
    const audit=first?.shiftId===input.previousShiftId?first:(await tx.get(root.collection('nextShiftLifecycle').doc(input.previousShiftId))).data();
