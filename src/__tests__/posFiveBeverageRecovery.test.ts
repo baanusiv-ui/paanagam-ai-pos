@@ -27,7 +27,7 @@ function scenario(now:string){
  const semiFinishedRecipes=[sub('decoction',[line('coffee',150,'g'),line('water',1000,'ml')]),sub('karupatti',[line('jaggery',250,'g'),line('water',500,'ml')])];
  const products:Product[]=[['Filter Coffee',2000],['Karupatti Coffee',2500],['Black Coffee',1500],['Black Tea',1000],['Milk Tea',1500]].map(([name,price],i)=>({id:'p'+i,sku:'FIX-'+i,barcode:'',name:String(name),tamilName:'',category:'fixture',pricePaise:Number(price),taxRatePercent:0,taxInclusive:true,productType:'RECIPE',recipeId:'r'+i,packagingCostPaise:70,description:'Synthetic fixture',allergens:[],isVeg:true,available:false,department:'BEVERAGE',modifiers:[]}));
  const dec=(n:number)=>line('decoction',n,'ml','recipe-decoction');
- const formulas=[[line('milk',70,'ml'),dec(20),line('sugar',5,'g')],[line('milk',50,'ml'),dec(20),line('karupatti',20,'ml','recipe-karupatti')],[dec(30),line('water',70,'ml'),line('sugar',4,'g')],[line('tea',3,'g'),line('water',100,'ml'),line('sugar',4,'g')],[line('milk',50,'ml'),line('water',50,'ml'),line('tea',3,'g'),line('sugar',5,'g')]];
+ const formulas=[[line('milk',70,'ml'),dec(20),line('sugar',5,'g')],[line('milk',50,'ml'),dec(20),line('karupatti',20,'ml','recipe-karupatti')],[dec(30)],[line('tea',3,'g'),line('water',100,'ml'),line('sugar',4,'g')],[line('milk',50,'ml'),line('water',50,'ml'),line('tea',3,'g'),line('sugar',5,'g')]];
  const recipes:Recipe[]=products.map((p,i)=>({id:p.recipeId!,productId:p.id,name:p.name,targetType:'FINISHED_PRODUCT',version:1,yieldPortions:1,approved:false,packagingCostPaise:70,energyAllocationPaise:50,ingredients:formulas[i],orderTypePackaging:{TAKEAWAY:[{...line('cup',1,'nos'),lineType:'PACKAGING'}],DINE_IN:[]}}));
  const master={ingredients,semiFinishedRecipes,products,recipes,reviewReference:'synthetic-review'};
  const supplier:Supplier={id:'fixture-supplier',name:'Synthetic supplier',active:true,phone:'',gstin:'',creditDays:0,qualityRating:0,onTimePercent:0,outstandingPaise:0};
@@ -40,8 +40,17 @@ function scenario(now:string){
  return {now,day,owner,cashier,master,opening,suppliers:[supplier],commands,shift,available,approved,checkout};
 }
 const quantities=(batches:PurchaseBatch[])=>Object.fromEntries(batches.map(l=>[l.ingredientId,l.remainingQty]));
-const expected={milk:830,coffee:850,tea:994,sugar:982,jaggery:750,water:1280,cup:95,decoction:930,karupatti:980};
+const expected={milk:830,coffee:850,tea:994,sugar:986,jaggery:750,water:1350,cup:95,decoction:930,karupatti:980};
 describe('five beverage recovery end-to-end review',()=>{
+ it('preserves confirmed beverage quantities and energy allocation in the synthetic fixture',()=>{
+  const s=scenario('2026-12-01T00:00:00.000Z');
+  const black=s.master.recipes.find(r=>r.productId===s.master.products.find(p=>p.name==='Black Coffee')?.id)!;
+  const milk=s.master.recipes.find(r=>r.productId===s.master.products.find(p=>p.name==='Milk Tea')?.id)!;
+  expect(black.ingredients).toHaveLength(1);
+  expect(black.ingredients[0]).toMatchObject({ingredientId:'decoction',qtyPerBatch:30,unit:'ml'});
+  expect(milk.ingredients.find(l=>l.ingredientId==='sugar')).toMatchObject({qtyPerBatch:5,unit:'g'});
+  expect(s.master.recipes.every(r=>r.energyAllocationPaise===50)).toBe(true);
+ });
  it('reuses verified manufacturing and checkout planners and deducts all nine material balances exactly once',()=>{
   const s=scenario('2026-12-01T00:00:00.000Z');
   const p=planFirstSemiFinishedReview({master:s.master,opening:s.opening,suppliers:s.suppliers,actor:s.owner,commands:s.commands,now:s.now});
