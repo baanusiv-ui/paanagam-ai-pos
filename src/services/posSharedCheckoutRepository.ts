@@ -449,6 +449,8 @@ export class PosSharedCheckoutRepository{
    const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
    if(!snap.exists)throw Error('Sale not found.');
    const sale=snap.data() as Sale;
+   const managed=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
    tx.set(saleRef,plan.sale);
@@ -469,6 +471,8 @@ export class PosSharedCheckoutRepository{
    const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
    if(!snap.exists)throw Error('Sale not found.');
    const sale=snap.data() as Sale;
+   const managed=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPreparedRefund(sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,reason,now);
    tx.set(saleRef,plan.sale);
