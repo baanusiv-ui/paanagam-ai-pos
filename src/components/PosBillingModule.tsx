@@ -196,7 +196,7 @@ export const PosBillingModule: React.FC = () => {
   }, [completedSale]);
   const [customerPhoneInput, setCustomerPhoneInput] = useState('');
   const [consentChecked, setConsentChecked] = useState(false);
-  const [receiptLang, setReceiptLang] = useState<ReceiptLanguage>('bilingual');
+  const [receiptLang, setReceiptLang] = useState<ReceiptLanguage>('ta');
   const [waFormat, setWaFormat] = useState<'TEXT' | 'PDF' | 'LINK' | 'TEMPLATE'>('TEXT');
   const [waResult, setWaResult] = useState<{
     status: string;
@@ -1520,8 +1520,8 @@ export const PosBillingModule: React.FC = () => {
                       onChange={(e) => setReceiptLang(e.target.value as ReceiptLanguage)}
                       className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-white dark:bg-[#1D1716] px-2.5 py-2 text-xs"
                     >
-                      <option value="bilingual">Bilingual (தமிழ் + EN)</option>
                       <option value="ta">தமிழ் (Tamil)</option>
+                      <option value="bilingual">Bilingual (தமிழ் + EN)</option>
                       <option value="en">English</option>
                     </select>
                   </div>

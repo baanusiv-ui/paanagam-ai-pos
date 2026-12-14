@@ -1458,7 +1458,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     purpose = 'pos_receipt',
     category = 'TRANSACTIONAL',
     format = 'TEXT',
-    language = 'bilingual',
+    language = 'ta',
     templateName = serverWhatsAppState.selectedReceiptTemplate,
     messageBody,
     consentVerified,

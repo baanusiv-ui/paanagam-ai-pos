@@ -66,7 +66,7 @@ export function createDefaultWhatsAppConfig(): WhatsAppConfig {
     recipients: [],
     templateName,
     schedule,
-    language: 'bilingual' as ReceiptLanguage,
+    language: (key === 'customerReceiptSending' || key === 'paymentConfirmation' ? 'ta' : 'bilingual') as ReceiptLanguage,
     requiresApproval: recipientType !== 'CUSTOMER',
   });
 
@@ -81,7 +81,7 @@ export function createDefaultWhatsAppConfig(): WhatsAppConfig {
     sendScope: 'whatsapp:send',
     selectedReceiptTemplate: 'paanagam_pos_receipt_utility_v1',
     defaultReceiptFormat: 'TEXT',
-    defaultLanguage: 'bilingual',
+    defaultLanguage: 'ta',
     estimatedUtilityCostPaise: 13, // ~₹0.13 utility template benchmark (configurable)
     estimatedMarketingCostPaise: 82, // ~₹0.82 marketing template benchmark (configurable)
     automations: {

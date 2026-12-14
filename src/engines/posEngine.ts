@@ -188,7 +188,7 @@ function showReceiptTax(sale: Sale): boolean {
 
 export function formatWhatsAppReceiptText(
   sale: Sale,
-  language: ReceiptLanguage = 'bilingual'
+  language: ReceiptLanguage = 'ta'
 ): string {
   const dateStr = formatISTDate(sale.createdAt);
   const timeStr = formatISTTime(sale.createdAt);
@@ -197,23 +197,25 @@ export function formatWhatsAppReceiptText(
     .map((item) => {
       const label =
         language === 'ta'
-          ? item.tamilName
+          ? (item.tamilName?.trim() || item.name)
           : language === 'en'
           ? item.name
           : `${item.name} / ${item.tamilName}`;
       const modeTag =
         sale.orderType === 'DINE_IN_TAKEAWAY' && item.orderType
-          ? ` [${item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway'}]`
+          ? ` [${language === 'ta' ? (item.orderType === 'DINE_IN' ? 'இங்கே சாப்பிட' : 'பார்சல்') : (item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway')}]`
           : '';
       return `• ${label}${modeTag} × ${item.qty}  —  ₹${rupeesStr(item.lineTotalPaise)}`;
     })
     .join('\n');
 
   if (language === 'ta') {
+    const paymentLabels = { CASH: 'ரொக்கம்', UPI: 'யுபிஐ (UPI)', CARD: 'அட்டை', ONLINE: 'இணையவழி', SPLIT: 'பல கட்டண முறைகள்', CREDIT: 'கடன்' };
+    const statusLabels = { PAID: 'செலுத்தப்பட்டது', PARTIAL: 'பகுதி செலுத்தப்பட்டது', CREDIT: 'கடன்', REFUNDED: 'திருப்பிச் செலுத்தப்பட்டது' };
     return [
-      'பானகம் | PAANAGAM CAFÉ',
+      'பானகம் கஃபே',
       'காபியும் கதையும்',
-      'Valayapatty, Namakkal',
+      'வளையப்பட்டி, நாமக்கல்',
       '',
       `பில் எண்: ${sale.billNumber}`,
       `தேதி: ${dateStr}`,
@@ -226,8 +228,8 @@ export function formatWhatsAppReceiptText(
       ...(showReceiptTax(sale)?[`வரி (GST): ₹${rupeesStr(sale.taxPaise)}`]:[]),
       `மொத்தம்: ₹${rupeesStr(sale.totalPaise)}`,
       '',
-      `கட்டண முறை: ${sale.paymentMethod}`,
-      `கட்டண நிலை: ${sale.paymentStatus}`,
+      `கட்டண முறை: ${paymentLabels[sale.paymentMethod]}`,
+      `கட்டண நிலை: ${statusLabels[sale.paymentStatus]}`,
       '',
       'நன்றி! மீண்டும் வருக ☕',
     ].join('\n');
