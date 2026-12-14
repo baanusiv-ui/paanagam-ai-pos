@@ -25,6 +25,8 @@ export interface DurableWhatsAppOutboxRecord {
   format: 'TEXT' | 'PDF' | 'LINK' | 'TEMPLATE';
   language: 'en' | 'ta' | 'bilingual';
   templateName?: string;
+  tamilReceiptFields?: [string,string,string,string,string];
+  receiptTransport?: 'COMPOSIO';
   messageBody: string;
   status: WhatsAppDeliveryStatus;
   consentVerified: boolean;

@@ -527,6 +527,7 @@ export interface Sale {
   cashierName: string;
   customerId?: string;
   customerPhone?: string;
+  receiptConsent?: { purpose: 'POS_RECEIPT'; capturedAt: string; capturedByUid: string };
   tableNumber?: string;
   orderType: OrderType;
   items: SaleItem[];

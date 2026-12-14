@@ -1,6 +1,7 @@
 import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,UserRole,StockMovement,JournalEntry,ProductSizeVariant,ProductionBatch,Supplier} from '../types/domain';
 import {calculatePosTotals,validateCanonicalCart,validateSplitPayments} from './posEngine';
 import type {CartLineInput} from './posEngine';
+import {validateCheckoutReceiptContact,type CheckoutReceiptContact} from './checkoutReceiptContact';
 import {checkoutQuoteFingerprint} from './checkoutQuote';
 import {checkoutPricingProducts} from './checkoutGstPolicy';
 import type {DormantGstPolicy} from './checkoutGstPolicy';
@@ -17,12 +18,13 @@ import type {ValuedFinishedLot} from './sharedFinishedStock';
 import {getBatchRemainingValuePaise,consumeIngredientFIFO,isBatchEligibleForConsumption} from './fifoEngine';
 
 export type CheckoutActor={uid:string;role:UserRole;branchId:string;name:string};
-export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;adjustmentApprovalId?:string;expectedQuoteFingerprint?:string;payments:PaymentSplit[]};
+export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEAWAY';lines:{productId:string;qty:number;sizeVariant?:ProductSizeVariant;modifierIds:string[]}[];discountPercent:number;adjustmentApprovalId?:string;expectedQuoteFingerprint?:string;payments:PaymentSplit[];receiptContact?:CheckoutReceiptContact};
 export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
 export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;gstPolicy?:DormantGstPolicy;billNumber:string;day:string;now:string}):CheckoutPlan{
  const {input,actor,shift,recipes,ingredients,batches,day,now}=p;
+ const receiptContact=validateCheckoutReceiptContact(input.receiptContact);
  const gstRevision=p.gstPolicy?.revision;
  const products=checkoutPricingProducts(p.products,gstRevision);
  if(gstRevision&&(!input.expectedQuoteFingerprint||input.adjustmentApprovalId))throw Error('Dormant GST requires a current quote and no separate adjustment approval.');
@@ -93,7 +95,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  const cogs=items.reduce((s,i)=>s+i.fifoCostPaise,0);
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
  if(!money(cogs)||value(batches)-value(next)+(p.finishedLots??[]).reduce((s,l)=>s+l.remainingValuePaise,0)-finishedLots.reduce((s,l)=>s+l.remainingValuePaise,0)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
- const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,...(approved?{adjustmentApprovalId:input.adjustmentApprovalId!,adjustmentApprovedByUid:p.adjustmentReview!.reviewer!.uid,adjustmentReason:approved.reason}:{}),taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
+ const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,...(receiptContact?{customerPhone:receiptContact.phone,receiptConsent:{purpose:'POS_RECEIPT' as const,capturedAt:now,capturedByUid:actor.uid}}:{}),orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,...(approved?{adjustmentApprovalId:input.adjustmentApprovalId!,adjustmentApprovedByUid:p.adjustmentReview!.reviewer!.uid,adjustmentReason:approved.reason}:{}),taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
  if(gstRevision)sale.gstTreatment={mode:'DORMANT_UNREGISTERED',policyRevision:gstRevision};
  const productionCost=finishedCost+semiFinishedCost;
  const journals=buildJournalEntriesForSale(sale).map(j=>{
