@@ -1,5 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import {getPosComposioConfig,posWhatsAppTransport,dispatchPosComposioReceipt} from '../services/posComposioWhatsApp';
+import {POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_BODY,POS_TAMIL_RECEIPT_HEADER} from './posTamilReceiptTemplate';
 import type {DurableWhatsAppOutboxRecord} from '../services/whatsappOutboxStore';
 const env={POS_WHATSAPP_TRANSPORT:'COMPOSIO',POS_COMPOSIO_API_KEY:'synthetic',POS_COMPOSIO_CONNECTED_ACCOUNT_ID:'ca_fixture',POS_COMPOSIO_USER_ID:'fixture',WHATSAPP_PHONE_NUMBER_ID:'1538899789298059',WHATSAPP_WABA_ID:'1153607770460877'};
 const record={id:'wa_fixture',category:'TRANSACTIONAL',format:'TEXT',within24hWindow:true,consentVerified:true,recipientPhone:'+919999999999',messageBody:'சோதனை'} as DurableWhatsAppOutboxRecord;
@@ -32,5 +33,19 @@ describe('dedicated POS Composio transport',()=>{
   expect(await dispatchPosComposioReceipt(record,getPosComposioConfig(env)!,fetcher)).toMatchObject({ok:false,ambiguous:true});
   fetcher.mockResolvedValueOnce(identity()).mockResolvedValueOnce(response({status:400,data:{error:{code:131047}}}));
   expect(await dispatchPosComposioReceipt(record,getPosComposioConfig(env)!,fetcher)).toMatchObject({ok:false,statusCode:400,ambiguous:false});
+ });
+});
+
+describe('Tamil template dispatch',()=>{
+ const receipt:DurableWhatsAppOutboxRecord={...record,purpose:'pos_receipt',format:'TEMPLATE',language:'ta',templateName:POS_TAMIL_RECEIPT_TEMPLATE,within24hWindow:false,tamilReceiptFields:['DEMO-001','14-12-2026','35.00','ரொக்கம்','செலுத்தப்பட்டது']};
+ const tpl={id:POS_TAMIL_RECEIPT_TEMPLATE_ID,name:POS_TAMIL_RECEIPT_TEMPLATE,language:'ta',category:'UTILITY',components:[{type:'HEADER',format:'TEXT',text:POS_TAMIL_RECEIPT_HEADER},{type:'BODY',text:POS_TAMIL_RECEIPT_BODY}]};
+ it('blocks pending approval and sends approved exact five parameters once',async()=>{
+  const fetcher=vi.fn<typeof fetch>().mockResolvedValueOnce(identity()).mockResolvedValueOnce(response({status:200,data:{data:[{...tpl,status:'PENDING'}]}}));
+  expect((await dispatchPosComposioReceipt(receipt,getPosComposioConfig(env)!,fetcher)).statusCode).toBe(422);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fetcher.mockResolvedValueOnce(identity()).mockResolvedValueOnce(response({status:200,data:{data:[{...tpl,status:'APPROVED'}]}})).mockResolvedValueOnce(response({status:200,data:{messages:[{id:'wamid.template'}]}}));
+  expect((await dispatchPosComposioReceipt(receipt,getPosComposioConfig(env)!,fetcher)).ok).toBe(true);
+  const body=JSON.parse(String(fetcher.mock.calls[4][1]?.body));
+  expect(body.body.template).toEqual({name:POS_TAMIL_RECEIPT_TEMPLATE,language:{code:'ta'},components:[{type:'body',parameters:receipt.tamilReceiptFields!.map(text=>({type:'text',text}))}]});
  });
 });

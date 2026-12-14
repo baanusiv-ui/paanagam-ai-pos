@@ -23,6 +23,7 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
+import { POS_TAMIL_RECEIPT_TEMPLATE, type TamilReceiptFields } from './src/services/posTamilReceiptTemplate';
 import { posWhatsAppTransport, getPosComposioConfig, verifyPosComposioSender, dispatchPosComposioReceipt } from './src/services/posComposioWhatsApp';
 import { CatalogueRecoveryError, PosCatalogueRecoveryRepository } from './src/services/posRecoveryRehearsalRepository';
 import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
@@ -1564,14 +1565,24 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     res.status(503).json({ error: 'Selected POS transport credentials and a durable outbox are required.' });
     return;
   }
-  if (live && posWhatsAppTransport(process.env) === 'COMPOSIO' &&
-      (category !== 'TRANSACTIONAL' || format !== 'TEXT' || within24hWindow !== true)) {
-    return res.status(422).json({error:'Composio POS currently supports transactional text within the customer service window only.'});
+  let tamilReceiptFields:TamilReceiptFields|undefined;
+  if (live && posWhatsAppTransport(process.env) === 'COMPOSIO') {
+    if(category!=='TRANSACTIONAL'||(format!=='TEXT'&&format!=='TEMPLATE'))return res.status(422).json({error:'Unsupported POS Composio receipt format.'});
+    if(format==='TEMPLATE'){
+      if(process.env.POS_ENABLE_TAMIL_UTILITY_RECEIPT!=='true'||purpose!=='pos_receipt'||language!=='ta'||templateName!==POS_TAMIL_RECEIPT_TEMPLATE||typeof billId!=='string')
+        return res.status(422).json({error:'Tamil utility receipt is not enabled or eligible.'});
+      try {
+        const fields=await firestoreOutboxRepo!.getCommittedTamilReceiptFields(scope,billId,recipientPhone);
+        if(!fields||fields[0]!==billNumber)return res.status(422).json({error:'Committed sale and recipient could not be verified.'});
+        tamilReceiptFields=fields;
+      }catch{return res.status(503).json({error:'Committed receipt evidence is unavailable.'});}
+    }else if(within24hWindow!==true)return res.status(422).json({error:'Select an approved utility template outside the customer service window.'});
   }
   const entry = {
     id: `wa_${crypto.randomUUID()}`,
     idempotencyKey: crypto.createHash('sha256').update(JSON.stringify([scope, idempotencyKey])).digest('hex'),
     branchId: scope, recipientPhone, purpose, category, format, language, messageBody,
+    ...(tamilReceiptFields ? {tamilReceiptFields} : {}),
     ...(typeof billId === 'string' ? { billId } : {}),
     ...(typeof billNumber === 'string' ? { billNumber } : {}),
     ...(documentTemplate ? { templateName: documentTemplate } : templateName && format !== 'PDF' ? { templateName } : {}),
@@ -1690,7 +1701,12 @@ async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
     const sender = getConfiguredPosMetaSender();
     if (!config || !sender || !firestoreOutboxRepo) return {ok:false,statusCode:503,errorMessage:'Dedicated POS Composio credentials or durable inbound evidence are unavailable.'};
     try {
-      if (!await firestoreOutboxRepo.hasRecentInboundForSender(record.recipientPhone,sender.wabaId,sender.phoneId)) {
+      if(record.format==='TEMPLATE'){
+        if(process.env.POS_ENABLE_TAMIL_UTILITY_RECEIPT!=='true'||record.purpose!=='pos_receipt'||record.language!=='ta'||record.templateName!==POS_TAMIL_RECEIPT_TEMPLATE||!record.billId||!record.tamilReceiptFields)
+          return {ok:false,statusCode:422,errorMessage:'Tamil utility receipt not enabled or eligible.'};
+        const fields=await firestoreOutboxRepo.getCommittedTamilReceiptFields(record.branchId,record.billId,record.recipientPhone);
+        if(!fields||JSON.stringify(fields)!==JSON.stringify(record.tamilReceiptFields))return {ok:false,statusCode:422,errorMessage:'Original committed receipt has changed; reconcile before sending.'};
+      }else if (!await firestoreOutboxRepo.hasRecentInboundForSender(record.recipientPhone,sender.wabaId,sender.phoneId)) {
         return {ok:false,statusCode:422,errorMessage:'No verified recent inbound message for this POS sender. An approved utility template is required outside the service window.'};
       }
     } catch {
