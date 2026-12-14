@@ -39,15 +39,35 @@ describe('five product complete BOM validation',()=>{
   expect(()=>validateRecoveryBom([{...input[0],orderTypePackaging:{TAKEAWAY:[cup,cup]}},...input.slice(1)],products,[ingredient,material])).toThrow();
  });
 });
-describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue/BOM rehearsal',()=>{
- it('requires owner, persists all five full BOMs, acknowledges exact replay and never creates stock',async()=>{
-  const suffix=crypto.randomUUID().slice(0,8),app=initializeApp({projectId:'demo-pos-recovery-'+suffix},'recovery-'+suffix),db=getFirestore(app);
-  const owner={uid:'fixture-owner',role:'OWNER',branchId};
-  try{
-   await db.collection('users').doc(owner.uid).set({...owner,active:true});
-   await db.collection('branches').doc(branchId).set({active:true});
-   await db.collection('admins').doc(owner.uid).set({active:true});
-   await db.collection('ingredients').doc(ingredient.id).set(ingredient);
+const recoveryEmulator=process.env.FIRESTORE_EMULATOR_HOST;
+if(recoveryEmulator!==undefined&&(!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(recoveryEmulator)||process.env.NODE_ENV==='production')){
+ throw new Error('Recovery integration tests require a local demo Firestore emulator.');
+}
+// Each test performs multiple Firestore RPCs; the catalogue test also exercises
+// concurrent transactions and automatic conflict retries. Keep a bounded,
+// test-specific deadline rather than relaxing the global Vitest timeout.
+const recoveryIntegrationTimeoutMs=30_000;
+async function withRecoveryFixture(run:(fixture:{
+ app:ReturnType<typeof initializeApp>;
+ db:ReturnType<typeof getFirestore>;
+ owner:{uid:string;role:string;branchId:string};
+ suffix:string;
+})=>Promise<void>){
+ const suffix=crypto.randomUUID().slice(0,8),app=initializeApp({projectId:'demo-pos-recovery-'+suffix},'recovery-'+suffix),db=getFirestore(app);
+ const owner={uid:'fixture-owner',role:'OWNER',branchId};
+ try{
+  const batch=db.batch();
+  batch.set(db.collection('users').doc(owner.uid),{...owner,active:true});
+  batch.set(db.collection('branches').doc(branchId),{active:true});
+  batch.set(db.collection('admins').doc(owner.uid),{active:true});
+  batch.set(db.collection('ingredients').doc(ingredient.id),ingredient);
+  await batch.commit();
+  await run({app,db,owner,suffix});
+ }finally{await deleteApp(app);}
+}
+describe.skipIf(!recoveryEmulator)('atomic inactive catalogue/BOM rehearsal',()=>{
+ it('requires owner for GST policy changes and preserves policy history',async()=>{
+  await withRecoveryFixture(async({db,owner})=>{
    const gst=new PosSharedCheckoutRepository(db),settings=db.doc('posInventory/'+branchId+'/settings/gst');
    const request={mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'synthetic-review',validThrough:'2099-12-31'};
    await expect(gst.setGstMode({...owner,role:'CASHIER',name:'Fixture'},request)).rejects.toThrow();
@@ -58,6 +78,10 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    await gst.setGstMode({...owner,role:'OWNER',name:'Fixture'},{mode:'STANDARD'});
    expect((await settings.get()).data()?.mode).toBe('STANDARD');
    expect((await settings.collection('history').get()).size).toBe(2);
+  });
+ },recoveryIntegrationTimeoutMs);
+ it('requires owner, persists all five full BOMs, acknowledges exact replay and never creates stock',async()=>{
+  await withRecoveryFixture(async({app,db,owner,suffix})=>{
    const repo=new PosRecoveryRehearsalRepository(app);
    const recovery=new PosCatalogueRecoveryRepository(db);
    await expect(recovery.readStoredBatch(owner)).resolves.toEqual({status:'EMPTY',rows:[]});
@@ -88,8 +112,8 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],yieldPortions:2},...recipes.slice(1)]})).rejects.toMatchObject({status:409});
    expect((await db.collection('posInventory').doc(branchId).collection('lots').get()).empty).toBe(true);
    expect((await db.collection('ingredients').get()).size).toBe(1);
-  }finally{await deleteApp(app);}
- });
+  });
+ },recoveryIntegrationTimeoutMs);
 });
 
 describe('five-product dependency and checkout acceptance (synthetic only)',()=>{
