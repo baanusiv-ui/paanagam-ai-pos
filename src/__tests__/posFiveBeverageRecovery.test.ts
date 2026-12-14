@@ -157,6 +157,24 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    expect((await again.closeFirstShift(s.owner,s.shift.id,'fixture-close','fixture-queue')).deduplicated).toBe(true);
    await expect(again.closeFirstShift(s.owner,s.shift.id,'different','fixture-queue')).rejects.toThrow();
    expect(await again.replayCheckout(s.cashier,input)).toEqual(recovered);
+   const handover={shiftId:'fixture-next-shift',previousShiftId:s.shift.id,deviceId:s.shift.deviceId,openingCashPaise:4000,evidenceRef:'fixture-next-count'};
+   const approval={...handover,cashierUid:s.cashier.uid};
+   await expect(again.openNextShift(s.owner,approval)).rejects.toThrow('Matching independent cashier');
+   await expect(again.submitNextShiftHandover(s.cashier,{...handover,openingCashPaise:3999})).rejects.toThrow();
+   expect((await again.submitNextShiftHandover(s.cashier,handover)).deduplicated).toBe(false);
+   expect((await again.submitNextShiftHandover(s.cashier,handover)).deduplicated).toBe(true);
+   await expect(again.openNextShift(s.cashier,approval)).rejects.toThrow();
+   expect((await again.openNextShift(s.owner,approval)).deduplicated).toBe(false);
+   expect((await again.openNextShift(s.owner,approval)).deduplicated).toBe(true);
+   await expect(again.submitNextShiftHandover(s.cashier,{...handover,shiftId:'duplicate-handover'})).rejects.toThrow();
+   expect((await again.checkoutContext(s.cashier)).scope.shiftId).toBe(handover.shiftId);
+   const journalCount=(await root.collection('journals').get()).size;
+   await again.submitBlindShiftCount(s.cashier,handover.shiftId,4000);
+   expect((await again.closeNextShift(s.owner,handover.shiftId,'next-close','next-queue')).deduplicated).toBe(false);
+   expect((await again.closeNextShift(s.owner,handover.shiftId,'next-close','next-queue')).deduplicated).toBe(true);
+   expect((await db.collection('shifts').doc(handover.shiftId).get()).data()).toMatchObject({status:'CLOSED',openingCashPaise:4000,countedSalesCashPaise:4000,cashVariancePaise:0});
+   expect((await root.collection('journals').get()).size).toBe(journalCount);
+   expect(await again.replayCheckout(s.cashier,input)).toEqual(recovered);
   }finally{await deleteApp(app);}
  },90000);
 });
