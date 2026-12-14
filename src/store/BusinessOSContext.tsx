@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
 import { clearApiSessionToken, establishApiSession, getApiAuthHeaders, setApiSessionToken } from '../lib/apiClient';
+import { validateProductCatalogue } from '../services/productCatalogue';
 import {
   Account,
   AlertTaskItem,
@@ -701,6 +702,14 @@ const BusinessOSContext = createContext<BusinessOSContextValue | null>(null);
 const sharedRehearsal=import.meta.env.VITE_POS_SHARED_REHEARSAL==='true';
 const verifiedSessionOnly=import.meta.env.PROD||sharedRehearsal;
 const legacyRecoveryAllowed=legacyWorkspaceRecoveryAllowed(import.meta.env.PROD, sharedRehearsal);
+const authoritativeCatalogueRequired = import.meta.env.PROD && !sharedRehearsal;
+async function fetchAuthoritativeCatalogue(signal?: AbortSignal): Promise<Product[]> {
+  const response = await fetch('/api/pos/catalogue', {headers:getApiAuthHeaders(), cache:'no-store', signal});
+  if (!response.ok) throw Error('Authoritative product catalogue unavailable.');
+  const body = await response.json();
+  if (body.ok !== true || body.branchId !== 'branch_valayapatty' || !Array.isArray(body.products)) throw Error('Invalid product catalogue response.');
+  return validateProductCatalogue(body.products.map((p: Product) => ({id:p?.id, data:p})));
+}
 
 export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -719,7 +728,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   // Datasets
   const PROD_INV_STORAGE_KEY = 'paanagam_prod_inventory_state_v1';
   const [branches] = useState<Branch[]>(SEED_BRANCHES);
-  const [products, setProducts] = useState<Product[]>(SEED_PRODUCTS);
+  const [products, setProducts] = useState<Product[]>(authoritativeCatalogueRequired ? [] : SEED_PRODUCTS);
   const [syncedSopRecipes, setSyncedSopRecipes] = useState<RemoteSopRecipe[]>(() => getCachedSopRecipes());
   const [initialSyncedBootstrap] = useState(() => {
     const cached = getCachedSopRecipes();
@@ -1418,6 +1427,34 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       active = false;
     };
   }, [firebaseUser, sessionUser]);
+
+  // Production never populates the billing catalogue from demo seeds or local SOP imports.
+  useEffect(() => {
+    if (!authoritativeCatalogueRequired) return;
+    setProducts([]);
+    if (!sessionUser?.isFirebaseUser || sessionUser.branchId !== 'branch_valayapatty' ||
+        selectedBranchId !== 'branch_valayapatty') return;
+    const controller = new AbortController();
+    let loading = false;
+    const refresh = async () => {
+      if (controller.signal.aborted || loading || !navigator.onLine) return;
+      loading = true;
+      try {
+        const next = await fetchAuthoritativeCatalogue(controller.signal);
+        if (!controller.signal.aborted) setProducts(next);
+      } catch {
+        if (!controller.signal.aborted) setProducts([]);
+      } finally { loading = false; }
+    };
+    void refresh();
+    window.addEventListener('online', refresh);
+    const timer = window.setInterval(refresh, 60000);
+    return () => {
+      controller.abort();
+      window.removeEventListener('online', refresh);
+      window.clearInterval(timer);
+    };
+  }, [sessionUser?.uid, sessionUser?.role, sessionUser?.branchId, sessionUser?.isFirebaseUser, selectedBranchId]);
 
   // Firestore real-time listeners only when authenticated via Firebase
   useEffect(() => {
@@ -2763,7 +2800,15 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: 'Duplicate transaction prevented by idempotent txId guard.' };
     }
     if (!params.lines.length || !Number.isFinite(params.discountPercent ?? 0) || (params.discountPercent ?? 0)<0 || (params.discountPercent ?? 0)>50 || !Number.isSafeInteger(params.loyaltyRedeemPaise ?? 0) || (params.loyaltyRedeemPaise ?? 0)<0) return {ok:false,error:'Invalid cart or discount. Percentage discount must be 0–50%.'};
-    try{params={...params,lines:validateCanonicalCart(params.lines,products)};}catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
+    let canonicalProducts = products;
+    if (authoritativeCatalogueRequired) {
+      // An online checkout revalidates against current server prices; do not mutate queued commands.
+      if (!navigator.onLine || !sessionUser.isFirebaseUser || sessionUser.branchId !== 'branch_valayapatty' ||
+          selectedBranchId !== 'branch_valayapatty') return {ok:false,error:'Verified online product catalogue required before completing a sale.'};
+      try { canonicalProducts = await fetchAuthoritativeCatalogue(); setProducts(canonicalProducts); }
+      catch { setProducts([]); return {ok:false,error:'Authoritative product catalogue unavailable; sale not completed.'}; }
+    }
+    try{params={...params,lines:validateCanonicalCart(params.lines,canonicalProducts)};}catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
     const calc = calculatePosTotals(
       params.lines,
       params.discountPercent ?? 0,
@@ -3924,6 +3969,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     options: MasterSopApplyOptions;
   }): MasterSopApplyResult => {
     if(!sessionUser||!canManageBomAndCosting(sessionUser.role))throw Error('Authorized recipe administrator required.');
+    if (authoritativeCatalogueRequired) throw Error('Production SOP catalogue import requires the approved server-side recovery workflow.');
     const branchId=effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
     if(!branchId||branchId==='ALL')throw Error('Select a specific outlet before applying SOP changes.');
     const result = applyMasterSopSheetUpdates({

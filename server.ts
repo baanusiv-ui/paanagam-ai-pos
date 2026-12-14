@@ -23,6 +23,7 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
+import { validateProductCatalogue } from './src/services/productCatalogue';
 
 const app = express();
 app.disable('x-powered-by');
@@ -3670,6 +3671,29 @@ app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
   });
 });
 
+// Both production catalogue consumers read the same named-database collection.
+async function readAuthoritativeProductCatalogue() {
+  const snapshot = await createFirestoreOutboxClient().collection('products').get();
+  return validateProductCatalogue(snapshot.docs.map(doc => ({id: doc.id, data: doc.data()})));
+}
+
+app.get('/api/pos/catalogue', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:read') || claims.branchId !== 'branch_valayapatty' ||
+      !['OWNER','SUPER_ADMIN','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER','CASHIER','KITCHEN_STAFF','INVENTORY_MANAGER','PURCHASE_MANAGER','ACCOUNTANT','AUDITOR'].includes(claims.role)) {
+    res.status(403).json({error: 'Verified outlet staff session required.'});
+    return;
+  }
+  try {
+    const products = await readAuthoritativeProductCatalogue();
+    res.json({ok:true, branchId:'branch_valayapatty', products});
+  } catch {
+    res.status(503).json({error:'Authoritative product catalogue unavailable.'});
+  }
+});
+
 app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   const outletId = String(req.query.outletId || 'valayapatty-namakkal').trim();
   if (outletId !== 'valayapatty-namakkal' && outletId !== 'branch_valayapatty') {
@@ -3678,7 +3702,14 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   }
 
   let sourceProducts = IS_PRODUCTION ? [] : SEED_PRODUCTS;
-  if (firestoreOutboxRepo) {
+  if (IS_PRODUCTION) {
+    try {
+      sourceProducts = await readAuthoritativeProductCatalogue();
+    } catch {
+      res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
+      return;
+    }
+  } else if (firestoreOutboxRepo) {
     try {
       const db = (firestoreOutboxRepo as unknown as { db?: { collection: (n: string) => { get: () => Promise<{ docs: { data: () => Record<string, unknown> }[] }> } } }).db;
       if (!db) {
@@ -3714,7 +3745,7 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
     imageUrl: p.imageUrl || '',
     available: p.available !== false,
     availability: p.available !== false ? 'in_stock' : 'sold_out',
-    dietary: 'veg',
+    dietary: p.isVeg ? 'veg' : 'non_veg',
     displayOrder: idx + 1,
     isPublic: true,
     outletId: 'valayapatty-namakkal',
