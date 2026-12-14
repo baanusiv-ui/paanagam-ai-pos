@@ -4,6 +4,9 @@ import {getFirestore} from 'firebase-admin/firestore';
 import {validateMasterBootstrap,PosMasterBootstrapRehearsal} from '../services/posMasterBootstrapRehearsal';
 import {PosRecoveryRehearsalRepository} from '../services/posRecoveryRehearsalRepository';
 import {fiveRecoveryPrices} from '../services/productCatalogue';
+import {planFirstSemiFinishedReview} from '../services/posFirstSemiFinishedReview';
+import type {OpeningStockEvidence} from '../services/posOpeningStockReview';
+import type {Supplier} from '../types/domain';
 
 function fixture(){
  const raw=(i:number)=>({id:'raw'+i,name:'Synthetic raw '+i,tamilName:'',category:'fixture',unit:'g',storageUnit:'g',consumptionUnit:'g',storageToConsumptionFactor:1,purchaseUnit:'kg',purchaseToStorageFactor:1000,purchasePricePaise:1000,pricePerStorageUnitPaise:1,defaultClassification:'RAW_MATERIAL',active:true,perishable:false,reorderLevel:0,safetyStock:0});
@@ -63,4 +66,36 @@ describe.skipIf(!emulator)('master bootstrap transaction',()=>{
    expect((await db.collection('posInventory').get()).size).toBe(0);
   }finally{await deleteApp(app);}
  },30000);
+});
+
+describe('opening to semi-finished manufacturing review',()=>{
+ function scenario(){
+  const master=fixture();
+  const supplier:Supplier={id:'s1',name:'Synthetic supplier',active:true,phone:'',gstin:'',creditDays:0,qualityRating:0,onTimePercent:0,outstandingPaise:0};
+  const now='2026-12-01T00:00:00.000Z';
+  const opening:OpeningStockEvidence={branchId:'branch_valayapatty',businessDay:'2026-12-01',countedAt:now,sourceRevision:'fixture-count',preparedBy:'fixture-owner',expectedValuePaise:105,
+   counts:master.ingredients.slice(0,7).map(i=>({ingredientId:i.id,storageUnit:i.unit,countedQty:i.id==='raw0'?30:i.id==='raw1'?10:0,countReference:'fixture-count-'+i.id})),
+   lots:[
+    {id:'old',ingredientId:'raw0',supplierId:'s1',batchCode:'A',storageUnit:'g',countedQty:5,capitalizedValuePaise:10,valuationReference:'fixture-A',receivedAt:'2026-11-29T00:00:00.000Z'},
+    {id:'new',ingredientId:'raw0',supplierId:'s1',batchCode:'B',storageUnit:'g',countedQty:25,capitalizedValuePaise:75,valuationReference:'fixture-B',receivedAt:'2026-11-30T00:00:00.000Z'},
+    {id:'other',ingredientId:'raw1',supplierId:'s1',batchCode:'C',storageUnit:'g',countedQty:10,capitalizedValuePaise:20,valuationReference:'fixture-C',receivedAt:'2026-11-30T00:00:00.000Z'}
+   ]};
+  return {master,opening,suppliers:[supplier],now,actor:{uid:'fixture-owner',role:'OWNER' as const,branchId:opening.branchId,name:'Fixture owner'},commands:[0,1].map(i=>({id:'make'+i,input:{recipeId:'sub'+i,expectedRecipeVersion:1,plannedQty:100,actualQty:100,expiryDate:opening.businessDay,notes:'Synthetic review'}}))};
+ }
+ it('consumes oldest raw lots first and reconciles both output lots and balanced journals without posting',()=>{
+  const p=scenario(),result=planFirstSemiFinishedReview(p);
+  expect(result).toMatchObject({state:'REVIEW_ONLY',stockWritten:false,journalsPosted:false,productionClearance:false,opening:{valuePaise:105},closing:{valuePaise:105}});
+  expect(result.batches.find(l=>l.id==='old')?.remainingQty).toBe(0);
+  expect(result.batches.find(l=>l.id==='new')?.remainingQty).toBe(20);
+  expect(result.batches.find(l=>l.id==='output-make0')).toMatchObject({remainingQty:100,remainingInvoiceValuePaise:25,sourceType:'PRODUCTION'});
+  expect(result.batches.find(l=>l.id==='output-make1')).toMatchObject({remainingQty:100,remainingInvoiceValuePaise:20,sourceType:'PRODUCTION'});
+  expect(result.journals.every(j=>j.totalDebitPaise===j.totalCreditPaise)).toBe(true);
+  expect(p.opening.lots[0].countedQty).toBe(5);
+ });
+ it('rejects shortages, repeated recipe commands, stale versions and unsupported roles',()=>{
+  const p=scenario();p.commands[0].input.plannedQty=400;expect(()=>planFirstSemiFinishedReview(p)).toThrow();
+  const q=scenario();q.commands[1].input.recipeId='sub0';expect(()=>planFirstSemiFinishedReview(q)).toThrow();
+  const r=scenario();r.commands[0].input.expectedRecipeVersion=2;expect(()=>planFirstSemiFinishedReview(r)).toThrow();
+  const s=scenario();expect(()=>planFirstSemiFinishedReview({...s,actor:{...s.actor,role:'CASHIER'}})).toThrow();
+ });
 });
