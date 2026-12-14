@@ -3,7 +3,7 @@ import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
 import {fiveRecoveryPrices} from '../services/productCatalogue';
-import {PosRecoveryRehearsalRepository,validateRecoveryBom} from '../services/posRecoveryRehearsalRepository';
+import {PosCatalogueRecoveryRepository,PosRecoveryRehearsalRepository,validateRecoveryBom} from '../services/posRecoveryRehearsalRepository';
 import {planSharedCheckout} from '../engines/sharedCheckoutEngine';
 import type {CheckoutInput} from '../engines/sharedCheckoutEngine';
 import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
@@ -27,9 +27,17 @@ describe('five product complete BOM validation',()=>{
   ])expect(()=>validateRecoveryBom([{...recipes[0],...changes},...recipes.slice(1)],products,[ingredient])).toThrow();
   expect(()=>validateRecoveryBom(recipes,products,[{...ingredient,active:false}])).toThrow();
  });
+ it('validates packaging against the active material master and supported channels',()=>{
+  const material:Ingredient={...ingredient,id:'fixture_cup',unit:'nos',defaultClassification:'PACKAGING'};
+  const cup={ingredientId:material.id,qtyPerBatch:1,unit:'nos',prepLossPercent:0,cookLossPercent:0,lineType:'PACKAGING'};
+  const input=[{...recipes[0],orderTypePackaging:{TAKEAWAY:[cup]}},...recipes.slice(1)];
+  expect(validateRecoveryBom(input,products,[ingredient,material])).toEqual(input);
+  expect(()=>validateRecoveryBom(input,products,[ingredient,{...material,active:false}])).toThrow();
+  expect(()=>validateRecoveryBom([{...input[0],orderTypePackaging:{TAKEAWAY:[cup,cup]}},...input.slice(1)],products,[ingredient,material])).toThrow();
+ });
 });
 describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue/BOM rehearsal',()=>{
- it('requires owner, persists all five full BOMs, rejects duplicate replay and never creates stock',async()=>{
+ it('requires owner, persists all five full BOMs, acknowledges exact replay and never creates stock',async()=>{
   const suffix=crypto.randomUUID().slice(0,8),app=initializeApp({projectId:'demo-pos-recovery-'+suffix},'recovery-'+suffix),db=getFirestore(app);
   const owner={uid:'fixture-owner',role:'OWNER',branchId};
   try{
@@ -40,15 +48,18 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    const repo=new PosRecoveryRehearsalRepository(app);
    await expect(repo.createInactiveBatch({...owner,role:'CASHIER'},{products,recipes})).rejects.toThrow();
    await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],ingredients:[]},...recipes.slice(1)]})).rejects.toThrow();
+   await expect(new PosCatalogueRecoveryRepository(db).createInactiveBatch(owner,{products,recipes},{preview:true})).resolves.toMatchObject({recipeCount:5});
    expect((await db.collection('products').get()).size).toBe(0);
-   const results=await Promise.allSettled([repo.createInactiveBatch(owner,{products,recipes}),new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})]);
-   expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
+   expect((await db.collection('bomRecipes').get()).size).toBe(0);
+   const results=await Promise.all([repo.createInactiveBatch(owner,{products,recipes}),new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})]);
+   expect(results.map(r=>r.alreadyImported).sort()).toEqual([false,true]);
    expect((await db.collection('products').get()).size).toBe(5);
    expect((await db.collection('products').get()).docs.every(d=>d.data().available===false)).toBe(true);
    const readback=await db.collection('bomRecipes').get();
    expect(readback.size).toBe(5);
    for(const d of readback.docs)expect(d.data()).toEqual(recipes.find(r=>r.id===d.id));
-   await expect(new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})).rejects.toThrow();
+   await expect(new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})).resolves.toMatchObject({alreadyImported:true});
+   await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],yieldPortions:2},...recipes.slice(1)]})).rejects.toMatchObject({status:409});
    expect((await db.collection('posInventory').doc(branchId).collection('lots').get()).empty).toBe(true);
    expect((await db.collection('ingredients').get()).size).toBe(1);
   }finally{await deleteApp(app);}

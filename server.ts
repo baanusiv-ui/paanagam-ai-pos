@@ -23,6 +23,7 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
+import { CatalogueRecoveryError, PosCatalogueRecoveryRepository } from './src/services/posRecoveryRehearsalRepository';
 import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
 
 const app = express();
@@ -3694,14 +3695,38 @@ app.get('/api/pos/catalogue', requireProtectedAuth, async (req: Request, res: Re
   }
 });
 
-// Review-only; no write route or activation is exposed. Full BOM and stock
-// authority must be completed separately; a header match is not a billable recipe.
+function catalogueRecoveryRepository() {
+  const db = IS_PRODUCTION
+    ? createFirestoreOutboxClient(FIREBASE_APP_META.projectId, FIREBASE_APP_META.firestoreDatabaseId)
+    : createFirestoreOutboxClient();
+  return new PosCatalogueRecoveryRepository(db);
+}
+
+// A header match is not a billable recipe.
 app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req: Request, res: Response) => {
   res.setHeader('Cache-Control','private, no-store');
   const c = (req as AuthenticatedRequest).authClaims;
   if (!c || c.kind !== 'SCOPED_SESSION' || !c.scopes.includes('pos:human') ||
       !c.scopes.includes('pos:write') || c.role !== 'OWNER' || c.branchId !== 'branch_valayapatty') {
     res.status(403).json({error:'Verified outlet owner session required.'}); return;
+  }
+  if (req.body?.recipes !== undefined) {
+    try {
+      const result = await catalogueRecoveryRepository().createInactiveBatch(
+        {uid:c.sub,role:c.role,branchId:c.branchId},
+        {products:req.body.products,recipes:req.body.recipes},
+        {preview:true},
+      );
+      res.json({ok:true,reviewOnly:true,fullBomVerified:true,stockVerified:false,
+        importEnabled:process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT==='true',...result});
+    } catch (error) {
+      if (error instanceof CatalogueRecoveryError) {
+        res.status(error.status).json({error:error.message});
+        return;
+      }
+      res.status(503).json({error:'Recovery preview unavailable.'});
+    }
+    return;
   }
   let proposed;
   try { proposed = validateFiveProductRecoveryPreview(req.body?.products, []); }
@@ -3721,6 +3746,33 @@ app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req
     }));
     res.json({ok:true,reviewOnly:true,productCount:proposed.length,checks,importAllowed:false,activationAllowed:false,productionClearance:false});
   } catch { res.status(503).json({error:'Recovery preview unavailable; no writes attempted.'}); }
+});
+
+app.post('/api/pos/catalogue/recovery-import', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:write') || claims.role !== 'OWNER' || claims.branchId !== 'branch_valayapatty') {
+    res.status(403).json({ error: 'Verified outlet owner session required.' });
+    return;
+  }
+  if (process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT !== 'true') {
+    res.status(503).json({ error: 'Inactive catalogue import is disabled.' });
+    return;
+  }
+  try {
+    const result = await catalogueRecoveryRepository().createInactiveBatch(
+      { uid: claims.sub, role: claims.role, branchId: claims.branchId },
+      { products: req.body?.products, recipes: req.body?.recipes },
+    );
+    res.status(result.alreadyImported ? 200 : 201).json(result);
+  } catch (error) {
+    if (error instanceof CatalogueRecoveryError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    res.status(503).json({ error: 'Catalogue import acknowledgement unavailable. Retry the same batch.' });
+  }
 });
 
 app.get('/api/v1/public-menu', async (req: Request, res: Response) => {

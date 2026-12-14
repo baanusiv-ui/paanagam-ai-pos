@@ -39,6 +39,15 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  it('denies an unsigned request and a cashier session at the catalogue import route', async () => {
+    const path = baseUrl + '/api/pos/catalogue/recovery-import';
+    expect((await fetch(path, {method:'POST'})).status).toBe(401);
+    expect((await fetch(path, {
+      method:'POST',
+      headers:{Authorization:'Bearer '+cashierTokenBranchA},
+    })).status).toBe(403);
+  });
+
   it('keeps the signed analytics handshake available but fails closed for unwired exports', async () => {
     const secret = 'synthetic-analytics-test';
     vi.stubEnv('INTELLIGENCE_HMAC_SECRET', secret);

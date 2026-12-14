@@ -17,6 +17,7 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
   const branchB = prefix + '_b';
   const cashier = prefix + '_cashier';
   const manager = prefix + '_manager';
+  const owner = prefix + '_owner';
   const customer = prefix + '_customer';
   const inactive = prefix + '_inactive';
   const apps: { app: FirebaseApp; db: Firestore }[] = [];
@@ -49,7 +50,7 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
       batch.set(db.collection('branches').doc(branch), { id: branch });
     }
     for (const [uid, role, active] of [
-      [cashier, 'CASHIER', true], [manager, 'BRANCH_MANAGER', true],
+      [cashier, 'CASHIER', true], [manager, 'BRANCH_MANAGER', true], [owner, 'OWNER', true],
       [customer, 'CUSTOMER', true], [inactive, 'CASHIER', false],
     ] as const) {
       batch.set(db.collection('users').doc(uid), { uid, role, active, branchId: branchA });
@@ -59,6 +60,17 @@ describe.skipIf(!emulator)('POS Firestore authorization (emulator only)', () => 
     batch.set(db.collection('onlineOrderRequests').doc(prefix + '_orderA'), onlineOrder(prefix + '_orderA', branchA));
     batch.set(db.collection('onlineOrderRequests').doc(prefix + '_orderB'), onlineOrder(prefix + '_orderB', branchB));
     await batch.commit();
+  }, 20000);
+
+  it('allows legacy recipe headers but denies replacing a stored full BOM with a header', async () => {
+    const id = prefix + '_bom';
+    const header = {id, productId:id, name:'Synthetic recipe', targetType:'FINISHED_PRODUCT',
+      version:1, yieldPortions:1, approved:false, updatedByUid:owner, updatedAt:now};
+    const ref = doc(client(owner), 'bomRecipes', id);
+    await expect(setDoc(ref, header)).resolves.toBeUndefined();
+    const admin = createFirestoreOutboxClient(projectId, '(default)');
+    await admin.collection('bomRecipes').doc(id).set({...header, ingredients:[{ingredientId:'fixture',qtyPerBatch:2,unit:'g'}]});
+    await expect(setDoc(ref, {...header, version:2})).rejects.toMatchObject({code:'permission-denied'});
   }, 20000);
 
   afterAll(async () => {

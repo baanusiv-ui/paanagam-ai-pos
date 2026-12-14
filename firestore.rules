@@ -587,6 +587,7 @@ service cloud.firestore {
     match /bomRecipes/{recipeId} {
       allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
       allow create, update: if isValidId(recipeId) && isVerified() && isValidBomRecipe(incoming()) &&
+        (resource == null || !existing().keys().hasAny(['ingredients'])) &&
         (isAdmin() || hasRole(['OWNER']));
       allow delete: if false;
     }

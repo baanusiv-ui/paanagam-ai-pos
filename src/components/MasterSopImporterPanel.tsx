@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { getApiAuthHeaders } from '../lib/apiClient';
 import {
   MASTER_SOP_ASSET_PATH,
   MasterSopApplyOptions,
@@ -26,7 +27,86 @@ type ReportTab = 'segregation' | 'rates' | 'pricing' | 'conflicts';
 
 export const MasterSopImporterPanel: React.FC<{
   defaultExpanded?: boolean;
-}> = ({ defaultExpanded = false }) => {
+}> = (props) => import.meta.env.PROD && import.meta.env.VITE_POS_SHARED_REHEARSAL !== 'true'
+  ? <CatalogueRecoveryPanel />
+  : <LegacySopImporterPanel {...props} />;
+
+const CatalogueRecoveryPanel: React.FC = () => {
+  const { sessionUser, selectedBranchId } = useBusinessOS();
+  const [file, setFile] = useState<File>();
+  const [previewedBatch, setPreviewedBatch] = useState('');
+  const [canImport, setCanImport] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  if (!sessionUser?.isFirebaseUser || sessionUser.role !== 'OWNER' ||
+      sessionUser.branchId !== 'branch_valayapatty' || selectedBranchId !== 'branch_valayapatty') return null;
+
+  const submit = async (action: 'preview' | 'import') => {
+    if (pending || !file) return;
+    setPending(true);
+    setError('');
+    setMessage('');
+    if (action === 'preview') {
+      setPreviewedBatch('');
+      setCanImport(false);
+    }
+    try {
+      if (file.size > 1_000_000) throw Error('Choose a recovery JSON file smaller than 1 MB.');
+      const body = action === 'import' ? previewedBatch : await file.text();
+      const response = await fetch('/api/pos/catalogue/recovery-' + action, {
+        method: 'POST',
+        headers: getApiAuthHeaders({'Content-Type':'application/json'}),
+        body,
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || 'Catalogue recovery is unavailable.');
+      if (action === 'preview') {
+        if (result.fullBomVerified !== true || result.recipeCount !== 5) throw Error('Provide five complete product and BOM records.');
+        setPreviewedBatch(body);
+        setCanImport(result.importEnabled === true);
+        setMessage(result.alreadyImported ? 'This exact batch is already stored.' :
+          result.importEnabled ? 'Five inactive products and their BOMs passed validation.' :
+          'Five products and their BOMs passed validation. Import is disabled.');
+      } else {
+        setCanImport(false);
+        setMessage('Five inactive products and their BOMs are stored.');
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Catalogue recovery is unavailable.');
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const buttonClass = 'px-3 py-2 rounded-lg border border-[#6B1D2F]/30 text-sm font-semibold disabled:opacity-50';
+  return (
+    <section className="rounded-xl bg-white dark:bg-[#1D1716] border border-[#6B1D2F]/30 p-4 space-y-3">
+      <h3 className="font-semibold">Valayapatty catalogue recovery</h3>
+      <label className="block text-sm">
+        Recovery JSON with five inactive products and full BOMs
+        <input className="block max-w-full mt-1" type="file" accept=".json,application/json" disabled={pending}
+          onChange={event => {
+            setFile(event.target.files?.[0]);
+            setPreviewedBatch('');
+            setCanImport(false);
+            setMessage('');
+            setError('');
+          }} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={buttonClass} disabled={!file || pending} onClick={() => void submit('preview')}>Validate batch</button>
+        <button type="button" className={buttonClass} disabled={!previewedBatch || !canImport || pending} onClick={() => void submit('import')}>Import inactive batch</button>
+      </div>
+      {pending && <p role="status">Checking catalogue and BOM data…</p>}
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+};
+
+const LegacySopImporterPanel: React.FC<{ defaultExpanded?: boolean }> = ({ defaultExpanded = false }) => {
   const {
     analyzeMasterSopSheet,
     applyMasterSopSheetImport,
