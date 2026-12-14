@@ -1,3 +1,4 @@
+import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
 import {createHash} from 'node:crypto';
 import type {Firestore,Transaction} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,Sale,JournalEntry,ProductionBatch,Supplier} from '../types/domain';
@@ -68,7 +69,9 @@ export class PosSharedCheckoutRepository{
    const root=this.db.collection('posInventory').doc(a.branchId),ack=await tx.get(root.collection('checkoutCommands').doc(input.txId)),sale=await tx.get(root.collection('sales').doc(input.txId));
    if(!ack.exists&&!sale.exists)return {status:'UNACKNOWLEDGED' as const};
    if(!ack.exists||!sale.exists||ack.data()?.actorUid!==a.uid||ack.data()?.hash!==digest(input)||sale.data()?.cashierUid!==a.uid||sale.data()?.shiftId!==input.shiftId||sale.data()?.branchId!==a.branchId)throw Error('Checkout recovery conflict.');
-   return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber:String(sale.data()?.billNumber)};
+   const billNumber=sale.data()?.billNumber;
+   if(ack.data()?.saleId!==input.txId||!validAcknowledgedBillNumber(billNumber))throw Error('Checkout acknowledgement integrity mismatch.');
+   return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber};
   });
  }
  // Explicit retry of the same unacknowledged command, never a repriced or newly identified sale.

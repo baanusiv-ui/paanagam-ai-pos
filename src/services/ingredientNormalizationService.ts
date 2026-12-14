@@ -968,7 +968,7 @@ export async function applySafeNonDestructiveMigration(params: {
 }> {
   const refDay = getReferenceDateDay(params.referenceDateIso);
 
-  // 1. Mandatory encrypted backup snapshot before any mutation
+  // 1. Legacy development checkpoint; production callers are blocked pending verified recovery.
   const backupSnap = createWorkspaceBackupSnapshot({
     label: `Pre-Inventory Migration Backup (${refDay})`,
     createdByUid: params.actorUid,
@@ -982,9 +982,9 @@ export async function applySafeNonDestructiveMigration(params: {
       journalEntries: params.journalEntries,
       customers: params.customers,
       employees: params.employees,
-      ecosystemProjects: params.ecosystemProjects,
+      ecosystemProjects: [], // Never retain integration credentials in a workspace snapshot.
     },
-    encrypted: true,
+    encrypted: false,
   });
   persistBackupSnapshot(backupSnap);
   const encryptedBackupPayload = await encryptLocalPayload(backupSnap);

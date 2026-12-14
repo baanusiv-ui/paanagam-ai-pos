@@ -24,6 +24,29 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
+def classify_backup_error(raw):
+    """Return fixed diagnostic categories only; never print provider error bodies."""
+    try:
+        error = json.loads(raw).get("error", {})
+        message = error.get("message", "")
+        if not isinstance(message, str):
+            return "UNCLASSIFIED"
+        reasons = [d.get("reason", "") for d in error.get("details", []) if isinstance(d, dict)]
+        if any(r in ("BILLING_DISABLED", "BILLING_NOT_ENABLED", "PROJECT_BILLING_DISABLED") for r in reasons):
+            return "BILLING_RESTRICTION"
+        msg = message.lower()
+        if "billing" in msg or "blaze" in msg or "pay-as-you-go" in msg:
+            return "POSSIBLE_BILLING_RESTRICTION"
+        if "filter" in msg or "databaseuid" in msg or "database_uid" in msg:
+            return "POSSIBLE_FILTER_REJECTION"
+        if "shared quota" in msg or "not supported" in msg or "not available" in msg:
+            return "POSSIBLE_FEATURE_RESTRICTION"
+        if error.get("status") == "INVALID_ARGUMENT":
+            return "INVALID_ARGUMENT_UNCLASSIFIED"
+        return "UNCLASSIFIED"
+    except (ValueError, TypeError, AttributeError):
+        return "UNCLASSIFIED"
+
 def reader(token):
     opener = build_opener(NoRedirect())
     def get(label, url):
@@ -35,6 +58,11 @@ def reader(token):
                 return data
         except HTTPError as exc:
             print(label + ": HTTP " + str(exc.code))
+            if label == "backup metadata" and exc.code == 400:
+                try:
+                    print("Backup diagnostic: " + classify_backup_error(exc.read(16384)))
+                except Exception:
+                    print("Backup diagnostic: UNCLASSIFIED")
         except Exception:
             print(label + ": unavailable (details suppressed)")
         return None
@@ -122,6 +150,13 @@ def self_test():
     assert audit(lambda label, url: None, "synthetic", now)["ready_unexpired_backup_count"] is None
     fixture[RULES + RELEASE]["rulesetName"] = "projects/other/rulesets/synthetic"
     assert audit(get, "synthetic", now)["rules_parity"] == "UNVERIFIED"
+    assert classify_backup_error(b'{"error":{"details":[{"reason":"BILLING_DISABLED"}]}}') == "BILLING_RESTRICTION"
+    assert classify_backup_error(b'{"error":{"message":"Invalid filter: synthetic sensitive value"}}') == "POSSIBLE_FILTER_REJECTION"
+    assert classify_backup_error(b'{"error":{"message":"Not supported for shared quota"}}') == "POSSIBLE_FEATURE_RESTRICTION"
+    assert classify_backup_error(b'{"error":{"message":"Enable billing first"}}') == "POSSIBLE_BILLING_RESTRICTION"
+    assert classify_backup_error(b'{"error":{"status":"INVALID_ARGUMENT","message":"synthetic value"}}') == "INVALID_ARGUMENT_UNCLASSIFIED"
+    assert classify_backup_error(b'not JSON') == "UNCLASSIFIED"
+    assert classify_backup_error(b'{"error":{"details":null}}') == "UNCLASSIFIED"
     print("Synthetic metadata audit tests passed; no network calls.")
 
 def main():

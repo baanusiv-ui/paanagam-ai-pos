@@ -1,3 +1,4 @@
+import {assertCheckoutRequestScope} from './src/services/sharedOfflineCheckout';
 import { filterLegacyTelemetry, safeCsvCell } from './src/services/legacyTelemetryRead';
 import { createIntelligenceExportVerifier, createSharedIntelligenceExportVerifier } from './src/services/intelligenceExportAuth';
 import { createFirestoreExportNonceClaim } from './src/services/intelligenceExportReplayStore';
@@ -973,6 +974,8 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
    res.json(action==='PRODUCE'?await repo.produce(actor,key,input):await repo.pack(actor,key,input));return;
   }
   if(!['CHECKOUT','RECONCILE','REPLAY'].includes(action)||!input||typeof input!=='object'||Array.isArray(input)||Buffer.byteLength(JSON.stringify(input),'utf8')>64000||typeof input.expectedQuoteFingerprint!=='string'||!input.expectedQuoteFingerprint){res.status(400).json({error:'Invalid scoped checkout command.'});return;}
+  // A delayed or recovered command must never be submitted under another staff session.
+  assertCheckoutRequestScope(req.body?.scope,actor,input.shiftId);
   if(action==='CHECKOUT'){
    await repo.checkout(actor,input);
    res.json(await repo.reconcileCheckout(actor,input));return;
