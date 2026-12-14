@@ -72,14 +72,22 @@ export class IndexedDbCheckoutStore implements OfflineCheckoutStore{
   }finally{db.close();}
  }
  async list(scope:OfflineScope){
+  const rows=await this.listForActor(scope,scope.shiftId);
+  return rows.map(({txId,createdAt,locallyAcknowledged})=>({txId,createdAt,locallyAcknowledged}));
+ }
+ async listForActor(actor:Pick<OfflineScope,'uid'|'branchId'>,shiftId?:string){
   const db=await openDb();try{
    const rows=await req(db.transaction('commands','readonly').objectStore('commands').getAll()) as EncryptedRecord[];
    // Acknowledgements are local hints only; always reconcile server before issuing receipts.
-   const scoped=rows.filter(r=>r.scope.uid===scope.uid&&r.scope.branchId===scope.branchId&&r.scope.shiftId===scope.shiftId);
+   const scoped=rows.filter(r=>r.scope.uid===actor.uid&&r.scope.branchId===actor.branchId&&(shiftId===undefined||r.scope.shiftId===shiftId));
    if(!scoped.length)return [];
    const key=await deviceKey(db,false);
-   for(const row of scoped){const command=await decryptCheckoutCommand(row,key,scope);if(row.ack)assertOfflineAck(command,row.ack);}
-   return scoped.map(r=>({txId:r.id,createdAt:r.createdAt,locallyAcknowledged:!!r.ack}));
+   for(const row of scoped){
+    const scope={uid:actor.uid,branchId:actor.branchId,shiftId:row.scope.shiftId};
+    const command=await decryptCheckoutCommand(row,key,scope);
+    if(row.ack)assertOfflineAck(command,row.ack);
+   }
+   return scoped.map(r=>({txId:r.id,createdAt:r.createdAt,locallyAcknowledged:!!r.ack,shiftId:r.scope.shiftId}));
   }finally{db.close();}
  }
 }

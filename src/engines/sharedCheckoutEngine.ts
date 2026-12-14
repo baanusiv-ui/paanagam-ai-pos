@@ -2,6 +2,8 @@ import type {Product,Recipe,Ingredient,PurchaseBatch,PaymentSplit,Sale,Shift,Use
 import {calculatePosTotals,validateCanonicalCart,validateSplitPayments} from './posEngine';
 import type {CartLineInput} from './posEngine';
 import {checkoutQuoteFingerprint} from './checkoutQuote';
+import {checkoutPricingProducts} from './checkoutGstPolicy';
+import type {DormantGstPolicy} from './checkoutGstPolicy';
 import {assertApprovedFixedAdjustment} from './sharedAdjustmentApproval';
 import type {SharedAdjustmentReview} from './sharedAdjustmentApproval';
 import {planBillAdjustment} from './billAdjustmentEngine';
@@ -19,8 +21,11 @@ export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEA
 export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
-export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;billNumber:string;day:string;now:string}):CheckoutPlan{
- const {input,actor,shift,products,recipes,ingredients,batches,day,now}=p;
+export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;gstPolicy?:DormantGstPolicy;billNumber:string;day:string;now:string}):CheckoutPlan{
+ const {input,actor,shift,recipes,ingredients,batches,day,now}=p;
+ const gstRevision=p.gstPolicy?.revision;
+ const products=checkoutPricingProducts(p.products,gstRevision);
+ if(gstRevision&&(!input.expectedQuoteFingerprint||input.adjustmentApprovalId))throw Error('Dormant GST requires a current quote and no separate adjustment approval.');
  if(!id(actor.uid)||!id(actor.branchId)||actor.branchId==='ALL'||!canAccessModule(actor.role,'pos_billing'))throw Error('Authorized billing staff required.');
  if(!id(input.txId)||!id(input.shiftId)||!shift||shift.id!==input.shiftId||shift.branchId!==actor.branchId||shift.cashierUid!==actor.uid||shift.status!=='OPEN')throw Error('Open assigned cashier shift required.');
  if(p.finishedStockPresent&&!p.finishedLots?.length)throw Error('Finished-goods stock requires shared production reconciliation.');
@@ -37,7 +42,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
   if(l.modifierIds.length||product.modifierBomRules?.length)throw Error('Modifier stock integration requires validation before shared checkout.');
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
  }),products,true);
- if(input.expectedQuoteFingerprint!==undefined&&(typeof input.expectedQuoteFingerprint!=='string'||input.expectedQuoteFingerprint.length>32000||input.expectedQuoteFingerprint!==checkoutQuoteFingerprint(input,products)))throw Error('Original checkout price snapshot changed; reconcile manually.');
+ if(input.expectedQuoteFingerprint!==undefined&&(typeof input.expectedQuoteFingerprint!=='string'||input.expectedQuoteFingerprint.length>32000||input.expectedQuoteFingerprint!==checkoutQuoteFingerprint(input,p.products,gstRevision)))throw Error('Original checkout price snapshot changed; reconcile manually.');
  const original=calculatePosTotals(lines);
  const approved=input.adjustmentApprovalId?assertApprovedFixedAdjustment(p.adjustmentReview,actor,input,products,now):undefined;
  if(input.adjustmentApprovalId&&p.adjustmentReview?.id!==input.adjustmentApprovalId)throw Error('Adjustment approval identity mismatch.');
@@ -89,6 +94,7 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
  if(!money(cogs)||value(batches)-value(next)+(p.finishedLots??[]).reduce((s,l)=>s+l.remainingValuePaise,0)-finishedLots.reduce((s,l)=>s+l.remainingValuePaise,0)!==cogs||movements.reduce((s,m)=>s+m.totalCostPaise,0)!==cogs||items.reduce((s,i)=>s+i.lineTotalPaise,0)!==totalPaise)throw Error('Stock, tax or accounting conservation failed.');
  const sale:Sale={id:input.txId,txId:input.txId,billNumber:p.billNumber,branchId:actor.branchId,shiftId:shift.id,cashierUid:actor.uid,cashierName:actor.name,orderType:input.orderType,items,subtotalPaise:original.subtotalPaise,discountPaise:discount,...(approved?{adjustmentApprovalId:input.adjustmentApprovalId!,adjustmentApprovedByUid:p.adjustmentReview!.reviewer!.uid,adjustmentReason:approved.reason}:{}),taxPaise,totalPaise,cogsPaise:cogs,paymentMethod:split.paymentMethod,paymentSplits:input.payments.map(s=>({...s})),paymentStatus:'PAID',kdsStatus:'NEW',createdAt:now,offlinePendingSync:false,bomConsumptionTxId:input.txId};
+ if(gstRevision)sale.gstTreatment={mode:'DORMANT_UNREGISTERED',policyRevision:gstRevision};
  const productionCost=finishedCost+semiFinishedCost;
  const journals=buildJournalEntriesForSale(sale).map(j=>{
   if(j.id==='je_cogs_'+sale.id&&productionCost>0){

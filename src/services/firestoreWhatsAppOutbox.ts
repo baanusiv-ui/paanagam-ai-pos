@@ -6,8 +6,7 @@ import {
   WhatsAppDeliveryStatus,
 } from './whatsappOutboxStore';
 
-const DEFAULT_PROJECT_ID = 'cryptic-form-279508';
-const DEFAULT_DATABASE_ID = 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3';
+import { POS_FIREBASE_PROJECT as DEFAULT_PROJECT_ID, POS_FIRESTORE_DATABASE as DEFAULT_DATABASE_ID, assertPosFirestoreTarget } from './posFirestoreTarget';
 
 const STATUS_RANK: Record<WhatsAppDeliveryStatus, number> = {
   DISABLED: 0,
@@ -30,7 +29,9 @@ export function createFirestoreOutboxClient(
     ? '(default)'
     : process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID
 ): Firestore {
+  assertPosFirestoreTarget(process.env, projectId, databaseId);
   const existing = getApps().find((a) => a.name === 'paanagam-outbox');
+  if (existing && existing.options.projectId !== projectId) throw Error('POS Firebase Admin app project mismatch.');
   const app =
     existing ||
     initializeApp(
@@ -61,6 +62,19 @@ export interface PosWhatsAppInboundMessage {
   type: string;
   text?: string;
   receivedAt: string;
+  wabaId?: string;
+  phoneNumberId?: string;
+  providerTimestampSeconds?: string;
+}
+
+function inboundWindowKey(wabaId:string,phoneNumberId:string,phone:string) {
+  return createHash('sha256').update(JSON.stringify([wabaId,phoneNumberId,phone])).digest('hex');
+}
+function verifiedInboundTimestamp(message:PosWhatsAppInboundMessage,now:number):number|null {
+  if (!/^\d+$/.test(message.wabaId ?? '') || !/^\d+$/.test(message.phoneNumberId ?? '') ||
+      !/^\d{7,20}$/.test(message.senderPhone) || !/^\d{10}$/.test(message.providerTimestampSeconds ?? '')) return null;
+  const timestamp = Number(message.providerTimestampSeconds) * 1000;
+  return Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= now ? timestamp : null;
 }
 
 // Idempotency is a record of prior dispatch intent, not permission to create a new message.
@@ -88,10 +102,25 @@ export class FirestoreWhatsAppOutboxRepository {
   public async saveInbound(message: PosWhatsAppInboundMessage): Promise<void> {
     const id = createHash('sha256').update(message.providerMessageId).digest('hex');
     const ref = this.db.collection('pos_whatsapp_inbox').doc(id);
+    const timestamp = verifiedInboundTimestamp(message,Date.now());
+    const windowRef = timestamp === null ? null : this.db.collection('pos_whatsapp_windows')
+      .doc(inboundWindowKey(message.wabaId!,message.phoneNumberId!,message.senderPhone));
     await this.db.runTransaction(async tx => {
       if ((await tx.get(ref)).exists) return;
+      const previous = windowRef ? (await tx.get(windowRef)).data()?.lastInboundMs : undefined;
       tx.set(ref, omitUndefined({ ...message }));
+      if (windowRef && timestamp !== null && (!Number.isSafeInteger(previous) || timestamp > previous)) {
+        tx.set(windowRef,{lastInboundMs:timestamp,providerMessageId:message.providerMessageId});
+      }
     });
+  }
+
+  public async hasRecentInboundForSender(recipientPhone:string,wabaId:string,phoneNumberId:string,now=Date.now()):Promise<boolean> {
+    if (!/^\+91[6-9]\d{9}$/.test(recipientPhone) || !/^\d+$/.test(wabaId) || !/^\d+$/.test(phoneNumberId)) return false;
+    const snap=await this.db.collection('pos_whatsapp_windows').doc(inboundWindowKey(wabaId,phoneNumberId,recipientPhone.slice(1))).get();
+    const timestamp=snap.data()?.lastInboundMs;
+    // Small safety margin to avoid starting a provider request as the window expires.
+    return Number.isSafeInteger(timestamp) && timestamp>0 && timestamp<=now && now-timestamp < 24*60*60*1000-30_000;
   }
 
   public async getRecentInbound(): Promise<PosWhatsAppInboundMessage[]> {

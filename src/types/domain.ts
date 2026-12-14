@@ -535,6 +535,7 @@ export interface Sale {
   adjustmentApprovalId?: string;
   adjustmentApprovedByUid?: string;
   adjustmentReason?: string;
+  gstTreatment?: { mode: 'DORMANT_UNREGISTERED'; policyRevision: string };
   taxPaise: number;
   totalPaise: number;
   cogsPaise: number;

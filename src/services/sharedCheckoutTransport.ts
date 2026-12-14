@@ -8,10 +8,12 @@ export async function request(branchId:string,action:string,input?:unknown,scope
  if(!r.ok||!d)throw Error(d?.error||'No server acknowledgement received.');
  return d;
 }
-export async function loadRehearsalContext(branchId:string):Promise<{scope:OfflineScope;products:Product[]}>{
+export type RehearsalCheckoutContext={scope:OfflineScope;products:Product[];gstRevision?:string};
+export async function loadRehearsalContext(branchId:string):Promise<RehearsalCheckoutContext>{
  const d=await request(branchId,'CONTEXT');
  if(d.ok!==true||d.scope?.branchId!==branchId||!Array.isArray(d.products)||!d.scope.uid||!d.scope.shiftId)throw Error('Invalid server checkout context.');
- return {scope:d.scope,products:d.products};
+ if(d.gstRevision!==undefined&&(typeof d.gstRevision!=='string'||!/^[a-z0-9-]{1,64}$/.test(d.gstRevision)))throw Error('Invalid checkout GST revision.');
+ return {scope:d.scope,products:d.products,gstRevision:d.gstRevision};
 }
 export const rehearsalTransport:CheckoutRecoveryTransport={
  async reconcile(c):Promise<RecoveryResult>{

@@ -26,11 +26,13 @@ Existing emulator and browser suites use synthetic credentials. Live restricted-
 
 ## Named rules and rollback
 
-These commands are for an authorized rules operator. Verify the current exact release and archive its ruleset before the change. Compare the captured release again immediately before deploying. Use the checked-in configuration with only the named Firestore database and no indexes to deploy.
+Antigravity should use these commands only after protected merge and separate rules deployment approval for the exact merged commit. Verify the active rules release and archive its ruleset. Compare the captured release again immediately before deploying. The root production configuration has one named Firestore rules target. The loopback emulator configuration rejects deployment.
 
 ```powershell
 $project = 'cryptic-form-279508'
 $db = 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3'
+node --test tests/firebase-config.check.mjs
+if ($LASTEXITCODE -ne 0) { throw 'Firebase configuration check failed' }
 $release = "projects/$project/releases/cloud.firestore/$db"
 $uri = "https://firebaserules.googleapis.com/v1/$release"
 $headers = @{ Authorization = "Bearer $(gcloud auth print-access-token)" }
@@ -43,7 +45,7 @@ $priorRules = Invoke-RestMethod -Method Get -Uri "https://firebaserules.googleap
 if ((Invoke-RestMethod -Method Get -Uri $uri -Headers $headers).rulesetName -ne $rollbackRuleset) {
   throw 'Release changed after capture'
 }
-firebase deploy --config firebase.named.json --only firestore:rules --project $project
+firebase deploy --config firebase.json --only firestore:rules --project $project
 if ($LASTEXITCODE -ne 0) { throw 'Rules deployment failed' }
 Invoke-RestMethod -Method Get -Uri $uri -Headers $headers
 ```

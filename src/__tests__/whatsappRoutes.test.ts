@@ -39,6 +39,15 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
+  it('denies an unsigned request and a cashier session at the catalogue import route', async () => {
+    const path = baseUrl + '/api/pos/catalogue/recovery-import';
+    expect((await fetch(path, {method:'POST'})).status).toBe(401);
+    expect((await fetch(path, {
+      method:'POST',
+      headers:{Authorization:'Bearer '+cashierTokenBranchA},
+    })).status).toBe(403);
+  });
+
   it('keeps the signed analytics handshake available but fails closed for unwired exports', async () => {
     const secret = 'synthetic-analytics-test';
     vi.stubEnv('INTELLIGENCE_HMAC_SECRET', secret);
@@ -270,7 +279,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
     const body = JSON.stringify({ entry: [{ id: '1002', changes: [{ field: 'messages', value: {
       metadata: { phone_number_id: '1001' },
       statuses: [{ id: 'wamid.synthetic', status: 'delivered', biz_opaque_callback_data: id }],
-      messages: [{ id: 'wamid.inbound', from: '919999999999', type: 'text', text: { body: 'Synthetic inbound' } }],
+      messages: [{ id: 'wamid.inbound', from: '919999999999', type: 'text', timestamp:'1760000000', text: { body: 'Synthetic inbound' } }],
     } }] }] });
     const sign = (value: string) => 'sha256=' + createHmac('sha256', value).update(body).digest('hex');
     const callback = (signature: string) => fetch(baseUrl + '/api/webhooks/whatsapp', {
@@ -282,7 +291,7 @@ describe('Phase 5B — Express WhatsApp Route Integration Tests', () => {
       expect(save).not.toHaveBeenCalled();
       expect((await callback(sign('synthetic-webhook-secret'))).status).toBe(200);
       expect(reconcile).toHaveBeenCalledWith('wamid.synthetic', 'DELIVERED', id);
-      expect(save).toHaveBeenCalledWith(expect.objectContaining({ providerMessageId: 'wamid.inbound', text: 'Synthetic inbound' }));
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ providerMessageId: 'wamid.inbound', text: 'Synthetic inbound', wabaId:'1002',phoneNumberId:'1001',providerTimestampSeconds:'1760000000' }));
     } finally {
       reconcile.mockRestore();
       save.mockRestore();

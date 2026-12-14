@@ -26,6 +26,7 @@ describe.skipIf(!loopback.test(authEmulator ?? '') || !loopback.test(firestoreEm
       const suffix = randomUUID();
       const browser = initializeApp({ projectId, apiKey: 'demo-key' }, suffix);
       vi.stubEnv('POS_PROCUREMENT_ENABLED', 'true');
+      vi.stubEnv('POS_SHARED_REHEARSAL_ENABLED', 'true');
       try {
         const auth = getAuth(browser);
         connectAuthEmulator(auth, 'http://' + authEmulator, { disableWarnings: true });
@@ -35,10 +36,10 @@ describe.skipIf(!loopback.test(authEmulator ?? '') || !loopback.test(firestoreEm
         const { user } = await signInWithCredential(auth, google);
         const db = createFirestoreOutboxClient(projectId, '(default)');
         const branchId = 'branch_' + suffix;
-        const exchange = (idToken: string) => fetch(base + '/api/auth/session', {
+        const exchange = (idToken: string, role = 'CASHIER') => fetch(base + '/api/auth/session', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken, branchId: 'other_branch', role: 'CASHIER', uid: 'another_user' }),
+          body: JSON.stringify({ idToken, branchId: 'other_branch', role, uid: 'another_user' }),
         });
         const idToken = await user.getIdToken();
         expect((await exchange('invalid')).status).toBe(401);
@@ -63,6 +64,30 @@ describe.skipIf(!loopback.test(authEmulator ?? '') || !loopback.test(firestoreEm
         expect((await exchange(idToken)).status).toBe(401);
         await admin.updateUser(user.uid, { disabled: true });
         expect((await exchange(idToken)).status).toBe(401);
+
+        const cashierGoogle=GoogleAuthProvider.credential(JSON.stringify({
+          sub:'cashier-'+suffix,email:'cashier-'+suffix+'@example.test',email_verified:true,
+        }));
+        const {user:cashier}=await signInWithCredential(auth,cashierGoogle);
+        await db.doc('users/'+cashier.uid).set({uid:cashier.uid,role:'CASHIER',active:true,branchId});
+        const renewed=await exchange(await cashier.getIdToken(true),'OWNER');
+        expect(renewed.status).toBe(200);
+        const cashierSession=await renewed.json();
+        expect(cashierSession).toMatchObject({uid:cashier.uid,role:'CASHIER',branchId});
+        const checkoutRequest=(outlet:string,action:string,input?:unknown)=>fetch(base+'/api/pos/rehearsal',{
+          method:'POST',headers:{Authorization:'Bearer '+cashierSession.token,'Content-Type':'application/json'},
+          body:JSON.stringify({branchId:outlet,action,input}),
+        });
+        expect((await checkoutRequest(branchId,'SET_GST_MODE',{mode:'STANDARD'})).status).toBe(409);
+        expect((await checkoutRequest('other_branch','CONTEXT')).status).toBe(403);
+        const shiftId='shift-'+suffix;
+        const shift=db.doc('shifts/'+shiftId);
+        await shift.set({branchId,cashierUid:cashier.uid,status:'CLOSED'});
+        expect((await checkoutRequest(branchId,'CONTEXT')).status).toBe(409);
+        await shift.update({status:'OPEN'});
+        const context=await checkoutRequest(branchId,'CONTEXT');
+        expect(context.status).toBe(200);
+        expect(await context.json()).toMatchObject({scope:{uid:cashier.uid,branchId,shiftId}});
       } finally {
         vi.unstubAllEnvs();
         await deleteApp(browser);

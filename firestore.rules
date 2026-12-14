@@ -55,6 +55,8 @@ service cloud.firestore {
         !exists(/databases/$(database)/documents/posInventory/$(branchId));
     }
 
+    match /pos_whatsapp_windows/{path=**} { allow read, write: if false; }
+    match /catalogueRecoveryApprovals/{path=**} { allow read, write: if false; }
     match /posInventory/{path=**} { allow read, write: if false; }
     match /posProcurement/{path=**} { allow read, write: if false; }
     match /posReceiptInvoiceClaims/{path=**} { allow read, write: if false; }
@@ -587,6 +589,7 @@ service cloud.firestore {
     match /bomRecipes/{recipeId} {
       allow get, list: if isAdmin() || hasRole(['OWNER', 'BRANCH_MANAGER', 'INVENTORY_MANAGER', 'ACCOUNTANT', 'AUDITOR']);
       allow create, update: if isValidId(recipeId) && isVerified() && isValidBomRecipe(incoming()) &&
+        (resource == null || !existing().keys().hasAny(['ingredients'])) &&
         (isAdmin() || hasRole(['OWNER']));
       allow delete: if false;
     }

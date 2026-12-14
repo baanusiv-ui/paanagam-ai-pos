@@ -1,5 +1,5 @@
 import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {Firestore,Transaction} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,Sale,JournalEntry,ProductionBatch,Supplier} from '../types/domain';
 import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDigest,assertFinishedInventoryDigest} from './posInventoryBaseline';
@@ -28,6 +28,7 @@ import type {LedgerRefund} from '../engines/sharedLedgerReport';
 import {canViewFinancialSecrets,canAccessModule,canExecuteProduction} from '../utils/rbac';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
+import {resolveDormantGstPolicy} from '../engines/checkoutGstPolicy';
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 // Exposed only by explicitly gated authenticated emulator rehearsal routes.
@@ -35,12 +36,39 @@ const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest(
 export class PosSharedCheckoutRepository{
  constructor(private db:Firestore){}
  private assertRehearsal(){
-  if(!process.env.FIRESTORE_EMULATOR_HOST||process.env.NODE_ENV==='production')throw Error('Shared checkout is restricted to emulator rehearsal until legacy stock writers are retired.');
+  if(!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST??'')||process.env.NODE_ENV==='production')throw Error('Shared checkout is restricted to local emulator rehearsal until legacy stock writers are retired.');
  }
  private async auth(tx:Transaction,a:CheckoutActor){
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
   const p=u.data();if(!p||p.uid!==a.uid||p.active!==true||p.role!==a.role||p.branchId!==a.branchId||b.data()?.active!==true)throw Error('Staff authorization changed.');
+ }
+ private gstSettings(branchId:string){
+  return this.db.collection('posInventory').doc(branchId).collection('settings').doc('gst');
+ }
+ private async readGstPolicy(tx:Transaction,branchId:string,day:string){
+  return resolveDormantGstPolicy((await tx.get(this.gstSettings(branchId))).data(),day);
+ }
+ async setGstMode(a:CheckoutActor,input:unknown){
+  this.assertRehearsal();
+  if(a.role!=='OWNER'||a.branchId!=='branch_valayapatty')throw Error('Valayapatty owner required.');
+  if(!input||typeof input!=='object'||Array.isArray(input))throw Error('GST mode required.');
+  const data=input as Record<string,unknown>;
+  const timestamp=new Date().toISOString(),revision=randomUUID();
+  const next=data.mode==='STANDARD'
+   ? {mode:'STANDARD' as const,revision}
+   : resolveDormantGstPolicy({mode:data.mode,registration:data.registration,
+      reviewReference:data.reviewReference,validThrough:data.validThrough,revision},istDateKey(timestamp));
+  if(!next)throw Error('GST mode required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   if(!(await tx.get(this.db.collection('admins').doc(a.uid))).exists)throw Error('Owner authorization changed.');
+   const ref=this.gstSettings(a.branchId);
+   const entry={...next,changedAt:timestamp,changedByUid:a.uid};
+   tx.set(ref,entry);
+   tx.create(ref.collection('history').doc(revision),entry);
+   return {ok:true,mode:next.mode,revision};
+  });
  }
  async checkoutContext(a:CheckoutActor){
   this.assertRehearsal();
@@ -49,6 +77,7 @@ export class PosSharedCheckoutRepository{
    await this.auth(tx,a);
    const master=await tx.get(this.db.collection('products').limit(501));
    const shifts=await tx.get(this.db.collection('shifts').where('cashierUid','==',a.uid).limit(201));
+   const gstPolicy=await this.readGstPolicy(tx,a.branchId,istDateKey(new Date().toISOString()));
    if(master.size>500||shifts.size>200)throw Error('Checkout context exceeds rehearsal bounds.');
    const open=shifts.docs.map(d=>({...d.data(),id:d.id} as Shift)).filter(s=>s.branchId===a.branchId&&s.cashierUid===a.uid&&s.status==='OPEN');
    if(open.length!==1)throw Error('Exactly one server-side open cashier shift is required.');
@@ -57,7 +86,7 @@ export class PosSharedCheckoutRepository{
     ...(p.sizeOptions?{sizeOptions:p.sizeOptions.map(s=>({variant:s.variant,label:s.label,pricePaise:s.pricePaise}))}:{}),
     ...(p.recipeId?{recipeId:p.recipeId}:{}),...(p.productType?{productType:p.productType}:{}),...(p.resaleIngredientId?{resaleIngredientId:p.resaleIngredientId}:{}),...(p.resaleSupplierId?{resaleSupplierId:p.resaleSupplierId}:{}),...(p.resaleStorageQtyPerSale!==undefined?{resaleStorageQtyPerSale:p.resaleStorageQtyPerSale}:{})
    }));
-   return {scope:{uid:a.uid,branchId:a.branchId,shiftId:open[0].id},products};
+   return {scope:{uid:a.uid,branchId:a.branchId,shiftId:open[0].id},products,...(gstPolicy?{gstRevision:gstPolicy.revision}:{})};
   });
  }
  // Read-only recovery for an exact previously submitted checkout. Unknown is never marked synced.
@@ -163,8 +192,9 @@ export class PosSharedCheckoutRepository{
    const adjustmentRef=input.adjustmentApprovalId?root.collection('adjustmentReviews').doc(input.adjustmentApprovalId):null;
    const adjustmentReview=adjustmentRef?(await tx.get(adjustmentRef)).data() as SharedAdjustmentReview|undefined:undefined;
    if(adjustmentReview?.reviewer)await this.auth(tx,adjustmentReview.reviewer);
+   const gstPolicy=await this.readGstPolicy(tx,a.branchId,day);
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
-   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,billNumber,day,now});
+   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
    if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');
@@ -282,6 +312,7 @@ export class PosSharedCheckoutRepository{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('adjustmentReviews').doc(key),prior=await tx.get(ref);
    if(prior.exists){const d=prior.data()!;if(d.requester?.uid!==a.uid||d.requestHash!==hash)throw Error('Adjustment request conflict.');return {ok:true,reviewId:key,deduplicated:true};}
+   if(await this.readGstPolicy(tx,a.branchId,istDateKey(now)))throw Error('Separate adjustment approval is unavailable in dormant GST mode.');
    const shift=await tx.get(this.db.collection('shifts').doc(cart.shiftId)),products=await tx.get(this.db.collection('products').limit(501)),sale=await tx.get(root.collection('sales').doc(cart.txId));
    if(!shift.exists||products.size>500||sale.exists)throw Error('Shift, catalog or cart unavailable.');
    const review=submitSharedAdjustment(key,a,cart,products.docs.map(d=>({...d.data(),id:d.id} as Product)),{...shift.data(),id:shift.id} as Shift,adjustment,now);
@@ -301,6 +332,7 @@ export class PosSharedCheckoutRepository{
    await this.auth(tx,review.requester);
    // Same reviewer retry after an ambiguous response returns the original decision.
    if(review.status!=='SUBMITTED'&&review.reviewer?.uid===a.uid&&review.reviewNote===note.trim()&&((decision==='REJECT'&&review.status==='REJECTED')||(decision==='APPROVE'&&['APPROVED','TAX_REVIEW_REQUIRED','CONSUMED'].includes(review.status))))return {ok:true,reviewId,status:review.status};
+   if(decision==='APPROVE'&&await this.readGstPolicy(tx,a.branchId,istDateKey(now)))throw Error('Separate adjustment approval is unavailable in dormant GST mode.');
    const next=reviewSharedAdjustment(review,a,decision,note,now);
    tx.set(ref,next,{merge:true});
    return {ok:true,reviewId,status:next.status};

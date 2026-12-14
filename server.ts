@@ -23,6 +23,9 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
+import { posWhatsAppTransport, getPosComposioConfig, verifyPosComposioSender, dispatchPosComposioReceipt } from './src/services/posComposioWhatsApp';
+import { CatalogueRecoveryError, PosCatalogueRecoveryRepository } from './src/services/posRecoveryRehearsalRepository';
+import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
 
 const app = express();
 app.disable('x-powered-by');
@@ -169,7 +172,7 @@ const serverWhatsAppState = {
   mockMode: process.env.WHATSAPP_MOCK_MODE !== 'false', // true by default for safe dev/testing
   platform: 'Cloud API' as const,
   qualityRating: 'Green' as const,
-  routingChannel: 'META_CLOUD_API' as const,
+  routingChannel: posWhatsAppTransport(process.env),
   displayName: process.env.WHATSAPP_DISPLAY_NAME || 'Paanagam',
   displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 94887 13616',
   wabaId: process.env.WHATSAPP_WABA_ID || '1153607770460877',
@@ -618,6 +621,7 @@ function getConfiguredPosMetaSender() {
 }
 
 function getPosMetaCredentials() {
+  if (posWhatsAppTransport(process.env) !== 'META_CLOUD_API') return null;
   const token = (process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_CLOUD_API_KEY || '').trim();
   const sender = getConfiguredPosMetaSender();
   const version = (process.env.META_GRAPH_API_VERSION || process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
@@ -645,6 +649,13 @@ async function verifyPosMetaCredentials() {
   serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
   serverWhatsAppState.backendReachable = false;
   serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
+  if (posWhatsAppTransport(process.env) === 'COMPOSIO') {
+    const config = getPosComposioConfig(process.env);
+    if (!config || !await verifyPosComposioSender(config)) return false;
+    serverWhatsAppState.backendReachable = true;
+    serverWhatsAppState.tokenStatus = 'VALID';
+    return true;
+  }
   const credentials = getPosMetaManagementCredentials();
   if (!credentials) return false;
   try {
@@ -954,6 +965,7 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   const actor={uid:claims.sub,role:claims.role as UserRole,branchId:claims.branchId,name:'Verified staff'};
   const action=req.body?.action,input=req.body?.input;
   if(action==='CONTEXT'){res.json({ok:true,...await repo.checkoutContext(actor)});return;}
+  if(action==='SET_GST_MODE'){res.json(await repo.setGstMode(actor,input));return;}
   if(action==='DAILY_REPORT'){res.json({ok:true,report:await repo.dailyReport(actor,String(input?.day??''))});return;}
   if(action==='SETTLEMENT_CONTEXT'){res.json({ok:true,...await repo.settlementContext(actor)});return;}
   if(action==='ATTRIBUTE_REFUND_DRAWER'){res.json(await repo.attributeDrawer(actor,input?.refundId,input?.shiftId,input?.evidenceRef));return;}
@@ -1314,8 +1326,12 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
 // =====================================================================
 // WHATSAPP BUSINESS INTEGRATION ENDPOINTS (Via Paanagam Intelligence Only)
 // =====================================================================
+function posDispatchConfigured() {
+  return Boolean(getPosComposioConfig(process.env) || getPosMetaCredentials());
+}
 function posWhatsAppStatus() {
-  const credentialsConfigured = Boolean(getPosMetaManagementCredentials());
+  const composio = posWhatsAppTransport(process.env) === 'COMPOSIO';
+  const credentialsConfigured = Boolean(composio ? getPosComposioConfig(process.env) : getPosMetaManagementCredentials());
   const verified = credentialsConfigured && serverWhatsAppState.tokenStatus === 'VALID' &&
     Date.now() - Date.parse(serverWhatsAppState.lastHealthCheckAt ?? '') < 300_000;
   return {
@@ -1325,7 +1341,8 @@ function posWhatsAppStatus() {
     displayNumber: serverWhatsAppState.displayNumber,
     credentialsConfigured,
     readPermissionReady: verified,
-    sendPermissionReady: verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    sendPermissionReady: !composio && verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    deliveryWebhookConfigured: Boolean(process.env.META_APP_SECRET?.trim() && process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim()),
     tokenStatus: serverWhatsAppState.mockMode ? 'MOCK' : verified ? 'VALID' : 'NOT_CONFIGURED',
     backendReachable: verified,
     lastHealthCheckAt: serverWhatsAppState.lastHealthCheckAt,
@@ -1455,7 +1472,7 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     purpose = 'pos_receipt',
     category = 'TRANSACTIONAL',
     format = 'TEXT',
-    language = 'bilingual',
+    language = 'ta',
     templateName = serverWhatsAppState.selectedReceiptTemplate,
     messageBody,
     consentVerified,
@@ -1543,9 +1560,13 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
   const live = serverWhatsAppState.enabled && !serverWhatsAppState.mockMode;
-  if (live && (!getPosMetaCredentials() || !firestoreOutboxRepo)) {
-    res.status(503).json({ error: 'Direct Meta credentials and a durable outbox are required.' });
+  if (live && (!posDispatchConfigured() || !firestoreOutboxRepo)) {
+    res.status(503).json({ error: 'Selected POS transport credentials and a durable outbox are required.' });
     return;
+  }
+  if (live && posWhatsAppTransport(process.env) === 'COMPOSIO' &&
+      (category !== 'TRANSACTIONAL' || format !== 'TEXT' || within24hWindow !== true)) {
+    return res.status(422).json({error:'Composio POS currently supports transactional text within the customer service window only.'});
   }
   const entry = {
     id: `wa_${crypto.randomUUID()}`,
@@ -1664,6 +1685,19 @@ async function uploadPosReceiptPdf(record: DurableWhatsAppOutboxRecord, credenti
 }
 
 async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
+  if (posWhatsAppTransport(process.env) === 'COMPOSIO') {
+    const config = getPosComposioConfig(process.env);
+    const sender = getConfiguredPosMetaSender();
+    if (!config || !sender || !firestoreOutboxRepo) return {ok:false,statusCode:503,errorMessage:'Dedicated POS Composio credentials or durable inbound evidence are unavailable.'};
+    try {
+      if (!await firestoreOutboxRepo.hasRecentInboundForSender(record.recipientPhone,sender.wabaId,sender.phoneId)) {
+        return {ok:false,statusCode:422,errorMessage:'No verified recent inbound message for this POS sender. An approved utility template is required outside the service window.'};
+      }
+    } catch {
+      return {ok:false,statusCode:503,errorMessage:'Unable to verify POS customer service window; no send attempted.'};
+    }
+    return dispatchPosComposioReceipt(record,config);
+  }
   const credentials = getPosMetaCredentials();
   if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
   const useTemplate = record.format === 'TEMPLATE' || !record.within24hWindow;
@@ -1741,7 +1775,7 @@ app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response)
       return res.status(result.statusCode).json({ ok: result.ok, message: result.record, error: result.error });
     }
     if (local || message.providerMessageId) return res.status(409).json({ error: 'Reconcile legacy or provider-accepted receipts before creating another send.' });
-    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !getPosMetaCredentials()) {
+    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !posDispatchConfigured()) {
       return res.status(503).json({ error: 'Live POS Meta dispatch is unavailable.' });
     }
     const claim = await firestoreOutboxRepo.claimRetry(id);
@@ -3670,6 +3704,159 @@ app.get('/api/v1/web-handshake', (_req: Request, res: Response) => {
   });
 });
 
+// Both production catalogue consumers read the same named-database collection.
+function authoritativeCatalogueDb() {
+  return IS_PRODUCTION
+    ? createFirestoreOutboxClient(FIREBASE_APP_META.projectId, FIREBASE_APP_META.firestoreDatabaseId)
+    : createFirestoreOutboxClient();
+}
+
+async function readAuthoritativeProductCatalogue() {
+  const snapshot = await authoritativeCatalogueDb().collection('products').get();
+  return validateProductCatalogue(snapshot.docs.map(doc => ({id: doc.id, data: doc.data()})));
+}
+
+app.get('/api/pos/catalogue', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:read') || claims.branchId !== 'branch_valayapatty' ||
+      !['OWNER','SUPER_ADMIN','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER','CASHIER','KITCHEN_STAFF','INVENTORY_MANAGER','PURCHASE_MANAGER','ACCOUNTANT','AUDITOR'].includes(claims.role)) {
+    res.status(403).json({error: 'Verified outlet staff session required.'});
+    return;
+  }
+  try {
+    const products = await readAuthoritativeProductCatalogue();
+    res.json({ok:true, branchId:'branch_valayapatty', products});
+  } catch {
+    res.status(503).json({error:'Authoritative product catalogue unavailable.'});
+  }
+});
+
+function catalogueRecoveryRepository() {
+  return new PosCatalogueRecoveryRepository(authoritativeCatalogueDb());
+}
+
+app.get('/api/pos/catalogue/recovery', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:read') || claims.role !== 'OWNER' || claims.branchId !== 'branch_valayapatty') {
+    res.status(403).json({error:'Verified outlet owner session required.'});
+    return;
+  }
+  try {
+    res.json(await catalogueRecoveryRepository().readStoredBatch({
+      uid:claims.sub,role:claims.role,branchId:claims.branchId,
+    }));
+  } catch (error) {
+    if (error instanceof CatalogueRecoveryError) {
+      res.status(error.status).json({error:error.message});
+      return;
+    }
+    res.status(503).json({error:'Stored catalogue evidence unavailable.'});
+  }
+});
+
+// A header match is not a billable recipe.
+app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control','private, no-store');
+  const c = (req as AuthenticatedRequest).authClaims;
+  if (!c || c.kind !== 'SCOPED_SESSION' || !c.scopes.includes('pos:human') ||
+      !c.scopes.includes('pos:write') || c.role !== 'OWNER' || c.branchId !== 'branch_valayapatty') {
+    res.status(403).json({error:'Verified outlet owner session required.'}); return;
+  }
+  if (req.body?.recipes !== undefined) {
+    try {
+      const result = await catalogueRecoveryRepository().createInactiveBatch(
+        {uid:c.sub,role:c.role,branchId:c.branchId},
+        {products:req.body.products,recipes:req.body.recipes},
+        {preview:true},
+      );
+      res.json({ok:true,reviewOnly:true,fullBomVerified:true,stockVerified:false,
+        importEnabled:process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT==='true',approvalEnabled:process.env.POS_ENABLE_RECOVERY_BOM_APPROVAL==='true',...result});
+    } catch (error) {
+      if (error instanceof CatalogueRecoveryError) {
+        res.status(error.status).json({error:error.message});
+        return;
+      }
+      res.status(503).json({error:'Recovery preview unavailable.'});
+    }
+    return;
+  }
+  let proposed;
+  try { proposed = validateFiveProductRecoveryPreview(req.body?.products, []); }
+  catch { res.status(400).json({error:'Invalid five-product recovery preview.'}); return; }
+  try {
+    const existing = await readAuthoritativeProductCatalogue();
+    try { validateFiveProductRecoveryPreview(proposed,existing); }
+    catch { res.status(409).json({error:'Existing catalogue conflict; no overwrite permitted.'}); return; }
+    const db = authoritativeCatalogueDb();
+    const checks = await Promise.all(proposed.map(async p => {
+      const snap = await db.collection('bomRecipes').doc(p.recipeId!).get();
+      const r = snap.data();
+      return {productId:p.id, recipeHeaderVerified:!!r && r.id===p.recipeId && r.productId===p.id &&
+        r.targetType==='FINISHED_PRODUCT' && r.approved===true &&
+        Number.isSafeInteger(r.version) && r.version>0 && Number.isSafeInteger(r.yieldPortions) && r.yieldPortions>0,
+        fullBomVerified:false, stockVerified:false};
+    }));
+    res.json({ok:true,reviewOnly:true,productCount:proposed.length,checks,importAllowed:false,activationAllowed:false,productionClearance:false});
+  } catch { res.status(503).json({error:'Recovery preview unavailable; no writes attempted.'}); }
+});
+
+app.post('/api/pos/catalogue/recovery-import', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const claims = (req as AuthenticatedRequest).authClaims;
+  if (!claims || claims.kind !== 'SCOPED_SESSION' || !claims.scopes.includes('pos:human') ||
+      !claims.scopes.includes('pos:write') || claims.role !== 'OWNER' || claims.branchId !== 'branch_valayapatty') {
+    res.status(403).json({ error: 'Verified outlet owner session required.' });
+    return;
+  }
+  if (process.env.POS_ENABLE_INACTIVE_CATALOGUE_IMPORT !== 'true') {
+    res.status(503).json({ error: 'Inactive catalogue import is disabled.' });
+    return;
+  }
+  try {
+    const result = await catalogueRecoveryRepository().createInactiveBatch(
+      { uid: claims.sub, role: claims.role, branchId: claims.branchId },
+      { products: req.body?.products, recipes: req.body?.recipes },
+    );
+    res.status(result.alreadyImported ? 200 : 201).json(result);
+  } catch (error) {
+    if (error instanceof CatalogueRecoveryError) {
+      res.status(error.status).json({ error: error.message });
+      return;
+    }
+    res.status(503).json({ error: 'Catalogue import acknowledgement unavailable. Retry the same batch.' });
+  }
+});
+
+// Separately authorized review; never activates products or creates stock.
+app.post('/api/pos/catalogue/recovery-approve', requireProtectedAuth, async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const c=(req as AuthenticatedRequest).authClaims;
+  if(!c||c.kind!=='SCOPED_SESSION'||!c.scopes.includes('pos:human')||!c.scopes.includes('pos:write')||c.role!=='OWNER'||c.branchId!=='branch_valayapatty'){
+    res.status(403).json({error:'Verified outlet owner session required.'});return;
+  }
+  if(process.env.POS_ENABLE_RECOVERY_BOM_APPROVAL!=='true'){
+    res.status(503).json({error:'Recovery BOM approval is disabled.'});return;
+  }
+  if(req.body?.confirmBomReview!==true||typeof req.body?.reviewReference!=='string'){
+    res.status(400).json({error:'Explicit BOM review confirmation and source reference required.'});return;
+  }
+  try {
+    const result=await catalogueRecoveryRepository().createInactiveBatch(
+      {uid:c.sub,role:c.role,branchId:c.branchId},
+      {products:req.body.products,recipes:req.body.recipes},
+      {approvalReference:req.body.reviewReference},
+    );
+    res.json(result);
+  } catch(error) {
+    if(error instanceof CatalogueRecoveryError){res.status(error.status).json({error:error.message});return;}
+    res.status(503).json({error:'BOM approval acknowledgement unavailable. Reconcile the original review.'});
+  }
+});
+
 app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   const outletId = String(req.query.outletId || 'valayapatty-namakkal').trim();
   if (outletId !== 'valayapatty-namakkal' && outletId !== 'branch_valayapatty') {
@@ -3678,29 +3865,25 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   }
 
   let sourceProducts = IS_PRODUCTION ? [] : SEED_PRODUCTS;
-  if (firestoreOutboxRepo) {
+  if (IS_PRODUCTION) {
+    try {
+      sourceProducts = await readAuthoritativeProductCatalogue();
+    } catch {
+      res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
+      return;
+    }
+  } else if (firestoreOutboxRepo) {
     try {
       const db = (firestoreOutboxRepo as unknown as { db?: { collection: (n: string) => { get: () => Promise<{ docs: { data: () => Record<string, unknown> }[] }> } } }).db;
-      if (!db) {
-        if (IS_PRODUCTION) {
-          res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-          return;
-        }
-      } else {
+      if (db) {
         const snap = await db.collection('products').get();
-        if (snap.docs.length > 0 || IS_PRODUCTION) {
+        if (snap.docs.length > 0) {
           sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
         }
       }
     } catch {
-      if (IS_PRODUCTION) {
-        res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-        return;
-      }
+      // The development menu can fall back to seed products.
     }
-  } else if (IS_PRODUCTION) {
-    res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-    return;
   }
 
   const syncedAt = new Date().toISOString();
@@ -3714,7 +3897,7 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
     imageUrl: p.imageUrl || '',
     available: p.available !== false,
     availability: p.available !== false ? 'in_stock' : 'sold_out',
-    dietary: 'veg',
+    dietary: p.isVeg ? 'veg' : 'non_veg',
     displayOrder: idx + 1,
     isPublic: true,
     outletId: 'valayapatty-namakkal',
@@ -3809,7 +3992,7 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
       const value = change.value as {
         metadata?: { phone_number_id?: string };
         statuses?: { id?: string; status?: string; biz_opaque_callback_data?: string }[];
-        messages?: { id?: unknown; from?: unknown; type?: unknown; text?: { body?: unknown } }[];
+        messages?: { id?: unknown; from?: unknown; type?: unknown; timestamp?: unknown; text?: { body?: unknown } }[];
       } | undefined;
       if (value?.metadata?.phone_number_id !== sender.phoneId) continue;
       for (const message of Array.isArray(value.messages) ? value.messages : []) {
@@ -3821,6 +4004,9 @@ app.post('/api/webhooks/whatsapp', async (req: Request, res: Response) => {
             providerMessageId: message.id,
             senderPhone: message.from,
             type: message.type,
+            wabaId: sender.wabaId,
+            phoneNumberId: sender.phoneId,
+            ...(typeof message.timestamp === 'string' ? {providerTimestampSeconds:message.timestamp.slice(0,32)} : {}),
             ...(message.type === 'text' && typeof message.text?.body === 'string'
               ? { text: message.text.body.slice(0, 4096) } : {}),
             receivedAt: new Date().toISOString(),

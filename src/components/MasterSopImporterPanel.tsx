@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -13,6 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
+import { getApiAuthHeaders } from '../lib/apiClient';
 import {
   MASTER_SOP_ASSET_PATH,
   MasterSopApplyOptions,
@@ -26,7 +27,149 @@ type ReportTab = 'segregation' | 'rates' | 'pricing' | 'conflicts';
 
 export const MasterSopImporterPanel: React.FC<{
   defaultExpanded?: boolean;
-}> = ({ defaultExpanded = false }) => {
+}> = (props) => import.meta.env.PROD && import.meta.env.VITE_POS_SHARED_REHEARSAL !== 'true'
+  ? <CatalogueRecoveryPanel />
+  : <LegacySopImporterPanel {...props} />;
+
+const CatalogueRecoveryPanel: React.FC = () => {
+  const { sessionUser, selectedBranchId } = useBusinessOS();
+  if (!sessionUser?.isFirebaseUser || sessionUser.role !== 'OWNER' ||
+      sessionUser.branchId !== 'branch_valayapatty' || selectedBranchId !== 'branch_valayapatty') return null;
+  return <CatalogueRecoveryForm key={sessionUser.uid} />;
+};
+
+type StoredRecoveryRow = {
+  id:string; name:string; pricePaise:number; available:boolean; recipeId:string;
+  recipeVersion:number; approved:boolean; ingredientLineCount:number;
+};
+
+const CatalogueRecoveryForm: React.FC = () => {
+  const [file, setFile] = useState<File>();
+  const [previewedBatch, setPreviewedBatch] = useState('');
+  const [canImport, setCanImport] = useState(false);
+  const [approvalEnabled,setApprovalEnabled] = useState(false);
+  const [reviewReference,setReviewReference] = useState('');
+  const [reviewConfirmed,setReviewConfirmed] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [rows,setRows] = useState<StoredRecoveryRow[] | null>(null);
+  const [readError,setReadError] = useState('');
+  const [refresh,setRefresh] = useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    setReadError('');
+    setRows(null);
+    const load=async()=>{
+      try {
+        const response=await fetch('/api/pos/catalogue/recovery',{
+          headers:getApiAuthHeaders(),cache:'no-store',signal:controller.signal,
+        });
+        const result=await response.json();
+        if(!response.ok||!Array.isArray(result.rows))throw Error(result.error||'Stored catalogue evidence unavailable.');
+        if(!controller.signal.aborted)setRows(result.rows);
+      } catch(cause) {
+        if(!controller.signal.aborted)setReadError(cause instanceof Error?cause.message:'Stored catalogue evidence unavailable.');
+      }
+    };
+    void load();
+    return()=>controller.abort();
+  },[refresh]);
+
+  const submit = async (action: 'preview' | 'import' | 'approve') => {
+    if (pending || !file) return;
+    setPending(true);
+    setError('');
+    setMessage('');
+    if (action === 'preview') {
+      setPreviewedBatch('');
+      setCanImport(false);
+      setApprovalEnabled(false);
+      setReviewConfirmed(false);
+    }
+    try {
+      if (file.size > 1_000_000) throw Error('Choose a recovery JSON file smaller than 1 MB.');
+      const body = action === 'preview' ? await file.text() : action === 'approve' ?
+        JSON.stringify({...JSON.parse(previewedBatch),confirmBomReview:reviewConfirmed,reviewReference:reviewReference.trim()}) : previewedBatch;
+      const response = await fetch('/api/pos/catalogue/recovery-' + action, {
+        method: 'POST',
+        headers: getApiAuthHeaders({'Content-Type':'application/json'}),
+        body,
+      });
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || 'Catalogue recovery is unavailable.');
+      if (action === 'preview') {
+        if (result.fullBomVerified !== true || result.recipeCount !== 5) throw Error('Provide five complete product and BOM records.');
+        setPreviewedBatch(body);
+        setCanImport(result.importEnabled === true && !result.alreadyImported);
+        setApprovalEnabled(result.approvalEnabled === true);
+        setMessage(result.alreadyImported ? 'This exact batch is already stored.' :
+          result.importEnabled ? 'Five inactive products and their BOMs passed validation.' :
+          'Five products and their BOMs passed validation. Import is disabled.');
+      } else {
+        setCanImport(false);
+        if(action==='approve'){
+          if(result.bomApproved!==true)throw Error('BOM approval acknowledgement unavailable.');
+          setReviewConfirmed(false);
+          setApprovalEnabled(false);
+        }
+        setMessage(action==='approve'?'Five BOMs approved; products remain inactive.':'Five inactive products and their BOMs are stored.');
+        setRefresh(current=>current+1);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Catalogue recovery is unavailable.');
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const buttonClass = 'px-3 py-2 rounded-lg border border-[#6B1D2F]/30 text-sm font-semibold disabled:opacity-50';
+  return (
+    <section className="rounded-xl bg-white dark:bg-[#1D1716] border border-[#6B1D2F]/30 p-4 space-y-3">
+      <h3 className="font-semibold">Valayapatty catalogue recovery</h3>
+      {readError && <p role="alert">{readError} <button type="button" className="underline" onClick={()=>setRefresh(current=>current+1)}>Retry read</button></p>}
+      {!readError && !rows && <p role="status">Reading the stored catalogue…</p>}
+      {rows?.length === 0 && <p>No recovery products are stored.</p>}
+      {!!rows?.length && <ul className="list-disc pl-5 text-sm space-y-1">
+        {rows.map(row=><li key={row.id} className="break-words">
+          <strong>{row.name}</strong> · ₹{(row.pricePaise/100).toFixed(2)} · {row.available?'Available':'Inactive'} · {row.id}
+          <span className="block">Recipe {row.recipeId} v{row.recipeVersion} · {row.ingredientLineCount} ingredient lines · {row.approved?'Approved':'Draft'}</span>
+        </li>)}
+      </ul>}
+      <label className="block text-sm">
+        Recovery JSON with five inactive products and full BOMs
+        <input className="block max-w-full mt-1" type="file" accept=".json,application/json" disabled={pending}
+          onChange={event => {
+            setFile(event.target.files?.[0]);
+            setPreviewedBatch('');
+            setCanImport(false);
+            setApprovalEnabled(false);
+            setReviewConfirmed(false);
+            setReviewReference('');
+            setMessage('');
+            setError('');
+          }} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={buttonClass} disabled={!file || pending} onClick={() => void submit('preview')}>Validate batch</button>
+        <button type="button" className={buttonClass} disabled={!previewedBatch || !canImport || pending} onClick={() => void submit('import')}>Import inactive batch</button>
+      </div>
+      {approvalEnabled && previewedBatch && rows?.length===5 && rows.every(row=>!row.available&&!row.approved) && <div className="border-t pt-3 space-y-2 text-sm">
+        <p>Separate BOM review only. Products stay inactive and no stock is created.</p>
+        <label className="block">Reviewed SOP and cost reference
+          <input className="block w-full border rounded px-2 py-1" maxLength={100} value={reviewReference} disabled={pending} onChange={e=>setReviewReference(e.target.value)} />
+        </label>
+        <label className="flex gap-2 items-start"><input type="checkbox" checked={reviewConfirmed} disabled={pending} onChange={e=>setReviewConfirmed(e.target.checked)} />I reviewed all five complete BOMs, measured yields, ingredient quantities and costs against the referenced source.</label>
+        <button type="button" className={buttonClass} disabled={pending||!reviewConfirmed||!reviewReference.trim()} onClick={()=>void submit('approve')}>Approve stored BOMs only</button>
+      </div>}
+      {pending && <p role="status">Checking catalogue and BOM data…</p>}
+      {message && <p role="status">{message}</p>}
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+};
+
+const LegacySopImporterPanel: React.FC<{ defaultExpanded?: boolean }> = ({ defaultExpanded = false }) => {
   const {
     analyzeMasterSopSheet,
     applyMasterSopSheetImport,

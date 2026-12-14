@@ -177,3 +177,23 @@ describe('WhatsApp idempotency integrity', () => {
     expect(await repo.getById(intent.id)).toBeNull();
   });
 });
+
+describe('POS WhatsApp verified inbound window',()=>{
+  it('requires scoped provider timestamps and cannot extend a window by duplicate delivery or local receipt time',async()=>{
+    const repo=new FirestoreWhatsAppOutboxRepository(createInMemoryTransactionalFirestore());
+    const seconds=Math.floor(Date.now()/1000)-5;
+    const now=seconds*1000+5000;
+    const msg={providerMessageId:'wamid.window-fixture',senderPhone:'919999999999',type:'text',receivedAt:new Date(now).toISOString(),wabaId:'1002',phoneNumberId:'1001',providerTimestampSeconds:String(seconds)};
+    expect(await repo.hasRecentInboundForSender('+919999999999','1002','1001',now)).toBe(false);
+    await repo.saveInbound({...msg,providerMessageId:'wamid.no-timestamp',providerTimestampSeconds:undefined});
+    expect(await repo.hasRecentInboundForSender('+919999999999','1002','1001',now)).toBe(false);
+    await repo.saveInbound(msg);
+    expect(await repo.hasRecentInboundForSender('+919999999999','1002','1001',now)).toBe(true);
+    expect(await repo.hasRecentInboundForSender('+919999999999','1002','1003',now)).toBe(false);
+    expect(await repo.hasRecentInboundForSender('+918888888888','1002','1001',now)).toBe(false);
+    await repo.saveInbound({...msg,providerTimestampSeconds:String(seconds+1)});
+    await repo.saveInbound({...msg,providerMessageId:'wamid.older',providerTimestampSeconds:String(seconds-60)});
+    await repo.saveInbound({...msg,providerMessageId:'wamid.future',providerTimestampSeconds:String(seconds+3600)});
+    expect(await repo.hasRecentInboundForSender('+919999999999','1002','1001',seconds*1000+86400000-30000)).toBe(false);
+  });
+});

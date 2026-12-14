@@ -4,6 +4,7 @@ import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DurableWhatsAppOutboxStore } from '../services/whatsappOutboxStore';
 import { formatWhatsAppReceiptText } from '../engines/posEngine';
+import { createDefaultWhatsAppConfig } from '../engines/whatsappEngine';
 import { canAccessModule } from '../utils/rbac';
 import { Sale } from '../types/domain';
 
@@ -72,6 +73,25 @@ describe('Phase 5 — WhatsApp Receipt & Integration Certification', () => {
     expect(text).toContain('Signature Paanagam');
     expect(text).toContain('UPI');
     expect(text).toContain('110.00');
+  });
+
+  it('defaults to Tamil receipt text and preserves exact totals, explicit English and disabled dispatch', () => {
+    const sale = makeSyntheticSale();
+    const tamil = formatWhatsAppReceiptText(sale);
+    expect(tamil).toBe(formatWhatsAppReceiptText(sale, 'ta'));
+    expect(tamil).toContain('பானகம் கஃபே');
+    expect(tamil).toContain('பில் எண்: PNM-2026-0001');
+    expect(tamil).toContain('மொத்தம்: ₹110.00');
+    expect(tamil).toContain('கட்டண முறை: யுபிஐ (UPI)');
+    expect(tamil).toContain('கட்டண நிலை: செலுத்தப்பட்டது');
+    expect(formatWhatsAppReceiptText(sale, 'en')).toContain('Total: ₹110.00');
+    const config = createDefaultWhatsAppConfig();
+    expect(config.defaultLanguage).toBe('ta');
+    expect(config.automations.customerReceiptSending.language).toBe('ta');
+    expect(config.enabled).toBe(false);
+    expect(config.mockMode).toBe(true);
+    const missingTamil = {...sale,items:sale.items.map(item=>({...item,tamilName:''}))};
+    expect(formatWhatsAppReceiptText(missingTamil)).toContain('Signature Paanagam');
   });
 
   it('2. blocks unconsented marketing dispatch when customer consent is denied', async () => {

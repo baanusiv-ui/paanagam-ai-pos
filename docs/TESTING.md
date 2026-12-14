@@ -5,6 +5,11 @@
 ## Commands and tools
 `npm ci`, `npm audit --omit=dev`, `npm run lint` (TypeScript), `npm test`, `npm run build`; CI also runs Firestore emulator with Java 21 and Node 24. Tests include publicMenu, firestoreAuthorization, whatsappTransactional, inventoryRepairRegression.
 
+```sh
+node --test tests/firebase-config.check.mjs
+firebase emulators:exec --config firebase.emulator.json --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
+```
+
 ## Coverage priorities
 Authenticated cashier → bill → validate totals and tender → persist sale → receipt outbox → delivery status. Offline interruption → recover queue without double billing. Manager → authorized refund/shift close → auditable result.
 

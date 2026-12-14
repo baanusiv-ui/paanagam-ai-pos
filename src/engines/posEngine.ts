@@ -182,9 +182,13 @@ function formatOrderTypeLabel(orderType: Sale['orderType'], lang: 'en' | 'ta' = 
   return orderType.replace(/_/g, ' ');
 }
 
+function showReceiptTax(sale: Sale): boolean {
+  return sale.gstTreatment?.mode !== 'DORMANT_UNREGISTERED' || sale.taxPaise !== 0;
+}
+
 export function formatWhatsAppReceiptText(
   sale: Sale,
-  language: ReceiptLanguage = 'bilingual'
+  language: ReceiptLanguage = 'ta'
 ): string {
   const dateStr = formatISTDate(sale.createdAt);
   const timeStr = formatISTTime(sale.createdAt);
@@ -193,23 +197,25 @@ export function formatWhatsAppReceiptText(
     .map((item) => {
       const label =
         language === 'ta'
-          ? item.tamilName
+          ? (item.tamilName?.trim() || item.name)
           : language === 'en'
           ? item.name
           : `${item.name} / ${item.tamilName}`;
       const modeTag =
         sale.orderType === 'DINE_IN_TAKEAWAY' && item.orderType
-          ? ` [${item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway'}]`
+          ? ` [${language === 'ta' ? (item.orderType === 'DINE_IN' ? 'இங்கே சாப்பிட' : 'பார்சல்') : (item.orderType === 'DINE_IN' ? 'Dine In' : 'Takeaway')}]`
           : '';
       return `• ${label}${modeTag} × ${item.qty}  —  ₹${rupeesStr(item.lineTotalPaise)}`;
     })
     .join('\n');
 
   if (language === 'ta') {
+    const paymentLabels = { CASH: 'ரொக்கம்', UPI: 'யுபிஐ (UPI)', CARD: 'அட்டை', ONLINE: 'இணையவழி', SPLIT: 'பல கட்டண முறைகள்', CREDIT: 'கடன்' };
+    const statusLabels = { PAID: 'செலுத்தப்பட்டது', PARTIAL: 'பகுதி செலுத்தப்பட்டது', CREDIT: 'கடன்', REFUNDED: 'திருப்பிச் செலுத்தப்பட்டது' };
     return [
-      'பானகம் | PAANAGAM CAFÉ',
+      'பானகம் கஃபே',
       'காபியும் கதையும்',
-      'Valayapatty, Namakkal',
+      'வளையப்பட்டி, நாமக்கல்',
       '',
       `பில் எண்: ${sale.billNumber}`,
       `தேதி: ${dateStr}`,
@@ -219,11 +225,11 @@ export function formatWhatsAppReceiptText(
       '',
       `கூட்டுத்தொகை: ₹${rupeesStr(sale.subtotalPaise)}`,
       `தள்ளுபடி: ₹${rupeesStr(sale.discountPaise)}`,
-      `வரி (GST): ₹${rupeesStr(sale.taxPaise)}`,
+      ...(showReceiptTax(sale)?[`வரி (GST): ₹${rupeesStr(sale.taxPaise)}`]:[]),
       `மொத்தம்: ₹${rupeesStr(sale.totalPaise)}`,
       '',
-      `கட்டண முறை: ${sale.paymentMethod}`,
-      `கட்டண நிலை: ${sale.paymentStatus}`,
+      `கட்டண முறை: ${paymentLabels[sale.paymentMethod]}`,
+      `கட்டண நிலை: ${statusLabels[sale.paymentStatus]}`,
       '',
       'நன்றி! மீண்டும் வருக ☕',
     ].join('\n');
@@ -242,7 +248,7 @@ export function formatWhatsAppReceiptText(
       '',
       `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
       `Discount: ₹${rupeesStr(sale.discountPaise)}`,
-      `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+      ...(showReceiptTax(sale)?[`Tax: ₹${rupeesStr(sale.taxPaise)}`]:[]),
       `Total: ₹${rupeesStr(sale.totalPaise)}`,
       '',
       `Payment Mode: ${sale.paymentMethod}`,
@@ -265,7 +271,7 @@ export function formatWhatsAppReceiptText(
     '',
     `Subtotal: ₹${rupeesStr(sale.subtotalPaise)}`,
     `Discount: ₹${rupeesStr(sale.discountPaise)}`,
-    `Tax: ₹${rupeesStr(sale.taxPaise)}`,
+    ...(showReceiptTax(sale)?[`Tax: ₹${rupeesStr(sale.taxPaise)}`]:[]),
     `Total: ₹${rupeesStr(sale.totalPaise)}`,
     '',
     `Payment Mode: ${sale.paymentMethod}`,
@@ -329,9 +335,11 @@ export function buildReceiptPdfDocument(
   doc.text('Discount:', 6, y);
   doc.text(`-Rs.${rupeesStr(sale.discountPaise)}`, 74, y, { align: 'right' });
   y += 4;
-  doc.text('GST:', 6, y);
-  doc.text(`Rs.${rupeesStr(sale.taxPaise)}`, 74, y, { align: 'right' });
-  y += 5;
+  if (showReceiptTax(sale)) {
+    doc.text('GST:', 6, y);
+    doc.text(`Rs.${rupeesStr(sale.taxPaise)}`, 74, y, { align: 'right' });
+    y += 5;
+  }
 
   doc.setFontSize(10);
   doc.text('TOTAL:', 6, y);

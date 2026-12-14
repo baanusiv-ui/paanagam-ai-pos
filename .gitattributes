@@ -1,0 +1,4 @@
+# These fixtures are checked byte-for-byte against pinned Git blobs.
+/src/services/__fixtures__/pbos-pos-rehearsal-contract.ts text eol=lf
+/src/services/__fixtures__/pbos-pos-rehearsal-snapshot.ts text eol=lf
+/src/services/__fixtures__/pos-candidate-aggregate-contract.ts text eol=lf
