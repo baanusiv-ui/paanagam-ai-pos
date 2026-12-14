@@ -3741,26 +3741,15 @@ app.get('/api/v1/public-menu', async (req: Request, res: Response) => {
   } else if (firestoreOutboxRepo) {
     try {
       const db = (firestoreOutboxRepo as unknown as { db?: { collection: (n: string) => { get: () => Promise<{ docs: { data: () => Record<string, unknown> }[] }> } } }).db;
-      if (!db) {
-        if (IS_PRODUCTION) {
-          res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-          return;
-        }
-      } else {
+      if (db) {
         const snap = await db.collection('products').get();
-        if (snap.docs.length > 0 || IS_PRODUCTION) {
+        if (snap.docs.length > 0) {
           sourceProducts = snap.docs.map((d) => d.data() as unknown as (typeof SEED_PRODUCTS)[number]);
         }
       }
     } catch {
-      if (IS_PRODUCTION) {
-        res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-        return;
-      }
+      // The development menu can fall back to seed products.
     }
-  } else if (IS_PRODUCTION) {
-    res.status(503).json({ status: 'unavailable', error: 'Firestore products unavailable.' });
-    return;
   }
 
   const syncedAt = new Date().toISOString();
