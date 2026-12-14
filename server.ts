@@ -973,6 +973,9 @@ app.post('/api/pos/rehearsal',async(req:Request,res:Response)=>{
   if(action==='SETTLEMENT_CONTEXT'){res.json({ok:true,...await repo.settlementContext(actor)});return;}
   if(action==='ATTRIBUTE_REFUND_DRAWER'){res.json(await repo.attributeDrawer(actor,input?.refundId,input?.shiftId,input?.evidenceRef));return;}
   if(action==='SHIFT_REVIEW_CONTEXT'){res.json({ok:true,shifts:await repo.shiftReviewContext(actor)});return;}
+  if(action==='SUBMIT_FIRST_SHIFT_OPENING'){res.json(await repo.submitFirstShiftOpening(actor,input));return;}
+  if(action==='APPROVE_FIRST_SHIFT_OPENING'){res.json(await repo.approveFirstShiftOpening(actor,input?.shiftId,input?.approvalRef));return;}
+  if(action==='CLOSE_FIRST_SHIFT'){res.json(await repo.closeFirstShift(actor,input?.shiftId,input?.reviewRef,input?.offlineQueueRef));return;}
   if(action==='SUBMIT_BLIND_COUNT'){res.json(await repo.submitBlindShiftCount(actor,input?.shiftId,input?.countedSalesCashPaise));return;}
   if(action==='ADJUSTMENT_CONTEXT'){res.json({ok:true,reviews:await repo.adjustmentContext(actor)});return;}
   if(action==='REFUND_CONTEXT'){res.json({ok:true,sales:await repo.refundContext(actor)});return;}
