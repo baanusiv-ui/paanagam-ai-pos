@@ -1,4 +1,5 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import type { App } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
 import type { Ingredient, Product, Recipe } from '../types/domain';
 import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './productCatalogue';
 import { convertUnitQty, parseUnitOfMeasure } from '../engines/unitConversionEngine';
@@ -14,11 +15,11 @@ const distinct=(v:string[])=>new Set(v).size===v.length;
 const branchId='branch_valayapatty';
 type Owner={uid:string;role:string;branchId:string};
 
-/** Restricted recovery rehearsal: explicit, unapproved, direct-ingredient BOMs.
+/** Restricted recovery rehearsal: explicit, unapproved BOMs.
  * Never guesses a conversion, cost, recipe approval, or opening balance.
- * Semi-finished production and packaging dependencies require separate review.
+ * Existing approved semi-finished dependencies may be referenced; production lots and packaging require separate review.
  */
-export function validateRecoveryBom(input:unknown,products:readonly Product[],ingredients:readonly Ingredient[]):Recipe[]{
+export function validateRecoveryBom(input:unknown,products:readonly Product[],ingredients:readonly Ingredient[], existingSemi:readonly Recipe[]=[]):Recipe[]{
  if(!Array.isArray(input)||input.length!==products.length||products.length!==5)throw Error('Exactly five complete BOMs required.');
  const recipes=input.map(raw=>{
   if(!obj(raw)||!only(raw,['id','productId','name','targetType','version','yieldPortions','approved','packagingCostPaise','energyAllocationPaise','ingredients','servingSizeLabel','prepInstructions'])||
@@ -32,14 +33,35 @@ export function validateRecoveryBom(input:unknown,products:readonly Product[],in
   const product=products.find(p=>p.id===raw.productId&&p.recipeId===raw.id);
   if(!product||product.packagingCostPaise!==raw.packagingCostPaise)throw Error('Product/BOM association or packaging mismatch.');
   const lines=raw.ingredients.map(line=>{
-   if(!obj(line)||!only(line,['ingredientId','qtyPerBatch','unit','prepLossPercent','cookLossPercent','wastagePercent'])||
+   if(!obj(line)||!only(line,['ingredientId','qtyPerBatch','unit','prepLossPercent','cookLossPercent','wastagePercent','lineType','semiFinishedRecipeId'])||
     !validId(line.ingredientId)||!positive(line.qtyPerBatch)||typeof line.unit!=='string'||!parseUnitOfMeasure(line.unit)||
     !loss(line.prepLossPercent)||!loss(line.cookLossPercent)||(line.wastagePercent!==undefined&&!loss(line.wastagePercent)))throw Error('Invalid or unsupported direct BOM line.');
    const ing=ingredients.find(i=>i.id===line.ingredientId&&i.active===true);
-   if(!ing||!parseUnitOfMeasure(ing.storageUnit||ing.unit)||ing.semiFinishedRecipeId||
-      !['PRIMARY','SECONDARY','RAW_MATERIAL'].includes(String(ing.defaultClassification)))throw Error('Verified active direct ingredient required.');
+   if(!ing||!parseUnitOfMeasure(ing.storageUnit||ing.unit))throw Error('Verified active ingredient required.');
    const typed=line as unknown as Recipe['ingredients'][number];
-   validateStockedRecipeLine(typed,[ing],[]);
+   if(ing.defaultClassification==='SEMI_FINISHED'){
+    if(line.lineType!=='SEMI_FINISHED'||!validId(line.semiFinishedRecipeId)||ing.semiFinishedRecipeId!==line.semiFinishedRecipeId)throw Error('Explicit semi-finished mapping required.');
+    const matching=existingSemi.filter(r=>r.targetType==='SEMI_FINISHED'&&r.semiFinishedIngredientId===ing.id&&r.approved===true);
+    const r=matching[0];
+    if(matching.length!==1||!r||r.id!==line.semiFinishedRecipeId||!Number.isSafeInteger(r.version)||r.version<1||
+      !positive(r.yieldPortions)||!positive(r.expectedYieldQty)||!parseUnitOfMeasure(r.batchSizeUnit)||!money(r.packagingCostPaise)||!money(r.energyAllocationPaise)||
+      !Array.isArray(r.ingredients)||!r.ingredients.length)throw Error('Complete approved semi-finished BOM required.');
+    if(!distinct(r.ingredients.map(l=>l.ingredientId)))throw Error('Duplicate semi-finished input.');
+    for(const raw of r.ingredients){
+      const source=ingredients.find(i=>i.id===raw.ingredientId&&i.active===true);
+      if(!source||source.semiFinishedRecipeId||!['PRIMARY','SECONDARY','RAW_MATERIAL'].includes(String(source.defaultClassification))||
+        !parseUnitOfMeasure(source.storageUnit||source.unit)||!parseUnitOfMeasure(raw.unit)||!positive(raw.qtyPerBatch)||
+        !loss(raw.prepLossPercent)||!loss(raw.cookLossPercent)||(raw.wastagePercent!==undefined&&!loss(raw.wastagePercent))||
+        raw.semiFinishedRecipeId||raw.substitutes?.length||(raw.lineType!==undefined&&raw.lineType!=='INGREDIENT'))throw Error('Unverified semi-finished input.');
+      validateStockedRecipeLine(raw,[source],[]);
+      if(!positive(convertUnitQty({qty:raw.qtyPerBatch,fromUnit:raw.unit!,toUnit:source.storageUnit||source.unit,ingredient:source})))throw Error('Invalid semi-finished input conversion.');
+    }
+    validateStockedRecipeLine(typed,[...ingredients],[r]);
+   }else{
+    if(ing.semiFinishedRecipeId||!['PRIMARY','SECONDARY','RAW_MATERIAL'].includes(String(ing.defaultClassification))||
+       line.semiFinishedRecipeId!==undefined||(line.lineType!==undefined&&line.lineType!=='INGREDIENT'))throw Error('Verified direct ingredient required.');
+    validateStockedRecipeLine(typed,[ing],[]);
+   }
    if(!positive(convertUnitQty({qty:typed.qtyPerBatch,fromUnit:typed.unit!,toUnit:ing.storageUnit||ing.unit,ingredient:ing})))throw Error('Invalid ingredient conversion.');
    return typed;
   });
@@ -52,28 +74,30 @@ export function validateRecoveryBom(input:unknown,products:readonly Product[],in
 
 /** Local emulator only; no production endpoint or automatic activation. */
 export class PosRecoveryRehearsalRepository {
- constructor(private db:Firestore){}
+ constructor(private app:App){}
  async createInactiveBatch(actor:Owner,input:{products:unknown;recipes:unknown}){
   const host=process.env.FIRESTORE_EMULATOR_HOST||'';
-  if(process.env.NODE_ENV==='production'||!/^(127\.0\.0\.1|localhost):[0-9]+$/.test(host)||!this.db.projectId.startsWith('demo-'))throw Error('Local demo emulator required.');
+  if(process.env.NODE_ENV==='production'||!/^(127\.0\.0\.1|localhost):[0-9]+$/.test(host)||!this.app.options.projectId?.startsWith('demo-'))throw Error('Local demo emulator required.');
   if(!validId(actor.uid)||actor.role!=='OWNER'||actor.branchId!==branchId)throw Error('Outlet owner required.');
-  return this.db.runTransaction(async tx=>{
-   const owner=await tx.get(this.db.collection('users').doc(actor.uid));
-   const branch=await tx.get(this.db.collection('branches').doc(branchId));
-   const admin=await tx.get(this.db.collection('admins').doc(actor.uid));
+  const db=getFirestore(this.app);
+  return db.runTransaction(async tx=>{
+   const owner=await tx.get(db.collection('users').doc(actor.uid));
+   const branch=await tx.get(db.collection('branches').doc(branchId));
+   const admin=await tx.get(db.collection('admins').doc(actor.uid));
    const profile=owner.data();
    if(!profile||profile.uid!==actor.uid||profile.role!=='OWNER'||profile.active!==true||profile.branchId!==branchId||branch.data()?.active!==true||!admin.exists)throw Error('Owner authorization changed.');
-   const existing=await tx.get(this.db.collection('products').limit(501));
-   const existingRecipes=await tx.get(this.db.collection('bomRecipes').limit(501));
-   const master=await tx.get(this.db.collection('ingredients').limit(501));
+   const existing=await tx.get(db.collection('products').limit(501));
+   const existingRecipes=await tx.get(db.collection('bomRecipes').limit(501));
+   const master=await tx.get(db.collection('ingredients').limit(501));
    if(existing.size>500||existingRecipes.size>500||master.size>500)throw Error('Rehearsal capacity exceeded.');
    const products=validateFiveProductRecoveryPreview(input.products,validateProductCatalogue(existing.docs.map(d=>({id:d.id,data:d.data()}))));
    if(!products.every(p=>validId(p.id)&&validId(p.recipeId)))throw Error('Invalid recovery identity.');
    const ingredients=master.docs.map(d=>d.data()).filter(d=>validId(d.id)&&master.docs.some(x=>x.id===d.id&&x.data().id===d.id)) as Ingredient[];
-   const recipes=validateRecoveryBom(input.recipes,products,ingredients);
+   const semi=existingRecipes.docs.filter(d=>d.data().id===d.id&&d.data().targetType==='SEMI_FINISHED').map(d=>d.data() as Recipe);
+   const recipes=validateRecoveryBom(input.recipes,products,ingredients,semi);
    if(existingRecipes.docs.some(d=>recipes.some(r=>d.id===r.id||d.data().productId===r.productId)))throw Error('Existing BOM conflict.');
-   for(const p of products)tx.create(this.db.collection('products').doc(p.id),p);
-   for(const r of recipes)tx.create(this.db.collection('bomRecipes').doc(r.id),r);
+   for(const p of products)tx.create(db.collection('products').doc(p.id),p);
+   for(const r of recipes)tx.create(db.collection('bomRecipes').doc(r.id),r);
    return {productCount:products.length,recipeCount:recipes.length,activationAllowed:false,productionClearance:false};
   });
  }

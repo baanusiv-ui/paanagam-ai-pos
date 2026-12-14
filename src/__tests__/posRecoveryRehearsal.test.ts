@@ -1,9 +1,14 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
-import type {Ingredient,Product,Recipe} from '../types/domain';
+import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
 import {fiveRecoveryPrices} from '../services/productCatalogue';
 import {PosRecoveryRehearsalRepository,validateRecoveryBom} from '../services/posRecoveryRehearsalRepository';
+import {planSharedCheckout} from '../engines/sharedCheckoutEngine';
+import type {CheckoutInput} from '../engines/sharedCheckoutEngine';
+import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
+import {recoverOfflineCheckout} from '../services/sharedOfflineCheckout';
+import type {OfflineCheckoutCommand} from '../services/sharedOfflineCheckout';
 const branchId='branch_valayapatty';
 const ingredient:Ingredient={id:'fixture_raw',name:'Synthetic ingredient',tamilName:'',unit:'g',defaultClassification:'RAW_MATERIAL',category:'fixture',perishable:false,reorderLevel:0,safetyStock:0,active:true};
 const products:Product[]=Object.entries(fiveRecoveryPrices).map(([name,pricePaise],i)=>({
@@ -32,20 +37,59 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('atomic inactive catalogue
    await db.collection('branches').doc(branchId).set({active:true});
    await db.collection('admins').doc(owner.uid).set({active:true});
    await db.collection('ingredients').doc(ingredient.id).set(ingredient);
-   const repo=new PosRecoveryRehearsalRepository(db);
+   const repo=new PosRecoveryRehearsalRepository(app);
    await expect(repo.createInactiveBatch({...owner,role:'CASHIER'},{products,recipes})).rejects.toThrow();
    await expect(repo.createInactiveBatch(owner,{products,recipes:[{...recipes[0],ingredients:[]},...recipes.slice(1)]})).rejects.toThrow();
    expect((await db.collection('products').get()).size).toBe(0);
-   const results=await Promise.allSettled([repo.createInactiveBatch(owner,{products,recipes}),new PosRecoveryRehearsalRepository(db).createInactiveBatch(owner,{products,recipes})]);
+   const results=await Promise.allSettled([repo.createInactiveBatch(owner,{products,recipes}),new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})]);
    expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(1);
    expect((await db.collection('products').get()).size).toBe(5);
    expect((await db.collection('products').get()).docs.every(d=>d.data().available===false)).toBe(true);
    const readback=await db.collection('bomRecipes').get();
    expect(readback.size).toBe(5);
    for(const d of readback.docs)expect(d.data()).toEqual(recipes.find(r=>r.id===d.id));
-   await expect(new PosRecoveryRehearsalRepository(db).createInactiveBatch(owner,{products,recipes})).rejects.toThrow();
+   await expect(new PosRecoveryRehearsalRepository(app).createInactiveBatch(owner,{products,recipes})).rejects.toThrow();
    expect((await db.collection('posInventory').doc(branchId).collection('lots').get()).empty).toBe(true);
    expect((await db.collection('ingredients').get()).size).toBe(1);
   }finally{await deleteApp(app);}
+ });
+});
+
+describe('five-product dependency and checkout acceptance (synthetic only)',()=>{
+ it('requires a complete approved stored semi-finished recipe and rejects header-only or ambiguous links',()=>{
+  const semi:Ingredient={...ingredient,id:'fixture_decoction',unit:'ml',defaultClassification:'SEMI_FINISHED',semiFinishedRecipeId:'fixture_decoction_recipe'};
+  const sub:Recipe={id:'fixture_decoction_recipe',productId:semi.id,targetType:'SEMI_FINISHED',semiFinishedIngredientId:semi.id,version:1,approved:true,yieldPortions:1,expectedYieldQty:100,batchSizeUnit:'ml',packagingCostPaise:0,energyAllocationPaise:0,ingredients:[{ingredientId:ingredient.id,qtyPerBatch:10,unit:'g',prepLossPercent:0,cookLossPercent:0}]};
+  const input:Recipe[]=[{...recipes[0],ingredients:[{ingredientId:semi.id,qtyPerBatch:20,unit:'ml',prepLossPercent:0,cookLossPercent:0,lineType:'SEMI_FINISHED',semiFinishedRecipeId:sub.id}]},...recipes.slice(1)];
+  expect(validateRecoveryBom(input,products,[ingredient,semi],[sub])).toEqual(input);
+  for(const bad of [[],[{...sub,approved:false}],[{...sub,ingredients:[]}],[sub,{...sub,id:'other'}]])expect(()=>validateRecoveryBom(input,products,[ingredient,semi],bad)).toThrow();
+ });
+ it('keeps recovery rows non-billable, then tests five synthetic approved rows through FIFO, journals and stale quote replay',async()=>{
+  const now='2026-12-14T00:00:00Z',day='2026-12-14';
+  const actor={uid:'fixture-cashier',role:'CASHIER' as const,branchId,name:'Fixture'};
+  const shift:Shift={id:'fixture-shift',branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'fixture',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:now};
+  const lot:PurchaseBatch={id:'fixture-lot',branchId,ingredientId:ingredient.id,supplierId:'fixture-supplier',batchCode:'L1',initialQty:100,remainingQty:100,unitCostPaise:2,originalInvoiceTotalPaise:200,remainingInvoiceValuePaise:200,receivedAt:now,sourceType:'PURCHASE',status:'ACTIVE'};
+  const approved=products.map(p=>({...p,available:true}));
+  const approvedRecipes=recipes.map(r=>({...r,approved:true}));
+  const input:CheckoutInput={txId:'fixture-sale',shiftId:shift.id,orderType:'DINE_IN',lines:products.map(p=>({productId:p.id,qty:1,modifierIds:[]})),discountPercent:0,payments:[{method:'CASH',amountPaise:8500}]};
+  input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,approved);
+  const args={input,actor,shift,products:approved,recipes:approvedRecipes,ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'FIXTURE-1',day,now};
+  expect(()=>planSharedCheckout({...args,products})).toThrow();
+  expect(()=>planSharedCheckout({...args,recipes})).toThrow();
+  expect(()=>planSharedCheckout({...args,batches:[]})).toThrow();
+  const result=planSharedCheckout(args);
+  expect(result.sale.totalPaise).toBe(8500);
+  expect(result.sale.cogsPaise).toBe(20);
+  expect(result.batches[0].remainingQty).toBe(90);
+  expect(lot.remainingQty).toBe(100);
+  expect(result.journals.every(j=>j.totalDebitPaise===j.totalCreditPaise)).toBe(true);
+  const scope={uid:actor.uid,branchId,shiftId:shift.id};
+  const command:OfflineCheckoutCommand={version:1,scope,input,createdAt:now};
+  const store={put:vi.fn(async()=>{}),get:vi.fn(async()=>command),acknowledge:vi.fn(async()=>{})};
+  const changed=approved.map((p,i)=>i===0?{...p,pricePaise:p.pricePaise+100}:p);
+  const transport={reconcile:vi.fn(async()=>({status:'UNACKNOWLEDGED' as const})),replay:vi.fn(async()=>{planSharedCheckout({...args,products:changed});return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber:'FIXTURE-1'};})};
+  expect(await recoverOfflineCheckout(store,transport,input.txId,scope)).toEqual({status:'REVIEW_REQUIRED'});
+  await expect(recoverOfflineCheckout(store,transport,input.txId,scope,true)).rejects.toThrow();
+  expect(store.acknowledge).not.toHaveBeenCalled();
+  expect(command.input.expectedQuoteFingerprint).toBe(input.expectedQuoteFingerprint);
  });
 });
