@@ -9,6 +9,26 @@ import {assertInventoryBaseline,reconcileInventoryBaseline} from './posInventory
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
 import {istDateKey} from '../utils/navigation';
 export class ProcurementError extends Error {constructor(public status:number,message:string){super(message);}}
+
+/** The local Firestore emulator can invalidate a contending transaction with
+ * INVALID_ARGUMENT instead of ABORTED. Retry the entire idempotent command in
+ * a fresh transaction, never a single failed RPC or a business validation.
+ * Production errors retain the normal Firestore SDK handling. */
+export async function retryClosedProcurementEmulatorTransaction<T>(
+ run:()=>Promise<T>,env:{NODE_ENV?:string;FIRESTORE_EMULATOR_HOST?:string}=process.env
+):Promise<T>{
+ const local=env.NODE_ENV!=='production'&&/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(env.FIRESTORE_EMULATOR_HOST??'');
+ for(let attempt=0;;attempt++){
+  try{return await run();}
+  catch(e){
+   const error=e as {code?:unknown;message?:unknown}|null;
+   if(!local||attempt>=2||e instanceof ProcurementError||error?.code!==3||
+     typeof error.message!=='string'||!/^(?:3 INVALID_ARGUMENT: )?Transaction is invalid or closed\.?$/.test(error.message))throw e;
+   await new Promise<void>(resolve=>setTimeout(resolve,50*(attempt+1)));
+  }
+ }
+}
+
 type Actor={uid:string;role:UserRole;branchId:string};
 export type ReceiptReview={id:string;poId:string;invoiceKey:string;invoiceNumber:string;totalPaise:number;receivedBy:string;status:'SUBMITTED'|'APPROVED_PENDING_POSTING'|'REJECTED'|'POSTED';postedAt?:string;postedBy?:string;reviewedBy?:string;reviewedAt?:string;reason?:string;plan:PurchaseReceiptPlan};
 type State={suppliers:Supplier[];orders:PurchaseOrder[];revision:number;receiptReviews?:ReceiptReview[]};
@@ -159,7 +179,7 @@ export class PosProcurementRepository{
   if(Buffer.byteLength(payload,'utf8')>64000)fail(400,'Command too large.');
   const hash=createHash('sha256').update(payload).digest('hex');
   const id=randomUUID(),now=new Date().toISOString();
-  return this.db.runTransaction(async tx=>{
+  return retryClosedProcurementEmulatorTransaction(()=>this.db.runTransaction(async tx=>{
    await this.authorize(tx,actor);
    const root=this.root(actor),ackRef=root.collection('commands').doc(key);
    const prior=await tx.get(ackRef);
@@ -182,6 +202,6 @@ export class PosProcurementRepository{
    tx.set(root,result.state);
    tx.create(ackRef,{actorUid:actor.uid,branchId:actor.branchId,hash,kind:c.kind,recordId:result.recordId,revision:result.state.revision,createdAt:now});
    return {ok:true,recordId:result.recordId,revision:result.state.revision,deduplicated:false};
-  });
+  }));
  }
 }
