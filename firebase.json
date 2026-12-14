@@ -1,15 +1,9 @@
 {
-  "firestore": {
-    "rules": "firestore.rules"
-  },
-  "emulators": {
-    "auth": {
-      "host": "127.0.0.1",
-      "port": 9099
-    },
-    "firestore": {
-      "host": "127.0.0.1",
-      "port": 8080
+  "firestore": [
+    {
+      "database": "ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3",
+      "rules": "firestore.rules",
+      "predeploy": "node scripts/check-firebase-config.mjs --production-deploy"
     }
-  }
+  ]
 }

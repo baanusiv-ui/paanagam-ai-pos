@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm audit --omit=dev
       - run: npm run lint
+      - name: Check production and emulator Firebase targets
+        run: node --test tests/firebase-config.check.mjs
       - name: Check signed runtime probe in isolation
         run: node --test tests/pos-signed-runtime-probe.check.mjs
       - name: Check runtime preflight in isolation
@@ -37,7 +39,7 @@ jobs:
       - name: Scan browser assets for private credentials
         run: node scripts/check-public-artifacts.mjs dist/assets
       - name: Run Firebase Auth and Firestore Emulator Integration Tests
-        run: npx -y firebase-tools@14.2.0 emulators:exec --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
+        run: npx -y firebase-tools@14.2.0 emulators:exec --config firebase.emulator.json --project demo-paanagam-pos --only auth,firestore "npm test -- --maxWorkers=1"
 
   container-artifact:
     runs-on: ubuntu-latest

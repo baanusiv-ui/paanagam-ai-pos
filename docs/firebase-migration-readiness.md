@@ -1,6 +1,6 @@
 # POS Firestore migration readiness
 
-The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. Read-only preflight on December 11, 2026 verified the named Enterprise Native database, authenticated document reads, and the active rules release. The deployed rules differ from the reviewed branch. The default Firebase configuration remains dedicated to local emulator testing. The proposed named rules target is in `firebase.named.json`. See the [opening approval checklist](firebase-opening-approval.md) for production readiness.
+The tracked app configuration identifies project `cryptic-form-279508` and named database `ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3`. The December 11, 2026 read-only preflight verified the named Enterprise Native database, authenticated document reads, and the active rules release. Compare the deployed rules against the exact proposed release commit. The sole production rules target is in `firebase.json`. Default-database loopback tests use `firebase.emulator.json`. See the [opening approval checklist](firebase-opening-approval.md) for production readiness.
 
 ## Resolve production preflight gates
 
@@ -17,7 +17,7 @@ The same configuration field is flagged in the current source and in Git history
 Run against an isolated fixture project with synthetic data.
 
 ```sh
-firebase emulators:exec --project demo-paanagam-pos --only firestore "npx tsx scripts/firestore-migration-dry-run.ts --dry-run"
+firebase emulators:exec --config firebase.emulator.json --project demo-paanagam-pos --only firestore "npx tsx scripts/firestore-migration-dry-run.ts --dry-run"
 ```
 
 The version 1 report recursively counts observed collection paths, checks operational raw and finished inventory digests, validates shared journal totals against their lines, and lists failures for review. The command reads only and can be restarted from the beginning. Empty collections are absent from the report. An empty report supplies no cutover evidence.
