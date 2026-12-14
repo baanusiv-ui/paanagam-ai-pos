@@ -1,7 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
-import {validateMasterBootstrap,PosMasterBootstrapRehearsal} from '../services/posMasterBootstrapRehearsal';
+import {validateMasterBootstrap,PosMasterBootstrapRehearsal,PosMasterBootstrapRepository} from '../services/posMasterBootstrapRehearsal';
 import {PosRecoveryRehearsalRepository} from '../services/posRecoveryRehearsalRepository';
 import {fiveRecoveryPrices} from '../services/productCatalogue';
 import {planFirstSemiFinishedReview} from '../services/posFirstSemiFinishedReview';
@@ -49,6 +49,11 @@ describe.skipIf(!emulator)('master bootstrap transaction',()=>{
    batch.set(db.collection('branches').doc(owner.branchId),{active:true});
    await batch.commit();
    const repo=new PosMasterBootstrapRehearsal(app),f=fixture();
+   const liveStyle=new PosMasterBootstrapRepository(db);
+   await expect(liveStyle.initialize(owner,f,{preview:false})).rejects.toThrow();
+   expect(await liveStyle.initialize(owner,f,{preview:true})).toMatchObject({alreadyInitialized:false,stockCreated:false});
+   expect((await db.collection('ingredients').get()).size).toBe(0);
+   expect((await db.collection('masterBootstrapRehearsals').get()).size).toBe(0);
    await expect(repo.initialize({...owner,role:'CASHIER'},f)).rejects.toThrow();
    expect((await db.collection('ingredients').get()).size).toBe(0);
    expect(await repo.initialize(owner,f)).toMatchObject({alreadyInitialized:false,stockCreated:false,productionClearance:false});

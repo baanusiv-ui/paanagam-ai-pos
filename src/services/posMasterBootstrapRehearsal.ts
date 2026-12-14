@@ -1,9 +1,11 @@
 import type {App} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
+import type {Firestore} from 'firebase-admin/firestore';
+import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Ingredient,Recipe} from '../types/domain';
 import {validateFiveProductRecoveryPreview} from './productCatalogue';
-import {validateRecoveryBom} from './posRecoveryRehearsalRepository';
+import {CatalogueRecoveryError,validateRecoveryBom} from './posRecoveryRehearsalRepository';
 import {convertUnitQty} from '../engines/unitConversionEngine';
 
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(v);
@@ -15,7 +17,7 @@ const unique=(v:string[])=>new Set(v).size===v.length;
 const branchId='branch_valayapatty';
 type Owner={uid:string;role:string;branchId:string};
 
-/** First-opening rehearsal only: exact nine explicitly reviewed masters and two
+/** First-opening master review: exact nine explicitly reviewed masters and two
  * reviewed direct-input semi-finished BOMs. No inferred stock, tax or cost.
  * Five finished BOMs are validated using the existing catalogue validator. */
 export function validateMasterBootstrap(input:unknown){
@@ -70,30 +72,48 @@ export function validateMasterBootstrap(input:unknown){
  return {ingredients,semiFinishedRecipes:semi,products,recipes,reviewReference:input.reviewReference};
 }
 
+/** Server-owned master transaction. The caller must establish the approved
+ * named database, human session and deployment authorization before import.
+ * Preview never writes. The live route is disabled by default. */
+export class PosMasterBootstrapRepository{
+ constructor(private db:Firestore){}
+ async initialize(actor:Owner,input:unknown,options:{preview:boolean;releaseReference?:string}){
+  if(!id(actor.uid)||actor.role!=='OWNER'||actor.branchId!==branchId)throw new CatalogueRecoveryError(403,'Outlet owner required.');
+  if(!options.preview&&(!options.releaseReference||! /^[A-Za-z0-9_.\/-]{1,100}$/.test(options.releaseReference)))throw new CatalogueRecoveryError(422,'Explicit operator release reference required.');
+  let plan:ReturnType<typeof validateMasterBootstrap>;
+  try{plan=validateMasterBootstrap(input);}catch{throw new CatalogueRecoveryError(422,'Invalid complete master and BOM review.');}
+  const db=this.db;
+  return db.runTransaction(async tx=>{
+   const owner=await tx.get(db.collection('users').doc(actor.uid)),admin=await tx.get(db.collection('admins').doc(actor.uid)),branch=await tx.get(db.collection('branches').doc(branchId));
+   const profile=owner.data();
+   if(!profile||profile.uid!==actor.uid||profile.active!==true||profile.role!=='OWNER'||profile.branchId!==branchId||!admin.exists||branch.data()?.active!==true)throw new CatalogueRecoveryError(403,'Owner authorization changed.');
+   const master=await tx.get(db.collection('ingredients').limit(10)),bom=await tx.get(db.collection('bomRecipes').limit(3)),products=await tx.get(db.collection('products').limit(1));
+   const auditRef=db.collection('masterBootstrapRehearsals').doc(branchId),audit=await tx.get(auditRef);
+   const canonical=(v:unknown):unknown=>Array.isArray(v)?v.map(canonical):obj(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+   const reviewDigest=createHash('sha256').update(JSON.stringify(canonical(plan))).digest('hex');
+   const identity={actorUid:actor.uid,branchId,reviewReference:plan.reviewReference,reviewDigest};
+   const same=(docs:typeof master.docs,rows:{id:string}[])=>docs.length===rows.length&&rows.every(r=>isDeepStrictEqual(docs.find(d=>d.id===r.id)?.data(),r));
+   const result={ingredientCount:9,semiFinishedCount:2,stockCreated:false,activationAllowed:false,productionClearance:false,reviewDigest};
+   if(audit.exists){
+    if(!products.empty||!same(master.docs,plan.ingredients)||!same(bom.docs,plan.semiFinishedRecipes)||!Object.entries(identity).every(([k,v])=>isDeepStrictEqual(audit.data()?.[k],v))||
+     (!options.preview&&audit.data()?.releaseReference!==options.releaseReference))throw new CatalogueRecoveryError(409,'Stored bootstrap conflicts with reviewed master batch.');
+    return {...result,alreadyInitialized:true};
+   }
+   if(!master.empty||!bom.empty||!products.empty)throw new CatalogueRecoveryError(409,'Empty catalogue required; no overwrite permitted.');
+   if(!options.preview){
+    for(const row of plan.ingredients)tx.create(db.collection('ingredients').doc(row.id),row);
+    for(const row of plan.semiFinishedRecipes)tx.create(db.collection('bomRecipes').doc(row.id),row);
+    tx.create(auditRef,{...identity,releaseReference:options.releaseReference});
+   }
+   return {...result,alreadyInitialized:false};
+  });
+ }
+}
+
 export class PosMasterBootstrapRehearsal{
  constructor(private app:App){}
  async initialize(actor:Owner,input:unknown){
   if(process.env.NODE_ENV==='production'||!/^(127\.0\.0\.1|localhost):[1-9]\d{0,4}$/.test(process.env.FIRESTORE_EMULATOR_HOST||'')||!this.app.options.projectId?.startsWith('demo-'))throw Error('Local demo emulator required.');
-  if(!id(actor.uid)||actor.role!=='OWNER'||actor.branchId!==branchId)throw Error('Outlet owner required.');
-  const plan=validateMasterBootstrap(input),db=getFirestore(this.app);
-  return db.runTransaction(async tx=>{
-   const owner=await tx.get(db.collection('users').doc(actor.uid)),admin=await tx.get(db.collection('admins').doc(actor.uid)),branch=await tx.get(db.collection('branches').doc(branchId));
-   const profile=owner.data();
-   if(!profile||profile.uid!==actor.uid||profile.active!==true||profile.role!=='OWNER'||profile.branchId!==branchId||!admin.exists||branch.data()?.active!==true)throw Error('Owner authorization changed.');
-   const master=await tx.get(db.collection('ingredients').limit(10)),bom=await tx.get(db.collection('bomRecipes').limit(3)),products=await tx.get(db.collection('products').limit(1));
-   const auditRef=db.collection('masterBootstrapRehearsals').doc(branchId),audit=await tx.get(auditRef);
-   const identity={actorUid:actor.uid,branchId,reviewReference:plan.reviewReference,reviewedProducts:plan.products,reviewedRecipes:plan.recipes};
-   const same=(docs:typeof master.docs,rows:{id:string}[])=>docs.length===rows.length&&rows.every(r=>isDeepStrictEqual(docs.find(d=>d.id===r.id)?.data(),r));
-   const result={ingredientCount:9,semiFinishedCount:2,stockCreated:false,activationAllowed:false,productionClearance:false};
-   if(audit.exists){
-    if(!products.empty||!same(master.docs,plan.ingredients)||!same(bom.docs,plan.semiFinishedRecipes)||!isDeepStrictEqual(audit.data(),identity))throw Error('Stored bootstrap conflicts with reviewed master batch.');
-    return {...result,alreadyInitialized:true};
-   }
-   if(!master.empty||!bom.empty||!products.empty)throw Error('Empty catalogue required; no overwrite permitted.');
-   for(const row of plan.ingredients)tx.create(db.collection('ingredients').doc(row.id),row);
-   for(const row of plan.semiFinishedRecipes)tx.create(db.collection('bomRecipes').doc(row.id),row);
-   tx.create(auditRef,identity);
-   return {...result,alreadyInitialized:false};
-  });
+  return new PosMasterBootstrapRepository(getFirestore(this.app)).initialize(actor,input,{preview:false,releaseReference:'local-demo-rehearsal'});
  }
 }

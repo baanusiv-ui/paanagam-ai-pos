@@ -27,6 +27,7 @@ import { formatWhatsAppReceiptText } from './src/engines/posEngine';
 import { POS_TAMIL_RECEIPT_TEMPLATE, canonicalPosReceiptKey, renderTamilReceiptSummary, type TamilReceiptFields } from './src/services/posTamilReceiptTemplate';
 import { posWhatsAppTransport, getPosComposioConfig, verifyPosComposioSender, dispatchPosComposioReceipt } from './src/services/posComposioWhatsApp';
 import { CatalogueRecoveryError, PosCatalogueRecoveryRepository } from './src/services/posRecoveryRehearsalRepository';
+import { PosMasterBootstrapRepository } from './src/services/posMasterBootstrapRehearsal';
 import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
 
 const app = express();
@@ -3788,6 +3789,32 @@ app.get('/api/pos/catalogue/recovery', requireProtectedAuth, async (req: Request
     res.status(503).json({error:'Stored catalogue evidence unavailable.'});
   }
 });
+
+// Owner-only dependency review. The write is intentionally default-disabled
+// and bound to an operator-supplied release reference. It is not activation.
+for(const preview of [true,false]){
+ app.post(preview?'/api/pos/catalogue/master-preview':'/api/pos/catalogue/master-import',requireProtectedAuth,async(req:Request,res:Response)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  const c=(req as AuthenticatedRequest).authClaims;
+  if(!c||c.kind!=='SCOPED_SESSION'||!c.scopes.includes('pos:human')||!c.scopes.includes('pos:write')||c.role!=='OWNER'||c.branchId!=='branch_valayapatty'){
+   res.status(403).json({error:'Verified outlet owner session required.'});return;
+  }
+  const releaseReference=process.env.POS_MASTER_BOOTSTRAP_RELEASE_REFERENCE||'';
+  const enabled=process.env.POS_ENABLE_MASTER_BOOTSTRAP==='true'&&/^[A-Za-z0-9_.\/-]{1,100}$/.test(releaseReference);
+  if(!preview&&(!enabled||req.body?.confirmMasterReview!==true||req.body?.releaseReference!==releaseReference)){
+   res.status(503).json({error:'Master initialization is disabled or release confirmation is missing.'});return;
+  }
+  try{
+   const result=await new PosMasterBootstrapRepository(authoritativeCatalogueDb()).initialize(
+    {uid:c.sub,role:c.role,branchId:c.branchId},req.body?.review,
+    preview?{preview:true}:{preview:false,releaseReference});
+   res.status(preview||result.alreadyInitialized?200:201).json({...result,reviewOnly:preview,importEnabled:enabled});
+  }catch(error){
+   if(error instanceof CatalogueRecoveryError){res.status(error.status).json({error:error.message});return;}
+   res.status(503).json({error:'Master recovery acknowledgement unavailable; reconcile the exact original review.'});
+  }
+ });
+}
 
 // A header match is not a billable recipe.
 app.post('/api/pos/catalogue/recovery-preview', requireProtectedAuth, async (req: Request, res: Response) => {
