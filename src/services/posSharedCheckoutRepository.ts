@@ -261,6 +261,67 @@ export class PosSharedCheckoutRepository{
    return {ok:true,refundId,deduplicated:false};
   });
  }
+ // Restricted first shift: zero opening floats only, no inferred capital or cash transfer.
+ private firstShiftEvidence(a:CheckoutActor,shiftId:unknown,reference:unknown){
+  this.assertRehearsal();
+  if(a.branchId!=='branch_valayapatty'||!id(shiftId)||typeof reference!=='string'||!/^[A-Za-z0-9_.\/-]{1,100}$/.test(reference))throw Error('Explicit scoped first-shift evidence required.');
+ }
+ async submitFirstShiftOpening(a:CheckoutActor,input:{shiftId:string;deviceId:string;openingCashPaise:number;openingPettyCashPaise:number;evidenceRef:string}){
+  this.firstShiftEvidence(a,input?.shiftId,input?.evidenceRef);
+  if(a.role!=='CASHIER'||!id(input.deviceId)||input.openingCashPaise!==0||input.openingPettyCashPaise!==0)throw Error('Cashier must explicitly confirm zero opening floats; nonzero float transfer requires separate accounting.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('firstShiftLifecycle').doc('first'),prior=await tx.get(ref);
+   const request={shiftId:input.shiftId,deviceId:input.deviceId,openingCashPaise:0,openingPettyCashPaise:0,evidenceRef:input.evidenceRef,cashierUid:a.uid};
+   const hash=digest(request);
+   if(prior.exists){if(prior.data()?.hash!==hash)throw Error('First shift request conflict.');return {ok:true,shiftId:input.shiftId,status:prior.data()?.state,deduplicated:true};}
+   const baseline=await tx.get(root),shifts=await tx.get(this.db.collection('shifts').where('branchId','==',a.branchId).limit(1)),sales=await tx.get(root.collection('sales').limit(1));
+   if(baseline.data()?.state!=='RECONCILED_READ_ONLY'||baseline.data()?.legacyWritesFrozen!==true||!shifts.empty||!sales.empty)throw Error('Reconciled first opening only; existing shifts require migration.');
+   tx.create(ref,{...request,hash,state:'SUBMITTED',submittedAt:new Date().toISOString()});
+   return {ok:true,shiftId:input.shiftId,status:'SUBMITTED',deduplicated:false};
+  });
+ }
+ async approveFirstShiftOpening(a:CheckoutActor,shiftId:string,approvalRef:string){
+  this.firstShiftEvidence(a,shiftId,approvalRef);
+  if(a.role!=='OWNER')throw Error('Independent outlet owner required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   if(!(await tx.get(this.db.collection('admins').doc(a.uid))).exists)throw Error('Owner authorization changed.');
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('firstShiftLifecycle').doc('first'),prior=await tx.get(ref),r=prior.data(),shiftRef=this.db.collection('shifts').doc(shiftId),shift=await tx.get(shiftRef);
+   if(!r||r.shiftId!==shiftId||r.cashierUid===a.uid||!id(r.cashierUid))throw Error('Independent first shift approval required.');
+   if(r.state==='OPEN'||r.state==='CLOSED'){if(r.openedBy!==a.uid||r.approvalRef!==approvalRef||!shift.exists||shift.data()?.cashierUid!==r.cashierUid||shift.data()?.branchId!==a.branchId)throw Error('Opening acknowledgement conflict.');return {ok:true,shiftId,deduplicated:true};}
+   const cashier=await tx.get(this.db.collection('users').doc(r.cashierUid)),baseline=await tx.get(root),shifts=await tx.get(this.db.collection('shifts').where('branchId','==',a.branchId).limit(1)),sales=await tx.get(root.collection('sales').limit(1));
+   const request={shiftId:r.shiftId,deviceId:r.deviceId,openingCashPaise:r.openingCashPaise,openingPettyCashPaise:r.openingPettyCashPaise,evidenceRef:r.evidenceRef,cashierUid:r.cashierUid};
+   if(r.state!=='SUBMITTED'||r.hash!==digest(request)||r.openingCashPaise!==0||r.openingPettyCashPaise!==0||!id(r.deviceId)||cashier.data()?.uid!==r.cashierUid||cashier.data()?.active!==true||cashier.data()?.role!=='CASHIER'||cashier.data()?.branchId!==a.branchId||baseline.data()?.state!=='RECONCILED_READ_ONLY'||baseline.data()?.legacyWritesFrozen!==true||shift.exists||!shifts.empty||!sales.empty)throw Error('First shift opening evidence or staff changed.');
+   const openedAt=new Date().toISOString();
+   const record:Shift={id:shiftId,branchId:a.branchId,cashierUid:r.cashierUid,cashierName:typeof cashier.data()?.displayName==='string'?cashier.data()!.displayName:'Verified cashier',deviceId:r.deviceId,status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt};
+   tx.create(shiftRef,record);
+   tx.create(root.collection('pettyOpeningEvidence').doc(shiftId),{shiftId,branchId:a.branchId,openingPaise:0,sourceRef:r.evidenceRef,preparedBy:r.cashierUid,reviewedBy:a.uid});
+   tx.update(ref,{state:'OPEN',openedAt,openedBy:a.uid,approvalRef});
+   return {ok:true,shiftId,deduplicated:false};
+  });
+ }
+ async closeFirstShift(a:CheckoutActor,shiftId:string,reviewRef:string,offlineQueueRef:string){
+  this.firstShiftEvidence(a,shiftId,reviewRef);this.firstShiftEvidence(a,shiftId,offlineQueueRef);
+  if(a.role!=='OWNER')throw Error('Independent owner close review required.');
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   if(!(await tx.get(this.db.collection('admins').doc(a.uid))).exists)throw Error('Owner authorization changed.');
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('firstShiftLifecycle').doc('first'),prior=await tx.get(ref),r=prior.data(),shiftRef=this.db.collection('shifts').doc(shiftId),snap=await tx.get(shiftRef),s=snap.data() as Shift|undefined;
+   if(!r||r.shiftId!==shiftId||!s||s.branchId!==a.branchId||s.cashierUid!==r.cashierUid||s.cashierUid===a.uid)throw Error('Independent managed shift close required.');
+   if(r.state==='CLOSED'){if(r.closedBy!==a.uid||r.reviewRef!==reviewRef||r.offlineQueueRef!==offlineQueueRef||s.status!=='CLOSED'||s.closedAt!==r.closedAt)throw Error('Close acknowledgement conflict.');return {ok:true,shiftId,deduplicated:true,finalSettlementAllowed:false};}
+   const count=(await tx.get(root.collection('blindShiftCounts').doc(shiftId))).data(),ledger=await this.reportingLedger(tx,a.branchId),petty=await tx.get(root.collection('pettyMovementEvidence').limit(1)),legacyPetty=await tx.get(this.db.collection('pettyCashExpenses').where('branchId','==',a.branchId).limit(1)),baseline=(await tx.get(root.collection('pettyOpeningEvidence').doc(shiftId))).data();
+   if(r.state!=='OPEN'||s.status!=='OPEN'||s.openingCashPaise!==0||s.openingPettyCashPaise!==0||!count||count.actorUid!==s.cashierUid||count.branchId!==a.branchId||count.shiftId!==shiftId||count.status!=='REVIEW_REQUIRED'||!Number.isSafeInteger(count.countedSalesCashPaise)||count.countedSalesCashPaise<0||!baseline||baseline.openingPaise!==0||baseline.preparedBy!==s.cashierUid||baseline.reviewedBy!==r.openedBy||!petty.empty||!legacyPetty.empty)throw Error('Complete blind count and zero petty movement evidence required.');
+   reconcileSharedLedger(a.branchId,ledger.sales,ledger.refunds,ledger.journals);
+   const countedAt=Date.parse(count.createdAt),openedAt=Date.parse(s.openedAt),now=new Date().toISOString();
+   if(!Number.isFinite(countedAt)||!Number.isFinite(openedAt)||countedAt<openedAt||countedAt>Date.parse(now)||ledger.refunds.length||ledger.sales.some(x=>x.shiftId!==shiftId||x.cashierUid!==s.cashierUid||Date.parse(x.createdAt)<openedAt||Date.parse(x.createdAt)>countedAt)||ledger.journals.some(j=>j.lines.some(l=>l.accountCode==='1020'||l.accountCode==='1010'&&!j.id.startsWith('je_sale_'))))throw Error('Refunds, cash movements or out-of-window sales require separate settlement.');
+   const expected=drawerReview(s,ledger.sales,[],[]).drawerSubtotalPaise;
+   if(expected!==count.countedSalesCashPaise)throw Error('Cash variance requires separate review; no automatic adjustment.');
+   tx.update(shiftRef,{status:'CLOSED',closedAt:now,countedSalesCashPaise:count.countedSalesCashPaise,cashVariancePaise:0});
+   tx.update(ref,{state:'CLOSED',closedBy:a.uid,closedAt:now,reviewRef,offlineQueueRef,expectedCashPaise:expected,finalSettlementAllowed:false});
+   return {ok:true,shiftId,deduplicated:false,finalSettlementAllowed:false};
+  });
+ }
  async shiftReviewContext(a:CheckoutActor){
   this.assertRehearsal();
   if(!canAccessModule(a.role,'shift_cash'))throw Error('Shift review permission required.');
