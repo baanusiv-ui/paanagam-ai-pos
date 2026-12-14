@@ -74,7 +74,7 @@ def digest(text):
 def audit(get, expected, now):
     out = {"project": PROJECT, "database": DB, "runtime_account_expected": SA}
     db = get("database metadata", FS + DB)
-    valid = isinstance(db, dict) and db.get("name") == DB and isinstance(db.get("uid"), str) and bool(db["uid"])
+    valid = isinstance(db, dict) and db.get("name") == DB and isinstance(db.get("uid"), str) and re.fullmatch(r"[A-Za-z0-9_-]+", db["uid"]) is not None
     out["database_metadata_verified"] = valid
     if valid:
         for key in ("locationId", "type", "databaseEdition", "deleteProtectionState",
@@ -97,8 +97,8 @@ def audit(get, expected, now):
     out["backup_schedule_count"] = len(schedules.get("backupSchedules", [])) if schedules is not None else None
     out["ready_unexpired_backup_count"] = None
     if valid and isinstance(db.get("locationId"), str) and re.fullmatch(r"[a-z0-9-]+", db["locationId"]):
-        # Filter expressions use the protobuf field name; JSON response fields remain camelCase.
-        backups = get("backup metadata", FS + "projects/" + PROJECT + "/locations/" + db["locationId"] + "/backups?" + urlencode({"filter": 'database_uid = "' + db["uid"] + '"'}))
+        # Regional backup API accepts an exact unquoted database_uid equality with no spaces.
+        backups = get("backup metadata", FS + "projects/" + PROJECT + "/locations/" + db["locationId"] + "/backups?" + urlencode({"filter": 'database_uid=' + db["uid"]}))
         if backups is not None and not backups.get("unreachable") and not backups.get("nextPageToken"):
             ready = []
             for b in backups.get("backups", []):
@@ -127,7 +127,7 @@ def self_test():
         RULES + RELEASE: {"name": RELEASE, "rulesetName": ruleset},
         RULES + ruleset: {"name": ruleset, "source": {"files": [{"name": "firestore.rules", "content": "synthetic"}]}},
         FS + DB + "/backupSchedules": {"backupSchedules": [{}]},
-        FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?" + urlencode({"filter": 'database_uid = "' + uid + '"'}): {"backups": [
+        FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?" + urlencode({"filter": 'database_uid=' + uid}): {"backups": [
             {"database": DB, "databaseUid": uid, "state": "READY", "expireTime": "2026-12-20T00:00:00Z", "snapshotTime": "2026-12-12T00:00:00Z"},
             {"database": DB, "databaseUid": uid, "state": "READY", "expireTime": "2026-12-01T00:00:00Z"},
             {"database": "other", "databaseUid": uid, "state": "READY", "expireTime": "2026-12-20T00:00:00Z"}]},
@@ -137,7 +137,7 @@ def self_test():
     out = audit(get, "synthetic", now)
     assert out["rules_parity"] == "MATCH" and out["ready_unexpired_backup_count"] == 1 and out["runtime_user_managed_key_count"] == 0
     assert audit(get, "different", now)["rules_parity"] == "DIFFERENT"
-    backup_url = FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?filter=database_uid+%3D+%22synthetic-db%22"
+    backup_url = FS + "projects/" + PROJECT + "/locations/asia-southeast1/backups?filter=database_uid%3Dsynthetic-db"
     assert backup_url in fixture
     complete_backups = fixture[backup_url]
     fixture[backup_url] = {"backups": [], "unreachable": ["asia-southeast1"]}
@@ -145,7 +145,20 @@ def self_test():
     fixture[backup_url] = {"backups": [], "nextPageToken": "synthetic"}
     assert audit(get, "synthetic", now)["ready_unexpired_backup_count"] is None
     fixture[backup_url] = {"backups": []}
-    assert audit(get, "synthetic", now)["ready_unexpired_backup_count"] == 0
+    empty = audit(get, "synthetic", now)
+    assert empty["ready_unexpired_backup_count"] == 0 and empty["release_gate"] == "HOLD"
+    assert out["release_gate"] == "HOLD" and out["restore_rehearsal"] == "NOT_PERFORMED"
+    original_db = fixture[FS + DB]
+    for invalid_uid in ("", "bad uid", "x OR y", 'x"', "x=y"):
+        fixture[FS + DB] = {**original_db, "uid": invalid_uid}
+        calls = []
+        def tracked_get(label, url):
+            calls.append(label)
+            return fixture.get(url)
+        invalid = audit(tracked_get, "synthetic", now)
+        assert not invalid["database_metadata_verified"] and invalid["ready_unexpired_backup_count"] is None
+        assert "backup metadata" not in calls and invalid["release_gate"] == "HOLD"
+    fixture[FS + DB] = original_db
     fixture[backup_url] = complete_backups
     assert audit(lambda label, url: None, "synthetic", now)["ready_unexpired_backup_count"] is None
     fixture[RULES + RELEASE]["rulesetName"] = "projects/other/rulesets/synthetic"
