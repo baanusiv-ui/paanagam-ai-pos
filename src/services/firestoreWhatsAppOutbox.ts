@@ -63,6 +63,19 @@ export interface PosWhatsAppInboundMessage {
   receivedAt: string;
 }
 
+// Idempotency is a record of prior dispatch intent, not permission to create a new message.
+type ReceiptIntent = Omit<DurableWhatsAppOutboxRecord, 'status' | 'retryCount' | 'createdAt' | 'updatedAt'>;
+function validOutboxId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+function assertSameReceiptIntent(saved: DurableWhatsAppOutboxRecord, requested: ReceiptIntent): void {
+  const fields = ['branchId', 'recipientPhone', 'purpose', 'category', 'format', 'language',
+    'billId', 'billNumber', 'templateName', 'messageBody'] as const;
+  if (fields.some(field => saved[field] !== requested[field])) {
+    throw Error('WhatsApp idempotency intent conflict. Reconcile the original record.');
+  }
+}
+
 export class FirestoreWhatsAppOutboxRepository {
   private readonly db: Firestore;
   private readonly outboxCol = 'whatsapp_outbox';
@@ -156,24 +169,36 @@ export class FirestoreWhatsAppOutboxRepository {
       if (!idemSnap.exists && legacyKey && /^[^/]{1,256}$/.test(legacyKey) && !['.', '..'].includes(legacyKey) &&
           !/^__.*__$/.test(legacyKey) && legacyKey !== record.idempotencyKey) {
         const previous = await tx.get(this.db.collection(this.idemCol).doc(legacyKey));
-        const previousId = previous.data()?.outboxId;
-        if (typeof previousId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(previousId)) {
+        if (previous.exists) {
+          const previousId = previous.data()?.outboxId;
+          if (!validOutboxId(previousId)) throw Error('Invalid legacy WhatsApp idempotency record; reconciliation required.');
           const saved = await tx.get(this.db.collection(this.outboxCol).doc(previousId));
           const existing = saved.data() as DurableWhatsAppOutboxRecord | undefined;
-          if (existing?.branchId === record.branchId) return { deduplicated: true, record: existing };
+          if (!existing || existing.id !== previousId || existing.idempotencyKey !== legacyKey) {
+            throw Error('Incomplete legacy WhatsApp idempotency record; reconciliation required.');
+          }
+          if (existing.branchId === record.branchId) {
+            assertSameReceiptIntent(existing, record);
+            return { deduplicated: true, record: existing };
+          }
         }
       }
       if (idemSnap.exists) {
-        const existingId = (idemSnap.data() as { outboxId: string }).outboxId;
+        const existingId = idemSnap.data()?.outboxId;
+        if (!validOutboxId(existingId)) throw Error('Invalid WhatsApp idempotency record; reconciliation required.');
         const existingSnap = await tx.get(this.db.collection(this.outboxCol).doc(existingId));
-        if (existingSnap.exists) {
-          return {
-            deduplicated: true,
-            record: existingSnap.data() as DurableWhatsAppOutboxRecord,
-          };
+        const existing = existingSnap.data() as DurableWhatsAppOutboxRecord | undefined;
+        if (!existing || existing.id !== existingId || existing.idempotencyKey !== record.idempotencyKey) {
+          throw Error('Incomplete WhatsApp idempotency record; reconciliation required.');
         }
+        assertSameReceiptIntent(existing, record);
+        return { deduplicated: true, record: existing };
       }
 
+      // A separate caller-supplied record ID must not overwrite an existing receipt.
+      if (!validOutboxId(record.id) || (await tx.get(outboxRef)).exists) {
+        throw Error('WhatsApp outbox record ID conflict; reconciliation required.');
+      }
       const now = new Date().toISOString();
       const entry: DurableWhatsAppOutboxRecord = {
         ...record,

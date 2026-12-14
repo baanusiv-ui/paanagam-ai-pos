@@ -130,3 +130,50 @@ describe('Phase 5E — Firestore Transactional WhatsApp Outbox', () => {
     expect(downgraded?.status).toBe('DELIVERED');
   });
 });
+
+describe('WhatsApp idempotency integrity', () => {
+  function fixture() {
+    // Strictly synthetic mock, never reads or writes production.
+    const db = createInMemoryTransactionalFirestore();
+    const repo = new FirestoreWhatsAppOutboxRepository(db);
+    const intent = {
+      id: 'synthetic-original', idempotencyKey: 'synthetic-key', branchId: 'synthetic-outlet',
+      recipientPhone: '+919999999999', purpose: 'pos_receipt', category: 'TRANSACTIONAL' as const,
+      format: 'TEXT' as const, language: 'en' as const, messageBody: 'Synthetic receipt',
+      consentVerified: true, within24hWindow: true, createdByUid: 'synthetic-cashier', createdByRole: 'CASHIER',
+      billId: 'synthetic-bill',
+    };
+    return { db, repo, intent };
+  }
+  it('does not recreate an outbox after an idempotency pointer loses its record', async () => {
+    const { db, repo, intent } = fixture();
+    await db.runTransaction(async tx => {
+      tx.set(db.collection('whatsapp_idempotency').doc(intent.idempotencyKey), { outboxId: 'missing-record' });
+    });
+    await expect(repo.claimCreateOrGet(intent, 'SENDING')).rejects.toThrow('reconciliation required');
+    expect(await repo.getById(intent.id)).toBeNull();
+  });
+  it('rejects changed branch, recipient and receipt body for an existing key', async () => {
+    const { repo, intent } = fixture();
+    await repo.claimCreateOrGet(intent, 'SENDING');
+    for (const change of [{ branchId: 'other' }, { recipientPhone: '+918888888888' }, { messageBody: 'Different receipt' }]) {
+      await expect(repo.claimCreateOrGet({ ...intent, ...change, id: 'synthetic-replacement' }, 'SENDING')).rejects.toThrow('intent conflict');
+    }
+    expect(await repo.getById('synthetic-replacement')).toBeNull();
+    expect((await repo.claimCreateOrGet({ ...intent, id: 'synthetic-replacement' }, 'SENDING')).deduplicated).toBe(true);
+  });
+  it('does not overwrite an existing receipt with a different idempotency key', async () => {
+    const { repo, intent } = fixture();
+    await repo.claimCreateOrGet(intent, 'SENDING');
+    await expect(repo.claimCreateOrGet({ ...intent, idempotencyKey: 'other-key' }, 'SENDING')).rejects.toThrow('record ID conflict');
+    expect((await repo.getById(intent.id))?.idempotencyKey).toBe(intent.idempotencyKey);
+  });
+  it('preserves a dangling legacy idempotency pointer rather than sending again', async () => {
+    const { db, repo, intent } = fixture();
+    await db.runTransaction(async tx => {
+      tx.set(db.collection('whatsapp_idempotency').doc('legacy-key'), { outboxId: 'missing-legacy' });
+    });
+    await expect(repo.claimCreateOrGet(intent, 'SENDING', 'legacy-key')).rejects.toThrow('reconciliation required');
+    expect(await repo.getById(intent.id)).toBeNull();
+  });
+});
