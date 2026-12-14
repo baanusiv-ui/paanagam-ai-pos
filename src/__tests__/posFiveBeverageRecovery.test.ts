@@ -134,6 +134,11 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    expect(sale).toMatchObject({totalPaise:8500,taxPaise:0,gstTreatment:{mode:'DORMANT_UNREGISTERED'}});
    expect((await root.collection('journals').get()).docs.every(d=>d.data().totalDebitPaise===d.data().totalCreditPaise)).toBe(true);
    await expect(again.replayCheckout(s.cashier,{...input,discountPercent:5})).rejects.toThrow();
+   await again.submitBlindShiftCount(s.cashier,s.shift.id,4000);
+   await expect(again.checkoutContext(s.cashier)).rejects.toThrow('Shift cash count submitted');
+   await expect(again.checkout(s.cashier,{...input,txId:'after-count'})).rejects.toThrow('Shift cash count submitted');
+   expect(await again.replayCheckout(s.cashier,input)).toEqual(recovered);
+   expect((await root.collection('sales').get()).size).toBe(1);
   }finally{await deleteApp(app);}
  },90000);
 });

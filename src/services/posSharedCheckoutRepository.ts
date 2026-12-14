@@ -81,6 +81,8 @@ export class PosSharedCheckoutRepository{
    if(master.size>500||shifts.size>200)throw Error('Checkout context exceeds rehearsal bounds.');
    const open=shifts.docs.map(d=>({...d.data(),id:d.id} as Shift)).filter(s=>s.branchId===a.branchId&&s.cashierUid===a.uid&&s.status==='OPEN');
    if(open.length!==1)throw Error('Exactly one server-side open cashier shift is required.');
+    const count=await tx.get(this.db.collection('posInventory').doc(a.branchId).collection('blindShiftCounts').doc(open[0].id));
+    if(count.exists)throw Error('Shift cash count submitted; new checkout is held for review.');
    const products=master.docs.map(d=>({...d.data(),id:d.id} as Product)).filter(p=>p.available&&!p.modifierBomRules?.length).map(p=>({
     id:p.id,sku:p.sku,barcode:p.barcode,name:p.name,tamilName:p.tamilName,category:p.category,pricePaise:p.pricePaise,taxRatePercent:p.taxRatePercent,taxInclusive:p.taxInclusive,available:p.available,department:p.department,packagingCostPaise:0,description:'',allergens:[],isVeg:p.isVeg,modifiers:[],
     ...(p.sizeOptions?{sizeOptions:p.sizeOptions.map(s=>({variant:s.variant,label:s.label,pricePaise:s.pricePaise}))}:{}),
@@ -171,6 +173,10 @@ export class PosSharedCheckoutRepository{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('checkoutCommands').doc(input.txId),ack=await tx.get(ackRef);
    if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Transaction ID conflict.');return {ok:true,saleId:input.txId,deduplicated:true};}
+   // Existing exact acknowledgements above remain recoverable. A new checkout must
+   // transactionally observe the absence of a submitted blind cash count.
+   const count=await tx.get(root.collection('blindShiftCounts').doc(input.shiftId));
+   if(count.exists)throw Error('Shift cash count submitted; new checkout is held for review.');
    const manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),lots=await tx.get(root.collection('lots').limit(1001)),recipes=await tx.get(this.db.collection('bomRecipes').limit(501)),products=await tx.get(this.db.collection('products').limit(501)),finished=await tx.get(root.collection('finishedGoods').limit(501)),shift=await tx.get(this.db.collection('shifts').doc(input.shiftId));
    if(finished.size>500||master.size>500||lots.size>1000||recipes.size>500||products.size>500||!shift.exists)throw Error('Reconciled master or shift unavailable.');
    const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=lots.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch));
