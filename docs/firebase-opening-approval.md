@@ -1,6 +1,6 @@
 # Paanagam Café opening approval
 
-Opening date is 27 December 2026. Treat the named Firebase database as a greenfield candidate until the outlet owner and independent reviewer have resolved browser and offline evidence and confirmed whether another system holds authoritative transactions.
+Target opening date is 20 December 2026 (owner-revised). The date is a planning target, not production release authorization. Treat the named Firebase database as a greenfield candidate until the outlet owner and independent reviewer have resolved browser and offline evidence and confirmed whether another system holds authoritative transactions.
 
 ## Approval checklist
 
