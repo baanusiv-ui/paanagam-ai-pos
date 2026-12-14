@@ -56,6 +56,7 @@ service cloud.firestore {
     }
 
     match /pos_whatsapp_windows/{path=**} { allow read, write: if false; }
+    match /masterBootstrapRehearsals/{path=**} { allow read, write: if false; }
     match /catalogueRecoveryApprovals/{path=**} { allow read, write: if false; }
     match /posInventory/{path=**} { allow read, write: if false; }
     match /posProcurement/{path=**} { allow read, write: if false; }
