@@ -301,20 +301,57 @@ export class PosSharedCheckoutRepository{
    return {ok:true,shiftId,deduplicated:false};
   });
  }
+ // Full drawer carry-forward only. No new cash, partial withdrawals or petty transfers.
+ async openNextShift(a:CheckoutActor,input:{shiftId:string;previousShiftId:string;cashierUid:string;deviceId:string;openingCashPaise:number;evidenceRef:string}){
+  this.firstShiftEvidence(a,input?.shiftId,input?.evidenceRef);
+  if(a.role!=='OWNER'||!id(input.previousShiftId)||!id(input.cashierUid)||a.uid===input.cashierUid||!id(input.deviceId)||input.shiftId===input.previousShiftId||!Number.isSafeInteger(input.openingCashPaise)||input.openingCashPaise<0)throw Error('Independent owner and exact drawer handover required.');
+  const request={shiftId:input.shiftId,previousShiftId:input.previousShiftId,cashierUid:input.cashierUid,deviceId:input.deviceId,openingCashPaise:input.openingCashPaise,evidenceRef:input.evidenceRef};
+  const hash=digest(request);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   if(!(await tx.get(this.db.collection('admins').doc(a.uid))).exists)throw Error('Owner authorization changed.');
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('nextShiftLifecycle').doc(input.shiftId),claim=root.collection('shiftHandoverClaims').doc(input.previousShiftId),prior=await tx.get(ref),claimed=await tx.get(claim);
+   const shiftRef=this.db.collection('shifts').doc(input.shiftId),shift=await tx.get(shiftRef);
+   if(prior.exists||claimed.exists){
+    if(!prior.exists||!claimed.exists||prior.data()?.hash!==hash||prior.data()?.openedBy!==a.uid||claimed.data()?.nextShiftId!==input.shiftId||!shift.exists||shift.data()?.branchId!==a.branchId||shift.data()?.cashierUid!==input.cashierUid||shift.data()?.openingCashPaise!==input.openingCashPaise)throw Error('Handover command conflict.');
+    return {ok:true,shiftId:input.shiftId,deduplicated:true};
+   }
+   const previous=(await tx.get(this.db.collection('shifts').doc(input.previousShiftId))).data() as Shift|undefined;
+   const first=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const audit=first?.shiftId===input.previousShiftId?first:(await tx.get(root.collection('nextShiftLifecycle').doc(input.previousShiftId))).data();
+   const cashier=(await tx.get(this.db.collection('users').doc(input.cashierUid))).data(),baseline=(await tx.get(root)).data(),all=await tx.get(this.db.collection('shifts').where('branchId','==',a.branchId).limit(201));
+   if(!previous||previous.id!==input.previousShiftId||previous.branchId!==a.branchId||previous.status!=='CLOSED'||previous.cashVariancePaise!==0||previous.openingPettyCashPaise!==0||!audit||audit.shiftId!==previous.id||audit.state!=='CLOSED'||audit.closedAt!==previous.closedAt||audit.expectedCashPaise!==input.openingCashPaise||previous.countedSalesCashPaise!==input.openingCashPaise||!Number.isFinite(Date.parse(previous.closedAt??''))||!cashier||cashier.uid!==input.cashierUid||cashier.active!==true||cashier.role!=='CASHIER'||cashier.branchId!==a.branchId||baseline?.state!=='RECONCILED_READ_ONLY'||baseline.legacyWritesFrozen!==true||shift.exists||all.size>200||all.docs.some(d=>d.data().status!=='CLOSED'))throw Error('Exact reviewed predecessor and no open shift required.');
+   // No external cash movement is represented: the same counted drawer remains in the outlet.
+   const openedAt=new Date().toISOString();
+   if(Date.parse(openedAt)<Date.parse(previous.closedAt!))throw Error('Invalid handover time.');
+   const record:Shift={id:input.shiftId,branchId:a.branchId,cashierUid:input.cashierUid,cashierName:typeof cashier.displayName==='string'?cashier.displayName:'Verified cashier',deviceId:input.deviceId,status:'OPEN',openingCashPaise:input.openingCashPaise,openingPettyCashPaise:0,openedAt};
+   tx.create(shiftRef,record);
+   tx.create(ref,{...request,hash,state:'OPEN',openedAt,openedBy:a.uid,approvalRef:input.evidenceRef});
+   tx.create(claim,{previousShiftId:input.previousShiftId,nextShiftId:input.shiftId,amountPaise:input.openingCashPaise,reviewedBy:a.uid,evidenceRef:input.evidenceRef});
+   tx.create(root.collection('pettyOpeningEvidence').doc(input.shiftId),{shiftId:input.shiftId,branchId:a.branchId,openingPaise:0,sourceRef:input.evidenceRef,preparedBy:input.cashierUid,reviewedBy:a.uid});
+   return {ok:true,shiftId:input.shiftId,deduplicated:false};
+  });
+ }
+ async closeNextShift(a:CheckoutActor,shiftId:string,reviewRef:string,offlineQueueRef:string){
+  return this.closeManagedShift(a,shiftId,reviewRef,offlineQueueRef,false);
+ }
  async closeFirstShift(a:CheckoutActor,shiftId:string,reviewRef:string,offlineQueueRef:string){
+  return this.closeManagedShift(a,shiftId,reviewRef,offlineQueueRef,true);
+ }
+ private async closeManagedShift(a:CheckoutActor,shiftId:string,reviewRef:string,offlineQueueRef:string,first:boolean){
   this.firstShiftEvidence(a,shiftId,reviewRef);this.firstShiftEvidence(a,shiftId,offlineQueueRef);
   if(a.role!=='OWNER')throw Error('Independent owner close review required.');
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    if(!(await tx.get(this.db.collection('admins').doc(a.uid))).exists)throw Error('Owner authorization changed.');
-   const root=this.db.collection('posInventory').doc(a.branchId),ref=root.collection('firstShiftLifecycle').doc('first'),prior=await tx.get(ref),r=prior.data(),shiftRef=this.db.collection('shifts').doc(shiftId),snap=await tx.get(shiftRef),s=snap.data() as Shift|undefined;
+   const root=this.db.collection('posInventory').doc(a.branchId),ref=first?root.collection('firstShiftLifecycle').doc('first'):root.collection('nextShiftLifecycle').doc(shiftId),prior=await tx.get(ref),r=prior.data(),shiftRef=this.db.collection('shifts').doc(shiftId),snap=await tx.get(shiftRef),s=snap.data() as Shift|undefined;
    if(!r||r.shiftId!==shiftId||!s||s.branchId!==a.branchId||s.cashierUid!==r.cashierUid||s.cashierUid===a.uid)throw Error('Independent managed shift close required.');
    if(r.state==='CLOSED'){if(r.closedBy!==a.uid||r.reviewRef!==reviewRef||r.offlineQueueRef!==offlineQueueRef||s.status!=='CLOSED'||s.closedAt!==r.closedAt)throw Error('Close acknowledgement conflict.');return {ok:true,shiftId,deduplicated:true,finalSettlementAllowed:false};}
    const count=(await tx.get(root.collection('blindShiftCounts').doc(shiftId))).data(),ledger=await this.reportingLedger(tx,a.branchId),petty=await tx.get(root.collection('pettyMovementEvidence').limit(1)),legacyPetty=await tx.get(this.db.collection('pettyCashExpenses').where('branchId','==',a.branchId).limit(1)),baseline=(await tx.get(root.collection('pettyOpeningEvidence').doc(shiftId))).data();
-   if(r.state!=='OPEN'||s.status!=='OPEN'||s.openingCashPaise!==0||s.openingPettyCashPaise!==0||!count||count.actorUid!==s.cashierUid||count.branchId!==a.branchId||count.shiftId!==shiftId||count.status!=='REVIEW_REQUIRED'||!Number.isSafeInteger(count.countedSalesCashPaise)||count.countedSalesCashPaise<0||!baseline||baseline.openingPaise!==0||baseline.preparedBy!==s.cashierUid||baseline.reviewedBy!==r.openedBy||!petty.empty||!legacyPetty.empty)throw Error('Complete blind count and zero petty movement evidence required.');
+   if(r.state!=='OPEN'||s.status!=='OPEN'||s.openingCashPaise!==r.openingCashPaise||!Number.isSafeInteger(s.openingCashPaise)||s.openingCashPaise<0||s.openingPettyCashPaise!==0||!count||count.actorUid!==s.cashierUid||count.branchId!==a.branchId||count.shiftId!==shiftId||count.status!=='REVIEW_REQUIRED'||!Number.isSafeInteger(count.countedSalesCashPaise)||count.countedSalesCashPaise<0||!baseline||baseline.openingPaise!==0||baseline.preparedBy!==s.cashierUid||baseline.reviewedBy!==r.openedBy||!petty.empty||!legacyPetty.empty)throw Error('Complete blind count and zero petty movement evidence required.');
    reconcileSharedLedger(a.branchId,ledger.sales,ledger.refunds,ledger.journals);
    const countedAt=Date.parse(count.createdAt),openedAt=Date.parse(s.openedAt),now=new Date().toISOString();
-   if(!Number.isFinite(countedAt)||!Number.isFinite(openedAt)||countedAt<openedAt||countedAt>Date.parse(now)||ledger.refunds.length||ledger.sales.some(x=>x.shiftId!==shiftId||x.cashierUid!==s.cashierUid||Date.parse(x.createdAt)<openedAt||Date.parse(x.createdAt)>countedAt)||ledger.journals.some(j=>j.lines.some(l=>l.accountCode==='1020'||l.accountCode==='1010'&&!j.id.startsWith('je_sale_'))))throw Error('Refunds, cash movements or out-of-window sales require separate settlement.');
+   if(!Number.isFinite(countedAt)||!Number.isFinite(openedAt)||countedAt<openedAt||countedAt>Date.parse(now)||ledger.refunds.length||ledger.sales.some(x=>x.shiftId===shiftId?(x.cashierUid!==s.cashierUid||Date.parse(x.createdAt)<openedAt||Date.parse(x.createdAt)>countedAt):(first||Date.parse(x.createdAt)>openedAt))||ledger.journals.some(j=>j.lines.some(l=>l.accountCode==='1020'||l.accountCode==='1010'&&!j.id.startsWith('je_sale_'))))throw Error('Refunds, cash movements or out-of-window sales require separate settlement.');
    const expected=drawerReview(s,ledger.sales,[],[]).drawerSubtotalPaise;
    if(expected!==count.countedSalesCashPaise)throw Error('Cash variance requires separate review; no automatic adjustment.');
    tx.update(shiftRef,{status:'CLOSED',closedAt:now,countedSalesCashPaise:count.countedSalesCashPaise,cashVariancePaise:0});
@@ -449,7 +486,8 @@ export class PosSharedCheckoutRepository{
    const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
    if(!snap.exists)throw Error('Sale not found.');
    const sale=snap.data() as Sale;
-   const managed=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
    if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
@@ -471,7 +509,8 @@ export class PosSharedCheckoutRepository{
    const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
    if(!snap.exists)throw Error('Sale not found.');
    const sale=snap.data() as Sale;
-   const managed=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
    if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPreparedRefund(sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,reason,now);
