@@ -2,10 +2,12 @@ import {describe,it,expect} from 'vitest';
 import {initializeApp,deleteApp} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import type {Ingredient,Product,Recipe,RecipeIngredientLine,Shift,Supplier,PurchaseBatch} from '../types/domain';
-import {PosMasterBootstrapRehearsal,validateMasterBootstrap} from '../services/posMasterBootstrapRehearsal';
+import {PosMasterBootstrapRehearsal} from '../services/posMasterBootstrapRehearsal';
 import {PosCatalogueRecoveryRepository} from '../services/posRecoveryRehearsalRepository';
-import {planOpeningStockReview,type OpeningStockEvidence} from '../services/posOpeningStockReview';
+import {type OpeningStockEvidence} from '../services/posOpeningStockReview';
 import {PosSharedCheckoutRepository} from '../services/posSharedCheckoutRepository';
+import {PosOpeningStockRehearsal} from '../services/posOpeningStockRehearsal';
+import type {InventoryBaselineManifest} from '../services/posInventoryBaseline';
 import {planFirstSemiFinishedReview} from '../services/posFirstSemiFinishedReview';
 import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
 import {planSharedCheckout,type CheckoutInput} from '../engines/sharedCheckoutEngine';
@@ -64,22 +66,34 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
   const s=scenario(new Date().toISOString()),suffix=crypto.randomUUID().slice(0,8),app=initializeApp({projectId:'demo-pos-five-'+suffix},'five-'+suffix),db=getFirestore(app);
   try{
    const seed=db.batch();
-   for(const a of [s.owner,s.cashier])seed.set(db.collection('users').doc(a.uid),{...a,active:true});
+   const counter={uid:'fixture-counter',role:'INVENTORY_MANAGER' as const,branchId};
+   for(const a of [s.owner,s.cashier,counter])seed.set(db.collection('users').doc(a.uid),{...a,active:true});
    seed.set(db.collection('admins').doc(s.owner.uid),{active:true});
    seed.set(db.collection('branches').doc(branchId),{active:true});
    seed.set(db.collection('shifts').doc(s.shift.id),s.shift);
+   seed.set(db.collection('posProcurement').doc(branchId),{suppliers:s.suppliers,orders:[],revision:0});
    await seed.commit();
    await new PosMasterBootstrapRehearsal(app).initialize(s.owner,s.master);
    const cat=new PosCatalogueRecoveryRepository(db),payload={products:s.master.products,recipes:s.master.recipes};
    await cat.createInactiveBatch(s.owner,payload);
    await cat.createInactiveBatch(s.owner,payload,{approvalReference:'synthetic-bom-review'});
-   const plan=planOpeningStockReview(s.opening,validateMasterBootstrap(s.master).ingredients,s.suppliers),root=db.collection('posInventory').doc(branchId);
-   // Synthetic independent count and activation ONLY inside this isolated test.
-   const baseline={...plan.baseline,branchId,state:'RECONCILED_READ_ONLY' as const,sourceRevision:'fixture-count',preparedBy:'fixture-counter',verifiedBy:'fixture-reviewer',legacyWritesFrozen:true};
-   const opening=db.batch();opening.set(root,baseline);
-   for(const l of plan.batches)opening.create(root.collection('lots').doc(l.id),l);
-   for(const p of s.available)opening.update(db.collection('products').doc(p.id),{available:true});
-   await opening.commit();
+   const root=db.collection('posInventory').doc(branchId),opening=new PosOpeningStockRehearsal(app);
+   const funding={kind:'OWNER_CAPITAL' as const,reference:'synthetic-capital'};
+   await expect(opening.submit(s.owner,s.opening,funding)).rejects.toThrow();
+   const submitted=await opening.submit(counter,s.opening,funding);
+   expect(submitted.state).toBe('SUBMITTED');
+   expect((await root.get()).exists).toBe(false);
+   await expect(opening.approveAndPost(counter,submitted.hash,'synthetic-review')).rejects.toThrow();
+   await expect(opening.approveAndPost(s.owner,'0'.repeat(64),'synthetic-review')).rejects.toThrow();
+   const posted=await Promise.all([opening.approveAndPost(s.owner,submitted.hash,'synthetic-review'),new PosOpeningStockRehearsal(app).approveAndPost(s.owner,submitted.hash,'synthetic-review')]);
+   expect(posted.filter(x=>x.alreadyPosted)).toHaveLength(1);
+   expect((await root.collection('lots').get()).size).toBe(7);
+   expect((await root.collection('movements').get()).size).toBe(7);
+   expect((await root.collection('journals').doc('je_opening_inventory').get()).data()?.totalDebitPaise).toBe(s.opening.expectedValuePaise);
+   // Product activation remains a synthetic test fixture, not a live action.
+   const activation=db.batch();
+   for(const p of s.available)activation.update(db.collection('products').doc(p.id),{available:true});
+   await activation.commit();
    const shared=new PosSharedCheckoutRepository(db);
    for(const c of s.commands){
     const result=await shared.produce(s.owner,c.id,c.input);
@@ -106,7 +120,7 @@ describe.skipIf(!emulator)('five beverage durable recovery rehearsal',()=>{
    expect((await db.collection('productionBatches').get()).size).toBe(2);
    const lots=(await root.collection('lots').get()).docs.map(d=>d.data() as PurchaseBatch);
    expect(quantities(lots)).toEqual(expected);
-   assertInventoryBaseline((await root.get()).data() as typeof baseline,branchId,s.master.ingredients,lots);
+   assertInventoryBaseline((await root.get()).data() as InventoryBaselineManifest,branchId,s.master.ingredients,lots);
    const sale=(await root.collection('sales').doc(input.txId).get()).data()!;
    expect(sale).toMatchObject({totalPaise:8500,taxPaise:0,gstTreatment:{mode:'DORMANT_UNREGISTERED'}});
    expect((await root.collection('journals').get()).docs.every(d=>d.data().totalDebitPaise===d.data().totalCreditPaise)).toBe(true);

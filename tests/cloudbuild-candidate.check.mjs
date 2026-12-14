@@ -71,3 +71,8 @@ test('dedicated candidate is explicit and keeps live traffic unchanged',()=>{
   assert.notEqual(invalid.status,0);assert.deepEqual(invalid.calls,[]);
   assert.deepEqual(simulate({DEDICATED_RUNTIME:'true'}),{status:0,calls:[]});
 });
+
+test('legacy substitutions are referenced without applying runtime settings',()=>{
+ for(const name of ['_PAANAGAM_INTELLIGENCE_URL','_PRODUCTION_APP_URL'])assert.ok(yaml.includes('${'+name+'}'));
+ assert.doesNotMatch(shell,/LEGACY_INTELLIGENCE_URL|LEGACY_PRODUCTION_URL/);
+});
