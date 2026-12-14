@@ -23,6 +23,7 @@ import { PosProcurementRepository, ProcurementError } from './src/services/posPr
 import type { UserRole } from './src/types/domain';
 import { DurableWhatsAppOutboxStore, type DurableWhatsAppOutboxRecord } from './src/services/whatsappOutboxStore';
 import { FirestoreWhatsAppOutboxRepository, createFirestoreOutboxClient } from './src/services/firestoreWhatsAppOutbox';
+import { posWhatsAppTransport, getPosComposioConfig, verifyPosComposioSender, dispatchPosComposioReceipt } from './src/services/posComposioWhatsApp';
 import { CatalogueRecoveryError, PosCatalogueRecoveryRepository } from './src/services/posRecoveryRehearsalRepository';
 import { validateFiveProductRecoveryPreview, validateProductCatalogue } from './src/services/productCatalogue';
 
@@ -171,7 +172,7 @@ const serverWhatsAppState = {
   mockMode: process.env.WHATSAPP_MOCK_MODE !== 'false', // true by default for safe dev/testing
   platform: 'Cloud API' as const,
   qualityRating: 'Green' as const,
-  routingChannel: 'META_CLOUD_API' as const,
+  routingChannel: posWhatsAppTransport(process.env),
   displayName: process.env.WHATSAPP_DISPLAY_NAME || 'Paanagam',
   displayNumber: process.env.WHATSAPP_DISPLAY_NUMBER || '+91 94887 13616',
   wabaId: process.env.WHATSAPP_WABA_ID || '1153607770460877',
@@ -620,6 +621,7 @@ function getConfiguredPosMetaSender() {
 }
 
 function getPosMetaCredentials() {
+  if (posWhatsAppTransport(process.env) !== 'META_CLOUD_API') return null;
   const token = (process.env.WHATSAPP_ACCESS_TOKEN || process.env.WHATSAPP_CLOUD_API_KEY || '').trim();
   const sender = getConfiguredPosMetaSender();
   const version = (process.env.META_GRAPH_API_VERSION || process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
@@ -647,6 +649,13 @@ async function verifyPosMetaCredentials() {
   serverWhatsAppState.lastHealthCheckAt = new Date().toISOString();
   serverWhatsAppState.backendReachable = false;
   serverWhatsAppState.tokenStatus = 'NOT_CONFIGURED';
+  if (posWhatsAppTransport(process.env) === 'COMPOSIO') {
+    const config = getPosComposioConfig(process.env);
+    if (!config || !await verifyPosComposioSender(config)) return false;
+    serverWhatsAppState.backendReachable = true;
+    serverWhatsAppState.tokenStatus = 'VALID';
+    return true;
+  }
   const credentials = getPosMetaManagementCredentials();
   if (!credentials) return false;
   try {
@@ -1317,8 +1326,12 @@ app.post('/api/ai/chat', async (req: Request, res: Response) => {
 // =====================================================================
 // WHATSAPP BUSINESS INTEGRATION ENDPOINTS (Via Paanagam Intelligence Only)
 // =====================================================================
+function posDispatchConfigured() {
+  return Boolean(getPosComposioConfig(process.env) || getPosMetaCredentials());
+}
 function posWhatsAppStatus() {
-  const credentialsConfigured = Boolean(getPosMetaManagementCredentials());
+  const composio = posWhatsAppTransport(process.env) === 'COMPOSIO';
+  const credentialsConfigured = Boolean(composio ? getPosComposioConfig(process.env) : getPosMetaManagementCredentials());
   const verified = credentialsConfigured && serverWhatsAppState.tokenStatus === 'VALID' &&
     Date.now() - Date.parse(serverWhatsAppState.lastHealthCheckAt ?? '') < 300_000;
   return {
@@ -1328,7 +1341,8 @@ function posWhatsAppStatus() {
     displayNumber: serverWhatsAppState.displayNumber,
     credentialsConfigured,
     readPermissionReady: verified,
-    sendPermissionReady: verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    sendPermissionReady: !composio && verified && serverWhatsAppState.enabled && !serverWhatsAppState.mockMode,
+    deliveryWebhookConfigured: Boolean(process.env.META_APP_SECRET?.trim() && process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim()),
     tokenStatus: serverWhatsAppState.mockMode ? 'MOCK' : verified ? 'VALID' : 'NOT_CONFIGURED',
     backendReachable: verified,
     lastHealthCheckAt: serverWhatsAppState.lastHealthCheckAt,
@@ -1546,9 +1560,13 @@ app.post('/api/integrations/whatsapp/receipts', async (req: Request, res: Respon
     return;
   }
   const live = serverWhatsAppState.enabled && !serverWhatsAppState.mockMode;
-  if (live && (!getPosMetaCredentials() || !firestoreOutboxRepo)) {
-    res.status(503).json({ error: 'Direct Meta credentials and a durable outbox are required.' });
+  if (live && (!posDispatchConfigured() || !firestoreOutboxRepo)) {
+    res.status(503).json({ error: 'Selected POS transport credentials and a durable outbox are required.' });
     return;
+  }
+  if (live && posWhatsAppTransport(process.env) === 'COMPOSIO' &&
+      (category !== 'TRANSACTIONAL' || format !== 'TEXT' || within24hWindow !== true)) {
+    return res.status(422).json({error:'Composio POS currently supports transactional text within the customer service window only.'});
   }
   const entry = {
     id: `wa_${crypto.randomUUID()}`,
@@ -1667,6 +1685,10 @@ async function uploadPosReceiptPdf(record: DurableWhatsAppOutboxRecord, credenti
 }
 
 async function dispatchMetaCloudReceipt(record: DurableWhatsAppOutboxRecord) {
+  if (posWhatsAppTransport(process.env) === 'COMPOSIO') {
+    const config = getPosComposioConfig(process.env);
+    return config ? dispatchPosComposioReceipt(record,config) : {ok:false,statusCode:503,errorMessage:'Dedicated POS Composio credentials are unavailable.'};
+  }
   const credentials = getPosMetaCredentials();
   if (!credentials) return { ok: false, statusCode: 503, errorMessage: 'POS Meta credentials are unavailable.' };
   const useTemplate = record.format === 'TEMPLATE' || !record.within24hWindow;
@@ -1744,7 +1766,7 @@ app.post('/api/integrations/whatsapp/retry', async (req: Request, res: Response)
       return res.status(result.statusCode).json({ ok: result.ok, message: result.record, error: result.error });
     }
     if (local || message.providerMessageId) return res.status(409).json({ error: 'Reconcile legacy or provider-accepted receipts before creating another send.' });
-    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !getPosMetaCredentials()) {
+    if (!firestoreOutboxRepo || !serverWhatsAppState.enabled || serverWhatsAppState.mockMode || !posDispatchConfigured()) {
       return res.status(503).json({ error: 'Live POS Meta dispatch is unavailable.' });
     }
     const claim = await firestoreOutboxRepo.claimRetry(id);
