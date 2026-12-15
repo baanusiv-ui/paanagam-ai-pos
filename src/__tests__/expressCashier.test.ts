@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { usesExpressCashier } from '../plugins/express-cashier';
 import {
-  buildTender, cartSummary, EMPTY_COUNT, heldSummary, holdRef, PAGE_SIZE, paginate, restoreLines,
+  buildTender, canRetrieveExpressBill, cartSummary, EMPTY_COUNT, heldSummary, holdRef, PAGE_SIZE, paginate, restoreLines,
   setLineQty, setOrderType, shiftSummary, toSavedLines,
 } from '../plugins/express-cashier/logic';
 import type { HeldBill, Product, Sale, Shift } from '../types/domain';
@@ -56,6 +56,10 @@ describe('express cashier holds and tender', () => {
     id: 'hold_ab12cd34-0000', label: 'Express', orderType: 'DINE_IN', tableNumber: '', discountPercent: 0,
     createdByUid: 'u', createdAt: '2026-01-01T00:00:00.000Z', lines: [{ productId: 'p1', qty: 2, modifierIds: [], unitPricePaise: 1500 }],
   };
+  it('rejects discounted held bills rather than consuming them at full price', () => {
+    expect(canRetrieveExpressBill(bill)).toBe(true);
+    expect(canRetrieveExpressBill({...bill, discountPercent: 10})).toBe(false);
+  });
   it('keeps the held price and flags a later change', () => {
     expect(holdRef(bill.id)).toBe('H-AB12CD');
     expect(heldSummary(bill, [product()])).toMatchObject({ count: 2, amountPaise: 3000, priceChanged: true });
