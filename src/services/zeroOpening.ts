@@ -88,3 +88,12 @@ export function registerGst(stored:unknown,manifest:any,day:string){
     !/^[a-f0-9]{64}$/.test(original.digest)||signed.payload!==message({...original.gst,cutoff:original.cutoff},original.digest,keys,day))throw Error('Opening evidence mismatch');
  return resolveDormantGstPolicy(original.gst,day);
 }
+
+// Outlet-specific launch schedule. The reconciliation cutoff remains a factual
+// past instant; the commercial start is a separate future policy.
+// Apply only at the isolated hosted cashier boundary, not synthetic rehearsals.
+export const commercialOpeningAt='2026-12-19T23:30:00.000Z';
+export function assertCommercialOpening(operation:unknown,now=Date.now()){
+ if(['open','hold','checkout'].includes(String(operation))&&
+    (!Number.isFinite(now)||now<Date.parse(commercialOpeningAt)))throw Error('Commercial opening not reached');
+}

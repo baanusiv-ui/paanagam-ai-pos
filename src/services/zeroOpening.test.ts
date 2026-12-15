@@ -1,6 +1,6 @@
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {afterEach,expect,it,vi} from 'vitest';
-import {zeroOpening,registerGst,ownerMfaZeroOpening} from './zeroOpening';
+import {zeroOpening,registerGst,ownerMfaZeroOpening,assertCommercialOpening,commercialOpeningAt} from './zeroOpening';
 import {assertInventoryBaseline} from './posInventoryBaseline';
 const make=()=>generateKeyPairSync('ed25519');
 const owner=make(),reviewer=make();
@@ -49,4 +49,16 @@ it('allows only scoped AAL2 owner approval and preserves tamper-evident zero ope
  expect(()=>registerGst({mode:'DORMANT'},manifest,day)).toThrow();
  vi.stubEnv('POS_OWNER_BROKER_KEY_HEX','');
  expect(()=>ownerMfaZeroOpening(access,[],evidence,day,payload)).toThrow();
+});
+
+
+it('separates factual opening preparation from commercial trading time',()=>{
+ const opening=Date.parse(commercialOpeningAt);
+ expect(commercialOpeningAt).toBe('2026-12-19T23:30:00.000Z');
+ for(const op of ['open','hold','checkout']){
+  expect(()=>assertCommercialOpening(op,opening-1)).toThrow('Commercial opening not reached');
+  expect(()=>assertCommercialOpening(op,NaN)).toThrow();
+  expect(()=>assertCommercialOpening(op,opening)).not.toThrow();
+ }
+ for(const op of ['previewZero','approveZero','catalogue','receive','state','reconcile','close'])expect(()=>assertCommercialOpening(op,opening-1)).not.toThrow();
 });
