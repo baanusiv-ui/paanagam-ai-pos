@@ -161,9 +161,18 @@ export class PosSqlCheckoutRehearsal{
   });
  }
  async refundPartial(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput){
+  return this.recordSettledRefund(a,saleId,key,input,false);
+ }
+ // For a clean SQL start, a full prepared refund must use the same immutable
+ // record, line allocation and explicit settlement references as a partial refund.
+ // No automatic restocking or payment-provider confirmation is implied.
+ async refundFullSettled(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput){
+  return this.recordSettledRefund(a,saleId,key,input,true);
+ }
+ private async recordSettledRefund(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput,requireFull:boolean){
   this.db.assertActor(a);
   if(!id(saleId)||!id(key)||!input||Buffer.byteLength(JSON.stringify(input),'utf8')>32000)throw Error('Invalid refund command.');
-  const hash=digest([saleId,input]),now=new Date().toISOString();
+  const hash=digest(requireFull?['FULL_SETTLED',saleId,input]:[saleId,input]),now=new Date().toISOString();
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);
@@ -176,6 +185,7 @@ export class PosSqlCheckoutRehearsal{
    if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
+   if(requireFull&&plan.sale.paymentStatus!=='REFUNDED')throw Error('Full refund must cover every remaining original line.');
    tx.set(saleRef,plan.sale);
    for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
    tx.create(root.collection('refundRecords').doc(key),plan.record);
@@ -183,6 +193,8 @@ export class PosSqlCheckoutRehearsal{
    return {ok:true,saleId,refundId:key,deduplicated:false};
   });
  }
+ // Legacy-format rehearsal only. Not publishable by the strict SQL export.
+ // Use refundFullSettled for the new clean-start refund workflow.
  async refundPrepared(a:CheckoutActor,saleId:string,key:string,reason:string){
   this.db.assertActor(a);
   if(!id(saleId)||!id(key))throw Error('Invalid refund command.');

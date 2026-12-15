@@ -93,3 +93,33 @@ describe('SQL refund port',()=>{
   expect(t.committed.has(t.root+'refundCommands/refund2')).toBe(false);
  });
 });
+
+describe('SQL canonical full refund for PBOS exchange',()=>{
+ const manager={...actor,role:'BRANCH_MANAGER' as const};
+ const full={lines:[{index:0,qty:2}],settlements:[{method:'CASH' as const,amountPaise:1000,reference:'synthetic-cash'},{method:'UPI' as const,amountPaise:890,reference:'synthetic-upi'}],reason:'Synthetic full refund',disposition:'DISCARDED_NO_RESTOCK' as const};
+ it('records full refund and explicit tender evidence atomically; no restocking',async()=>{
+  const first=setup();await first.repo.checkout(actor,input);
+  const t=setup(false,first.committed,'BRANCH_MANAGER');
+  const r=await t.repo.refundFullSettled(manager,'t','settled-full',full);
+  expect(r.refundId).toBe('settled-full');
+  const sale=t.committed.get(t.root+'sales/t'),record=t.committed.get(t.root+'refundRecords/settled-full');
+  expect(sale.paymentStatus).toBe('REFUNDED');expect(sale.sharedRefundSummary.count).toBe(1);
+  expect(record.totalPaise).toBe(1890);expect(record.netPaise).toBe(1800);expect(record.taxPaise).toBe(90);
+  expect(record.settlements).toEqual(full.settlements);expect(record.settlementStatus).toBe('EMULATOR_RECORDED_NOT_PROVIDER_VERIFIED');
+  expect(t.committed.get(t.root+'lots/lot').remainingQty).toBe(80);
+  expect(t.committed.get(t.root+'journals/je_partial_refund_settled-full').totalDebitPaise).toBe(1890);
+  expect((await t.repo.refundFullSettled(manager,'t','settled-full',full)).deduplicated).toBe(true);
+  await expect(t.repo.refundPartial(manager,'t','settled-full',full)).rejects.toThrow('conflict');
+ });
+ it('rejects incomplete or unreferenced settlement without changing sale',async()=>{
+  const first=setup();await first.repo.checkout(actor,input);const t=setup(false,first.committed,'BRANCH_MANAGER');
+  await expect(t.repo.refundFullSettled(manager,'t','incomplete',{...full,lines:[{index:0,qty:1}],settlements:[{method:'CASH',amountPaise:945,reference:'synthetic'}]})).rejects.toThrow('every remaining');
+  await expect(t.repo.refundFullSettled(manager,'t','missing-reference',{...full,settlements:[{...full.settlements[0],reference:''},full.settlements[1]]})).rejects.toThrow();
+  expect(t.committed.get(t.root+'sales/t').paymentStatus).toBe('PAID');expect(t.committed.has(t.root+'refundRecords/incomplete')).toBe(false);
+ });
+ it('rolls back full refund when a journal write fails',async()=>{
+  const first=setup();await first.repo.checkout(actor,input);const t=setup(true,first.committed,'BRANCH_MANAGER');
+  await expect(t.repo.refundFullSettled(manager,'t','failed-full',full)).rejects.toThrow('synthetic write failure');
+  expect(t.committed.get(t.root+'sales/t').paymentStatus).toBe('PAID');expect(t.committed.has(t.root+'refundRecords/failed-full')).toBe(false);
+ });
+});
