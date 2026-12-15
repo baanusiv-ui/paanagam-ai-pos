@@ -182,7 +182,7 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
-        {shiftOpen&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
+        {shiftOpen&&os.recordRefund&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
       </header>

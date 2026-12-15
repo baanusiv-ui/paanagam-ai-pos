@@ -48,6 +48,7 @@ import {
 } from '../types/domain';
 import { visibleSales, effectiveBranch, visibleHeldBills } from '../utils/navigation';
 import { BillAdjustmentPanel } from './BillAdjustmentPanel';
+import { printThermalReceipt } from '../utils/printReceipt';
 import { formatINR, normalizeIndianPhone } from '../utils/formatters';
 
 export const PosBillingModule: React.FC = () => {
@@ -571,47 +572,7 @@ export const PosBillingModule: React.FC = () => {
       img.src = '/src/assets/images/paanagam_brand_logo_1795600408911.jpg';
     });
 
-  const handlePrintReceipt = (sale: Sale) => {
-    const rawBody = formatWhatsAppReceiptText(sale, receiptLang);
-    const headerLines = [
-      receiptPrinterConfig.headerEnglish,
-      receiptPrinterConfig.headerTamil,
-      receiptPrinterConfig.gstin ? `GSTIN: ${receiptPrinterConfig.gstin}` : '',
-      '--------------------------------',
-    ]
-      .filter(Boolean)
-      .join('\n');
-    const footerLines = [
-      '--------------------------------',
-      receiptPrinterConfig.footerNote,
-    ]
-      .filter(Boolean)
-      .join('\n');
-    const fullText = `${headerLines}\n${rawBody}\n${footerLines}`;
-    const widthCss = receiptPrinterConfig.paperWidthMm === 58 ? '58mm' : '80mm';
-
-    const iframe = document.createElement('iframe');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.srcdoc = `<!doctype html><html><body style="font-family:monospace;white-space:pre-wrap;padding:8px;font-size:11px;width:${widthCss};margin:0;">${fullText
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')}</body></html>`;
-    iframe.onload = () => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } finally {
-        setTimeout(() => iframe.remove(), 1500);
-      }
-    };
-    document.body.appendChild(iframe);
-  };
+  const handlePrintReceipt = (sale: Sale) => printThermalReceipt(sale, receiptPrinterConfig, receiptLang);
 
   const handleDownloadPdf = async (sale: Sale) => {
     const logoDataUrl = await getLogoDataUrl();

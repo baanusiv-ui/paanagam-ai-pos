@@ -31,13 +31,13 @@ function Refund({sale,done}:{sale:Sale;done:()=>void}){
   return sum+share(prev+qty)-share(prev);
  },0);
  const tender=sale.paymentSplits[0];
- const available=sale.paymentStatus==='PAID'&&sale.paymentSplits.length===1&&['CASH','CARD','UPI'].includes(tender.method);
+ const available=Boolean(os.recordRefund)&&sale.paymentStatus==='PAID'&&sale.paymentSplits.length===1&&['CASH','CARD','UPI'].includes(tender.method);
  const tamil=os.language==='ta';
  return <form onSubmit={async e=>{
   e.preventDefault();
   if(!due||!available||busy||!reason.trim()||!ref.trim())return;
   lock(true);
-  const ok=await os.recordRefund(sale.id,prior?.count??0,{lines,reason,disposition:'DISCARDED_NO_RESTOCK',
+  const ok=await os.recordRefund?.(sale.id,prior?.count??0,{lines,reason,disposition:'DISCARDED_NO_RESTOCK',
    settlements:[{method:tender.method,amountPaise:due,reference:ref}]});
   if(ok)done();else{lock(false);show(true);}
  }}>

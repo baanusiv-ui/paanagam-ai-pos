@@ -60,3 +60,7 @@ Auth/session, product catalogue (`products`, 60 s authoritative refresh), `compl
 ## Opening setup diagnostics
 
 If the register cannot load, the verified owner may see a read-only checklist for the owner mirror, active outlet, current unregistered GST evidence, inventory baseline marker, available products and approved recipe links. This diagnostic does not validate stock quantities, reconcile inventory, create records or authorize checkout. Missing values require a separately reviewed master import; do not substitute synthetic catalogue or default balances.
+
+## Main-branch reconciliation
+
+The legacy Firebase-backed cashier and isolated Supabase candidate share ExpressCashier and its UI components. LegacyRegister adapts only the existing BusinessOSContext; candidate auth, SQL checkout and the restricted owner scope remain separate. The legacy feature stays disabled by default. Candidate-only refund history is not exposed through the legacy adapter. Discounted held bills are rejected without consumption, and cart changes are blocked while payment is in flight. No activation, deployment, or data import occurs in this reconciliation.
