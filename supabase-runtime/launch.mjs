@@ -19,6 +19,15 @@ app.get('/api/candidate/session',async(req,res)=>{
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express);
+ if(process.env.POS_META_RECEIPTS_ENABLED==='1'){
+  const {dispatchNextReceipt}=await import('../src/services/expressReceipts.ts');
+  const poll=async()=>{
+   try{await dispatchNextReceipt(runtime.pool,process.env);}
+   catch{console.warn('Receipt worker unavailable');}
+   finally{setTimeout(poll,15000).unref();}
+  };
+  void poll();
+ }
  if(process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'){
   const {createPosExchangeTick}=await import('../src/services/pos-exchange-tick.ts');
   const tick=createPosExchangeTick({pool:runtime.pool});

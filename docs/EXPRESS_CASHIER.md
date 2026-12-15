@@ -68,3 +68,7 @@ The legacy Firebase-backed cashier and isolated Supabase candidate share Express
 ### Candidate stock receiving
 
 An active branch owner can use Stock to record an untaxed invoice against an ordered purchase with independent approval. The candidate reads the approved procurement master and records receipts separately. Receipt, lots, movements, journal and reconciled stock commit together. A repeated request must match the original and supplier invoice keys are unique. No purchase order creation or approval is available from the register.
+
+### POS receipt delivery
+
+Delivery defaults off. Keep POS_META_RECEIPTS_ENABLED unset in testing. Only the POS service may receive POS_META_ACCESS_TOKEN, POS_META_GRAPH_VERSION, POS_META_PHONE_ID and POS_META_WABA_ID. No PBOS credentials are used. The worker checks the exact approved Tamil utility template, sender, committed sale, acknowledgement and consent. An immutable claim prevents duplicate POSTs. Inspect receiptResults for provider acceptance, suppression, rejection or review. A claim without a result requires manual provider reconciliation. Acceptance does not prove delivery. The worker polls while the service is awake.
