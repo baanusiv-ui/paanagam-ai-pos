@@ -3,7 +3,8 @@
 substitutions:
   _SERVICE_NAME: paanagam-pos
   _REGION: asia-southeast1
-  _REPOSITORY: paanagam-services
+  # Reuse the existing POS project Docker repository; no new registry is required.
+  _REPOSITORY: cloud-run-source-deploy
   # Legacy substitutions retained for existing trigger compatibility; consumed only as ignored environment fields.
   _PAANAGAM_INTELLIGENCE_URL: ""
   _PRODUCTION_APP_URL: ""
