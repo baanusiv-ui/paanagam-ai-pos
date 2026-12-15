@@ -1,0 +1,27 @@
+import express from 'express';
+import {resolve} from 'node:path';
+import {createCandidateRuntime} from './server.mjs';
+import {createPosUserManagementRouter} from '../src/security/pos-user-management-router.mjs';
+const runtime=await createCandidateRuntime();
+const app=express();
+app.disable('x-powered-by');
+app.use((_req,res,next)=>{
+ res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+ next();
+});
+app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.publishable}));
+app.get('/api/candidate/session',async(req,res)=>{
+ try{
+  const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
+  if(!r.ok)return res.status(r.status).json({ok:false});
+  return res.json({ok:true,role:r.role,aal:r.aal});
+ }catch{return res.status(503).json({ok:false});}
+});
+app.use('/api/pos/user-management',createPosUserManagementRouter({...runtime,...runtime.scope}));
+app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
+app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrough:true}));
+app.get('/',(_req,res)=>res.redirect('/supabase-candidate.html'));
+const port=Number(process.env.PORT??8080);
+if(!Number.isInteger(port)||port<1||port>65535){await runtime.pool.end();throw Error('Invalid port');}
+const server=app.listen(port,'127.0.0.1',()=>console.log('Isolated POS candidate listening on loopback'));
+for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>server.close(async()=>{await runtime.pool.end();process.exit(0);}));
