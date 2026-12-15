@@ -26,7 +26,7 @@ export class PosSqlCheckoutRehearsal{
  private gstSettings(branchId:string){
   return this.db.collection('posInventory').doc(branchId).collection('settings').doc('gst');
  }
- private async readGstPolicy(tx:Transaction,branchId:string,day:string){
+ private async readGstPolicy(tx:SqlTx,branchId:string,day:string){
   return resolveDormantGstPolicy((await tx.get(this.gstSettings(branchId))).data(),day);
  }
  async reconcileCheckout(a:CheckoutActor,input:CheckoutInput){
