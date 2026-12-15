@@ -102,4 +102,3 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(refunds.rows[0].body.totalPaise,1000);
  console.log('Owner recorded refund on mobile');
 }finally{await browser?.close();server?.close();await pool.end()}
-
