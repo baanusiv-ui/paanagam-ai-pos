@@ -14,12 +14,12 @@ const shift:Shift={id:'sh',branchId:'b',cashierUid:'u',cashierName:'Cashier',dev
 const input:CheckoutInput={txId:'t',shiftId:'sh',orderType:'DINE_IN',lines:[{productId:'p',qty:2,modifierIds:[]}],discountPercent:10,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:890}]};
 
 afterEach(()=>vi.unstubAllEnvs());
-function setup(failWrite=false){
+function setup(failWrite=false,initial?:Map<string,any>,role='CASHIER'){
  vi.stubEnv('POS_SQL_CHECKOUT_REHEARSAL','1');
- const scope={ok:true as const,organizationId:'org',outletId:'b',userId:'u',role:'CASHIER'};
+ const scope={ok:true as const,organizationId:'org',outletId:'b',userId:'u',role};
  const root='posInventory/b/';
  const manifest={branchId:'b',state:'RECONCILED_READ_ONLY',sourceRevision:'synthetic-fixture',preparedBy:'a',verifiedBy:'b',legacyWritesFrozen:true,...reconcileInventoryBaseline('b',[i],[lot]),finishedDigest:finishedInventoryDigest([])};
- const committed=new Map<string,any>([['users/u',{uid:'u',active:true,role:'CASHIER',branchId:'b'}],['branches/b',{active:true}],['posInventory/b',manifest],['ingredients/i',i],['products/p',product],['bomRecipes/r',recipe],[root+'lots/lot',lot],['shifts/sh',shift]]);
+ const committed=initial??new Map<string,any>([['users/u',{uid:'u',active:true,role:'CASHIER',branchId:'b'}],['branches/b',{active:true}],['posInventory/b',manifest],['ingredients/i',i],['products/p',product],['bomRecipes/r',recipe],[root+'lots/lot',lot],['shifts/sh',shift]]);
  let draft:Map<string,any>;
  const calls:string[]=[];
  const client={async query(sql:string,args:unknown[]=[]){
@@ -38,6 +38,7 @@ function setup(failWrite=false){
   }
   throw Error('Unexpected SQL');
  },release(){}};
+ if(initial)committed.set('users/u',{uid:'u',active:true,role,branchId:'b'});
  const repo=new PosSqlCheckoutRehearsal(createPosSqlCheckoutStore({connect:async()=>client},scope));
  return {repo,committed,calls,root};
 }
@@ -68,5 +69,27 @@ describe('SQL checkout port, isolated synthetic rehearsal',()=>{
  it('is unavailable outside the explicitly enabled isolated test',()=>{
   vi.stubEnv('POS_SQL_CHECKOUT_REHEARSAL','0');
   expect(()=>createPosSqlCheckoutStore({connect:async()=>{throw Error()}},{ok:true,organizationId:'org',outletId:'b',userId:'u',role:'CASHIER'})).toThrow('isolated');
+ });
+});
+
+describe('SQL refund port',()=>{
+ it('reverses a committed sale once, preserves prepared stock and rejects changed replay',async()=>{
+  const first=setup();await first.repo.checkout(actor,input);
+  const t=setup(false,first.committed,'BRANCH_MANAGER');
+  const manager={...actor,role:'BRANCH_MANAGER' as const};
+  await t.repo.refundPrepared(manager,'t','refund1','Synthetic refund');
+  expect(t.committed.get(t.root+'sales/t').paymentStatus).toBe('REFUNDED');
+  expect(t.committed.get(t.root+'lots/lot').remainingQty).toBe(80);
+  expect(t.committed.get(t.root+'journals/je_refund_t').totalDebitPaise).toBe(1890);
+  expect((await t.repo.refundPrepared(manager,'t','refund1','Synthetic refund')).deduplicated).toBe(true);
+  await expect(t.repo.refundPrepared(manager,'t','refund1','Changed reason')).rejects.toThrow('conflict');
+ });
+ it('rolls back a refund if journal write fails',async()=>{
+  const first=setup();await first.repo.checkout(actor,input);
+  const t=setup(true,first.committed,'BRANCH_MANAGER');
+  const manager={...actor,role:'BRANCH_MANAGER' as const};
+  await expect(t.repo.refundPrepared(manager,'t','refund2','Synthetic refund')).rejects.toThrow('synthetic write failure');
+  expect(t.committed.get(t.root+'sales/t').paymentStatus).toBe('PAID');
+  expect(t.committed.has(t.root+'refundCommands/refund2')).toBe(false);
  });
 });
