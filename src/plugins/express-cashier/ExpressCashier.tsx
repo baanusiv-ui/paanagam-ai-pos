@@ -8,7 +8,7 @@ import { formatINR } from '../../utils/formatters';
 import { effectiveBranch, visibleHeldBills } from '../../utils/navigation';
 import { printThermalReceipt } from '../../utils/printReceipt';
 import { QuantityDialog, RetrieveDialog } from './dialogs';
-import { cartSummary, effectiveOrderType, isSellable, PAGE_SIZE, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
+import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, PAGE_SIZE, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
 import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
 import { COPY } from './text';
@@ -108,7 +108,9 @@ export const ExpressCashier: React.FC = () => {
   };
 
   const retrieve = (bill: HeldBill) => {
+    if (inFlight.current) return;
     if (lines.length) return setError(t.cartBusy);
+    if (!canRetrieveExpressBill(bill)) return setError(language === 'ta' ? 'தள்ளுபடி உள்ள பில்லை வழக்கமான பில்லிங் திரையில் திறக்கவும்.' : 'Open discounted held bills in the standard billing screen. The held bill has not been consumed.');
     const back = restoreLines(bill.lines, products);
     if (!back) return setError(t.heldChanged);
     if (!os.resumeHeldBill(bill.id)) return setError(t.heldGone);
@@ -178,8 +180,8 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
-        <button type="button" disabled={!shiftOpen} onClick={() => setClosing(true)}>{t.closeShift}</button>
-        <button type="button" aria-label={t.logout} title={t.logout} onClick={() => void os.logout()}><LogOut /></button>
+        <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
+        <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
       </header>
 
       {!shiftOpen ? (
@@ -241,8 +243,8 @@ export const ExpressCashier: React.FC = () => {
           busy={busy}
           error={error}
           heldCount={held.length}
-          onQty={(line, qty) => updateLines(setLineQty(lines, line, qty))}
-          onOrderType={(orderType) => updateLines(setOrderType(lines, orderType))}
+          onQty={(line, qty) => { if (!inFlight.current) updateLines(setLineQty(lines, line, qty)); }}
+          onOrderType={(orderType) => { if (!inFlight.current) updateLines(setOrderType(lines, orderType)); }}
           onBack={() => setScreen('menu')}
           onHold={hold}
           onRetrieve={() => { setError(''); setRetrieving(true); }}
