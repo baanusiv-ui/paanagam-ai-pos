@@ -76,3 +76,11 @@ test('legacy substitutions are referenced without applying runtime settings',()=
  for(const name of ['_PAANAGAM_INTELLIGENCE_URL','_PRODUCTION_APP_URL'])assert.ok(yaml.includes('${'+name+'}'));
  assert.doesNotMatch(shell,/LEGACY_INTELLIGENCE_URL|LEGACY_PRODUCTION_URL/);
 });
+
+test('default image uses the existing Singapore Docker repository consistently',()=>{
+  assert.match(yaml,/^  _REGION: asia-southeast1$/m);
+  assert.match(yaml,/^  _REPOSITORY: cloud-run-source-deploy$/m);
+  assert.match(yaml,/^  _SERVICE_NAME: paanagam-pos$/m);
+  const path='${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID';
+  assert.equal(yaml.split(path).length-1,4,'build, push, candidate and image publication must use the same path');
+});
