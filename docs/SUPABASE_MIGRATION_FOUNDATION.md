@@ -2,6 +2,12 @@
 
 Baseline: `1ba62b4b2d9ba4ac2906bcc2765a97445bf6b671`. Target: existing Paanagam Cloud project `dmazzhiyljwxwthkzsuv`, private `pos` schema in Mumbai. One PostgreSQL database, two schemas; project-wide administrators remain privileged, so this is logical isolation, not separate physical databases. No live cutover or billing upgrade in this branch.
 
+## Governing clean-start decision — 2026-12-15
+
+The owner confirmed that Firebase contains no historical database data to retain and authorized proceeding without historical business-record import. This supersedes any export/import or historical reconciliation requirement below **for the empty opening baseline only**. No historical business record has been imported. Do not delete Firebase, rotate existing keys, or assume Firebase Auth, integration credentials, Storage, scheduled jobs, external providers, pending outboxes or existing SQL data are empty. Inspect those independently before retiring old writers. Do not copy credentials or automatically assign owner access.
+
+Paanagam Cloud now has a private pos.opening_scope record for the provisional organization key `paanagam`, internal outlet key `branch_valayapatty`, and existing public slug `valayapatty-namakkal`. The record remains pending and is not authorization or a live release. Confirm the identifier mapping against each application's existing runtime RBAC before using it. Start with zero historic balances, no fixture products, stock, bills, customer records, or fictitious opening journals. Enter only separately approved master data and actual measured opening stock or purchases, after authenticated owner provisioning. Preserve existing app roles, independent POS/PBOS WhatsApp, public menu and export contracts, and the full CI/device acceptance gates. Historical export is no longer a release blocker for the approved fresh opening. Source decommissioning and production traffic remain separate decisions.
+
 ## Actual dependency mapping
 
 - Replace `src/services/firebase.ts` browser auth/config and Firebase Admin session verification with native Supabase Auth and server-side outlet/role checks.
