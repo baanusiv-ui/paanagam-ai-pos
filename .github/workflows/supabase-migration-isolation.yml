@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: '24'
       - name: Candidate-only auth and staging tests
-        run: node --test tests/supabase-membership-guard.check.mjs tests/reviewed-firestore-snapshot.check.mjs
+        run: node --test tests/supabase-membership-guard.check.mjs tests/reviewed-firestore-snapshot.check.mjs tests/pos-staff-invitations.check.mjs
       - name: Read-only dependency inventory syntax
         run: node --check scripts/firebase-dependency-inventory.mjs
       - name: Install locked POS dependencies
