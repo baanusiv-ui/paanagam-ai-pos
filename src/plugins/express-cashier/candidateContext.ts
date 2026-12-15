@@ -16,6 +16,8 @@ type Context=Omit<RegisterState,'sessionUser'> & {
  receiptPrinterConfig:ReceiptPrinterConfig;
  logout:()=>void|Promise<void>;syncOfflineOutboxNow:()=>void;
  resolveRecipeImage:(o:Parameters<Legacy['resolveRecipeImage']>[0])=>{url:string};
+ stock?:()=>Promise<import('./Receiving').Stock>;
+ receive?:(input:unknown)=>Promise<boolean>;
  recordRefund?:(saleId:string,previous:number,input:unknown)=>Promise<boolean>;
  openNewShift:(cash:number,petty:number)=>void;
  submitBlindShiftClose:(v:{denominations:DenominationCount;countedPettyCashPaise:number;remarks:string})=>Promise<{ok:boolean;error?:string}>;

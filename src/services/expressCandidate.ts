@@ -1,3 +1,4 @@
+import {receiveStock} from './expressReceiving';
 import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
@@ -16,6 +17,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
+ if(op==='stock')return receiveStock(db,actor);
+ if(op==='receive'&&input)return receiveStock(db,actor,input);
  if(op==='reconcile')return pos.reconcileCheckout(actor,input);
  if(op==='checkout'){
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||

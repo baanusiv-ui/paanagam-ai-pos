@@ -1,3 +1,4 @@
+import {Receiving} from './Receiving';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
@@ -36,6 +37,7 @@ export const ExpressCashier: React.FC = () => {
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Product | null>(null);
   const [retrieving, setRetrieving] = useState(false);
+  const [stockOpen,showStock]=useState(false);
   const [historyOpen,history]=useState(false);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -182,6 +184,7 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        {os.stock&&<button type="button" disabled={busy} onClick={()=>showStock(true)}>{language==='ta'?'சரக்கு':'Stock'}</button>}
         {shiftOpen&&os.recordRefund&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
@@ -267,6 +270,7 @@ export const ExpressCashier: React.FC = () => {
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
+      {stockOpen&&<Receiving close={()=>showStock(false)}/>}
       {historyOpen&&<BillHistory close={()=>history(false)}/>}
       {closing && shiftOpen && !retrieving && (
         <CloseShiftDialog t={t} shift={activeShift!} heldCount={held.length} cartCount={lines.length} onClose={() => setClosing(false)} onRetrieve={() => setRetrieving(true)} />

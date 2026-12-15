@@ -102,6 +102,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
   receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  stock:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),
   submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),

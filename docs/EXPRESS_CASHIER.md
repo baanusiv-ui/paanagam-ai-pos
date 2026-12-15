@@ -64,3 +64,7 @@ If the register cannot load, the verified owner may see a read-only checklist fo
 ## Main-branch reconciliation
 
 The legacy Firebase-backed cashier and isolated Supabase candidate share ExpressCashier and its UI components. LegacyRegister adapts only the existing BusinessOSContext; candidate auth, SQL checkout and the restricted owner scope remain separate. The legacy feature stays disabled by default. Candidate-only refund history is not exposed through the legacy adapter. Discounted held bills are rejected without consumption, and cart changes are blocked while payment is in flight. No activation, deployment, or data import occurs in this reconciliation.
+
+### Candidate stock receiving
+
+An active branch owner can use Stock to record an untaxed invoice against an ordered purchase with independent approval. The candidate reads the approved procurement master and records receipts separately. Receipt, lots, movements, journal and reconciled stock commit together. A repeated request must match the original and supplier invoice keys are unique. No purchase order creation or approval is available from the register.

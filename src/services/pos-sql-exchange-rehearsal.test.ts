@@ -56,6 +56,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query('create role anon nologin; create role authenticated nologin; create role service_role nologin;');
   for(const name of migrationNames)await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/'+name,import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215084000_candidate_cashier.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
   await seed('posInventory',branchId,t.manifest);
   for(const [path,rows] of Object.entries(t.data))for(const row of rows)await seed(path,row.id,row);
@@ -94,6 +95,19 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await seed('bomRecipes',recipe.id,recipe);
   await seed(root+'/settings','gst',{mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'fixture',revision:'fixture',validThrough:'2099-01-01'});
   await expect(cashierCommand(posPool,{...owner,aal:'aal1'},{op:'state'})).rejects.toThrow();
+  await seed('posProcurement',branchId,{suppliers:[{id:lot.supplierId,active:true}],purchaseOrders:[
+   {id:'approved',poNumber:'PO-A',branchId,supplierId:lot.supplierId,status:'ORDERED',createdByUid:'buyer',approvedByUid:'reviewer',
+    items:[{ingredientId:'i',qty:20,unit:'ml',unitCostPaise:2,receivedQty:0}]}
+  ]});
+  const receiving={key:'receiving',poId:'approved',receipt:{invoiceNumber:'CI-1',invoiceDate:day,invoiceTotalPaise:40,taxTreatment:'NON_RECOVERABLE',
+   lines:[{ingredientId:'i',qty:20,netPaise:40,cgstPaise:0,sgstPaise:0,igstPaise:0,batchCode:'fixture'}]}};
+  await expect(run('receive',{...receiving,receipt:{...receiving.receipt,invoiceTotalPaise:41}})).rejects.toThrow();
+  expect((await run('stock')).stock[0].quantity).toBe(100);
+  expect((await run('receive',receiving)).deduplicated).toBe(false);
+  expect((await run('receive',receiving)).deduplicated).toBe(true);
+  await expect(run('receive',{...receiving,key:'another'})).rejects.toThrow();
+  expect((await run('stock')).stock[0].quantity).toBe(120);
+  expect((await run('stock')).orders).toHaveLength(0);
   const shiftId=(await run('open',{cash:0,petty:0})).id;
   const hold=await run('hold',{orderType:'DINE_IN',lines:input.lines},{shiftId});
   await run('retrieve',hold,{shiftId});
@@ -113,7 +127,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await run('checkout',order)).deduplicated).toBe(true);
   const docs=async(path:string)=>(await pool.query('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/'+path])).rows;
   expect(await docs('receiptOutbox')).toHaveLength(1);
-  expect((await docs('lots'))[0].body.remainingQty).toBe(80);
+  expect((await docs('lots')).find((r:any)=>r.body.id===lot.id).body.remainingQty).toBe(80);
+  expect((await run('stock')).stock[0].quantity).toBe(100);
   expect(await docs('sales')).toHaveLength(1);
   expect((await docs('journals')).length).toBeGreaterThan(0);
   const refund={lines:[{index:0,qty:1}],settlements:[{method:'CASH',amountPaise:1000,reference:'fixture'}],reason:'fixture',disposition:'DISCARDED_NO_RESTOCK'};

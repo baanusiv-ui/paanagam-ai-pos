@@ -101,4 +101,19 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(refunds.rows.length,1);
  assert.equal(refunds.rows[0].body.totalPaise,1000);
  console.log('Owner recorded refund on mobile');
+ await seed('posProcurement',branchId,{suppliers:[{id:lot.supplierId,active:true}],purchaseOrders:[
+ {id:'order',poNumber:'PO-A',supplierId:lot.supplierId,branchId,status:'ORDERED',approvedByUid:'reviewer',createdByUid:'buyer',items:[{ingredientId:'i',unit:'ml',qty:20,unitCostPaise:2}]}]});
+ await page.getByRole('button',{name:'Stock',exact:true}).click();
+ await page.getByLabel('Purchase order').selectOption('order');
+ await page.getByLabel('Invoice number').fill('synthetic');
+ await page.getByLabel('Invoice date').fill(now.slice(0,10));
+ await page.getByLabel(/Quantity received/).fill('20');
+ await page.getByLabel('Batch code').fill('lot-a');
+ await page.getByLabel(/Invoice total/).fill('0.40');
+ await page.getByRole('button',{name:'Record receipt'}).click();
+ await page.locator('.xc-dialog').waitFor({state:'hidden'});
+ const report=await cashierCommand(posPool,access,{op:'stock'});
+ assert.equal(report.stock[0].quantity,100);
+ assert.equal(report.orders.length,0);
+ console.log('Approved order receipt recorded on mobile');
 }finally{await browser?.close();server?.close();await pool.end()}
