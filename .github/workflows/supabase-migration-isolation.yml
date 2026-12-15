@@ -79,3 +79,8 @@ jobs:
         env:
           POS_EXCHANGE_PG_TEST: '1'
         run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts
+      - name: Chrome register, offline recovery and PBOS reconciliation
+        env:
+          NODE_ENV: test
+          POS_EXCHANGE_PG_TEST: '1'
+        run: node --import tsx tests/express-browser.check.mjs
