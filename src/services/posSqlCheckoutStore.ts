@@ -1,4 +1,4 @@
-// SQL-backed checkout rehearsal; deliberately unavailable outside tests.
+// The test factory and the explicitly enabled owner candidate share transaction semantics.
 // Every query is scoped to the same organization and outlet. No runtime grant.
 type Row={body:any;document_id?:string};
 type Client={query(sql:string,args?:unknown[]):Promise<{rows:Row[]}>;release(destroy?:boolean):void};
@@ -10,7 +10,7 @@ type DocSnap={id:string;exists:boolean;data:()=>any};
 type QuerySnap={docs:DocSnap[];size:number;empty:boolean};
 type Tx={get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
 const roots=new Set(['users','branches','posInventory','ingredients','bomRecipes','products','shifts','productionBatches','posProcurement']);
-const nested=new Set(['checkoutCommands','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
+const nested=new Set(['checkoutCommands','receiptOutbox','heldBills','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
 const safe=(v:unknown,max=128):v is string=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
 function assertLocal(){if(process.env.NODE_ENV!=='test'||process.env.POS_SQL_CHECKOUT_REHEARSAL!=='1')throw Error('SQL checkout is restricted to isolated synthetic tests.');}
 function encode(data:object){
@@ -20,6 +20,17 @@ function encode(data:object){
  });
 }
 export function createPosSqlCheckoutStore(pool:Pool,scope:CheckoutScope){
+ return scopedStore(pool,scope,assertLocal,false);
+}
+export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string}){
+ function check(){
+  if(process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_EXPRESS_CANDIDATE!=='1'||
+   scope.role!=='OWNER'||scope.aal!=='aal2'||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')
+   throw Error('Opening owner required');
+ }
+ return scopedStore(pool,scope,check,true);
+}
+function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
  const scopeArgs=[scope.organizationId,scope.outletId];
@@ -55,5 +66,5 @@ export function createPosSqlCheckoutStore(pool:Pool,scope:CheckoutScope){
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
  }
- return {collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
+ return {opening,collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
 }

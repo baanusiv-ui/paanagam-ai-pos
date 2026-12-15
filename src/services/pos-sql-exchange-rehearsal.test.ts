@@ -1,3 +1,5 @@
+import {cashierCommand} from './expressCandidate';
+import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
 import {createExchangeCiPool} from '../../supabase-runtime/exchange-ci-pool.mjs';
@@ -53,8 +55,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect(db.rows[0].name).toBe('paanagam_exchange_ci');
   await pool.query('create role anon nologin; create role authenticated nologin; create role service_role nologin;');
   for(const name of migrationNames)await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/'+name,import.meta.url),'utf8'));
-  // Test-only read permission on the checkout rehearsal source. It is NOT an applied production grant.
-  await pool.query("grant select on pos.checkout_candidate_documents to paanagam_pos_runtime; create policy exchange_ci_source_read on pos.checkout_candidate_documents for select to paanagam_pos_runtime using (organization_id='paanagam' and outlet_id='branch_valayapatty');");
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215084000_candidate_cashier.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
   await seed('posInventory',branchId,t.manifest);
   for(const [path,rows] of Object.entries(t.data))for(const row of rows)await seed(path,row.id,row);
@@ -79,6 +80,43 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await expect(runPosSqlExchangeRehearsal(posPool,day)).rejects.toThrow();
   const saved=await pool.query('select count(*)::integer as count from pos_pbos_exchange.candidate_snapshots');
   expect(saved.rows[0].count).toBe(1);
+  // Start a separate synthetic register in the disposable CI database.
+  await pool.query('truncate pos.checkout_candidate_documents');
+  vi.stubEnv('POS_EXPRESS_CANDIDATE','1');
+  const owner={ok:true as const,role:'OWNER',userId:'owner',aal:'aal2',organizationId:'paanagam',outletId:branchId};
+  const run=(op:string,input?:unknown,more={})=>cashierCommand(posPool,owner,{op,input,...more}) as Promise<any>;
+  await seed('users','owner',{uid:'owner',role:'OWNER',active:true,branchId});
+  await seed('branches',branchId,{active:true});
+  await seed('posInventory',branchId,{...t.manifest,...reconcileInventoryBaseline(branchId,[ingredient],[lot])});
+  await seed(root+'/lots',lot.id,lot);
+  await seed('ingredients',ingredient.id,ingredient);
+  await seed('products',product.id,product);
+  await seed('bomRecipes',recipe.id,recipe);
+  await seed(root+'/settings','gst',{mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'fixture',revision:'fixture',validThrough:'2099-01-01'});
+  await expect(cashierCommand(posPool,{...owner,aal:'aal1'},{op:'state'})).rejects.toThrow();
+  const shiftId=(await run('open',{cash:0,petty:0})).id;
+  const hold=await run('hold',{orderType:'DINE_IN',lines:input.lines},{shiftId});
+  await run('retrieve',hold,{shiftId});
+  await expect(run('retrieve',hold,{shiftId})).rejects.toThrow();
+  const order:CheckoutInput={...input,txId:'tx_express',shiftId,discountPercent:0,payments:[{method:'CASH',amountPaise:2000}],receiptContact:{consent:true,phone:'+919000000000'}};
+  order.expectedQuoteFingerprint=checkoutQuoteFingerprint(order,[product],'fixture');
+  await expect(run('checkout',{...order,expectedQuoteFingerprint:'stale'})).rejects.toThrow();
+  const paid=await run('checkout',order);
+  expect(paid.sale).toMatchObject({taxPaise:0,totalPaise:2000});
+  expect((await run('checkout',order)).deduplicated).toBe(true);
+  const docs=async(path:string)=>(await pool.query('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/'+path])).rows;
+  expect(await docs('receiptOutbox')).toHaveLength(1);
+  expect((await docs('lots'))[0].body.remainingQty).toBe(80);
+  expect(await docs('sales')).toHaveLength(1);
+  expect((await docs('journals')).length).toBeGreaterThan(0);
+  const refund={lines:[{index:0,qty:1}],settlements:[{method:'CASH',amountPaise:1000,reference:'fixture'}],reason:'fixture',disposition:'DISCARDED_NO_RESTOCK'};
+  await run('refund',refund,{saleId:order.txId,key:'r1'});
+  await run('refund',refund,{saleId:order.txId,key:'r2'});
+  expect((await docs('sales'))[0].body.paymentStatus).toBe('REFUNDED');
+  await run('close',{billCount:1,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}},{shiftId});
+  expect((await run('state')).activeShift).toBeUndefined();
+  await expect(run('checkout',{...order,txId:'after_close'})).rejects.toThrow();
+
  }finally{await pool.end();}
 },30000);
 

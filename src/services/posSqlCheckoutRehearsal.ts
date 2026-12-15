@@ -83,6 +83,7 @@ export class PosSqlCheckoutRehearsal{
    const adjustmentReview=adjustmentRef?(await tx.get(adjustmentRef)).data() as SharedAdjustmentReview|undefined:undefined;
    if(adjustmentReview?.reviewer)await this.auth(tx,adjustmentReview.reviewer);
    const gstPolicy=await this.readGstPolicy(tx,a.branchId,day);
+   if(this.db.opening && !gstPolicy)throw Error('Current unregistered GST policy required');
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
    const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
@@ -97,6 +98,12 @@ export class PosSqlCheckoutRehearsal{
    tx.create(root.collection('sales').doc(plan.sale.id),plan.sale);
    if(adjustmentRef&&adjustmentReview)tx.set(adjustmentRef,{...adjustmentReview,status:'CONSUMED',consumedAt:now});
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
+   if(this.db.opening && plan.sale.taxPaise!==0)throw Error('GST unavailable at opening');
+   if(plan.sale.receiptConsent && plan.sale.customerPhone){
+    tx.create(root.collection('receiptOutbox').doc(plan.sale.id),{
+     id:plan.sale.id,saleId:plan.sale.id,status:'QUEUED',channel:'POS_META',createdAt:now,attempts:0
+    });
+   }
    tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
   });

@@ -18,7 +18,7 @@ type Pool={connect():Promise<Client>};
 const org='paanagam',branchId='branch_valayapatty',root='posInventory/'+branchId;
 const blockers=['PRODUCTION_SOURCE_COMPLETENESS_UNVERIFIED','FULL_VALUE_RECONCILIATION_UNVERIFIED','FIFO_FEFO_ORDER_UNVERIFIED','LIVE_EXPORT_ACCEPTANCE_PENDING'];
 export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
- if(process.env.NODE_ENV!=='test'||process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_PBOS_EXCHANGE_REHEARSAL!=='1')throw Error('SQL export restricted to isolated tests');
+ if((process.env.NODE_ENV!=='test'&&process.env.POS_EXPRESS_CANDIDATE!=='1')||process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_PBOS_EXCHANGE_REHEARSAL!=='1')throw Error('SQL export restricted to isolated tests');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(day)||!Number.isFinite(Date.parse(day))||new Date(day+'T00:00:00Z').toISOString().slice(0,10)!==day)throw Error('Invalid IST day');
  const c=await pool.connect();let poisoned=false;
  try{

@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import { createOpeningStore } from './posSqlCheckoutStore';
+import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
+import { closeShiftBlind } from '../engines/shiftEngine';
+import { resolveDormantGstPolicy } from '../engines/checkoutGstPolicy';
+import { istDateKey } from '../utils/navigation';
+import { runPosSqlExchangeRehearsal } from './pos-sql-exchange-rehearsal';
+import type { Sale, Shift } from '../types/domain';
+
+const money=(v:number)=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
+const branchId='branch_valayapatty';
+type StoreArgs=Parameters<typeof createOpeningStore>;
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], command:any){
+ const db=createOpeningStore(pool,access);
+ const actor={uid:access.userId,role:'OWNER' as const,branchId,name:'Owner'};
+ const pos=new PosSqlCheckoutRehearsal(db);
+ const root=db.collection('posInventory').doc(branchId);
+ const nested=(name:string)=>root.collection(name);
+ const {op,input}=command;
+ if(op==='sync')return runPosSqlExchangeRehearsal(pool,command.day);
+ if(op==='checkout'){
+  if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
+    !['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Array.isArray(input.lines)||input.lines.length>50||
+    !Array.isArray(input.payments)||input.payments.length>3)throw Error('Invalid tender');
+  const result=await pos.checkout(actor,input);
+  return db.runTransaction(async tx=>{
+   const sale=(await tx.get(nested('sales').doc(result.saleId))).data();
+   if(!sale||sale.cashierUid!==actor.uid)throw Error('Missing receipt');
+   return {sale,deduplicated:result.deduplicated};
+  });
+ }
+ if(op==='refund')return pos.refundPartial(actor,command.saleId,command.key,input);
+ if(op==='fullRefund')return pos.refundFullSettled(actor,command.saleId,command.key,input);
+ if(op==='produce')return pos.produce(actor,command.key,input);
+ if(op==='pack')return pos.pack(actor,command.key,input);
+ return db.runTransaction(async tx=>{
+  const all=async(collection:ReturnType<typeof db.collection>)=>{
+   const result=await tx.get(collection.limit(1001));
+   if(result.size>1000)throw Error('Page limit exceeded');
+   return result.docs.map(d=>({...d.data(),id:d.id}));
+  };
+  const branch=(await tx.get(db.collection('branches').doc(branchId))).data();
+  const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
+  if(!branch?.active||!user?.active||user.role!==actor.role||user.branchId!==branchId||user.uid!==actor.uid)throw Error('Opening master not provisioned');
+  const shifts=await all(db.collection('shifts'));
+  const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
+  if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
+  const now=new Date().toISOString();
+  if(op==='open'){
+   if(active||!money(input.cash)||!money(input.petty))throw Error('Invalid opening');
+   const id=randomUUID();
+   tx.create(db.collection('shifts').doc(id),{id,branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'express',status:'OPEN',openedAt:now,openingCashPaise:input.cash,openingPettyCashPaise:input.petty});
+   return {id};
+  }
+  const held=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt&&h.createdByUid===actor.uid);
+  if(op==='state'){
+   const policy=resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(now));
+   if(!policy)throw Error('GST configuration unavailable');
+   const products=await all(db.collection('products'));
+   const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
+   return {sessionUser:actor,products,activeShift:active,heldBills:held,sales,revision:policy.revision,
+    branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
+  }
+  if(!active||active.id!==command.shiftId)throw Error('Shift changed');
+  if(op==='hold'){
+   if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Invalid cart');
+   const id=randomUUID();
+   tx.create(nested('heldBills').doc(id),{id,branchId,label:'Express',tableNumber:'',createdByUid:actor.uid,createdAt:now,discountPercent:0,orderType:input.orderType,lines:input.lines});
+   return {id};
+  }
+  if(op==='retrieve'||op==='discard'){
+   const bill=held.find(h=>h.id===input.id);
+   if(!bill)throw Error('Already claimed');
+   tx.set(nested('heldBills').doc(bill.id),{...bill,resolvedAt:now,resolution:op});
+   return {id:bill.id};
+  }
+  if(op==='close'){
+   if(held.length||!money(input.countedPettyCashPaise)||!['500','200','100','50','20','10','coinsPaise'].every(k=>money(input.denominations[k])))throw Error('Invalid count');
+   const sales:Sale[]=(await all(nested('sales'))).filter(s=>s.shiftId===active.id);
+   if(sales.length!==input.billCount)throw Error('Sales changed');
+   const {closedShift}=closeShiftBlind({shift:active,salesInShift:sales,pettyExpensesInShift:[],configuredPettyFloatPaise:branch.pettyCashFloatPaise??0,denominations:input.denominations,countedPettyCashPaise:input.countedPettyCashPaise});
+   const partial=sales.reduce((n,s)=>n+(s.paymentStatus==='REFUNDED'?0:s.sharedRefundSummary?.tenders.CASH??0),0);
+   closedShift.expectedSalesCashPaise!-=partial;
+   closedShift.cashVariancePaise!+=partial;
+   tx.create(nested('blindShiftCounts').doc(active.id),{actorUid:actor.uid,submittedAt:now,denominations:input.denominations});
+   tx.set(db.collection('shifts').doc(active.id),{...closedShift,closingRemarks:String(input.remarks??'').slice(0,500)});
+   return {id:active.id};
+  }
+  throw Error('Unknown cashier operation');
+ });
+}

@@ -13,9 +13,13 @@ app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
   if(!r.ok)return res.status(r.status).json({ok:false});
-  return res.json({ok:true,role:r.role,aal:r.aal});
+  return res.json({ok:true,role:r.role,aal:r.aal,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
+if(process.env.POS_EXPRESS_CANDIDATE==='1'){
+ const {mountCashier}=await import('./cashier.mjs');
+ mountCashier(app,runtime,express);
+}
 // Opening scope is owner-only. Do not instantiate an Auth admin client or invitation endpoints.
 app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}));
 app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
