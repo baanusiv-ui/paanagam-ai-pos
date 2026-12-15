@@ -46,3 +46,34 @@ jobs:
 
       - name: SQL ledger to PBOS aggregate rehearsal
         run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts
+
+  postgres-exchange:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: exchange-ci-fixture-only
+          POSTGRES_DB: paanagam_exchange_ci
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d paanagam_exchange_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Actual PostgreSQL exchange and isolation test
+        env:
+          POS_EXCHANGE_PG_TEST: '1'
+        run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts

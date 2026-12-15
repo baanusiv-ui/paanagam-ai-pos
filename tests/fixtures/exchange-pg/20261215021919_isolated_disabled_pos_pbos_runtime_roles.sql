@@ -1,0 +1,10 @@
+create role paanagam_pos_runtime nologin nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls;
+grant usage on schema pos to paanagam_pos_runtime;
+grant select on pos.opening_scope to paanagam_pos_runtime;
+create policy runtime_opening_scope_read on pos.opening_scope for select to paanagam_pos_runtime using (organization_id='paanagam' and outlet_id='branch_valayapatty');
+comment on role paanagam_pos_runtime is 'Disabled candidate login; opening scope read-only. No Auth schema access, membership mutation, business writer, or session resolver grants until reviewed runtime acceptance.';
+create role paanagam_pbos_runtime nologin nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls;
+grant usage on schema pbos to paanagam_pbos_runtime;
+grant select on pbos.opening_scope to paanagam_pbos_runtime;
+create policy runtime_opening_scope_read on pbos.opening_scope for select to paanagam_pbos_runtime using (organization_id='paanagam' and outlet_id='branch_valayapatty');
+comment on role paanagam_pbos_runtime is 'Disabled candidate login; opening scope read-only. No Auth schema access, membership mutation, business writer, or session resolver grants until reviewed runtime acceptance.';

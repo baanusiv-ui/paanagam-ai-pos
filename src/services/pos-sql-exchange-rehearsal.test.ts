@@ -1,4 +1,6 @@
 import {afterEach,describe,it,expect,vi} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {createExchangeCiPool} from '../../supabase-runtime/exchange-ci-pool.mjs';
 import {runPosSqlExchangeRehearsal} from './pos-sql-exchange-rehearsal';
 import {planSharedCheckout,type CheckoutInput} from '../engines/sharedCheckoutEngine';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
@@ -27,7 +29,7 @@ function setup(){
   if(sql.startsWith('insert into pos_pbos_exchange')){stored=args;return {rows:[{revision:args[3]}]};}
   throw Error('Unexpected query');
  });
- const release=vi.fn();return {pool:{connect:async()=>({query,release})},query,data,release,getStored:()=>stored};
+ const release=vi.fn();return {pool:{connect:async()=>({query,release})},query,data,manifest,release,getStored:()=>stored};
 }
 describe('SQL checkout to exchange rehearsal',()=>{
  it('reconciles source and publishes immutable aggregate once',async()=>{
@@ -42,3 +44,40 @@ describe('SQL checkout to exchange rehearsal',()=>{
   expect(t.getStored()).toBeNull();expect(t.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
  });
 });
+
+it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data through PostgreSQL policies and immutable exchange',async()=>{
+ const t=setup(),pool=createExchangeCiPool();
+ const migrationNames=["20261215004425_create_private_pos_and_pbos_schemas.sql","20261215014939_pos_checkout_candidate_document_store.sql","20261215015349_fix_pos_candidate_document_id_constraint.sql","20261215020039_owner_approved_fresh_start_opening_scopes.sql","20261215021919_isolated_disabled_pos_pbos_runtime_roles.sql","20261215023247_restricted_pos_pbos_candidate_exchange.sql"];
+ try{
+  const db=await pool.query('select current_database() as name');
+  expect(db.rows[0].name).toBe('paanagam_exchange_ci');
+  await pool.query('create role anon nologin; create role authenticated nologin; create role service_role nologin;');
+  for(const name of migrationNames)await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/'+name,import.meta.url),'utf8'));
+  // Test-only read permission on the checkout rehearsal source. It is NOT an applied production grant.
+  await pool.query("grant select on pos.checkout_candidate_documents to paanagam_pos_runtime; create policy exchange_ci_source_read on pos.checkout_candidate_documents for select to paanagam_pos_runtime using (organization_id='paanagam' and outlet_id='branch_valayapatty');");
+  const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
+  await seed('posInventory',branchId,t.manifest);
+  for(const [path,rows] of Object.entries(t.data))for(const row of rows)await seed(path,row.id,row);
+  const posPool={connect:async()=>{
+   const c=await pool.connect();
+   try{await c.query('set role paanagam_pos_runtime');return {query:(sql:string,args?:unknown[])=>c.query(sql,args),release:(_destroy?:boolean)=>c.release(true)};}
+   catch(e){c.release(true);throw e;}
+  }};
+  expect(await runPosSqlExchangeRehearsal(posPool,day)).toMatchObject({revision:1,state:'published',authoritative:false});
+  expect(await runPosSqlExchangeRehearsal(posPool,day)).toMatchObject({revision:1,state:'already_published'});
+  const pbos=await pool.connect();
+  try{
+   await pbos.query('set role paanagam_pbos_runtime');
+   const r=await pbos.query('select * from pos_pbos_exchange.candidate_snapshots');
+   expect(r.rows).toHaveLength(1);
+   expect(r.rows[0]).toMatchObject({revision:1,bills:1,net_revenue_paise:'1800',gross_collected_paise:'1890',authoritative:false,product_demand:[{productId:'p',grossUnitsSold:2}],raw_inventory:[{ingredientId:'i',unit:'ml',eligibleQuantity:80}]});
+   expect(JSON.stringify(r.rows)).not.toMatch(/synthetic-private-phone|synthetic-staff|synthetic-supplier|synthetic-sale/);
+   await expect(pbos.query('select * from pos.checkout_candidate_documents')).rejects.toMatchObject({code:'42501'});
+   await expect(pbos.query('delete from pos_pbos_exchange.candidate_snapshots')).rejects.toMatchObject({code:'42501'});
+  }finally{pbos.release(true);}
+  await pool.query('delete from pos.checkout_candidate_documents where collection_path=$1',[root+'/journals']);
+  await expect(runPosSqlExchangeRehearsal(posPool,day)).rejects.toThrow();
+  const saved=await pool.query('select count(*)::integer as count from pos_pbos_exchange.candidate_snapshots');
+  expect(saved.rows[0].count).toBe(1);
+ }finally{await pool.end();}
+},30000);
