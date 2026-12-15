@@ -88,6 +88,7 @@ import { labelModule, NAV_GROUPS, UI_COPY } from './i18n/translations';
 import { useBusinessOS } from './store/BusinessOSContext';
 import { ModuleId, UserRole } from './types/domain';
 import { canAccessModule } from './utils/rbac';
+import { ExpressCashier, usesExpressCashier } from './plugins/express-cashier';
 
 const MODULE_ICONS: Record<ModuleId, React.ComponentType<{ className?: string }>> = {
   executive_dashboard: LayoutDashboard,
@@ -359,6 +360,10 @@ export default function App() {
 
   if (!sessionUser) {
     return <AuthGate />;
+  }
+
+  if (usesExpressCashier(sessionUser.role, sharedRehearsal)) {
+    return <ExpressCashier />;
   }
 
   const copy = UI_COPY[language];
