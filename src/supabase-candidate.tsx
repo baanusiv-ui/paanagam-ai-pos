@@ -11,7 +11,7 @@ function CandidateAuth({client}:{client:Client}){
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
  useEffect(()=>{
   let active=true;
-  const {data:{subscription}}=client.auth.onAuthStateChange((_event:unknown,session:unknown)=>{if(active){setAccess(null);setCode('');setFactor('');setSigned(Boolean(session));setRevision(x=>x+1);}});
+  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED')setRevision(x=>x+1);}}});
   void(async()=>{
    try{
     if(location.search||location.hash)history.replaceState({},'',location.pathname);
@@ -43,7 +43,12 @@ function CandidateAuth({client}:{client:Client}){
  const verifyMfa=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
   if(!factor||!/^\d{6}$/.test(code))throw Error('Invalid code');
   const r=await client.auth.mfa.challengeAndVerify({factorId:factor,code});setCode('');if(r.error)throw r.error;
-  setFactor('');setRevision(x=>x+1);
+  const aal2Token=r.data?.access_token??(await token());
+  if(!aal2Token)throw Error('Session unavailable');
+  const res=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+aal2Token}});
+  const v=await res.json() as Access;
+  if(!res.ok||!v.ok)throw Error('Authorization failed');
+  setFactor('');setAccess(v);
  });};
  const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
