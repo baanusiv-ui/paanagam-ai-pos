@@ -11,7 +11,7 @@ function CandidateAuth({client}:{client:Client}){
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
  useEffect(()=>{
   let active=true;
-  const {data:{subscription}}=client.auth.onAuthStateChange((_event,session)=>{if(active){setAccess(null);setCode('');setFactor('');setSigned(Boolean(session));setRevision(x=>x+1);}});
+  const {data:{subscription}}=client.auth.onAuthStateChange((_event:unknown,session:unknown)=>{if(active){setAccess(null);setCode('');setFactor('');setSigned(Boolean(session));setRevision(x=>x+1);}});
   void(async()=>{
    try{
     if(location.search||location.hash)history.replaceState({},'',location.pathname);
@@ -36,7 +36,7 @@ function CandidateAuth({client}:{client:Client}){
  const login=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{const r=await client.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(r.error)throw r.error;});};
  const beginMfa=()=>void action(async()=>{
   const r=await client.auth.mfa.listFactors();if(r.error)throw r.error;
-  const verified=r.data.totp.find(f=>f.status==='verified');
+  const verified=r.data.totp.find((f:{status:string;id:string})=>f.status==='verified');
   if(!verified)throw Error('Existing authenticator required');
   setFactor(verified.id);
  });
