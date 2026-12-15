@@ -33,3 +33,18 @@ test('invalid authorization is rejected before token verification',async()=>{
  assert.equal((await guard({...request,authorization:'Basic a'})).ok,false);
  assert.equal(calls,0);
 });
+
+test('reject unexpected database roles and privileged aal1 even when resolver returns a role',async()=>{
+ for(const role of ['UNKNOWN','MANAGER'])assert.equal((await build({},async()=>({rows:[{role}]}))(request)).ok,false);
+ assert.equal((await build({aal:'aal1'})(request)).ok,false);
+ assert.equal((await build({aal:'aal1'},async()=>({rows:[{role:'CASHIER'}]}))(request)).ok,true);
+});
+test('reject wildcard scope and noninteger token times before verification',async()=>{
+ let calls=0;
+ const guard=createSupabaseMembershipGuard({verifyClaims:async()=>{calls++;return {data:{claims}}},query:async()=>({rows:[{role:'OWNER'}]})});
+ assert.equal((await guard({...request,outletId:'ALL'})).ok,false);
+ assert.equal((await guard({...request,organizationId:'ALL'})).ok,false);
+ assert.equal(calls,0);
+ assert.equal((await build({exp:2000.5})(request)).ok,false);
+ assert.equal((await build({nbf:999.5})(request)).ok,false);
+});
