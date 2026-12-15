@@ -124,8 +124,7 @@ import {
   validateCanonicalCart,
   formatWhatsAppReceiptText,
   isDuplicateSaleTx,
-  validateSplitPayments,
-} from '../engines/posEngine';
+  validateSplitPayments, resolveUnitPriceForSize } from '../engines/posEngine';
 import { closeShiftBlind } from '../engines/shiftEngine';
 import {
   convertUnitCostPaise,
@@ -433,6 +432,7 @@ interface BusinessOSContextValue {
   submitBlindShiftClose: (params: {
     denominations: DenominationCount;
     countedPettyCashPaise: number;
+    remarks?: string;
   }) => {
     ok: boolean;
     cashVariancePaise?: number;
@@ -3203,6 +3203,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   const submitBlindShiftClose: BusinessOSContextValue['submitBlindShiftClose'] = ({
     denominations,
     countedPettyCashPaise,
+    remarks,
   }) => {
     if (!activeShift || activeShift.status !== 'OPEN') {
       return { ok: false, error: 'No open shift found to close.' };
@@ -3219,7 +3220,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     });
 
     setShifts((prev) =>
-      prev.map((s) => (s.id === activeShift.id ? result.closedShift : s))
+      prev.map((s) => (s.id === activeShift.id ? { ...result.closedShift, closingRemarks: remarks?.trim() || undefined } : s))
     );
 
     if (result.eligiblePettyExpenses.length > 0) {
@@ -5505,13 +5506,30 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   // Persistent Held Bills
-  const persistHeldBills = (list: HeldBill[]) => {
+  const persistHeldBills = (list: HeldBill[]): boolean => {
     try {
       localStorage.setItem('paanagam_held_bills', JSON.stringify(list));
+      return true;
     } catch {
-      // ignore
+      return false;
     }
   };
+  // Storage is the shared truth between tabs on this device.
+  const readStoredHeldBills = (): HeldBill[] => {
+    try {
+      const rows = JSON.parse(localStorage.getItem('paanagam_held_bills') || '[]');
+      return Array.isArray(rows) ? rows : [];
+    } catch {
+      return [];
+    }
+  };
+  useEffect(() => {
+    const sync = (e: StorageEvent) => {
+      if (e.key === 'paanagam_held_bills') setHeldBills(readStoredHeldBills());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
 
   const holdPosCart: BusinessOSContextValue['holdPosCart'] = (params) => {
     if(!sessionUser||!canAccessModule(sessionUser.role,'pos_billing')||!params.lines.length)return undefined;
@@ -5532,38 +5550,41 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         modifierIds: l.selectedModifiers.map((m) => m.id),
         substitutionOverrides: l.substitutionOverrides,
         orderType:l.orderType,
+        unitPricePaise: resolveUnitPriceForSize(l.product, l.sizeVariant) + l.selectedModifiers.reduce((s, m) => s + m.pricePaise, 0),
       })),
       createdByUid: sessionUser.uid,
       createdAt: new Date().toISOString(),
     };
-    setHeldBills((prev) => {
-      const next = [item, ...prev];
-      persistHeldBills(next);
-      return next;
-    });
+    // Report failure so the caller keeps the active cart.
+    const next = [item, ...readStoredHeldBills()];
+    if (!persistHeldBills(next)) return undefined;
+    setHeldBills(next);
+    recordAudit('POS_ORDER_HELD', `${item.id} (${item.lines.length} lines)`);
     return item;
   };
 
   const resumeHeldBill = (heldBillId: string) => {
     if(!sessionUser)return undefined;
     const found=visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).find(h=>h.id===heldBillId);
-    if (found) {
-      setHeldBills((prev) => {
-        const next = prev.filter((h) => h.id !== heldBillId);
-        persistHeldBills(next);
-        return next;
-      });
+    if (!found) return undefined;
+    const stored = readStoredHeldBills();
+    const next = stored.filter((h) => h.id !== heldBillId);
+    // Another tab may already have taken or cancelled this order.
+    if (next.length === stored.length || !persistHeldBills(next)) {
+      setHeldBills(stored);
+      return undefined;
     }
+    setHeldBills(next);
+    recordAudit('POS_HELD_ORDER_RETRIEVED', heldBillId);
     return found;
   };
 
   const deleteHeldBill = (heldBillId: string) => {
     if(!sessionUser||!visibleHeldBills(heldBills,sessionUser.role,sessionUser.branchId,selectedBranchId,sessionUser.uid).some(h=>h.id===heldBillId))return;
-    setHeldBills((prev) => {
-      const next = prev.filter((h) => h.id !== heldBillId);
-      persistHeldBills(next);
-      return next;
-    });
+    const next = readStoredHeldBills().filter((h) => h.id !== heldBillId);
+    if (!persistHeldBills(next)) return;
+    setHeldBills(next);
+    recordAudit('POS_HELD_ORDER_CANCELLED', heldBillId);
   };
 
   // Returns & Refunds Ledger

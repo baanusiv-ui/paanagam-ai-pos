@@ -1,0 +1,293 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
+import logo from '../../assets/images/paanagam_brand_logo_1795600408911.jpg';
+import type { CartLineInput } from '../../engines/posEngine';
+import { useBusinessOS } from '../../store/BusinessOSContext';
+import type { HeldBill, Product, Sale } from '../../types/domain';
+import { formatINR } from '../../utils/formatters';
+import { effectiveBranch, visibleHeldBills } from '../../utils/navigation';
+import { printThermalReceipt } from '../../utils/printReceipt';
+import { QuantityDialog, RetrieveDialog } from './dialogs';
+import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, PAGE_SIZE, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
+import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
+import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
+import { COPY } from './text';
+import './express.css';
+
+const newTxId = () => `tx_${crypto.randomUUID()}`;
+type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
+
+export const ExpressCashier: React.FC = () => {
+  const os = useBusinessOS();
+  const { sessionUser, language, products, activeShift, branches, heldBills, selectedBranchId, isOnline, offlineOutbox } = os;
+  const t = COPY[language];
+  const user = sessionUser!;
+  const branchId = effectiveBranch(user.role, user.branchId, selectedBranchId);
+  const shiftOpen = activeShift?.status === 'OPEN' && activeShift.branchId === branchId;
+  const held = visibleHeldBills(heldBills, user.role, user.branchId, selectedBranchId, user.uid);
+  const cartKey = `paanagam_express_cart_v1:${user.uid}:${branchId}`;
+
+  const [lines, setLines] = useState<CartLineInput[]>([]);
+  const [restored, setRestored] = useState(false);
+  const txId = useRef(newTxId());
+  const [screen, setScreen] = useState<'menu' | 'pay'>('menu');
+  const [category, setCategory] = useState('ALL');
+  const [page, setPage] = useState(0);
+  const [picked, setPicked] = useState<Product | null>(null);
+  const [retrieving, setRetrieving] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const swipeStart = useRef<number | null>(null);
+
+  // Keep the unpaid cart across refresh and logout on this device.
+  useEffect(() => {
+    if (restored || !products.length) return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(cartKey) || 'null');
+      const back = saved && restoreLines(saved.lines, products);
+      if (back) {
+        setLines(back);
+        txId.current = saved.txId || newTxId();
+      }
+    } catch {
+      // Ignore a damaged cart.
+    }
+    setRestored(true);
+  }, [restored, products, cartKey]);
+
+  const saveCart = (next: CartLineInput[]) => {
+    try {
+      if (next.length) localStorage.setItem(cartKey, JSON.stringify({ txId: txId.current, lines: toSavedLines(next) }));
+      else localStorage.removeItem(cartKey);
+    } catch {
+      // Cart stays in memory.
+    }
+  };
+  const updateLines = (next: CartLineInput[]) => {
+    setLines(next);
+    saveCart(next);
+    setError('');
+    if (!next.length) setScreen('menu');
+  };
+
+  useEffect(() => {
+    if (!message) return;
+    const timer = window.setTimeout(() => setMessage(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [message]);
+  useEffect(() => {
+    if (!receipt || receipt.whatsapp === 'waPending') return;
+    const timer = window.setTimeout(() => setReceipt(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [receipt]);
+
+  const categories = useMemo(() => ['ALL', ...Array.from(new Set(products.map((p) => p.category)))], [products]);
+  const filtered = useMemo(() => products.filter((p) => category === 'ALL' || p.category === category), [products, category]);
+  const { pages, current, slots } = paginate(filtered, page);
+  const summary = cartSummary(lines);
+  const nameOf = (p: Product) => (language === 'ta' && p.tamilName ? p.tamilName : p.name);
+  const imageOf = (p: Product) =>
+    p.imageUrl || os.resolveRecipeImage({ productId: p.id, recipeId: p.recipeId, sku: p.sku, category: p.category, title: p.name }).url;
+
+  const hold = () => {
+    if (inFlight.current || !lines.length) return;
+    inFlight.current = true;
+    try {
+      const saved = os.holdPosCart({ label: 'Express', orderType: effectiveOrderType(lines), discountPercent: 0, lines });
+      if (!saved) return setError(t.holdFailed);
+      updateLines([]);
+      txId.current = newTxId();
+      setMessage(t.heldSaved);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+
+  const retrieve = (bill: HeldBill) => {
+    if (inFlight.current) return;
+    if (lines.length) return setError(t.cartBusy);
+    if (!canRetrieveExpressBill(bill)) return setError(language === 'ta' ? 'தள்ளுபடி உள்ள பில்லை வழக்கமான பில்லிங் திரையில் திறக்கவும்.' : 'Open discounted held bills in the standard billing screen. The held bill has not been consumed.');
+    const back = restoreLines(bill.lines, products);
+    if (!back) return setError(t.heldChanged);
+    if (!os.resumeHeldBill(bill.id)) return setError(t.heldGone);
+    txId.current = newTxId();
+    updateLines(back);
+    setRetrieving(false);
+    setClosing(false);
+  };
+
+  const pay = async ({ splits, phone, changePaise }: PaymentRequest) => {
+    if (inFlight.current || !lines.length) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const res = await os.completePosSale({ lines, orderType: effectiveOrderType(lines), discountPercent: 0, splits, txId: txId.current });
+      if (!res.ok || !res.sale) return setError(res.error || t.billError);
+      const sale = res.sale;
+      saveCart([]);
+      setLines([]);
+      txId.current = newTxId();
+      setScreen('menu');
+      setPage(0);
+      setReceipt({ sale, changePaise, whatsapp: phone ? 'waPending' : 'none' });
+      if (phone) {
+        // Deliberately not awaited: delivery must never hold up the next guest.
+        const done = (whatsapp: Receipt['whatsapp']) =>
+          setReceipt((r) => (r && r.sale.id === sale.id ? { ...r, whatsapp } : r));
+        os.sendWhatsAppReceipt({ sale, phoneInput: phone, consentGiven: true, format: 'TEXT', language })
+          .then((r) => {
+            const status = r.item?.status;
+            done(!r.ok || status === 'FAILED' ? 'waFailed'
+              : status === 'DISABLED' ? 'waDisabled'
+              : status === 'SENT' || status === 'DELIVERED' || status === 'READ' ? 'waSent' : 'waQueued');
+          })
+          .catch(() => done('waFailed'));
+      }
+      if (os.receiptPrinterConfig.autoPrintOnSale) printThermalReceipt(sale, os.receiptPrinterConfig, language);
+    } catch {
+      setError(t.billError);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> };
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else {
+      void document.documentElement.requestFullscreen?.()
+        .then(() => orientation.lock?.('landscape'))
+        .catch(() => {});
+    }
+  };
+  const queued = offlineOutbox.filter((e) => e.status === 'QUEUED').length;
+
+  return (
+    <div className="xc-root" lang={language}>
+      <div className="xc-rotate" role="alert"><Smartphone /><p>{t.rotate}</p></div>
+      <header className="xc-header">
+        <img src={logo} alt="Paanagam Café" />
+        <b className="xc-name">{user.name}</b>
+        <span className={isOnline ? 'xc-status ok' : 'xc-status bad'}>{isOnline ? t.online : t.offline}</span>
+        <span className={shiftOpen ? 'xc-status ok' : 'xc-status bad'}>{shiftOpen ? t.shiftOpen : t.shiftClosed}</span>
+        {isOnline && queued > 0 && <button type="button" onClick={() => void os.syncOfflineOutboxNow()}>{t.sync} ({queued})</button>}
+        <span className="xc-grow" />
+        <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
+        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
+        <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
+      </header>
+
+      {!shiftOpen ? (
+        <OpenShiftPanel t={t} pettyFloatPaise={branches.find((b) => b.id === branchId)?.pettyCashFloatPaise ?? 200000} onOpen={os.openNewShift} />
+      ) : screen === 'menu' ? (
+        <>
+          <nav className="xc-tabs">
+            <div>
+              {categories.map((c) => (
+                <button type="button" key={c} aria-pressed={category === c} onClick={() => { setCategory(c); setPage(0); }}>{c === 'ALL' ? t.all : c}</button>
+              ))}
+            </div>
+            {pages > 1 && (
+              <span className="xc-pager">
+                <button type="button" aria-label="previous page" disabled={current === 0} onClick={() => setPage(current - 1)}><ChevronLeft /></button>
+                <b>{current + 1}/{pages}</b>
+                <button type="button" aria-label="next page" disabled={current === pages - 1} onClick={() => setPage(current + 1)}><ChevronRight /></button>
+              </span>
+            )}
+          </nav>
+          {error && <p className="xc-error xc-banner" role="alert">{error}</p>}
+          <main
+            className="xc-grid"
+            onTouchStart={(e) => { swipeStart.current = e.touches[0].clientX; }}
+            onTouchEnd={(e) => {
+              if (swipeStart.current === null) return;
+              const dx = e.changedTouches[0].clientX - swipeStart.current;
+              swipeStart.current = null;
+              if (Math.abs(dx) > 60) setPage(Math.min(pages - 1, Math.max(0, current + (dx < 0 ? 1 : -1))));
+            }}
+          >
+            {Array.from({ length: PAGE_SIZE }, (_, i) => {
+              const p = slots[i];
+              if (!p) return <div key={`empty-${i}`} className="xc-slot" aria-hidden="true">{!products.length && i === 0 ? t.noProducts : ''}</div>;
+              const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
+              return (
+                <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
+                  <img src={imageOf(p)} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                  <span className="xc-tname">{nameOf(p)}</span>
+                  <span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
+                  {qty > 0 && <span className="xc-badge">{qty}</span>}
+                </button>
+              );
+            })}
+          </main>
+          <footer className="xc-footer">
+            <span className="xc-count-items"><b>{summary.count}</b> {t.items}</span>
+            <span className="xc-total">{formatINR(summary.totalPaise)}</span>
+            <button type="button" className="xc-outline" disabled={!lines.length} onClick={hold}>{t.hold}</button>
+            <button type="button" className="xc-outline" onClick={() => { setError(''); setRetrieving(true); }}>{t.retrieve} ({held.length})</button>
+            <button type="button" className="xc-pay-btn" disabled={!lines.length} onClick={() => { setError(''); setScreen('pay'); }}>{t.payBill}</button>
+          </footer>
+        </>
+      ) : (
+        <PaymentScreen
+          lines={lines}
+          language={language}
+          t={t}
+          busy={busy}
+          error={error}
+          heldCount={held.length}
+          onQty={(line, qty) => { if (!inFlight.current) updateLines(setLineQty(lines, line, qty)); }}
+          onOrderType={(orderType) => { if (!inFlight.current) updateLines(setOrderType(lines, orderType)); }}
+          onBack={() => setScreen('menu')}
+          onHold={hold}
+          onRetrieve={() => { setError(''); setRetrieving(true); }}
+          onPay={pay}
+        />
+      )}
+
+      {picked && (
+        <QuantityDialog
+          product={picked}
+          image={imageOf(picked)}
+          name={nameOf(picked)}
+          lines={lines}
+          orderType={lines.length && lines.every((l) => l.orderType === 'TAKEAWAY') ? 'TAKEAWAY' : 'DINE_IN'}
+          t={t}
+          onClose={() => setPicked(null)}
+          onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
+        />
+      )}
+      {closing && shiftOpen && !retrieving && (
+        <CloseShiftDialog t={t} shift={activeShift!} heldCount={held.length} cartCount={lines.length} onClose={() => setClosing(false)} onRetrieve={() => setRetrieving(true)} />
+      )}
+      {retrieving && (
+        <RetrieveDialog
+          bills={held}
+          products={products}
+          language={language}
+          t={t}
+          cartBusy={lines.length > 0}
+          onRetrieve={retrieve}
+          onDiscard={(bill) => os.deleteHeldBill(bill.id)}
+          onClose={() => setRetrieving(false)}
+        />
+      )}
+      {message && <div className="xc-toast" role="status">{message}</div>}
+      {receipt && (
+        <div className="xc-toast xc-success" role="status">
+          <b>{t.paid} · {receipt.sale.billNumber}</b>
+          <span>{formatINR(receipt.sale.totalPaise)}</span>
+          {receipt.changePaise > 0 && <span>{t.change}: {formatINR(receipt.changePaise)}</span>}
+          {receipt.whatsapp !== 'none' && <small>{t[receipt.whatsapp]}</small>}
+        </div>
+      )}
+    </div>
+  );
+};
