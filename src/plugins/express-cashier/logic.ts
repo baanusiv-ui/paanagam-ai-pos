@@ -5,6 +5,9 @@ import type {
   Product, ProductSizeVariant, ReturnRefundRecord, Sale, Shift,
 } from '../../types/domain';
 
+// Express cannot silently consume discounted held orders.
+export const canRetrieveExpressBill = (bill: Pick<HeldBill, 'discountPercent'>) => bill.discountPercent === 0;
+
 export const PAGE_SIZE = 24; // 4 rows x 6 columns
 export const MAX_QTY = 10000; // Same ceiling as validateCanonicalCart.
 
