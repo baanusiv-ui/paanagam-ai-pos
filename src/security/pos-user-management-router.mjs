@@ -28,7 +28,7 @@ export function createPosUserManagementRouter({verifyClaims,query,inviteUserByEm
  router.get('/invitations',async(req,res)=>{
   try{
    if(!await admin(req))return reply(res,{ok:false,status:403});
-   const r=await query('select invitation_id,display_name,email,role,state,created_at from pos.staff_invitations where organization_id=$1 and outlet_id=$2 order by created_at desc, invitation_id limit 100',[organizationId,outletId]);
+   const r=await query('select invitation_id,display_name,email,role,state,created_at,revoked_at from pos.staff_invitations where organization_id=$1 and outlet_id=$2 order by created_at desc, invitation_id limit 100',[organizationId,outletId]);
    return reply(res,{ok:true,status:200,invitations:r.rows});
   }catch{return reply(res,{ok:false,status:503});}
  });
@@ -42,6 +42,11 @@ export function createPosUserManagementRouter({verifyClaims,query,inviteUserByEm
   const b=req.body;
   if(!req.is('application/json')||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length!==0)return reply(res,{ok:false,status:400});
   return reply(res,await service.activate({...base(req),invitationId:req.params.id}));
+ });
+ router.post('/invitations/:id/revoke',async(req,res)=>{
+  const b=req.body;
+  if(!req.is('application/json')||!b||typeof b!=='object'||Array.isArray(b)||Object.keys(b).length!==0)return reply(res,{ok:false,status:400});
+  return reply(res,await service.revoke({...base(req),invitationId:req.params.id}));
  });
  router.use((err,_req,res,_next)=>reply(res,{ok:false,status:err?.status===413?413:400}));
  return router;
