@@ -3,7 +3,7 @@ on:
   push:
     branches: [migration/supabase-foundation]
   pull_request:
-    branches: [main]
+    branches: [main, migration/supabase-foundation]
 permissions:
   contents: read
 jobs:

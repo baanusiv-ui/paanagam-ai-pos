@@ -68,3 +68,7 @@ The legacy Firebase-backed cashier and isolated Supabase candidate share Express
 ### Candidate stock receiving
 
 An active branch owner can use Stock to record an untaxed invoice against an ordered purchase with independent approval. The candidate reads the approved procurement master and records receipts separately. Receipt, lots, movements, journal and reconciled stock commit together. A repeated request must match the original and supplier invoice keys are unique. No purchase order creation or approval is available from the register.
+
+## Owner admin: Menu Display
+
+The isolated register exposes Menu Display to the verified OWNER only, even before shift opening. The hidden IDs and revision are outlet-scoped in POS SQL settings; catalogue data, pricing, availability, stock, receipts and held carts are not mutated. Existing and new catalogue products are visible by default. Save requires a current revision and fails closed for unknown IDs. Changes are visible on register refresh. The legacy fallback has no configuration writer. Staff ADMIN/CASHIER access is not enabled by this feature. Before hosted use, create a canonical PBOS Supabase migration using the CLI and the exact SQL from tests/fixtures/exchange-pg/menu-display-policy.sql, review and verify the live ledger separately; this PR does not apply it.

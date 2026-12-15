@@ -102,6 +102,13 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
   receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  saveMenuDisplay:async(expectedVersion,hiddenProductIds)=>{
+   try{
+    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds});
+    set(current=>current&&current.sessionUser.uid===state.sessionUser.uid&&current.sessionUser.branchId===branch?{...current,menuDisplay}:current);
+    return true;
+   }catch{return false;}
+  },
   stock:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),

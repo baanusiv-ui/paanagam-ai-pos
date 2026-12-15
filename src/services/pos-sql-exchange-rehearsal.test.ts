@@ -57,6 +57,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   for(const name of migrationNames)await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/'+name,import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215084000_candidate_cashier.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
   await seed('posInventory',branchId,t.manifest);
   for(const [path,rows] of Object.entries(t.data))for(const row of rows)await seed(path,row.id,row);
@@ -108,6 +109,13 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await expect(run('receive',{...receiving,key:'another'})).rejects.toThrow();
   expect((await run('stock')).stock[0].quantity).toBe(120);
   expect((await run('stock')).orders).toHaveLength(0);
+  expect((await run('state')).menuDisplay).toEqual({version:0,hiddenProductIds:[]});
+  await expect(cashierCommand(posPool,{...owner,role:'CASHIER'},{op:'saveMenuDisplay',input:{expectedVersion:0,hiddenProductIds:[product.id]}})).rejects.toThrow();
+  await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:['missing']})).rejects.toThrow();
+  expect(await run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[product.id]})).toMatchObject({version:1,hiddenProductIds:[product.id]});
+  await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[]})).rejects.toThrow();
+  expect((await run('state')).products).toHaveLength(1);
+  expect(await run('saveMenuDisplay',{expectedVersion:1,hiddenProductIds:[]})).toMatchObject({version:2,hiddenProductIds:[]});
   const shiftId=(await run('open',{cash:0,petty:0})).id;
   const hold=await run('hold',{orderType:'DINE_IN',lines:input.lines},{shiftId});
   await run('retrieve',hold,{shiftId});

@@ -49,6 +49,16 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  page.on('response',r=>{if(!r.ok())console.log('HTTP',r.status())});
  const click=s=>page.locator(s).click();
  await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.getByRole('button',{name:'Menu Display',exact:true}).click();
+ await page.getByRole('dialog',{name:'Menu Display'}).getByRole('checkbox').uncheck();
+ await page.getByRole('button',{name:'Save display'}).click();
+ await page.getByRole('dialog',{name:'Menu Display'}).waitFor({state:'hidden'});
+ await page.reload();
+ await page.getByRole('button',{name:'Menu Display',exact:true}).click();
+ assert.equal(await page.getByRole('dialog',{name:'Menu Display'}).getByRole('checkbox').isChecked(),false);
+ await page.getByRole('dialog',{name:'Menu Display'}).getByRole('checkbox').check();
+ await page.getByRole('button',{name:'Save display'}).click();
+ await page.getByRole('dialog',{name:'Menu Display'}).waitFor({state:'hidden'});
  await page.locator('.xc-openshift input').first().fill('0');
  await click('.xc-openshift button');
  await click('.xc-tile');await click('.xc-dialog button[type=submit]');
