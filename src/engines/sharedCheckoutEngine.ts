@@ -22,7 +22,7 @@ export type CheckoutInput={txId:string;shiftId:string;orderType:'DINE_IN'|'TAKEA
 export type CheckoutPlan={sale:Sale;batches:PurchaseBatch[];movements:StockMovement[];journals:JournalEntry[];finishedLots:ValuedFinishedLot[]};
 const id=(s:unknown)=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
-export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;gstPolicy?:DormantGstPolicy;billNumber:string;day:string;now:string}):CheckoutPlan{
+export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput;actor:CheckoutActor;shift:Shift;products:Product[];recipes:Recipe[];ingredients:Ingredient[];batches:PurchaseBatch[];finishedStockPresent:boolean;finishedLots?:ValuedFinishedLot[];production?:ProductionBatch[];productionJournals?:JournalEntry[];suppliers?:Supplier[];adjustmentReview?:SharedAdjustmentReview;gstPolicy?:DormantGstPolicy;billNumber:string;day:string;now:string}):CheckoutPlan{
  const {input,actor,shift,recipes,ingredients,batches,day,now}=p;
  const receiptContact=validateCheckoutReceiptContact(input.receiptContact);
  const gstRevision=p.gstPolicy?.revision;
@@ -58,6 +58,10 @@ export function planSharedCheckout(p:{input:CheckoutInput;actor:CheckoutActor;sh
  const items=original.items.map((item,i)=>{
   const product=lines[i].product;
   const adjusted={...item,taxPaise:adj?.lines[i].taxPaise??item.taxPaise,lineTotalPaise:adj?.lines[i].totalPaise??item.lineTotalPaise};
+  if(p.openingPolicy&&product.inventoryTracking==='BILLING_ONLY'){
+   if(!gstRevision||product.productType==='RESALE'||!Number.isSafeInteger(product.pricePaise)||product.pricePaise<=0||item.unitPricePaise<=0)throw Error('Invalid billing-only price or policy');
+   return {...adjusted,inventoryTracking:'BILLING_ONLY' as const,fifoCostPaise:0,costed:false};
+  }
   if(product.productType==='RESALE'){
    const ing=ingredients.find(x=>x.id===product.resaleIngredientId&&x.active!==false&&x.defaultClassification==='PURCHASED_FINISHED');
    const supplier=p.suppliers?.find(s=>s.id===product.resaleSupplierId&&s.active!==false);

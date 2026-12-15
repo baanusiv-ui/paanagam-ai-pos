@@ -62,6 +62,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/receipt-delivery.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/opening-catalog.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
   await seed('posInventory',branchId,t.manifest);
   for(const [path,rows] of Object.entries(t.data))for(const row of rows)await seed(path,row.id,row);
@@ -193,4 +194,26 @@ it('explicit settled full refund and daily exchange share one reconciled ledger 
  const args=t.getStored()!;expect(args[5]).toBe(1);expect(args[9]).toBe(1890);expect(args[10]).toBe(0);expect(args[11]).toBe(0);expect(args[12]).toBe(0);
  expect(JSON.parse(String(args[13]))).toEqual([{productId:'p',grossUnitsSold:2}]);expect(JSON.parse(String(args[16]))).toMatchObject([{hour:5,bills:1,netCollectionsPaise:1890},{hour:6,refundEvents:1,netCollectionsPaise:-1890}]);
  expect(JSON.stringify(args)).not.toMatch(/synthetic-cash|synthetic-upi|synthetic-refund/);
+});
+
+it('charges mixed carts exactly, costs only FIFO and refunds billing-only without stock',async()=>{
+ const lemon:Product={...product,id:'hot_lemon',name:'Lemon',recipeId:'',inventoryTracking:'BILLING_ONLY'};
+ const gstPolicy={mode:'DORMANT' as const,registration:'UNREGISTERED' as const,reviewReference:'fixture',revision:'fixture',validThrough:'2099-01-01'};
+ const order={...input,discountPercent:0,lines:[{productId:product.id,qty:1,modifierIds:[]},{productId:lemon.id,qty:1,modifierIds:[]}],payments:[{method:'CASH' as const,amountPaise:2000}]};
+ const products=[product,lemon];
+ const args={openingPolicy:true,input:{...order,expectedQuoteFingerprint:checkoutQuoteFingerprint(order,products,gstPolicy.revision)},actor,shift,products,recipes:[recipe],ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'PNG-1',day,now,gstPolicy};
+ const plan=planSharedCheckout(args);
+ expect(plan.sale.totalPaise).toBe(2000);
+ expect(plan.sale.cogsPaise).toBe(20);
+ expect(plan.movements).toHaveLength(1);
+ expect(plan.batches[0].remainingQty).toBe(90);
+ expect(()=>planSharedCheckout({...args,batches:[]})).toThrow();
+ expect(()=>planSharedCheckout({...args,openingPolicy:false})).toThrow();
+ expect(()=>planSharedCheckout({...args,input:{...args.input,payments:[]}})).toThrow();
+ const {planSharedPartialRefund}=await import('../engines/sharedPartialRefund');
+ const refund=planSharedPartialRefund('refund',plan.sale,plan.journals,{uid:'owner',name:'Owner',role:'OWNER',branchId},{lines:[{index:1,qty:1}],settlements:[{method:'CASH',amountPaise:1000,reference:'fixture'}],reason:'fixture',disposition:'DISCARDED_NO_RESTOCK'},now);
+ expect(refund.record.cogsPaise).toBe(0);
+ expect(refund.journals.some(j=>j.id.startsWith('je_partial_wst'))).toBe(false);
+ const only={...order,lines:order.lines.slice(1),payments:[{method:'CASH' as const,amountPaise:1000}]};
+ expect(planSharedCheckout({...args,recipes:[],ingredients:[],batches:[],input:{...only,expectedQuoteFingerprint:checkoutQuoteFingerprint(only,products,gstPolicy.revision)}}).movements).toEqual([]);
 });

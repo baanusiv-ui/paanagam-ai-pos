@@ -111,6 +111,7 @@ export interface ModifierBomRule {
 }
 
 export interface Product {
+  inventoryTracking?: 'FIFO'|'BILLING_ONLY';
   id: string;
   productType?: 'RECIPE' | 'RESALE';
   resaleIngredientId?: string;

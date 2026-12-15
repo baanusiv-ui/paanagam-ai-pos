@@ -126,6 +126,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
     return true;
    }catch{return false;}
   },
+  manageCatalogue:async(op,input)=>{const result=await command(op,input);if(op==='editCatalogue')await reload();return result;},
   stock:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),

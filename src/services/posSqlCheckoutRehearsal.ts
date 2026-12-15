@@ -1,3 +1,4 @@
+import {openingProducts} from './openingBook';
 // Exact checkout/reconciliation business logic derived from posSharedCheckoutRepository.
 // The original production and Firebase rehearsal routes are unchanged.
 import {createHash} from 'node:crypto';
@@ -85,7 +86,8 @@ export class PosSqlCheckoutRehearsal{
    const gstPolicy=await this.readGstPolicy(tx,a.branchId,day);
    if(this.db.opening && !gstPolicy)throw Error('Current unregistered GST policy required');
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
-   const plan=planSharedCheckout({actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
+   const book=this.db.opening?(await tx.get(root.collection('settings').doc('opening_catalog'))).data():undefined;
+   const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:openingProducts(products.docs.map(d=>({...d.data(),id:d.id} as Product)),book),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
    if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');

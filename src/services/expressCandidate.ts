@@ -1,3 +1,4 @@
+import {openingProducts,updateBook} from './openingBook';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { randomUUID } from 'node:crypto';
@@ -48,16 +49,27 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   };
   const branch=(await tx.get(db.collection('branches').doc(branchId))).data();
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
+  const bookRef=nested('settings').doc('opening_catalog');
+  const book=(await tx.get(bookRef)).data();
+  if(op==='catalogue'||op==='editCatalogue'){
+   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   const master=await all(db.collection('products'));
+   if(op==='catalogue')return {book,ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
+    staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
+   const next=updateBook(access,book,input,master,new Date().toISOString());
+   tx.set(bookRef,next);
+   return {version:next.version};
+  }
   // Diagnostic only; never authorizes a sale or imports an opening document.
   if(op==='openingReadiness'){
    const ownerReady=user?.active===true&&user.role===actor.role&&user.branchId===branchId&&user.uid===actor.uid;
    let gstReady=false;
    try{gstReady=!!resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(new Date().toISOString()));}catch{/* missing, invalid or expired */}
    const baseline=(await tx.get(root)).data();
-   const products=await all(db.collection('products'));
+   const products=openingProducts(await all(db.collection('products')),book);
    const recipes=await all(db.collection('bomRecipes'));
    const sellable=products.filter(p=>p.available===true&&p.productType!=='RESALE');
-   const linked=sellable.filter(p=>recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
+   const linked=sellable.filter(p=>p.inventoryTracking==='BILLING_ONLY'||recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
    return {checks:{ownerMirror:ownerReady,outlet:branch?.active===true,gstEvidence:gstReady,
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
@@ -68,7 +80,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
-   const next=changeMenuDisplay(previous,input,await all(db.collection('products')),actor.uid,new Date().toISOString());
+   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book),actor.uid,new Date().toISOString());
    tx.set(ref,next);
    return next;
   }
@@ -86,7 +98,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   if(op==='state'){
    const policy=resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(now));
    if(!policy)throw Error('GST configuration unavailable');
-   const products=await all(db.collection('products'));
+   const products=openingProducts(await all(db.collection('products')),book);
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
    const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
    return {sessionUser:actor,products,menuDisplay,activeShift:active,heldBills:held,sales,revision:policy.revision,

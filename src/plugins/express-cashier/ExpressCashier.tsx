@@ -1,3 +1,4 @@
+import {OpeningCatalogue} from './OpeningCatalogue';
 import {Receiving} from './Receiving';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import {displayedProducts} from '../../services/menuDisplay';
@@ -40,6 +41,7 @@ export const ExpressCashier: React.FC = () => {
   const [picked, setPicked] = useState<Product | null>(null);
   const [retrieving, setRetrieving] = useState(false);
   const [stockOpen,showStock]=useState(false);
+  const [catalogue,manage]=useState(false);
   const [menuSettings,showMenuSettings]=useState(false);
   const [historyOpen,history]=useState(false);
   const [closing, setClosing] = useState(false);
@@ -189,6 +191,7 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>manage(true)}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
         {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>showMenuSettings(true)}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
         {os.stock&&<button type="button" disabled={busy} onClick={()=>showStock(true)}>{language==='ta'?'சரக்கு':'Stock'}</button>}
         {shiftOpen&&os.recordRefund&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
@@ -276,6 +279,7 @@ export const ExpressCashier: React.FC = () => {
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
+      {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)}/>}
       {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
       {historyOpen&&<BillHistory close={()=>history(false)}/>}

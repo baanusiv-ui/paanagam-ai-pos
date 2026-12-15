@@ -80,3 +80,9 @@ The isolated register exposes Menu Display to the verified OWNER only, even befo
 Delivery tracking requires POS_META_APP_SECRET and POS_META_VERIFY_TOKEN on the server. The dedicated callback at /api/webhooks/whatsapp checks the raw-body signature, WABA and phone ID. It appends deduplicated status events linked to accepted provider IDs. No incoming customer text or recipient number is stored. Reconcile unconfirmed claims separately.
 
 POS_PUBLIC_MENU_ENABLED=1 permits the read-only /api/v1/public-menu contract for explicitly public, available products. Website publication is independent of cashier display preferences. Leave this off until catalogue publication is approved. The candidate never falls back to demonstration products.
+
+### Opening catalogue
+
+An authenticated outlet owner with MFA can use Manage to import the exact approved HOT_BEVERAGES JSON once. Keep this private file outside the public repository. Its SHA-256 identifies the authorized sheet extract. The settings document is posInventory/branch_valayapatty/settings with ID opening_catalog. Product IDs and prices come from the server. A stale revision, duplicate import or conflicting master fails closed. Prices are entered in INR for Regular only. The other portions remain reference data.
+
+Billing-only items retain payment, GST, sale and refund validation and skip FIFO allocation. A policy change invalidates an outstanding quote. FIFO requires a separately verified operational BOM. The reference recipes preserve original source rows including duplicate water entries and the sugar range. Do not convert utensils or infer yields. GST and zero opening intent in this file do not replace independent reconciliation or dated GST review. Ingredients and staff are read-only lists. Use Stock to receive independently approved purchases.
