@@ -3,7 +3,7 @@ import React,{useState,useEffect} from 'react';
 import type {Book} from '../../services/openingBook';
 import {Dialog} from './dialogs';
 
-type Summary={hasBaseline:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
+type Summary={hasBaseline:boolean;preparedAvailable?:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
 export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}){
  const [data,set]=useState<Summary>();
@@ -29,7 +29,8 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
   <p role="status">{message}</p>
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
-   <p>Import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
+   {data.preparedAvailable&&<><p>Owner-confirmed regular prices and approved BOM links are prepared. Import once using your verified owner session. No stock or balances are posted.</p><button disabled={busy} onClick={()=>save({importPrepared:true})}>Import confirmed catalogue and BOMs</button></>}
+   <p>Alternatively, import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
    <input aria-label="Opening JSON" type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];file('');if(f&&f.size<50000)file(await f.text());}}/>
    <button disabled={!source||busy} onClick={()=>save({source})}>Import 10 recipes</button>
   </section>}
