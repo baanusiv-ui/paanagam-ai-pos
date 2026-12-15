@@ -1,0 +1,59 @@
+// SQL-backed checkout rehearsal; deliberately unavailable outside tests.
+// Every query is scoped to the same organization and outlet. No runtime grant.
+type Row={body:any;document_id?:string};
+type Client={query(sql:string,args?:unknown[]):Promise<{rows:Row[]}>;release(destroy?:boolean):void};
+type Pool={connect():Promise<Client>};
+export type CheckoutScope={organizationId:string;outletId:string;userId:string;role:string;ok:true};
+type Doc={kind:'doc';collectionPath:string;id:string;collection:(name:string)=>Collection};
+type Collection={kind:'collection';path:string;max:number;doc:(id:string)=>Doc;limit:(n:number)=>Collection};
+type DocSnap={id:string;exists:boolean;data:()=>any};
+type QuerySnap={docs:DocSnap[];size:number;empty:boolean};
+type Tx={get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
+const roots=new Set(['users','branches','posInventory','ingredients','bomRecipes','products','shifts','productionBatches','posProcurement']);
+const nested=new Set(['checkoutCommands','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings']);
+const safe=(v:unknown,max=128):v is string=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
+function assertLocal(){if(process.env.NODE_ENV!=='test'||process.env.POS_SQL_CHECKOUT_REHEARSAL!=='1')throw Error('SQL checkout is restricted to isolated synthetic tests.');}
+function encode(data:object){
+ return JSON.stringify(data,(_key,value)=>{
+  if(typeof value==='number'&&(!Number.isFinite(value)||(Number.isInteger(value)&&!Number.isSafeInteger(value))))throw Error('Unsafe SQL checkout numeric value.');
+  return value;
+ });
+}
+export function createPosSqlCheckoutStore(pool:Pool,scope:CheckoutScope){
+ assertLocal();
+ if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
+ const scopeArgs=[scope.organizationId,scope.outletId];
+ function collection(path:string,max=501):Collection{
+  const parts=path.split('/');
+  if(!((parts.length===1&&roots.has(parts[0]))||(parts.length===3&&parts[0]==='posInventory'&&parts[1]===scope.outletId&&nested.has(parts[2]))))throw Error('Unsupported checkout collection.');
+  return {kind:'collection',path,max,limit(n){if(!Number.isSafeInteger(n)||n<1||n>1001)throw Error('Unsupported checkout limit.');return collection(path,n);},
+   doc(id){if(!safe(id,256)||(['branches','posInventory','posProcurement'].includes(path)&&id!==scope.outletId))throw Error('Invalid checkout document scope.');return {kind:'doc',collectionPath:path,id,collection(name){return collection(path+'/'+id+'/'+name);}};}};
+ }
+ const snapshot=(id:string,row?:Row):DocSnap=>({id,exists:!!row,data:()=>row?.body});
+ async function runTransaction<T>(fn:(tx:Tx)=>Promise<T>):Promise<T>{
+  assertLocal();const c=await pool.connect();let poisoned=false;
+  try{
+   await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+   const pending:{sql:string;args:unknown[]}[]=[];
+   const get=async(ref:Doc|Collection):Promise<DocSnap|QuerySnap>=>{
+    if(ref.kind==='doc'){
+     const validated=collection(ref.collectionPath).doc(ref.id);
+     const r=await c.query('select body from pos.checkout_candidate_documents where organization_id=$1 and outlet_id=$2 and collection_path=$3 and document_id=$4',[...scopeArgs,validated.collectionPath,validated.id]);
+     return snapshot(ref.id,r.rows[0]);
+    }
+    const validated=collection(ref.path).limit(ref.max);
+    const r=await c.query('select document_id,body from pos.checkout_candidate_documents where organization_id=$1 and outlet_id=$2 and collection_path=$3 order by document_id limit $4',[...scopeArgs,validated.path,validated.max]);
+    const docs=r.rows.map(row=>snapshot(row.document_id!,row));return {docs,size:docs.length,empty:docs.length===0};
+   };
+   const stage=(ref:Doc,data:object,replace:boolean)=>{
+    const v=collection(ref.collectionPath).doc(ref.id);
+    const sql='insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)'+(replace?' on conflict (organization_id,outlet_id,collection_path,document_id) do update set body=excluded.body,updated_at=now()':'');
+    pending.push({sql,args:[...scopeArgs,v.collectionPath,v.id,encode(data)]});
+   };
+   const tx:Tx={get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
+   const value=await fn(tx);for(const p of pending)await c.query(p.sql,p.args);
+   await c.query('COMMIT');return value;
+  }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
+ }
+ return {collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
+}
