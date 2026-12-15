@@ -25,3 +25,17 @@ test('separate activation binds scope and verified email',async()=>{
  const t=setup();const r=await t.service.activate({...req,invitationId:newUid});assert.equal(r.state,'activated');
  assert.match(t.calls[0].sql,/email_confirmed_at is not null/);assert.match(t.calls[0].sql,/m.status='pending'/);assert.deepEqual(t.calls[0].args,[newUid,req.organizationId,req.outletId,uid]);assert.equal(t.emails(),0);
 });
+
+test('revoke is audited, scoped, same-role and atomic without affecting Auth or PBOS',async()=>{
+ const t=setup();const r=await t.service.revoke({...req,invitationId:newUid});
+ assert.equal(r.state,'revoked');assert.equal(t.emails(),0);assert.equal(t.calls.length,1);
+ assert.deepEqual(t.calls[0].args,[newUid,req.organizationId,req.outletId,uid]);
+ assert.match(t.calls[0].sql,/for update of i/);
+ assert.match(t.calls[0].sql,/i.invited_user_id<>\$4/);
+ assert.match(t.calls[0].sql,/m.role=t.role/);
+ assert.match(t.calls[0].sql,/revoked_by=\$4/);
+ assert.match(t.calls[0].sql,/m.status in \('pending','active'\)/);
+ assert.ok(!t.calls[0].sql.includes('pbos.')&&!t.calls[0].sql.includes('auth.users'));
+ const d=setup({aal:'aal1'});assert.equal((await d.service.revoke({...req,invitationId:newUid})).status,403);assert.equal(d.calls.length,0);
+ const c=setup({duplicate:true});assert.equal((await c.service.revoke({...req,invitationId:newUid})).status,409);
+});
