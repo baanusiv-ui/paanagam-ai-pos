@@ -21,7 +21,7 @@ export async function createCandidateRuntime(env=process.env){
  const uri=env.POS_SUPABASE_DATABASE_URL;
  if(!uri||!env.SUPABASE_DATABASE_CA)throw Error('Dedicated database URL and verified TLS CA required');
  const target=new globalThis.URL(uri);
- if(!['postgres:','postgresql:'].includes(target.protocol)||!target.hostname.endsWith('.supabase.co')||!target.username||target.search)throw Error('Invalid direct database target');
+ if(!['postgres:','postgresql:'].includes(target.protocol)||target.hostname!=='db.dmazzhiyljwxwthkzsuv.supabase.co'||!target.username||target.search)throw Error('Invalid direct database target');
  const pool=new pg.Pool({connectionString:uri,ssl:{ca:env.SUPABASE_DATABASE_CA,rejectUnauthorized:true},max:3,connectionTimeoutMillis:5000,statement_timeout:10000});
  try{
   const check=await pool.query("select current_user as role,rolsuper,rolbypassrls,has_schema_privilege(current_user,'pos','USAGE') as own_scope,has_schema_privilege(current_user,'pbos','USAGE') as other_scope,has_function_privilege(current_user,'pos.resolve_active_membership(uuid,uuid,text,text,text)','EXECUTE') as resolver from pg_roles where rolname=current_user");
