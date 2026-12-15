@@ -363,7 +363,7 @@ export default function App() {
   }
 
   if (usesExpressCashier(sessionUser.role, sharedRehearsal)) {
-    return <ExpressCashier />;
+    return <ExpressCashier key={`${sessionUser.uid}:${sessionUser.role}:${sessionUser.branchId}:${selectedBranchId}`} />;
   }
 
   const copy = UI_COPY[language];
