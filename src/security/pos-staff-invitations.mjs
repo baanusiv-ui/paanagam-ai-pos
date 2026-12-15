@@ -51,6 +51,16 @@ export function createPosStaffInvitationService({authorize,query,inviteUserByEma
    const r=await query("with target as (select i.invitation_id,i.invited_user_id,i.role,i.organization_id,i.outlet_id from pos.staff_invitations i join auth.users u on u.id=i.invited_user_id and lower(u.email)=i.email where i.invitation_id=$1 and i.organization_id=$2 and i.outlet_id=$3 and i.state='invited' and u.email_confirmed_at is not null and u.deleted_at is null and u.is_anonymous=false and (u.banned_until is null or u.banned_until<=now()) for update of i), m as (update pos.auth_memberships m set status='active',approval_ref='pos-invite:'||$1::text,approved_at=now() from target t where m.user_id=t.invited_user_id and m.organization_id=t.organization_id and m.outlet_id=t.outlet_id and m.role=t.role and m.status='pending' returning m.user_id) update pos.staff_invitations set state='activated',approved_by=$4,approved_at=now(),updated_at=now() where invitation_id=$1 and exists(select 1 from m) returning invitation_id",[request.invitationId,a.organizationId,a.outletId,a.userId]);
    return r.rows?.length===1?{ok:true,status:200,state:'activated'}:conflict();
   }catch{return unavailable();}
+ },
+ async revoke(request){
+  try{
+   const a=await actor(request);if(!a)return denied();
+   if(typeof request.invitationId!=='string'||!uuid.test(request.invitationId))return invalid();
+   // Lock the same invitation row as activation. Revocation is atomic, scoped and terminal.
+   // Never revoke an owner, a changed-role membership, the acting user or PBOS access.
+   const r=await query("with target as (select i.invitation_id,i.invited_user_id,i.role,i.organization_id,i.outlet_id from pos.staff_invitations i where i.invitation_id=$1 and i.organization_id=$2 and i.outlet_id=$3 and i.state in ('invited','activated') and i.invited_user_id<>$4 and i.role not in ('OWNER','SUPER_ADMIN','ADMIN','FRANCHISE_OWNER') for update of i), m as (update pos.auth_memberships m set status='revoked' from target t where m.user_id=t.invited_user_id and m.organization_id=t.organization_id and m.outlet_id=t.outlet_id and m.role=t.role and m.status in ('pending','active') returning m.user_id) update pos.staff_invitations set state='revoked',revoked_by=$4,revoked_at=now(),updated_at=now() where invitation_id=$1 and exists(select 1 from m) returning invitation_id",[request.invitationId,a.organizationId,a.outletId,a.userId]);
+   return r.rows?.length===1?{ok:true,status:200,state:'revoked'}:conflict();
+  }catch{return unavailable();}
  }
  });
 }
