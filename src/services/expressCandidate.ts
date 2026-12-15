@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
-import {registerGst,zeroOpening} from './zeroOpening';
+import {registerGst,ownerMfaZeroOpening} from './zeroOpening';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
 import type { Sale, Shift } from '../types/domain';
@@ -67,7 +67,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     const existing=registerGst(stored,undefined,day);
     if(!existing||existing.validThrough!==input.validThrough||existing.reviewReference!==input.reviewReference)throw Error('Existing GST evidence must match');
    }
-   const result=zeroOpening(actor.uid,await all(db.collection('ingredients')),input,day,op==='approveZero'?input:undefined);
+   const result=ownerMfaZeroOpening(access,await all(db.collection('ingredients')),input,day,op==='approveZero'?input.payload:undefined);
    if(op==='approveZero'){
     if(!result.manifest||input.payload!==result.payload)throw Error('Opening approval changed');
     tx.create(root,result.manifest);
