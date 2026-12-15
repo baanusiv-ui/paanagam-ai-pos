@@ -34,7 +34,7 @@ function setup(){
 describe('SQL checkout to exchange rehearsal',()=>{
  it('reconciles source and publishes immutable aggregate once',async()=>{
   const t=setup();expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:1,state:'published'});
-  const stored=t.getStored()!;expect(stored.slice(0,5)).toEqual(['paanagam',branchId,day,1,1]);expect(stored[8]).toBe(1890);
+  const stored=t.getStored()!;expect(stored.slice(0,5)).toEqual(['paanagam',branchId,day,1,1]);expect(stored[8]).toBe(1890);expect(JSON.parse(String(stored[16]))).toEqual([{hour:5,bills:1,refundEvents:0,grossCollectedPaise:1890,refundPaise:0,netCollectionsPaise:1890}]);
   expect(JSON.stringify(stored)).not.toMatch(/synthetic-private-phone|synthetic-staff|synthetic-supplier|synthetic-sale/);
   expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:1,state:'already_published'});
   expect(t.query.mock.calls.filter(([sql])=>sql.startsWith('insert into pos_pbos_exchange'))).toHaveLength(1);
@@ -47,7 +47,7 @@ describe('SQL checkout to exchange rehearsal',()=>{
 
 it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data through PostgreSQL policies and immutable exchange',async()=>{
  const t=setup(),pool=createExchangeCiPool();
- const migrationNames=["20261215004425_create_private_pos_and_pbos_schemas.sql","20261215014939_pos_checkout_candidate_document_store.sql","20261215015349_fix_pos_candidate_document_id_constraint.sql","20261215020039_owner_approved_fresh_start_opening_scopes.sql","20261215021919_isolated_disabled_pos_pbos_runtime_roles.sql","20261215023247_restricted_pos_pbos_candidate_exchange.sql"];
+ const migrationNames=["20261215004425_create_private_pos_and_pbos_schemas.sql","20261215014939_pos_checkout_candidate_document_store.sql","20261215015349_fix_pos_candidate_document_id_constraint.sql","20261215020039_owner_approved_fresh_start_opening_scopes.sql","20261215021919_isolated_disabled_pos_pbos_runtime_roles.sql","20261215023247_restricted_pos_pbos_candidate_exchange.sql","20261215031050_candidate_hourly_sales_reconciliation.sql"];
  try{
   const db=await pool.query('select current_database() as name');
   expect(db.rows[0].name).toBe('paanagam_exchange_ci');
@@ -70,7 +70,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
    await pbos.query('set role paanagam_pbos_runtime');
    const r=await pbos.query('select * from pos_pbos_exchange.candidate_snapshots');
    expect(r.rows).toHaveLength(1);
-   expect(r.rows[0]).toMatchObject({revision:1,bills:1,net_revenue_paise:'1800',gross_collected_paise:'1890',authoritative:false,product_demand:[{productId:'p',grossUnitsSold:2}],raw_inventory:[{ingredientId:'i',unit:'ml',eligibleQuantity:80}]});
+   expect(r.rows[0]).toMatchObject({revision:1,bills:1,net_revenue_paise:'1800',gross_collected_paise:'1890',authoritative:false,product_demand:[{productId:'p',grossUnitsSold:2}],raw_inventory:[{ingredientId:'i',unit:'ml',eligibleQuantity:80}],hourly_sales:[{hour:5,bills:1,refundEvents:0,grossCollectedPaise:1890,refundPaise:0,netCollectionsPaise:1890}]});
    expect(JSON.stringify(r.rows)).not.toMatch(/synthetic-private-phone|synthetic-staff|synthetic-supplier|synthetic-sale/);
    await expect(pbos.query('select * from pos.checkout_candidate_documents')).rejects.toMatchObject({code:'42501'});
    await expect(pbos.query('delete from pos_pbos_exchange.candidate_snapshots')).rejects.toMatchObject({code:'42501'});
@@ -94,6 +94,6 @@ it('explicit settled full refund and daily exchange share one reconciled ledger 
  t.data[root+'/sales']=[refund.sale as any];t.data[root+'/refundRecords']=[refund.record as any];t.data[root+'/journals']=[...originalJournals,...refund.journals] as any;
  expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:2,state:'published'});
  const args=t.getStored()!;expect(args[5]).toBe(1);expect(args[9]).toBe(1890);expect(args[10]).toBe(0);expect(args[11]).toBe(0);expect(args[12]).toBe(0);
- expect(JSON.parse(String(args[13]))).toEqual([{productId:'p',grossUnitsSold:2}]);
+ expect(JSON.parse(String(args[13]))).toEqual([{productId:'p',grossUnitsSold:2}]);expect(JSON.parse(String(args[16]))).toMatchObject([{hour:5,bills:1,netCollectionsPaise:1890},{hour:6,refundEvents:1,netCollectionsPaise:-1890}]);
  expect(JSON.stringify(args)).not.toMatch(/synthetic-cash|synthetic-upi|synthetic-refund/);
 });

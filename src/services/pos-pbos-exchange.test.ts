@@ -22,3 +22,13 @@ describe('restricted POS candidate exchange',()=>{
   vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','0');await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,2)).rejects.toThrow('isolated');
  });
 });
+
+it('rejects unreconciled and unexpected hourly fields before SQL write',async()=>{
+ enable();const q=vi.fn(async(_sql:string,_args:unknown[])=>({rows:[{revision:1}]}));
+ const hours=[{hour:5,bills:1,refundEvents:0,grossCollectedPaise:1890,refundPaise:0,netCollectionsPaise:1890}];
+ await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,1,[{...hours[0],phone:'synthetic'}])).rejects.toThrow();
+ await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,1,[{...hours[0],grossCollectedPaise:1889}])).rejects.toThrow();
+ expect(q).not.toHaveBeenCalled();
+ await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,1,hours)).resolves.toMatchObject({state:'published'});
+ expect(JSON.parse(String(q.mock.calls[0][1][16]))).toEqual(hours);
+});
