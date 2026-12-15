@@ -43,3 +43,6 @@ jobs:
 
       - name: POS to PBOS restricted exchange contract
         run: npx --no-install vitest run src/services/pos-pbos-exchange.test.ts
+
+      - name: SQL ledger to PBOS aggregate rehearsal
+        run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts
