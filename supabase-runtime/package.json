@@ -1,0 +1,10 @@
+{
+  "name": "paanagam-supabase-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "pg": "8.23.1"
+  }
+}
