@@ -11,6 +11,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const [state,set]=useState<RegisterState>();
  const [language,setLanguage]=useState<Language>('en');
  const [error,notify]=useState('');
+ const [review,allowReview]=useState(false);
  const [pending,queue]=useState(false);
  const [confirmed,showReceipt]=useState('');
  const [online,network]=useState(navigator.onLine);
@@ -45,6 +46,15 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const branch=state.sessionUser.branchId;
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
+ async function release(){
+  try{
+   const raw=localStorage.getItem(key);
+   if(!raw)return;
+   const result=await command('reconcile',JSON.parse(raw));
+   if(result.status!=='UNACKNOWLEDGED'||raw!==localStorage.getItem(key))throw Error();
+   localStorage.removeItem(key);queue(false);allowReview(false);await reload();
+  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}
+ }
  async function recover(){
   try{
    const order=JSON.parse(localStorage.getItem(key)||'null');
@@ -55,11 +65,12 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    localStorage.removeItem(key);queue(false);
    showReceipt(result.sale.billNumber);
    await reload();
-  }catch{notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
+  }catch{allowReview(true);notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
  }
  if(pending)return <main className="auth"><h1>Cash payment pending</h1>
  <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
  <button disabled={!online} onClick={recover}>Reconcile original order</button><button onClick={logout}>Sign out</button>
+ {review&&<button disabled={!online} onClick={release}>Check for an existing bill and return unpaid order to cart</button>}
  <p role="alert">{error}</p></main>;
  if(confirmed)return <main className="auth"><h1>Bill confirmed</h1><p>{confirmed}</p><button onClick={()=>showReceipt('')}>Next order</button></main>;
  async function post(op:string,input:unknown){

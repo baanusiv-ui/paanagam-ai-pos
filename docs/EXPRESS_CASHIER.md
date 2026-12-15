@@ -1,4 +1,30 @@
-# Express Cashier plugin
+# Express Cashier in the isolated Supabase candidate
+
+The candidate adapts the screens from PR 26 at 923da1ca5f74e54599c23b8917acb905b277db19.
+Only the approved AAL2 owner can use this register. The earlier plugin instructions below
+describe the source PR. Its Firebase context, main application shell and build flags do
+not activate the SQL register.
+
+Use render.candidate.yaml on a separate origin with the pinned migration branch.
+Run node --import tsx supabase-runtime/launch.mjs. Both PAANAGAM_SUPABASE_CANDIDATE
+and POS_EXPRESS_CANDIDATE must be 1. Disable POS_EXPRESS_CANDIDATE to roll back to
+the sign-in candidate. POS_PBOS_EXCHANGE_REHEARSAL enables candidate publication only.
+The in-process scheduler checks every minute, once per 15-minute slot while awake.
+A sleeping free service cannot guarantee a publication interval.
+
+Provision only approved candidate master documents through the trusted import process.
+The owner mirror, active branch, current dormant GST evidence, verified inventory digest,
+products, approved recipes and lots must match the SQL checkout contract. Never load
+the CI catalogue into the hosted project. Receipt consent creates a POS-only queue record.
+Delivery and payment-provider confirmation remain disabled during acceptance.
+
+Cash recovery stores one pending order without phone data per browser, owner and branch.
+Reconnect and reconcile it before collecting more money. Electronic payments and phone
+receipts require connectivity. Offline cold start is not supported. Modifiers with stock
+impact remain blocked by the checkout engine. Keep the source and all sales data when
+disabling the candidate.
+
+## Original plugin notes
 
 Landscape-only, 4 × 6 touch billing screen for the `CASHIER` role. Code: `src/plugins/express-cashier/`. Screenshots: `docs/express-cashier/`.
 

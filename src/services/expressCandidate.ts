@@ -16,6 +16,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
+ if(op==='reconcile')return pos.reconcileCheckout(actor,input);
  if(op==='checkout'){
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
     !['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Array.isArray(input.lines)||input.lines.length>50||

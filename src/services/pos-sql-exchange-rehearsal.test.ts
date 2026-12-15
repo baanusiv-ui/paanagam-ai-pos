@@ -101,7 +101,14 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   const order:CheckoutInput={...input,txId:'tx_express',shiftId,discountPercent:0,payments:[{method:'CASH',amountPaise:2000}],receiptContact:{consent:true,phone:'+919000000000'}};
   order.expectedQuoteFingerprint=checkoutQuoteFingerprint(order,[product],'fixture');
   await expect(run('checkout',{...order,expectedQuoteFingerprint:'stale'})).rejects.toThrow();
-  const paid=await run('checkout',order);
+  expect(await run('reconcile',order)).toMatchObject({status:'UNACKNOWLEDGED'});
+  const attempts=await Promise.allSettled([run('checkout',order),run('checkout',order)]);
+  const committed=attempts.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  expect(committed.filter(r=>!r.deduplicated)).toHaveLength(1);
+  for(const result of attempts)if(result.status==='rejected')expect(['40001','23505']).toContain(result.reason.code);
+  const paid=committed[0];
+  expect(await run('reconcile',order)).toMatchObject({status:'ACKNOWLEDGED'});
+  await expect(run('checkout',{...order,orderType:'TAKEAWAY'})).rejects.toThrow();
   expect(paid.sale).toMatchObject({taxPaise:0,totalPaise:2000});
   expect((await run('checkout',order)).deduplicated).toBe(true);
   const docs=async(path:string)=>(await pool.query('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/'+path])).rows;
@@ -111,7 +118,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await docs('journals')).length).toBeGreaterThan(0);
   const refund={lines:[{index:0,qty:1}],settlements:[{method:'CASH',amountPaise:1000,reference:'fixture'}],reason:'fixture',disposition:'DISCARDED_NO_RESTOCK'};
   await run('refund',refund,{saleId:order.txId,key:'r1'});
-  await run('refund',refund,{saleId:order.txId,key:'r2'});
+  await run('fullRefund',refund,{saleId:order.txId,key:'r2'});
+  expect((await run('fullRefund',refund,{saleId:order.txId,key:'r2'})).deduplicated).toBe(true);
   expect((await docs('sales'))[0].body.paymentStatus).toBe('REFUNDED');
   await run('close',{billCount:1,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}},{shiftId});
   expect((await run('state')).activeShift).toBeUndefined();
