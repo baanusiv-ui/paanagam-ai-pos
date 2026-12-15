@@ -54,6 +54,11 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  page.on('response',r=>{if(!r.ok())console.log('HTTP',r.status())});
  const click=s=>page.locator(s).click();
  await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.getByRole('button',{name:'Manage',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Owner catalogue'});
+ await settings.getByRole('button',{name:'Opening',exact:true}).click();
+ await settings.getByText('Opening already recorded. No reset is permitted.').waitFor();
+ await settings.getByRole('button',{name:'Close',exact:true}).click();
  await page.getByRole('button',{name:'Menu Display',exact:true}).click();
  assert.equal(await page.locator('.xc-menu-preview span').count(),24);
  await page.getByLabel('Category',{exact:true}).selectOption({index:1});

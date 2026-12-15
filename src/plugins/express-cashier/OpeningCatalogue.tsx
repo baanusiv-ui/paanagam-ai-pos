@@ -1,8 +1,9 @@
+import {ZeroOpening} from './ZeroOpening';
 import React,{useState,useEffect} from 'react';
 import type {Book} from '../../services/openingBook';
 import {Dialog} from './dialogs';
 
-type Summary={book?:Book;ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
+type Summary={hasBaseline:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
 export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}){
  const [data,set]=useState<Summary>();
@@ -24,8 +25,9 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
  const book=data?.book;
  return <Dialog wide label="Owner catalogue">
   <div className="xc-actions"><h2>Owner catalogue</h2><button disabled={busy} onClick={close}>Close</button></div>
-  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{message}</p>
+  {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
    <p>Import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
    <input aria-label="Opening JSON" type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];file('');if(f&&f.size<50000)file(await f.text());}}/>
@@ -34,15 +36,24 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
   {book&&tab==='Products'&&<><p>Regular 90 ml · Leave price blank to disable. FIFO requires an independently approved BOM and stock.</p>
   {book.recipes.map(r=><form className="xc-book-row" key={r.id+book.version} onSubmit={e=>{
    e.preventDefault();const values=new FormData(e.currentTarget),amount=String(values.get('price')||'');
-   void save({id:r.id,expectedVersion:book.version,tracking:values.get('mode'),pricePaise:amount?Math.round(Number(amount)*100):null});
+   void save({id:r.id,expectedVersion:book.version,tracking:r.tracking,pricePaise:amount?Math.round(Number(amount)*100):null});
   }}>
    <strong>{r.name}</strong>
    <input name="price" aria-label={r.name+' INR'} type="number" min="0.01" step="0.01" placeholder="INR" defaultValue={r.pricePaise?r.pricePaise/100:''}/>
-   <select name="mode" aria-label={r.name+' tracking'} defaultValue={r.tracking}><option value="FIFO">FIFO</option><option value="BILLING_ONLY">Billing only</option></select>
+   <span>{r.tracking==='FIFO'?'FIFO':'Billing only'}</span>
    <button disabled={busy}>Save</button>
   </form>)}</>}
   {book&&tab==='Recipes'&&<><p>Source note · Sugar {book.sugarNote}. No automatic conversion or BOM approval.</p>
-  {book.recipes.map(r=><details key={r.id}><summary>{r.name} · {r.category}</summary>{r.lines.map(([name,size,amount],i)=><p key={i}>{size} · {name} · {amount}</p>)}</details>)}</>}
+  {book.recipes.map(r=>{
+   const bom=data?.links?.find(l=>l.id===r.id)?.bom;
+   const linked=!!bom&&r.bom?.hash===bom.hash;
+   return <details key={r.id}><summary>{r.name} · {r.category} · {r.tracking==='BILLING_ONLY'?'Billing only':linked?'Linked':'Pending BOM'}</summary>
+    {r.lines.map(([name,size,amount],i)=><p key={i}>{size} · {name} · {amount}</p>)}
+    {r.tracking==='FIFO'&&(bom?<button disabled={busy} onClick={()=>save({id:r.id,expectedVersion:book.version,action:linked?'unlink':'link',hash:bom.hash,tracking:r.tracking,pricePaise:r.pricePaise})}>
+     {linked?'Unlink':'Link approved BOM'} {bom.id} · v{bom.version}
+    </button>:<p>No unique approved BOM for this product. Billing is disabled.</p>)}
+   </details>;
+  })}</>}
   {tab==='Ingredients'&&<><p>Verified ingredient master</p>{data?.ingredients.map(i=><p key={i.id}>{i.name} · {i.unit}</p>)}</>}
   {tab==='Staff'&&<><p>Outlet roster · Invitation access remains restricted.</p>{data?.staff.map((u,i)=><p key={i}>{u.name} · {u.role} · {u.active?'Active':'Inactive'}</p>)}</>}
  </Dialog>;

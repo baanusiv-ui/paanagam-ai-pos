@@ -2,7 +2,7 @@ services:
   - type: web
     name: paanagam-pos-supabase-candidate
     runtime: node
-    branch: migration/supabase-foundation
+    branch: fix/pos-opening-readiness
     plan: free
     region: singapore
     autoDeployTrigger: off
@@ -27,4 +27,6 @@ services:
       - key: POS_SESSION_POOLER_HOST
         sync: false
       - key: POS_OWNER_BROKER_KEY_HEX
+        sync: false
+      - key: POS_OPENING_TRUST_JSON
         sync: false

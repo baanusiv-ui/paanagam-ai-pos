@@ -7,10 +7,12 @@ describe('opening catalogue access',()=>{
  it('denies cross-outlet, staff, unverified and stale policy changes',()=>{
   for(const bad of [{ok:false},{aal:'aal1'},{role:'CASHIER'},{outletId:'other'},{organizationId:'other'}])
    expect(()=>updateBook({...owner,...bad},existing,edit,[],'')).toThrow();
-  const result=updateBook(owner,existing,edit,[],'');
-  expect(()=>updateBook(owner,result,edit,[],'')).toThrow();
-  expect(openingProducts([],result).filter(p=>p.available)).toHaveLength(1);
-  expect(openingProducts([],existing).every(p=>!p.available)).toBe(true);
+  expect(()=>updateBook(owner,existing,edit,[],'')).toThrow('Invalid or stale change');
+  expect(()=>updateBook(owner,existing,{...edit,tracking:'FIFO',expectedVersion:2},[],'')).toThrow('Invalid or stale change');
+ });
+ it('rejects modified recipes even if the stored digest was copied',()=>{
+  expect(()=>openingProducts([],existing)).toThrow('Catalogue source');
+  expect(()=>updateBook(owner,existing,{...edit,tracking:'FIFO'},[],'')).toThrow('Catalogue source');
  });
  it('rejects duplicate imports and altered sources',()=>{
   expect(()=>updateBook(owner,existing,{source:'{}'},[],'')).toThrow('Already imported');
