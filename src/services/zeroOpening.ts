@@ -1,7 +1,7 @@
 import {createPublicKey,verify,createHmac,timingSafeEqual} from 'node:crypto';
 import {resolveDormantGstPolicy} from '../engines/checkoutGstPolicy';
 import type {Ingredient} from '../types/domain';
-import {approvedDigest} from './openingBook';
+import {approvedDigest,isApprovedOpeningDigest} from './openingBook';
 import {finishedInventoryDigest,reconcileInventoryBaseline} from './posInventoryBaseline';
 
 const outlet='branch_valayapatty';
@@ -21,11 +21,12 @@ function proof(payload:string,signatures:Approvals,keys:Trust){
   if(typeof sig!=='string'||!/^[A-Za-z0-9+/]{86}==$/.test(sig)||!verify(null,Buffer.from(payload),key,Buffer.from(sig,'base64')))throw Error('Invalid opening approval');
  }
 }
-function message(e:Evidence,digest:string,keys:Pick<Trust,'ownerId'|'reviewerId'>,day:string){
+function message(e:Evidence,digest:string,keys:Pick<Trust,'ownerId'|'reviewerId'>,day:string,source=approvedDigest){
+ if(!isApprovedOpeningDigest(source))throw Error('Unapproved opening source');
  if(typeof e.cutoff!=='string'||!Number.isFinite(Date.parse(e.cutoff))||new Date(e.cutoff).toISOString()!==e.cutoff)throw Error('Invalid cutoff');
  const gst=resolveDormantGstPolicy({mode:'DORMANT',registration:'UNREGISTERED',reviewReference:e.reviewReference,validThrough:e.validThrough,revision:'zero-'+digest.slice(0,48)},day)!;
  return JSON.stringify({purpose:'pos-zero-opening-v1',organization:'paanagam',outlet,owner:keys.ownerId,reviewer:keys.reviewerId,
-  cutoff:e.cutoff,legacyWritesFrozen:true,source:approvedDigest,digest,inventoryPaise:0,financialBalancePaise:0,gst});
+  cutoff:e.cutoff,legacyWritesFrozen:true,source,digest,inventoryPaise:0,financialBalancePaise:0,gst});
 }
 export function zeroOpening(owner:string,ingredients:Ingredient[],evidence:Evidence,day:string,signatures?:Approvals){
  const keys=trust();
@@ -50,20 +51,20 @@ function openingMac(payload:string){
  if(!secret||!/^[a-f0-9]{64}$/i.test(secret))throw Error('Opening proof key unavailable');
  return createHmac('sha256',Buffer.from(secret,'hex')).update('paanagam-pos-opening-proof-v1:').update(payload).digest('hex');
 }
-function soloMessage(owner:string,e:Evidence,digest:string,day:string){
- const base=JSON.parse(message(e,digest,{ownerId:owner,reviewerId:soloVerifier},day));
+function soloMessage(owner:string,e:Evidence,digest:string,day:string,source=approvedDigest){
+ const base=JSON.parse(message(e,digest,{ownerId:owner,reviewerId:soloVerifier},day,source));
  return JSON.stringify({...base,purpose:'pos-zero-opening-mfa-v1',approvalMode:soloMode});
 }
-export function ownerMfaZeroOpening(access:OwnerScope,ingredients:Ingredient[],evidence:Evidence,day:string,approvalPayload?:string){
+export function ownerMfaZeroOpening(access:OwnerScope,ingredients:Ingredient[],evidence:Evidence,day:string,approvalPayload?:string,source=approvedDigest){
  if(access.ok!==true||access.role!=='OWNER'||access.aal!=='aal2'||access.organizationId!=='paanagam'||
     access.outletId!==outlet||!/^[A-Za-z0-9_-]{1,128}$/.test(access.userId))throw Error('Verified outlet owner MFA required');
  const inventory=reconcileInventoryBaseline(outlet,ingredients,[]);
- const payload=soloMessage(access.userId,evidence,inventory.digest,day);
+ const payload=soloMessage(access.userId,evidence,inventory.digest,day,source);
  if(Date.parse(evidence.cutoff)>Date.now())throw Error('Future cutoff');
  if(approvalPayload===undefined)return {payload};
  if(approvalPayload!==payload)throw Error('Opening approval changed');
  const mac=openingMac(payload);
- return {payload,manifest:{branchId:outlet,state:'RECONCILED_READ_ONLY',sourceRevision:approvedDigest,legacyWritesFrozen:true,
+ return {payload,manifest:{branchId:outlet,state:'RECONCILED_READ_ONLY',sourceRevision:source,legacyWritesFrozen:true,
   preparedBy:access.userId,verifiedBy:soloVerifier,approvalMode:soloMode,...inventory,finishedDigest:finishedInventoryDigest([]),
   opening:{payload,approvalMode:soloMode,mac}}};
 }
@@ -76,8 +77,8 @@ export function registerGst(stored:unknown,manifest:any,day:string){
      typeof signed.payload!=='string'||typeof signed.mac!=='string'||!/^[a-f0-9]{64}$/.test(signed.mac)||
      !timingSafeEqual(Buffer.from(signed.mac,'hex'),Buffer.from(openingMac(signed.payload),'hex')))throw Error('Invalid owner MFA opening proof');
   const original=JSON.parse(signed.payload);
-  if(original.owner!==manifest.preparedBy||!/^[a-f0-9]{64}$/.test(original.digest)||
-     signed.payload!==soloMessage(original.owner,{...original.gst,cutoff:original.cutoff},original.digest,day))throw Error('Opening evidence mismatch');
+  if(original.owner!==manifest.preparedBy||original.source!==manifest.sourceRevision||!isApprovedOpeningDigest(original.source)||!/^[a-f0-9]{64}$/.test(original.digest)||
+     signed.payload!==soloMessage(original.owner,{...original.gst,cutoff:original.cutoff},original.digest,day,original.source))throw Error('Opening evidence mismatch');
   return resolveDormantGstPolicy(original.gst,day);
  }
  const keys=trust();
