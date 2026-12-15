@@ -10,7 +10,7 @@ import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine'
 import type {SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
-import {resolveDormantGstPolicy} from '../engines/checkoutGstPolicy';
+import {registerGst} from './zeroOpening';
 import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
 import {canExecuteProduction} from '../utils/rbac';
 import {planSharedProduction} from '../engines/sharedProductionEngine';
@@ -34,8 +34,8 @@ export class PosSqlCheckoutRehearsal{
  private gstSettings(branchId:string){
   return this.db.collection('posInventory').doc(branchId).collection('settings').doc('gst');
  }
- private async readGstPolicy(tx:SqlTx,branchId:string,day:string){
-  return resolveDormantGstPolicy((await tx.get(this.gstSettings(branchId))).data(),day);
+ private async readGstPolicy(tx:SqlTx,branchId:string,day:string,manifest:unknown){
+  return registerGst((await tx.get(this.gstSettings(branchId))).data(),this.db.opening?manifest:undefined,day);
  }
  async reconcileCheckout(a:CheckoutActor,input:CheckoutInput){
   this.db.assertActor(a);
@@ -83,11 +83,12 @@ export class PosSqlCheckoutRehearsal{
    const adjustmentRef=input.adjustmentApprovalId?root.collection('adjustmentReviews').doc(input.adjustmentApprovalId):null;
    const adjustmentReview=adjustmentRef?(await tx.get(adjustmentRef)).data() as SharedAdjustmentReview|undefined:undefined;
    if(adjustmentReview?.reviewer)await this.auth(tx,adjustmentReview.reviewer);
-   const gstPolicy=await this.readGstPolicy(tx,a.branchId,day);
+   const gstPolicy=await this.readGstPolicy(tx,a.branchId,day,m);
    if(this.db.opening && !gstPolicy)throw Error('Current unregistered GST policy required');
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
    const book=this.db.opening?(await tx.get(root.collection('settings').doc('opening_catalog'))).data():undefined;
-   const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:openingProducts(products.docs.map(d=>({...d.data(),id:d.id} as Product)),book),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
+   const approvedRecipes=recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe));
+   const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:openingProducts(products.docs.map(d=>({...d.data(),id:d.id} as Product)),book,approvedRecipes),recipes:approvedRecipes,finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
    if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');

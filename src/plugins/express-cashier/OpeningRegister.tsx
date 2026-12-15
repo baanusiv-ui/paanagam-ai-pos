@@ -1,3 +1,4 @@
+import {OpeningCatalogue} from './OpeningCatalogue';
 import React,{useEffect,useState} from 'react';
 import {RegisterContext,type RegisterState} from './candidateContext';
 import {ExpressCashier} from './ExpressCashier';
@@ -8,6 +9,7 @@ import type {Language} from '../../types/domain';
 
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
 export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
+ const [setup,configure]=useState(false);
  const [state,set]=useState<RegisterState>();
  const [language,setLanguage]=useState<Language>('en');
  const [error,notify]=useState('');
@@ -67,6 +69,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   void sync();
   return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
  },[online,state?.sessionUser.uid,state?.sessionUser.branchId]);
+ if(!state&&setup&&openingChecks?.ownerMirror&&openingChecks.outlet)return <div className="xc-root"><OpeningCatalogue command={command} close={()=>{configure(false);void reload();}}/></div>;
  if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p>
  {openingChecks&&<section aria-label="Opening setup checks">
  <h2>Opening setup checks</h2>
@@ -75,7 +78,8 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  <p>Current unregistered GST evidence: {openingChecks.gstEvidence?'Present':'Pending'}</p>
  <p>Inventory baseline marker: {openingChecks.inventoryBaselinePresent?'Present':'Pending'}</p>
  <p>Available products: {openingChecks.sellableProducts}</p>
- <p>Products linked to approved recipes: {openingChecks.approvedLinkedRecipes}</p>
+ <p>Products meeting recipe policy: {openingChecks.approvedLinkedRecipes}</p>
+ {openingChecks.ownerMirror&&openingChecks.outlet&&<button disabled={!online} onClick={()=>configure(true)}>Manage opening catalogue</button>}
  <p>These checks are diagnostic only. Stock, costing and checkout validation remain required.</p>
  </section>}
  <button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;

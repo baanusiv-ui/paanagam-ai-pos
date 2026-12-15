@@ -1,11 +1,12 @@
-import {openingProducts,updateBook} from './openingBook';
+import {eligibleBom,openingProducts,updateBook} from './openingBook';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
-import { resolveDormantGstPolicy } from '../engines/checkoutGstPolicy';
+import {registerGst,zeroOpening} from './zeroOpening';
+import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
 import type { Sale, Shift } from '../types/domain';
 
@@ -51,12 +52,38 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
   const bookRef=nested('settings').doc('opening_catalog');
   const book=(await tx.get(bookRef)).data();
+  const activeOwner=user?.uid===actor.uid&&user.active===true&&user.branchId===branchId&&user.role==='OWNER'&&branch?.active===true;
+  const baseline=(await tx.get(root)).data();
+  const gst=async(day:string)=>registerGst((await tx.get(nested('settings').doc('gst'))).data(),baseline,day);
+  if(op==='previewZero'||op==='approveZero'){
+   if(!activeOwner||!book||baseline||branch.pettyCashFloatPaise||!input||input.legacyWritesFrozen!==true)throw Error('Opening prerequisites missing');
+   openingProducts(await all(db.collection('products')),book);
+   for(const ref of [db.collection('shifts'),db.collection('productionBatches'),...['sales','journals','lots','finishedGoods','movements','refundRecords','purchaseReceipts','checkoutCommands','heldBills','blindShiftCounts','productionCommands','packingCommands','packingRecords'].map(nested)]){
+    if((await tx.get(ref.limit(1))).size)throw Error('Existing activity prevents opening');
+   }
+   const day=istDateKey(new Date().toISOString());
+   const stored=(await tx.get(nested('settings').doc('gst'))).data();
+   if(stored!==undefined){
+    const existing=registerGst(stored,undefined,day);
+    if(!existing||existing.validThrough!==input.validThrough||existing.reviewReference!==input.reviewReference)throw Error('Existing GST evidence must match');
+   }
+   const result=zeroOpening(actor.uid,await all(db.collection('ingredients')),input,day,op==='approveZero'?input:undefined);
+   if(op==='approveZero'){
+    if(!result.manifest||input.payload!==result.payload)throw Error('Opening approval changed');
+    tx.create(root,result.manifest);
+    return {ok:true};
+   }
+   return {payload:result.payload};
+  }
   if(op==='catalogue'||op==='editCatalogue'){
+   if(!activeOwner)throw Error('Inactive owner or outlet');
+   const recipes=await all(db.collection('bomRecipes'));
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const master=await all(db.collection('products'));
-   if(op==='catalogue')return {book,ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
+   if(op==='catalogue')return {book,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
+    ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
-   const next=updateBook(access,book,input,master,new Date().toISOString());
+   const next=updateBook(access,book,input,master,new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
   }
@@ -64,23 +91,22 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   if(op==='openingReadiness'){
    const ownerReady=user?.active===true&&user.role===actor.role&&user.branchId===branchId&&user.uid===actor.uid;
    let gstReady=false;
-   try{gstReady=!!resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(new Date().toISOString()));}catch{/* missing, invalid or expired */}
-   const baseline=(await tx.get(root)).data();
-   const products=openingProducts(await all(db.collection('products')),book);
+   try{gstReady=!!(await gst(istDateKey(new Date().toISOString())));}catch{/* missing, invalid or expired */}
    const recipes=await all(db.collection('bomRecipes'));
+   const products=openingProducts(await all(db.collection('products')),book,recipes);
    const sellable=products.filter(p=>p.available===true&&p.productType!=='RESALE');
    const linked=sellable.filter(p=>p.inventoryTracking==='BILLING_ONLY'||recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
    return {checks:{ownerMirror:ownerReady,outlet:branch?.active===true,gstEvidence:gstReady,
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
-  if(!branch?.active||!user?.active||user.role!==actor.role||user.branchId!==branchId||user.uid!==actor.uid)throw Error('Opening master not provisioned');
+  if(!activeOwner)throw Error('Opening master not provisioned');
   if(op==='menuDisplay')return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
   if(op==='saveMenuDisplay'){
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
-   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book),actor.uid,new Date().toISOString());
+   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,new Date().toISOString());
    tx.set(ref,next);
    return next;
   }
@@ -88,7 +114,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
   if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
   const now=new Date().toISOString();
+  const policy=op==='open'||op==='state'?await gst(istDateKey(now)):undefined;
+  if(op==='open'||op==='state'){
+   if(!policy)throw Error('GST evidence unavailable');
+   assertInventoryBaseline(baseline,branchId,await all(db.collection('ingredients')),await all(nested('lots')));
+   assertFinishedInventoryDigest(baseline,await all(nested('finishedGoods')));
+  }
   if(op==='open'){
+   if(baseline?.opening&&!shifts.length&&(input?.cash!==0||input?.petty!==0))throw Error('First shift must open at zero');
    if(active||!money(input.cash)||!money(input.petty))throw Error('Invalid opening');
    const id=randomUUID();
    tx.create(db.collection('shifts').doc(id),{id,branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'express',status:'OPEN',openedAt:now,openingCashPaise:input.cash,openingPettyCashPaise:input.petty});
@@ -96,9 +129,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   }
   const held=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt&&h.createdByUid===actor.uid);
   if(op==='state'){
-   const policy=resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(now));
    if(!policy)throw Error('GST configuration unavailable');
-   const products=openingProducts(await all(db.collection('products')),book);
+   const products=openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')));
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
    const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
    return {sessionUser:actor,products,menuDisplay,activeShift:active,heldBills:held,sales,revision:policy.revision,
