@@ -8,7 +8,7 @@ const allowedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRA
 const privilegedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRANCH_MANAGER","ACCOUNTANT","INVENTORY_MANAGER","PURCHASE_MANAGER","MARKETING_MANAGER","AUDITOR"]);
 const denied=()=>Object.freeze({ok:false,status:403});
 const unavailable=()=>Object.freeze({ok:false,status:503});
-export function createSupabaseMembershipGuard({verifyClaims,query,now=()=>Math.floor(Date.now()/1000)}){
+export function createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,now=()=>Math.floor(Date.now()/1000)}){
  if(typeof verifyClaims!=='function'||typeof query!=='function')throw new TypeError('Trusted verifier and query are required');
  return async function authorize({authorization,organizationId,outletId}={}){
   if(typeof authorization!=='string'||authorization.length>16384||!scopeOk(organizationId)||!scopeOk(outletId)||outletId==='ALL'||organizationId==='ALL')return denied();
@@ -28,6 +28,12 @@ export function createSupabaseMembershipGuard({verifyClaims,query,now=()=>Math.f
      typeof c.session_id!=='string'||!UUID.test(c.session_id)||
      !['aal1','aal2'].includes(c.aal))return denied();
   try{
+   if(ownerLookup){
+    if(c.aal!=='aal2'||organizationId!=='paanagam'||outletId!=='branch_valayapatty')return denied();
+    const role=await ownerLookup(c.sub,c.session_id,c.exp);
+    if(role!=='OWNER')return denied();
+    return Object.freeze({ok:true,userId:c.sub,organizationId,outletId,role,aal:c.aal});
+   }
    const result=await query('select pos.resolve_active_membership($1::uuid,$2::uuid,$3::text,$4::text,$5::text) as role',[c.sub,c.session_id,organizationId,outletId,c.aal]);
    const role=result?.rows?.length===1?result.rows[0]?.role:null;
    if(!allowedRoles.has(role)||(privilegedRoles.has(role)&&c.aal!=='aal2'))return denied();
