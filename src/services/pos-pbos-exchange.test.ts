@@ -16,7 +16,7 @@ describe('restricted POS candidate exchange',()=>{
   expect(q).not.toHaveBeenCalled();
  });
  it('accepts an exact duplicate, rejects changed revision and fails closed outside candidate',async()=>{
-  enable();const q=vi.fn(async()=>({rows:[]})).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{revision:1}]});
+  enable();const q=vi.fn(async():Promise<{rows:Record<string,unknown>[]}>=>( {rows:[]} )).mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{revision:1}]});
   expect((await publishPosCandidateSnapshot(q,fixture,fixture.day,1)).state).toBe('already_published');
   await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,1)).rejects.toThrow('revision conflict');
   vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','0');await expect(publishPosCandidateSnapshot(q,fixture,fixture.day,2)).rejects.toThrow('isolated');
