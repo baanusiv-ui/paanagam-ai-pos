@@ -1,3 +1,5 @@
+import {dispatchNextReceipt} from './expressReceipts';
+import {POS_TAMIL_RECEIPT_TEMPLATE as name,POS_TAMIL_RECEIPT_TEMPLATE_ID as id,POS_TAMIL_RECEIPT_HEADER as header,POS_TAMIL_RECEIPT_BODY as body} from './posTamilReceiptTemplate';
 import {cashierCommand} from './expressCandidate';
 import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
 import {afterEach,describe,it,expect,vi} from 'vitest';
@@ -57,6 +59,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   for(const name of migrationNames)await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/'+name,import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215084000_candidate_cashier.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
   await seed('posInventory',branchId,t.manifest);
@@ -135,6 +138,20 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await run('checkout',order)).deduplicated).toBe(true);
   const docs=async(path:string)=>(await pool.query('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/'+path])).rows;
   expect(await docs('receiptOutbox')).toHaveLength(1);
+  const env={POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v99.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'};
+  let sends=0;
+  const mock:typeof fetch=async(url,opts)=>{
+   if(opts?.method==='POST'){sends++;return Response.json({messages:[{id:'wamid.fixture'}]});}
+   return Response.json({data:String(url).includes('phone_numbers')?[{id:env.POS_META_PHONE_ID,display_phone_number:'919488713616'}]:
+    [{id,name,language:'ta',category:'UTILITY',status:'APPROVED',components:[{type:'HEADER',format:'TEXT',text:header},{type:'BODY',text:body}]}]});
+  };
+  expect(await dispatchNextReceipt(posPool,{},mock)).toBe('DISABLED');
+  expect(await dispatchNextReceipt(posPool,env,async()=>Response.json({data:[]}))).toBe('UNAPPROVED');
+  expect(await Promise.all([dispatchNextReceipt(posPool,env,mock),dispatchNextReceipt(posPool,env,mock)])).toContain('ACCEPTED');
+  expect(await dispatchNextReceipt(posPool,env,mock)).toBe('EMPTY');
+  expect(sends).toBe(1);
+  const uncertain='tx_uncertain';
+  const savedReceipt=(await docs('sales'))[0].body;
   expect((await docs('lots')).find((r:any)=>r.body.id===lot.id).body.remainingQty).toBe(80);
   expect((await run('stock')).stock[0].quantity).toBe(100);
   expect(await docs('sales')).toHaveLength(1);
@@ -148,6 +165,15 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await run('state')).activeShift).toBeUndefined();
   await expect(run('checkout',{...order,txId:'after_close'})).rejects.toThrow();
 
+  await seed(root+'/sales',uncertain,{...savedReceipt,id:uncertain,txId:uncertain});
+  await seed(root+'/checkoutCommands',uncertain,{saleId:uncertain,actorUid:savedReceipt.cashierUid});
+  await seed(root+'/receiptOutbox',uncertain,{id:uncertain,saleId:uncertain,status:'QUEUED',channel:'POS_META'});
+  expect(await dispatchNextReceipt(posPool,env,async(url,options)=>{
+   if(options?.method==='POST')throw Error('connection lost');
+   return mock(url,options);
+  })).toBe('REVIEW');
+  expect(await dispatchNextReceipt(posPool,env,mock)).toBe('EMPTY');
+  expect(sends).toBe(1);
  }finally{await pool.end();}
 },30000);
 
