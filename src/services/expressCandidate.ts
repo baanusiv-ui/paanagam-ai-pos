@@ -44,6 +44,20 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   };
   const branch=(await tx.get(db.collection('branches').doc(branchId))).data();
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
+  // Diagnostic only; never authorizes a sale or imports an opening document.
+  if(op==='openingReadiness'){
+   const ownerReady=user?.active===true&&user.role===actor.role&&user.branchId===branchId&&user.uid===actor.uid;
+   let gstReady=false;
+   try{gstReady=!!resolveDormantGstPolicy((await tx.get(nested('settings').doc('gst'))).data(),istDateKey(new Date().toISOString()));}catch{/* missing, invalid or expired */}
+   const baseline=(await tx.get(root)).data();
+   const products=await all(db.collection('products'));
+   const recipes=await all(db.collection('bomRecipes'));
+   const sellable=products.filter(p=>p.available===true&&p.productType!=='RESALE');
+   const linked=sellable.filter(p=>recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
+   return {checks:{ownerMirror:ownerReady,outlet:branch?.active===true,gstEvidence:gstReady,
+    inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
+    sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
+  }
   if(!branch?.active||!user?.active||user.role!==actor.role||user.branchId!==branchId||user.uid!==actor.uid)throw Error('Opening master not provisioned');
   const shifts=await all(db.collection('shifts'));
   const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');

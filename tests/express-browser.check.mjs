@@ -5,6 +5,7 @@ import {chromium} from '../supabase-runtime/node_modules/playwright-core/index.m
 import express from 'express';
 import {build} from 'esbuild';
 import {mountCashier} from '../supabase-runtime/cashier.mjs';
+import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {reconcileInventoryBaseline,finishedInventoryDigest} from '../src/services/posInventoryBaseline';
 import {createPosExchangeTick} from '../src/services/pos-exchange-tick';
 
@@ -19,6 +20,10 @@ try{
  const q=(sql,args)=>pool.query(sql,args);
  assert.equal((await q('select current_database() as db')).rows[0].db,'paanagam_exchange_ci');
  await q('truncate pos.checkout_candidate_documents,pos_pbos_exchange.candidate_snapshots');
+ const empty=await cashierCommand(posPool,access,{op:'openingReadiness'});
+ assert.deepEqual(empty,{checks:{ownerMirror:false,outlet:false,gstEvidence:false,inventoryBaselinePresent:false,sellableProducts:0,approvedLinkedRecipes:0},diagnosticOnly:true});
+ await assert.rejects(cashierCommand(posPool,access,{op:'state'}));
+ assert.equal((await q('select count(*) as n from pos.checkout_candidate_documents')).rows[0].n,'0');
  const seed=(path,id,body)=>q("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ('paanagam',$1,$2,$3,$4)",[branchId,path,id,body]);
 const ingredient={id:'i',name:'Milk',tamilName:'',unit:'ml',category:'dairy',perishable:false,reorderLevel:1,safetyStock:1};
 const product={id:'p',sku:'p',barcode:'',name:'Tea',tamilName:'',category:'Tea',pricePaise:1000,taxRatePercent:5,taxInclusive:false,recipeId:'r',packagingCostPaise:0,description:'',allergens:[],isVeg:true,available:true,department:'BEVERAGE',modifiers:[]};
@@ -29,6 +34,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await seed('branches',branchId,{active:true});await seed('users','owner',{active:true,role:'OWNER',uid:'owner',branchId});
  await seed(root+'/settings','gst',{mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'test',validThrough:'2099-01-01',revision:'test'});
  for(const [path,row] of [['products',product],['bomRecipes',recipe],['ingredients',ingredient],[root+'/lots',lot]])await seed(path,row.id,row);
+ const ready=await cashierCommand(posPool,access,{op:'openingReadiness'});
+ assert.deepEqual(ready,{checks:{ownerMirror:true,outlet:true,gstEvidence:true,inventoryBaselinePresent:true,sellableProducts:1,approvedLinkedRecipes:1},diagnosticOnly:true});
  const app=express();
  mountCashier(app,{authorize:async()=>access,pool:posPool},express);
  const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';createRoot(document.getElementById('app')).render(<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});

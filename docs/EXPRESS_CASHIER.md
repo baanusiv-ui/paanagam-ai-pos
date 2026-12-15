@@ -56,3 +56,7 @@ Auth/session, product catalogue (`products`, 60 s authoritative refresh), `compl
 6. Shift state is not persisted across refresh by the existing app (the plugin asks to reopen the shift).
 7. Auto-print uses the existing printer setting `autoPrintOnSale` (browser print dialog).
 8. Tamil strings need native-speaker review.
+
+## Opening setup diagnostics
+
+If the register cannot load, the verified owner may see a read-only checklist for the owner mirror, active outlet, current unregistered GST evidence, inventory baseline marker, available products and approved recipe links. This diagnostic does not validate stock quantities, reconcile inventory, create records or authorize checkout. Missing values require a separately reviewed master import; do not substitute synthetic catalogue or default balances.

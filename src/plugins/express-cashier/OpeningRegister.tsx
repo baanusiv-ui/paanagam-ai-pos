@@ -11,6 +11,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const [state,set]=useState<RegisterState>();
  const [language,setLanguage]=useState<Language>('en');
  const [error,notify]=useState('');
+ const [openingChecks,setOpeningChecks]=useState<{ownerMirror:boolean;outlet:boolean;gstEvidence:boolean;inventoryBaselinePresent:boolean;sellableProducts:number;approvedLinkedRecipes:number}>();
  const [review,allowReview]=useState(false);
  const [pending,queue]=useState(false);
  const [confirmed,showReceipt]=useState('');
@@ -32,9 +33,16 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    const next:RegisterState=await command('state');
    set(next);
    queue(Boolean(localStorage.getItem(pendingKey(next))));
+   setOpeningChecks(undefined);
    notify('');
   }
-  catch{notify('Register unavailable. Check connection, outlet setup and GST policy.');}
+  catch{
+   notify('Register unavailable. Check connection, outlet setup and GST policy.');
+   try{
+    const result=await command('openingReadiness');
+    if(result?.diagnosticOnly===true)setOpeningChecks(result.checks);
+   }catch{setOpeningChecks(undefined);}
+  }
  }
  useEffect(()=>{
   void reload();
@@ -42,7 +50,18 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   window.addEventListener('online',update);window.addEventListener('offline',update);
   return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
- if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p><button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
+ if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p>
+ {openingChecks&&<section aria-label="Opening setup checks">
+ <h2>Opening setup checks</h2>
+ <p>Owner register record: {openingChecks.ownerMirror?'Present':'Pending'}</p>
+ <p>Active outlet: {openingChecks.outlet?'Present':'Pending'}</p>
+ <p>Current unregistered GST evidence: {openingChecks.gstEvidence?'Present':'Pending'}</p>
+ <p>Inventory baseline marker: {openingChecks.inventoryBaselinePresent?'Present':'Pending'}</p>
+ <p>Available products: {openingChecks.sellableProducts}</p>
+ <p>Products linked to approved recipes: {openingChecks.approvedLinkedRecipes}</p>
+ <p>These checks are diagnostic only. Stock, costing and checkout validation remain required.</p>
+ </section>}
+ <button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
  const branch=state.sessionUser.branchId;
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
