@@ -26,6 +26,9 @@ test('HTTP candidate: verified MFA, fixed scope, safe errors and invitation life
   const invited=await req('/invitations',staff);assert.equal(invited.status,201);const result=await invited.json();assert.equal(result.state,'invited');assert.equal(emails,1);
   assert.equal((await req('/invitations')).status,200);
   assert.equal((await req('/invitations/'+result.invitationId+'/activate',{})).status,200);
+  role='CASHIER';assert.equal((await req('/invitations/'+result.invitationId+'/revoke',{})).status,403);role='OWNER';
+  assert.equal((await req('/invitations/'+result.invitationId+'/revoke',{outletId:'other'})).status,400);
+  const revoked=await req('/invitations/'+result.invitationId+'/revoke',{});assert.equal(revoked.status,200);assert.equal((await revoked.json()).state,'revoked');
   assert.ok(calls.filter(c=>c.sql.includes('resolve_active_membership')).every(c=>c.args[2]==='paanagam'&&c.args[3]==='branch_valayapatty'));
   assert.ok(calls.every(c=>!c.sql.includes('pbos.')));
  }finally{await new Promise(resolve=>server.close(resolve));}
