@@ -1,10 +1,12 @@
 import {createContext,useContext} from 'react';
+import type {MenuDisplay} from '../../services/menuDisplay';
 import type {useBusinessOS as useLegacyBusinessOS} from '../../store/BusinessOSContext';
 type Legacy = ReturnType<typeof useLegacyBusinessOS>;
 import type {CartLineInput} from '../../engines/posEngine';
 import type {Product,Sale,Shift,HeldBill,Language,PaymentSplit,ReceiptPrinterConfig,DenominationCount,OrderType} from '../../types/domain';
 export type RegisterState={
  sessionUser:{uid:string;branchId:string;role:'OWNER';name:string};
+ menuDisplay?:MenuDisplay;
  products:Product[];sales:Sale[];heldBills:HeldBill[];activeShift?:Shift;
  branches:{id:string;pettyCashFloatPaise:number}[];revision:string;
 };
@@ -16,6 +18,7 @@ type Context=Omit<RegisterState,'sessionUser'> & {
  receiptPrinterConfig:ReceiptPrinterConfig;
  logout:()=>void|Promise<void>;syncOfflineOutboxNow:()=>void;
  resolveRecipeImage:(o:Parameters<Legacy['resolveRecipeImage']>[0])=>{url:string};
+ saveMenuDisplay?:(expectedVersion:number,hiddenProductIds:string[])=>Promise<boolean>;
  stock?:()=>Promise<import('./Receiving').Stock>;
  receive?:(input:unknown)=>Promise<boolean>;
  recordRefund?:(saleId:string,previous:number,input:unknown)=>Promise<boolean>;

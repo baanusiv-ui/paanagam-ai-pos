@@ -1,4 +1,5 @@
 import {receiveStock} from './expressReceiving';
+import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
@@ -62,6 +63,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
   if(!branch?.active||!user?.active||user.role!==actor.role||user.branchId!==branchId||user.uid!==actor.uid)throw Error('Opening master not provisioned');
+  if(op==='saveMenuDisplay'){
+   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   const ref=nested('settings').doc('display_menu');
+   const previous=readMenuDisplay((await tx.get(ref)).data());
+   const next=changeMenuDisplay(previous,input,await all(db.collection('products')),actor.uid,new Date().toISOString());
+   tx.set(ref,next);
+   return next;
+  }
   const shifts=await all(db.collection('shifts'));
   const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
   if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
@@ -78,7 +87,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    if(!policy)throw Error('GST configuration unavailable');
    const products=await all(db.collection('products'));
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
-   return {sessionUser:actor,products,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
+   return {sessionUser:actor,products,menuDisplay,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==command.shiftId)throw Error('Shift changed');

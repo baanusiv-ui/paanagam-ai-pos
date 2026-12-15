@@ -1,4 +1,6 @@
 import {Receiving} from './Receiving';
+import {MenuDisplaySettings} from './MenuDisplaySettings';
+import {displayedProducts} from '../../services/menuDisplay';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
@@ -38,6 +40,7 @@ export const ExpressCashier: React.FC = () => {
   const [picked, setPicked] = useState<Product | null>(null);
   const [retrieving, setRetrieving] = useState(false);
   const [stockOpen,showStock]=useState(false);
+  const [menuSettings,showMenuSettings]=useState(false);
   const [historyOpen,history]=useState(false);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -89,8 +92,10 @@ export const ExpressCashier: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [receipt]);
 
-  const categories = useMemo(() => ['ALL', ...Array.from(new Set(products.map((p) => p.category)))], [products]);
-  const filtered = useMemo(() => products.filter((p) => category === 'ALL' || p.category === category), [products, category]);
+  const displayProducts=useMemo(()=>displayedProducts(products,os.menuDisplay),[products,os.menuDisplay]);
+  const categories=useMemo(()=>['ALL',...Array.from(new Set(displayProducts.map(p=>p.category)))],[displayProducts]);
+  useEffect(()=>{if(!categories.includes(category)){setCategory('ALL');setPage(0);}},[categories,category]);
+  const filtered=useMemo(()=>displayProducts.filter(p=>category==='ALL'||p.category===category),[displayProducts,category]);
   const { pages, current, slots } = paginate(filtered, page);
   const summary = cartSummary(lines);
   const nameOf = (p: Product) => (language === 'ta' && p.tamilName ? p.tamilName : p.name);
@@ -184,6 +189,7 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>showMenuSettings(true)}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
         {os.stock&&<button type="button" disabled={busy} onClick={()=>showStock(true)}>{language==='ta'?'சரக்கு':'Stock'}</button>}
         {shiftOpen&&os.recordRefund&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
@@ -221,7 +227,7 @@ export const ExpressCashier: React.FC = () => {
           >
             {Array.from({ length: PAGE_SIZE }, (_, i) => {
               const p = slots[i];
-              if (!p) return <div key={`empty-${i}`} className="xc-slot" aria-hidden="true">{!products.length && i === 0 ? t.noProducts : ''}</div>;
+              if (!p) return <div key={`empty-${i}`} className="xc-slot" aria-hidden="true">{!displayProducts.length && i === 0 ? t.noProducts : ''}</div>;
               const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
               return (
                 <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
@@ -270,6 +276,7 @@ export const ExpressCashier: React.FC = () => {
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
+      {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
       {historyOpen&&<BillHistory close={()=>history(false)}/>}
       {closing && shiftOpen && !retrieving && (

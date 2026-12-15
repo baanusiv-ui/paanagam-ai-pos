@@ -72,3 +72,7 @@ An active branch owner can use Stock to record an untaxed invoice against an ord
 ### POS receipt delivery
 
 Delivery defaults off. Keep POS_META_RECEIPTS_ENABLED unset in testing. Only the POS service may receive POS_META_ACCESS_TOKEN, POS_META_GRAPH_VERSION, POS_META_PHONE_ID and POS_META_WABA_ID. No PBOS credentials are used. The worker checks the exact approved Tamil utility template, sender, committed sale, acknowledgement and consent. An immutable claim prevents duplicate POSTs. Inspect receiptResults for provider acceptance, suppression, rejection or review. A claim without a result requires manual provider reconciliation. Acceptance does not prove delivery. The worker polls while the service is awake.
+
+## Owner admin: Menu Display
+
+The isolated register exposes Menu Display to the verified OWNER only, even before shift opening. The hidden IDs and revision are outlet-scoped in POS SQL settings; catalogue data, pricing, availability, stock, receipts and held carts are not mutated. Existing and new catalogue products are visible by default. Save requires a current revision and fails closed for unknown IDs. Changes are visible on register refresh. The legacy fallback has no configuration writer. Staff ADMIN/CASHIER access is not enabled by this feature. Before hosted use, create a canonical PBOS Supabase migration using the CLI and the exact SQL from tests/fixtures/exchange-pg/menu-display-policy.sql, review and verify the live ledger separately; this PR does not apply it.
