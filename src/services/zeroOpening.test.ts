@@ -1,6 +1,6 @@
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {afterEach,expect,it,vi} from 'vitest';
-import {zeroOpening,registerGst} from './zeroOpening';
+import {zeroOpening,registerGst,ownerMfaZeroOpening} from './zeroOpening';
 import {assertInventoryBaseline} from './posInventoryBaseline';
 const make=()=>generateKeyPairSync('ed25519');
 const owner=make(),reviewer=make();
@@ -26,4 +26,27 @@ it('requires two distinct signatures to establish zero and current unregistered 
  expect(()=>zeroOpening('owner',[],evidence,day,{...approvals,reviewerSignature:approvals.ownerSignature})).toThrow();
  vi.stubEnv('POS_OPENING_TRUST_JSON',JSON.stringify({...trust,reviewerKey:pem(owner)}));
  expect(()=>zeroOpening('owner',[],evidence,day,approvals)).toThrow();
+});
+
+it('allows only scoped AAL2 owner approval and preserves tamper-evident zero opening',()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date(day));
+ vi.stubEnv('POS_OWNER_BROKER_KEY_HEX',Buffer.alloc(32,7).toString('hex'));
+ const access={ok:true,role:'OWNER',aal:'aal2',organizationId:'paanagam',outletId:'branch_valayapatty',userId:'owner'};
+ const preview=ownerMfaZeroOpening(access,[],evidence,day);
+ expect(preview.manifest).toBeUndefined();
+ const {payload,manifest}=ownerMfaZeroOpening(access,[],evidence,day,preview.payload);
+ expect(manifest).toMatchObject({approvalMode:'OWNER_MFA',preparedBy:'owner',verifiedBy:'system:pos-opening-reconciliation',lotCount:0,valuePaise:0});
+ expect(assertInventoryBaseline(manifest as any,'branch_valayapatty',[],[])).toMatchObject({valuePaise:0,lotCount:0});
+ expect(JSON.parse(payload)).toMatchObject({purpose:'pos-zero-opening-mfa-v1',financialBalancePaise:0});
+ expect(registerGst(undefined,manifest,day)).toMatchObject({registration:'UNREGISTERED',mode:'DORMANT'});
+ for(const bad of [{ok:false},{role:'CASHIER'},{aal:'aal1'},{outletId:'other'},{organizationId:'other'}])
+  expect(()=>ownerMfaZeroOpening({...access,...bad},[],evidence,day,payload)).toThrow();
+ expect(()=>ownerMfaZeroOpening(access,[],{...evidence,reviewReference:'changed'},day,payload)).toThrow();
+ expect(()=>ownerMfaZeroOpening(access,[],{...evidence,cutoff:'2027-01-01T00:00:00.000Z'},day)).toThrow();
+ expect(()=>registerGst(undefined,{...manifest,preparedBy:'other'},day)).toThrow();
+ expect(()=>registerGst(undefined,{...manifest,opening:{...manifest!.opening,payload:payload+' '}},day)).toThrow();
+ expect(()=>registerGst(undefined,manifest,'2027-01-01')).toThrow();
+ expect(()=>registerGst({mode:'DORMANT'},manifest,day)).toThrow();
+ vi.stubEnv('POS_OWNER_BROKER_KEY_HEX','');
+ expect(()=>ownerMfaZeroOpening(access,[],evidence,day,payload)).toThrow();
 });

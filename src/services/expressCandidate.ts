@@ -1,11 +1,11 @@
-import {eligibleBom,openingProducts,updateBook} from './openingBook';
+import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
-import {registerGst,zeroOpening} from './zeroOpening';
+import {registerGst,ownerMfaZeroOpening} from './zeroOpening';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
 import type { Sale, Shift } from '../types/domain';
@@ -67,7 +67,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     const existing=registerGst(stored,undefined,day);
     if(!existing||existing.validThrough!==input.validThrough||existing.reviewReference!==input.reviewReference)throw Error('Existing GST evidence must match');
    }
-   const result=zeroOpening(actor.uid,await all(db.collection('ingredients')),input,day,op==='approveZero'?input:undefined);
+   const result=ownerMfaZeroOpening(access,await all(db.collection('ingredients')),input,day,op==='approveZero'?input.payload:undefined,book.digest);
    if(op==='approveZero'){
     if(!result.manifest||input.payload!==result.payload)throw Error('Opening approval changed');
     tx.create(root,result.manifest);
@@ -80,10 +80,11 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    const recipes=await all(db.collection('bomRecipes'));
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const master=await all(db.collection('products'));
-   if(op==='catalogue')return {book,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
+   const prepared=(await tx.get(nested('settings').doc('opening_catalog_prepared_v1'))).data();
+   if(op==='catalogue')return {book,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
     ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
-   const next=updateBook(access,book,input,master,new Date().toISOString(),recipes);
+   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
   }
