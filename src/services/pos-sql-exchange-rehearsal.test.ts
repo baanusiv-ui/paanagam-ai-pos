@@ -118,7 +118,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect(await run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[product.id]})).toMatchObject({version:1,hiddenProductIds:[product.id]});
   await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[]})).rejects.toThrow();
   expect((await run('state')).products).toHaveLength(1);
-  expect(await run('saveMenuDisplay',{expectedVersion:1,hiddenProductIds:[]})).toMatchObject({version:2,hiddenProductIds:[]});
+  expect(await run('saveMenuDisplay',{expectedVersion:1,hiddenProductIds:[],orderedProductIds:[product.id]})).toMatchObject({version:2,hiddenProductIds:[]});
+  expect(await run('menuDisplay')).toMatchObject({version:2,orderedProductIds:[product.id]});
   const shiftId=(await run('open',{cash:0,petty:0})).id;
   const hold=await run('hold',{orderType:'DINE_IN',lines:input.lines},{shiftId});
   await run('retrieve',hold,{shiftId});

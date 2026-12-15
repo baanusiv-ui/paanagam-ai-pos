@@ -50,6 +50,23 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   window.addEventListener('online',update);window.addEventListener('offline',update);
   return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
+ useEffect(()=>{
+  if(!state||!online)return;
+  let stopped=false,busy=false;
+  async function sync(){
+   if(document.hidden||busy)return;
+   busy=true;
+   try{
+    const menuDisplay=await command('menuDisplay');
+    if(!stopped)set(current=>current&&menuDisplay.version>(current.menuDisplay?.version??0)?{...current,menuDisplay}:current);
+   }catch{/* retain the last confirmed display during a network interruption */}
+   finally{busy=false;}
+  }
+  const timer=window.setInterval(sync,15000);
+  document.addEventListener('visibilitychange',sync);
+  void sync();
+  return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
+ },[online,state?.sessionUser.uid,state?.sessionUser.branchId]);
  if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p>
  {openingChecks&&<section aria-label="Opening setup checks">
  <h2>Opening setup checks</h2>
@@ -102,9 +119,9 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
   receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
-  saveMenuDisplay:async(expectedVersion,hiddenProductIds)=>{
+  saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds)=>{
    try{
-    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds});
+    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds});
     set(current=>current&&current.sessionUser.uid===state.sessionUser.uid&&current.sessionUser.branchId===branch?{...current,menuDisplay}:current);
     return true;
    }catch{return false;}

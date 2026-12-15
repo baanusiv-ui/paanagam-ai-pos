@@ -63,6 +63,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
   if(!branch?.active||!user?.active||user.role!==actor.role||user.branchId!==branchId||user.uid!==actor.uid)throw Error('Opening master not provisioned');
+  if(op==='menuDisplay')return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
   if(op==='saveMenuDisplay'){
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');

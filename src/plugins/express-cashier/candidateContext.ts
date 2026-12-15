@@ -18,7 +18,7 @@ type Context=Omit<RegisterState,'sessionUser'> & {
  receiptPrinterConfig:ReceiptPrinterConfig;
  logout:()=>void|Promise<void>;syncOfflineOutboxNow:()=>void;
  resolveRecipeImage:(o:Parameters<Legacy['resolveRecipeImage']>[0])=>{url:string};
- saveMenuDisplay?:(expectedVersion:number,hiddenProductIds:string[])=>Promise<boolean>;
+ saveMenuDisplay?:(expectedVersion:number,hiddenProductIds:string[],orderedProductIds:string[])=>Promise<boolean>;
  stock?:()=>Promise<import('./Receiving').Stock>;
  receive?:(input:unknown)=>Promise<boolean>;
  recordRefund?:(saleId:string,previous:number,input:unknown)=>Promise<boolean>;
