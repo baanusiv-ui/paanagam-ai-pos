@@ -10,7 +10,7 @@ type DocSnap={id:string;exists:boolean;data:()=>any};
 type QuerySnap={docs:DocSnap[];size:number;empty:boolean};
 type Tx={get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
 const roots=new Set(['users','branches','posInventory','ingredients','bomRecipes','products','shifts','productionBatches','posProcurement']);
-const nested=new Set(['checkoutCommands','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings']);
+const nested=new Set(['checkoutCommands','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
 const safe=(v:unknown,max=128):v is string=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
 function assertLocal(){if(process.env.NODE_ENV!=='test'||process.env.POS_SQL_CHECKOUT_REHEARSAL!=='1')throw Error('SQL checkout is restricted to isolated synthetic tests.');}
 function encode(data:object){
