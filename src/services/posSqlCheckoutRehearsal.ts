@@ -189,7 +189,7 @@ export class PosSqlCheckoutRehearsal{
    const sale=snap.data() as Sale;
    const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
    const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
-   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
+   if((this.db.opening||managed?.shiftId===sale.shiftId)&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
    if(requireFull&&plan.sale.paymentStatus!=='REFUNDED')throw Error('Full refund must cover every remaining original line.');
@@ -215,7 +215,7 @@ export class PosSqlCheckoutRehearsal{
    const sale=snap.data() as Sale;
    const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
    const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
-   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
+   if((this.db.opening||managed?.shiftId===sale.shiftId)&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
    const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
    const plan=planSharedPreparedRefund(sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,reason,now);
    tx.set(saleRef,plan.sale);

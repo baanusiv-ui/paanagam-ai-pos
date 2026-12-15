@@ -595,6 +595,7 @@ export interface Shift {
   provisionalOffline?: boolean;
   openedAt: string;
   closedAt?: string;
+  closingRemarks?: string;
 }
 
 export interface PettyCashExpense {
@@ -1282,6 +1283,7 @@ export interface HeldBillCartLine {
   modifierIds: string[];
   substitutionOverrides?: Record<string, string>;
   orderType?: 'DINE_IN' | 'TAKEAWAY';
+  unitPricePaise?: number; // Price shown to the guest when the order was held.
 }
 
 export interface HeldBill {

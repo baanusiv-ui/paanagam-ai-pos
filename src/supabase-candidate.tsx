@@ -1,9 +1,10 @@
+import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
-type Access={ok:boolean;role?:string;aal?:string};
+type Access={expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
 function CandidateAuth({client}:{client:Client}){
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
@@ -45,7 +46,8 @@ function CandidateAuth({client}:{client:Client}){
   setFactor('');setRevision(x=>x+1);
  });};
  const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
- return <main>
+ if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
+ return <main className="auth">
  <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>
  {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><p>Owner-only opening mode. Email/password and authenticator required.</p></>:
  <><button disabled={busy} onClick={signout}>Sign out</button>
@@ -66,5 +68,5 @@ void(async()=>{
   if(!response.ok)throw Error('Configuration unavailable');
   const client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
   root.render(<CandidateAuth client={client}/>);
- }catch{root.render(<main><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
+ }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();

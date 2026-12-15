@@ -1,0 +1,32 @@
+# Express Cashier plugin
+
+Landscape-only, 4 × 6 touch billing screen for the `CASHIER` role. Code: `src/plugins/express-cashier/`. Screenshots: `docs/express-cashier/`.
+
+## Enable / disable (rollback)
+- Off by default. Set `VITE_EXPRESS_CASHIER=true` at build time to enable; unset or `false` and rebuild to roll back instantly. No data migration is involved.
+- Only `CASHIER` is routed to it (`usesExpressCashier`). Owner, Admin and every other role keep the existing app. Never active in the shared rehearsal build.
+- Optional: `VITE_EXPRESS_CASHIER_CARD=false`, `VITE_EXPRESS_CASHIER_SPLIT=false` hide those payment buttons.
+
+## What it reuses (no duplicated business logic)
+Auth/session, product catalogue (`products`, 60 s authoritative refresh), `completePosSale` (totals, BOM/FIFO inventory, journals, txId idempotency), `holdPosCart` / `resumeHeldBill` / `deleteHeldBill`, `openNewShift`, `submitBlindShiftClose` + `closeShiftBlind`, `sendWhatsAppReceipt` (consent, idempotency key, durable outbox, server retry/status) and the existing offline outbox.
+
+## Changes to existing code (small, additive)
+- `BusinessOSContext`: held-order writes now report storage failure (cart is kept), re-read storage so a second tab cannot retrieve the same order twice, sync across tabs, and write audit entries (hold / retrieve / cancel). `submitBlindShiftClose` accepts optional `remarks`. Held lines store the unit price at hold time.
+- `PosBillingModule`: print code moved to `utils/printReceipt.ts` and shared; behaviour unchanged.
+- `App.tsx`: one early return for the plugin. `domain.ts`: two optional fields.
+
+## Behaviour notes
+- Cart is saved locally and restored after refresh. Each cart has one `txId`; a double tap or repeated submit produces one bill.
+- WhatsApp is never awaited. It is queued only with a valid number **and** consent ticked; the success banner shows the server-reported status (a receipt is shown as accepted only if the server reports SENT/DELIVERED/READ). No manual WhatsApp button. Separate from PBOS.
+- Shift close uses the existing blind count: totals are shown only after the count is confirmed. Closing is blocked while the cart or any held order exists (retrieve then bill or cancel).
+- Hold/retrieve scope is the existing one: the same cashier and outlet.
+
+## Known limits (need owner decisions)
+1. **Supabase.** The live POS runs on Firebase; Supabase is an unfinished candidate (`migration/supabase-foundation`) without billing. The plugin uses only context services, so it follows the migration, but no Supabase RLS or migration was added here. The Supabase connector could not authenticate to the project (password error), so the live migration ledger was not inspected.
+2. **Production checkout is currently held** by the existing `authoritativeCatalogueRequired` guard in `completePosSale`. The plugin cannot bill in production until that gate is lifted by the approved server-backed checkout.
+3. **Holds are per device** (localStorage), as in the existing POS. Cross-terminal duplicate-retrieval prevention needs the server-backed checkout; same-device multi-tab is covered.
+4. **Offline held-order recovery** relies on localStorage, not the encrypted outbox.
+5. Refunds/cancellations are not offered on this screen; shift close only reports them. Existing role permissions apply elsewhere.
+6. Shift state is not persisted across refresh by the existing app (the plugin asks to reopen the shift).
+7. Auto-print uses the existing printer setting `autoPrintOnSale` (browser print dialog).
+8. Tamil strings need native-speaker review.

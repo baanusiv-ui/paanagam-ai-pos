@@ -4,7 +4,6 @@ import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
 import { resolveDormantGstPolicy } from '../engines/checkoutGstPolicy';
 import { istDateKey } from '../utils/navigation';
-import { runPosSqlExchangeRehearsal } from './pos-sql-exchange-rehearsal';
 import type { Sale, Shift } from '../types/domain';
 
 const money=(v:number)=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
@@ -17,7 +16,6 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
- if(op==='sync')return runPosSqlExchangeRehearsal(pool,command.day);
  if(op==='checkout'){
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
     !['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Array.isArray(input.lines)||input.lines.length>50||

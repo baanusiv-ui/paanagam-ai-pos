@@ -28,7 +28,7 @@ jobs:
       - name: Typecheck candidate source
         run: npm run lint
       - name: Test existing checkout engine through SQL rehearsal
-        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts
+        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts
 
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs

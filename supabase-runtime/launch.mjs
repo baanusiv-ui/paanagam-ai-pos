@@ -19,6 +19,13 @@ app.get('/api/candidate/session',async(req,res)=>{
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express);
+ if(process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'){
+  const {createPosExchangeTick}=await import('../src/services/pos-exchange-tick.ts');
+  const tick=createPosExchangeTick({pool:runtime.pool});
+  const poll=()=>tick().then(r=>{if(r.state==='reconciliation_required')console.warn('Candidate reconciliation required');}).catch(()=>console.warn('Candidate sync unavailable'));
+  void poll();
+  setInterval(poll,60000).unref();
+ }
 }
 // Opening scope is owner-only. Do not instantiate an Auth admin client or invitation endpoints.
 app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}));
@@ -27,5 +34,5 @@ app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrou
 app.get('/',(_req,res)=>res.redirect('/supabase-candidate.html'));
 const port=Number(process.env.PORT??8080);
 if(!Number.isInteger(port)||port<1||port>65535){await runtime.pool.end();throw Error('Invalid port');}
-const server=app.listen(port,'127.0.0.1',()=>console.log('Isolated POS candidate listening on loopback'));
+const server=app.listen(port,process.env.RENDER==='true'?'0.0.0.0':'127.0.0.1',()=>console.log('Isolated POS candidate listening'));
 for(const sig of ['SIGTERM','SIGINT'])process.once(sig,()=>server.close(async()=>{await runtime.pool.end();process.exit(0);}));

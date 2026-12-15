@@ -1,0 +1,106 @@
+import React,{useEffect,useState} from 'react';
+import {RegisterContext,type RegisterState} from './candidateContext';
+import {ExpressCashier} from './ExpressCashier';
+import {toSavedLines,unitPrice} from './logic';
+import {checkoutQuoteFingerprint} from '../../engines/checkoutQuote';
+import {checkoutPricingProducts} from '../../engines/checkoutGstPolicy';
+import type {Language} from '../../types/domain';
+
+const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
+export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
+ const [state,set]=useState<RegisterState>();
+ const [language,setLanguage]=useState<Language>('en');
+ const [error,notify]=useState('');
+ const [pending,queue]=useState(false);
+ const [confirmed,showReceipt]=useState('');
+ const [online,network]=useState(navigator.onLine);
+ async function command(op:string,input?:unknown){
+  const t=await token();
+  if(!t)throw Error('Session required');
+  const r=await fetch('/api/candidate/cashier',{method:'POST',cache:'no-store',credentials:'omit',
+   headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
+   body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
+  if(r.status===403){set(undefined);notify('Session expired. Sign in again.');}
+  if(!r.ok)throw Error('Register request rejected');
+  const body=await r.json();
+  if(!body.ok)throw Error('No acknowledgement');
+  return body.result;
+ }
+ async function reload(){
+  try{
+   const next:RegisterState=await command('state');
+   set(next);
+   queue(Boolean(localStorage.getItem(pendingKey(next))));
+   notify('');
+  }
+  catch{notify('Register unavailable. Check connection, outlet setup and GST policy.');}
+ }
+ useEffect(()=>{
+  void reload();
+  const update=()=>network(navigator.onLine);
+  window.addEventListener('online',update);window.addEventListener('offline',update);
+  return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+ },[]);
+ if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p><button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
+ const branch=state.sessionUser.branchId;
+ const key=pendingKey(state);
+ const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
+ async function recover(){
+  try{
+   const order=JSON.parse(localStorage.getItem(key)||'null');
+   if(!order||order.receiptContact||order.payments?.length!==1||order.payments[0].method!=='CASH')throw Error();
+   const result=await command('checkout',order);
+   if(!result.sale?.billNumber||result.sale.id!==order.txId||result.sale.taxPaise!==0)throw Error();
+   if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===order.txId)localStorage.removeItem(cartKey);
+   localStorage.removeItem(key);queue(false);
+   showReceipt(result.sale.billNumber);
+   await reload();
+  }catch{notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
+ }
+ if(pending)return <main className="auth"><h1>Cash payment pending</h1>
+ <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
+ <button disabled={!online} onClick={recover}>Reconcile original order</button><button onClick={logout}>Sign out</button>
+ <p role="alert">{error}</p></main>;
+ if(confirmed)return <main className="auth"><h1>Bill confirmed</h1><p>{confirmed}</p><button onClick={()=>showReceipt('')}>Next order</button></main>;
+ async function post(op:string,input:unknown){
+  try{await command(op,input);await reload();return true;}
+  catch{notify('Action not confirmed. Reload before retrying.');return false;}
+ }
+ return <RegisterContext.Provider value={{
+  ...state,language,setLanguage,logout,selectedBranchId:branch,isOnline:online,
+  products:checkoutPricingProducts(state.products,state.revision),
+  offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
+  resolveRecipeImage:()=>({url:''}),
+  receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  openNewShift:(cash,petty)=>void post('open',{cash,petty}),
+  submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length})}),
+  holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
+  resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),
+  completePosSale:async v=>{
+   const cashOnly=!v.phone&&v.splits.length===1&&v.splits[0].method==='CASH';
+   if(!online&&!cashOnly)return {ok:false,error:'Reconnect to confirm electronic payments or a phone receipt.'};
+   if(!state.activeShift||!['DINE_IN','TAKEAWAY'].includes(v.orderType))return {ok:false,error:'Choose one order type for this bill.'};
+   const input={txId:v.txId,shiftId:state.activeShift.id,orderType:v.orderType as 'DINE_IN'|'TAKEAWAY',discountPercent:0,
+    lines:v.lines.map(l=>({productId:l.product.id,qty:l.qty,sizeVariant:l.sizeVariant,modifierIds:l.selectedModifiers.map(m=>m.id)})),
+    payments:v.splits,...(v.phone?{receiptContact:{phone:v.phone,consent:true}}:{})};
+   const order={...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
+   if(cashOnly){
+    if(localStorage.getItem(key)){queue(true);return {ok:false};}
+    localStorage.setItem(key,JSON.stringify(order));
+    if(!online){queue(true);return {ok:false};}
+   }
+   let receipt;
+   try{receipt=await command('checkout',order);}
+   catch(e){if(cashOnly)queue(true);throw e;}
+   if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   if(cashOnly)localStorage.removeItem(key);
+   await reload();
+   return {ok:true,sale:receipt.sale};
+  },
+  // The outbox entry is committed with the sale. Never send from the browser.
+  sendWhatsAppReceipt:async()=>({ok:true,item:{status:'QUEUED'}})
+ }}>
+ <ExpressCashier/>
+ {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
+ </RegisterContext.Provider>;
+}
