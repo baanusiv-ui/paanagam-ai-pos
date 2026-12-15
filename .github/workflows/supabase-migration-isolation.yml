@@ -1,0 +1,86 @@
+name: Supabase migration isolation checks
+on:
+  push:
+    branches: [migration/supabase-foundation]
+  pull_request:
+    branches: [main, migration/supabase-foundation]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Candidate-only auth and staging tests
+        run: node --test tests/supabase-membership-guard.check.mjs tests/reviewed-firestore-snapshot.check.mjs tests/pos-staff-invitations.check.mjs
+      - name: Read-only dependency inventory syntax
+        run: node --check scripts/firebase-dependency-inventory.mjs
+      - name: Install locked POS dependencies
+        run: npm ci
+      - name: Install locked Supabase runtime dependencies
+        run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Typecheck candidate source
+        run: npm run lint
+      - name: Test existing checkout engine through SQL rehearsal
+        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts
+
+      - name: Test POS user management HTTP endpoints
+        run: node --test tests/pos-user-management-router.check.mjs
+      - name: Official SDK runtime checks
+        run: node --test tests/supabase-runtime.check.mjs
+      - name: Build independent Supabase authentication candidate
+        run: npx --no-install vite build --config vite.supabase-candidate.config.ts
+      - name: Verify candidate excludes server-only runtime configuration
+        run: |
+          test -f dist-supabase-candidate/supabase-candidate.html
+          if grep -R -E 'POS_SUPABASE_AUTH_SECRET_KEY|POS_SUPABASE_DATABASE_URL|PBOS_SUPABASE_DATABASE_URL|SUPABASE_DATABASE_CA' dist-supabase-candidate; then exit 1; fi
+
+      - name: POS to PBOS restricted exchange contract
+        run: npx --no-install vitest run src/services/pos-pbos-exchange.test.ts
+
+      - name: SQL ledger to PBOS aggregate rehearsal
+        run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts
+      - name: Controlled exchange tick and retry regression
+        run: npx --no-install vitest run src/services/pos-exchange-tick.test.ts
+
+  postgres-exchange:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: exchange-ci-fixture-only
+          POSTGRES_DB: paanagam_exchange_ci
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d paanagam_exchange_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Actual PostgreSQL exchange and isolation test
+        env:
+          POS_EXCHANGE_PG_TEST: '1'
+        run: npx --no-install vitest run src/services/pos-sql-exchange-rehearsal.test.ts
+      - name: Chrome register, offline recovery and PBOS reconciliation
+        env:
+          NODE_ENV: test
+          POS_EXCHANGE_PG_TEST: '1'
+        run: node --import tsx tests/express-browser.check.mjs

@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: paanagam-pos-supabase-candidate
+    runtime: node
+    branch: migration/supabase-foundation
+    plan: free
+    region: singapore
+    autoDeployTrigger: off
+    buildCommand: npm ci && npm ci --prefix supabase-runtime --ignore-scripts && npx --no-install vite build --config vite.supabase-candidate.config.ts
+    startCommand: node --import tsx supabase-runtime/launch.mjs
+    healthCheckPath: /api/candidate/config
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: PAANAGAM_SUPABASE_CANDIDATE
+        value: "1"
+      - key: POS_PBOS_EXCHANGE_REHEARSAL
+        value: "1"
+      - key: POS_EXPRESS_CANDIDATE
+        value: "1"
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_DATABASE_CA
+        sync: false
+      - key: POS_SUPABASE_DATABASE_URL
+        sync: false
+      - key: POS_SESSION_POOLER_HOST
+        sync: false
+      - key: POS_OWNER_BROKER_KEY_HEX
+        sync: false

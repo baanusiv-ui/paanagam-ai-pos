@@ -165,8 +165,11 @@ export function shiftSummary(input: {
   const reversed = sales.filter((s) => s.paymentStatus === 'REFUNDED');
   const refundedIds = new Set(input.refunds.map((r) => r.saleId));
   const sum = (rows: Sale[]) => rows.reduce((t, s) => t + s.totalPaise, 0);
+  const partial = paid.reduce((total,s)=>total+(s.sharedRefundSummary?.netPaise??0)+(s.sharedRefundSummary?.taxPaise??0),0);
+  const partialCash = paid.reduce((total,s)=>total+(s.sharedRefundSummary?.tenders.CASH??0),0);
+  for(const sale of reversed)if(sale.sharedRefundSummary)refundedIds.add(sale.id);
   const tender = (method: PaymentSplit['method']) =>
-    paid.reduce((t, s) => t + s.paymentSplits.filter((p) => p.method === method).reduce((a, p) => a + p.amountPaise, 0), 0);
+    paid.reduce((t, s) => t - (method==='CASH'||method==='UPI'||method==='CARD'?s.sharedRefundSummary?.tenders[method]??0:0) + s.paymentSplits.filter((p) => p.method === method).reduce((a, p) => a + p.amountPaise, 0), 0);
   // Reuse the existing blind-close engine so the preview matches what gets posted.
   const result = closeShiftBlind({
     shift: input.shift,
@@ -180,14 +183,14 @@ export function shiftSummary(input: {
     openingPaise: input.shift.openingCashPaise,
     bills: sales.length,
     grossPaise: sum(sales),
-    netPaise: sum(paid),
+    netPaise: sum(paid)-partial,
     cashPaise: tender('CASH'),
     upiPaise: tender('UPI'),
     cardPaise: tender('CARD'),
-    refundsPaise: sum(reversed.filter((s) => refundedIds.has(s.id))),
+    refundsPaise: partial+sum(reversed.filter((s) => refundedIds.has(s.id))),
     cancellationsPaise: sum(reversed.filter((s) => !refundedIds.has(s.id))),
-    expectedCashPaise: result.closedShift.expectedSalesCashPaise!,
+    expectedCashPaise: result.closedShift.expectedSalesCashPaise!-partialCash,
     actualCashPaise: result.closedShift.countedSalesCashPaise!,
-    differencePaise: result.cashVariancePaise,
+    differencePaise: result.cashVariancePaise+partialCash,
   };
 }

@@ -1,0 +1,67 @@
+import React,{useEffect,useState} from 'react';
+import type {PurchaseOrder} from '../../types/domain';
+import {formatINR} from '../../utils/formatters';
+import {Dialog} from './dialogs';
+import {useBusinessOS} from './candidateContext';
+
+export type Stock={orders:PurchaseOrder[];stock:{id:string;name:string;unit:string;quantity:number}[]};
+export function Receiving({close}:{close:()=>void}){
+ const os=useBusinessOS();
+ const [data,load]=useState<Stock>();
+ const [error,warn]=useState('');
+ const [busy,lock]=useState(false);
+ const [poId,pick]=useState('');
+ const [key]=useState(()=>crypto.randomUUID());
+ const ta=os.language==='ta';
+ const title=ta?'சரக்கு':'Stock';
+ useEffect(()=>{void os.stock?.().then(load).catch(()=>warn('Verified inventory unavailable.'));},[]);
+ const po=data?.orders.find(p=>p.id===poId);
+ async function receive(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();
+  if(!po||busy||!os.receive)return;
+  lock(true);warn('');
+  try{
+   const f=new FormData(e.currentTarget);
+   const field=(k:string)=>String(f.get(k)??'').trim();
+   const lines=po.items.flatMap((item,i)=>{
+    const qty=Number(field('qty'+i));
+    if(!qty)return [];
+    const expiryDate=field('expires'+i);
+    return [{ingredientId:item.ingredientId,qty,batchCode:field('batch'+i),...(expiryDate?{expiryDate}:{}),
+     netPaise:Math.round(qty*item.unitCostPaise),cgstPaise:0,sgstPaise:0,igstPaise:0}];
+   });
+   const receipt={invoiceNumber:field('number'),invoiceDate:field('date'),taxTreatment:'NON_RECOVERABLE',
+    invoiceTotalPaise:Math.round(Number(field('total'))*100),lines};
+   if(!lines.length||!await os.receive({key,poId,receipt}))throw Error();
+   close();
+  }catch{warn('Receipt not confirmed. Check the invoice, lot codes, expiry dates and quantities before retrying.');}
+  finally{lock(false);}
+ }
+ return <Dialog label={title} wide>
+ <div className="xc-actions"><button disabled={busy} onClick={close}>{ta?'மூடு':'Close'}</button></div>
+ <h2>{title}</h2>
+ {error&&<p role="alert">{error}</p>}
+ {data&&<>
+ <p>{ta?'செயலில் உள்ள தொகுதிகள்':'Active lot balances, before expiry and sale eligibility checks'}</p>
+ {data.stock.map(s=><p key={s.id}>{s.name} · {s.quantity} {s.unit}</p>)}
+ <h3>{ta?'கொள்முதல் வரவு':'Receive an approved purchase order'}</h3>
+ {!data.orders.length?<p>No outstanding approved orders.</p>:<select value={poId} disabled={busy} aria-label="Purchase order" onChange={e=>pick(e.target.value)}>
+ <option value="">Select order</option>{data.orders.map(o=><option key={o.id} value={o.id}>{o.poNumber}</option>)}</select>}
+ {po&&<form key={po.id} onSubmit={receive}>
+ <p>Use this form only for supplier invoices with no tax. Enter the exact invoice total.</p>
+ <label>Invoice number<input name="number" required maxLength={100}/></label>
+ <label>Invoice date<input name="date" type="date" required/></label>
+ {po.items.map((item,i)=>{
+  const left=Number((item.qty-(item.receivedQty??0)).toFixed(6));
+  if(left<=0)return null;
+  return <fieldset key={item.ingredientId}><legend>{data.stock.find(s=>s.id===item.ingredientId)?.name} · {formatINR(item.unitCostPaise)} / {item.unit}</legend>
+   <label>Quantity received (up to {left})<input name={'qty'+i} type="number" min="0" max={left} step="0.000001"/></label>
+   <label>Batch code<input name={'batch'+i} maxLength={100}/></label>
+   <label>Expiry date<input name={'expires'+i} type="date"/></label></fieldset>;
+ })}
+ <label>Invoice total (₹)<input name="total" type="number" required min="0.01" step="0.01"/></label>
+ <button className="xc-primary" disabled={busy||!os.isOnline}>Record receipt</button>
+ </form>}
+ </>}
+ </Dialog>;
+}

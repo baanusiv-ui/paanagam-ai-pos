@@ -1,0 +1,1 @@
+alter table pos.checkout_candidate_documents drop constraint checkout_candidate_documents_document_id_check, add constraint checkout_candidate_documents_document_id_check check (length(document_id) between 1 and 256 and document_id ~ '^[A-Za-z0-9_-]+$');

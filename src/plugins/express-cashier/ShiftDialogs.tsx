@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useBusinessOS } from '../../store/BusinessOSContext';
+import { useBusinessOS } from './candidateContext';
 import type { DenominationCount, Shift } from '../../types/domain';
 import { formatINR } from '../../utils/formatters';
 import { printText } from '../../utils/printReceipt';
@@ -18,7 +18,7 @@ export const OpenShiftPanel: React.FC<{ t: Copy; pettyFloatPaise: number; onOpen
       className="xc-openshift"
       onSubmit={(e) => {
         e.preventDefault();
-        if (paise(cash) <= 0) return setError(t.openError);
+        if (![cash,petty].every(value=>/^\d{1,7}(\.\d{1,2})?$/.test(value.trim()))) return setError(t.openError);
         onOpen(paise(cash), paise(petty));
       }}
     >
@@ -105,7 +105,7 @@ export const CloseShiftDialog: React.FC<{ t: Copy; shift: Shift; heldCount: numb
 
   const finish = async () => {
     if (!count || blocked) return;
-    const res = submitBlindShiftClose({ denominations: count.denominations, countedPettyCashPaise: count.pettyPaise, remarks: count.remarks });
+    const res = await submitBlindShiftClose({ denominations: count.denominations, countedPettyCashPaise: count.pettyPaise, remarks: count.remarks });
     if (!res.ok) return setError(res.error || t.closeFailed);
     await logout();
   };

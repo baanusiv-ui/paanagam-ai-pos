@@ -1,0 +1,163 @@
+import React,{useEffect,useState} from 'react';
+import {RegisterContext,type RegisterState} from './candidateContext';
+import {ExpressCashier} from './ExpressCashier';
+import {toSavedLines,unitPrice} from './logic';
+import {checkoutQuoteFingerprint} from '../../engines/checkoutQuote';
+import {checkoutPricingProducts} from '../../engines/checkoutGstPolicy';
+import type {Language} from '../../types/domain';
+
+const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
+export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
+ const [state,set]=useState<RegisterState>();
+ const [language,setLanguage]=useState<Language>('en');
+ const [error,notify]=useState('');
+ const [openingChecks,setOpeningChecks]=useState<{ownerMirror:boolean;outlet:boolean;gstEvidence:boolean;inventoryBaselinePresent:boolean;sellableProducts:number;approvedLinkedRecipes:number}>();
+ const [review,allowReview]=useState(false);
+ const [pending,queue]=useState(false);
+ const [confirmed,showReceipt]=useState('');
+ const [online,network]=useState(navigator.onLine);
+ async function command(op:string,input?:unknown){
+  const t=await token();
+  if(!t)throw Error('Session required');
+  const r=await fetch('/api/candidate/cashier',{method:'POST',cache:'no-store',credentials:'omit',
+   headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
+   body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
+  if(r.status===403){set(undefined);notify('Session expired. Sign in again.');}
+  if(!r.ok)throw Error('Register request rejected');
+  const body=await r.json();
+  if(!body.ok)throw Error('No acknowledgement');
+  return body.result;
+ }
+ async function reload(){
+  try{
+   const next:RegisterState=await command('state');
+   set(next);
+   queue(Boolean(localStorage.getItem(pendingKey(next))));
+   setOpeningChecks(undefined);
+   notify('');
+  }
+  catch{
+   notify('Register unavailable. Check connection, outlet setup and GST policy.');
+   try{
+    const result=await command('openingReadiness');
+    if(result?.diagnosticOnly===true)setOpeningChecks(result.checks);
+   }catch{setOpeningChecks(undefined);}
+  }
+ }
+ useEffect(()=>{
+  void reload();
+  const update=()=>network(navigator.onLine);
+  window.addEventListener('online',update);window.addEventListener('offline',update);
+  return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+ },[]);
+ useEffect(()=>{
+  if(!state||!online)return;
+  let stopped=false,busy=false;
+  async function sync(){
+   if(document.hidden||busy)return;
+   busy=true;
+   try{
+    const menuDisplay=await command('menuDisplay');
+    if(!stopped)set(current=>current&&menuDisplay.version>(current.menuDisplay?.version??0)?{...current,menuDisplay}:current);
+   }catch{/* retain the last confirmed display during a network interruption */}
+   finally{busy=false;}
+  }
+  const timer=window.setInterval(sync,15000);
+  document.addEventListener('visibilitychange',sync);
+  void sync();
+  return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
+ },[online,state?.sessionUser.uid,state?.sessionUser.branchId]);
+ if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p>
+ {openingChecks&&<section aria-label="Opening setup checks">
+ <h2>Opening setup checks</h2>
+ <p>Owner register record: {openingChecks.ownerMirror?'Present':'Pending'}</p>
+ <p>Active outlet: {openingChecks.outlet?'Present':'Pending'}</p>
+ <p>Current unregistered GST evidence: {openingChecks.gstEvidence?'Present':'Pending'}</p>
+ <p>Inventory baseline marker: {openingChecks.inventoryBaselinePresent?'Present':'Pending'}</p>
+ <p>Available products: {openingChecks.sellableProducts}</p>
+ <p>Products linked to approved recipes: {openingChecks.approvedLinkedRecipes}</p>
+ <p>These checks are diagnostic only. Stock, costing and checkout validation remain required.</p>
+ </section>}
+ <button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
+ const branch=state.sessionUser.branchId;
+ const key=pendingKey(state);
+ const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
+ async function release(){
+  try{
+   const raw=localStorage.getItem(key);
+   if(!raw)return;
+   const result=await command('reconcile',JSON.parse(raw));
+   if(result.status!=='UNACKNOWLEDGED'||raw!==localStorage.getItem(key))throw Error();
+   localStorage.removeItem(key);queue(false);allowReview(false);await reload();
+  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}
+ }
+ async function recover(){
+  try{
+   const order=JSON.parse(localStorage.getItem(key)||'null');
+   if(!order||order.receiptContact||order.payments?.length!==1||order.payments[0].method!=='CASH')throw Error();
+   const result=await command('checkout',order);
+   if(!result.sale?.billNumber||result.sale.id!==order.txId||result.sale.taxPaise!==0)throw Error();
+   if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===order.txId)localStorage.removeItem(cartKey);
+   localStorage.removeItem(key);queue(false);
+   showReceipt(result.sale.billNumber);
+   await reload();
+  }catch{allowReview(true);notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
+ }
+ if(pending)return <main className="auth"><h1>Cash payment pending</h1>
+ <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
+ <button disabled={!online} onClick={recover}>Reconcile original order</button><button onClick={logout}>Sign out</button>
+ {review&&<button disabled={!online} onClick={release}>Check for an existing bill and return unpaid order to cart</button>}
+ <p role="alert">{error}</p></main>;
+ if(confirmed)return <main className="auth"><h1>Bill confirmed</h1><p>{confirmed}</p><button onClick={()=>showReceipt('')}>Next order</button></main>;
+ async function post(op:string,input:unknown){
+  try{await command(op,input);await reload();return true;}
+  catch{notify('Action not confirmed. Reload before retrying.');return false;}
+ }
+ return <RegisterContext.Provider value={{
+  ...state,language,setLanguage,logout,selectedBranchId:branch,isOnline:online,
+  products:checkoutPricingProducts(state.products,state.revision),
+  offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
+  resolveRecipeImage:()=>({url:''}),
+  receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds)=>{
+   try{
+    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds});
+    set(current=>current&&current.sessionUser.uid===state.sessionUser.uid&&current.sessionUser.branchId===branch?{...current,menuDisplay}:current);
+    return true;
+   }catch{return false;}
+  },
+  manageCatalogue:async(op,input)=>{const result=await command(op,input);if(op==='editCatalogue')await reload();return result;},
+  stock:()=>command('stock'),receive:input=>post('receive',input),
+  recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
+  openNewShift:(cash,petty)=>void post('open',{cash,petty}),
+  submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
+  holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
+  resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),
+  completePosSale:async v=>{
+   const cashOnly=!v.phone&&v.splits.length===1&&v.splits[0].method==='CASH';
+   if(!online&&!cashOnly)return {ok:false,error:'Reconnect to confirm electronic payments or a phone receipt.'};
+   if(!state.activeShift||!['DINE_IN','TAKEAWAY'].includes(v.orderType))return {ok:false,error:'Choose one order type for this bill.'};
+   const input={txId:v.txId,shiftId:state.activeShift.id,orderType:v.orderType as 'DINE_IN'|'TAKEAWAY',discountPercent:0,
+    lines:v.lines.map(l=>({productId:l.product.id,qty:l.qty,sizeVariant:l.sizeVariant,modifierIds:l.selectedModifiers.map(m=>m.id)})),
+    payments:v.splits,...(v.phone?{receiptContact:{phone:v.phone,consent:true}}:{})};
+   const order={...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
+   if(cashOnly){
+    if(localStorage.getItem(key)){queue(true);return {ok:false};}
+    localStorage.setItem(key,JSON.stringify(order));
+    if(!online){queue(true);return {ok:false};}
+   }
+   let receipt;
+   try{receipt=await command('checkout',order);}
+   catch(e){if(cashOnly)queue(true);throw e;}
+   if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   if(cashOnly)localStorage.removeItem(key);
+   await reload();
+   return {ok:true,sale:receipt.sale};
+  },
+  // The outbox entry is committed with the sale. Never send from the browser.
+  sendWhatsAppReceipt:async()=>({ok:true,item:{status:'QUEUED'}})
+ }}>
+ <ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>
+ {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
+ </RegisterContext.Provider>;
+}

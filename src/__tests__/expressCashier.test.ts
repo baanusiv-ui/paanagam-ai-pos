@@ -86,5 +86,11 @@ describe('express cashier shift summary', () => {
       denominations: { ...EMPTY_COUNT, coinsPaise: 12500 },
     });
     expect(result).toMatchObject({ bills: 3, grossPaise: 6000, netPaise: 5000, cashPaise: 3000, upiPaise: 2000, cancellationsPaise: 1000, expectedCashPaise: 13000, actualCashPaise: 12500, differencePaise: -500 });
+    const partial = shiftSummary({
+      shift, refunds: [], pettyExpenses: [], pettyFloatPaise: 0, countedPettyCashPaise: 0,
+      sales: [{...sale('4','CASH',3000),sharedRefundSummary:{quantities:[1],netPaise:500,taxPaise:0,cogsPaise:100,count:1,tenders:{CASH:500}}}],
+      denominations:{...EMPTY_COUNT,coinsPaise:12500}
+    });
+    expect(partial).toMatchObject({cashPaise:2500,netPaise:2500,refundsPaise:500,expectedCashPaise:12500,differencePaise:0});
   });
 });

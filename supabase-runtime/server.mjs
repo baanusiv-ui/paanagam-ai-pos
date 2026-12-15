@@ -1,0 +1,66 @@
+import {createHmac} from 'node:crypto';
+// Isolated runtime composition; no production server import, no automatic grants.
+import {createClient} from '@supabase/supabase-js';
+import pg from 'pg';
+import {createSupabaseMembershipGuard} from '../src/security/supabase-membership-guard.mjs';
+const URL='https://dmazzhiyljwxwthkzsuv.supabase.co';
+const expectedRole='paanagam_pos_runtime';
+export function createVerifiedAuthAdapter(client){
+ return async token=>{
+  const claims=await client.auth.getClaims(token);
+  if(claims.error||!claims.data?.claims)return {error:true};
+  const user=await client.auth.getUser(token);
+  if(user.error||!user.data?.user||user.data.user.id!==claims.data.claims.sub||
+     !user.data.user.email_confirmed_at||user.data.user.is_anonymous===true)return {error:true};
+  return {data:{claims:claims.data.claims}};
+ };
+}
+// Opening policy: existing owner only; future staff flows remain in source but inactive.
+export function createOwnerOnlyAuthorization(authorize){
+ if(typeof authorize!=='function')throw new TypeError('Membership guard required');
+ return async request=>{
+  const result=await authorize(request);
+  if(!result.ok)return result;
+  if(result.role!=='OWNER'||result.aal!=='aal2'||result.organizationId!=='paanagam'||result.outletId!=='branch_valayapatty')return Object.freeze({ok:false,status:403});
+  return result;
+ };
+}
+export async function createCandidateRuntime(env=process.env){
+ if(env.PAANAGAM_SUPABASE_CANDIDATE!=='1')throw Error('Explicit candidate mode required');
+ const publishable=env.SUPABASE_PUBLISHABLE_KEY;
+ if(typeof publishable!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishable))throw Error('Missing publishable key');
+ const uri=env.POS_SUPABASE_DATABASE_URL;
+ if(!uri||!env.SUPABASE_DATABASE_CA)throw Error('Dedicated database URL and verified TLS CA required');
+ const key=env.POS_OWNER_BROKER_KEY_HEX;
+ if(!/^[a-f0-9]{64}$/.test(key??''))throw Error('Missing dedicated broker key');
+ const target=new globalThis.URL(uri);
+ const direct=target.hostname==='db.dmazzhiyljwxwthkzsuv.supabase.co';
+ const pooled=/^aws-[0-9]+-ap-south-1\.pooler\.supabase\.com$/.test(target.hostname)
+   &&target.hostname===env.POS_SESSION_POOLER_HOST;
+ if(!['postgres:','postgresql:'].includes(target.protocol)||(!direct&&!pooled)||
+    target.username!==(direct?expectedRole:expectedRole+'.dmazzhiyljwxwthkzsuv')||
+    !target.password||target.pathname!=='/postgres'||(target.port&&target.port!=='5432')||
+    target.search||target.hash)throw Error('Invalid database target');
+ const pool=new pg.Pool({host:target.hostname,user:target.username,password:decodeURIComponent(target.password),
+  port:5432,database:'postgres',ssl:{ca:env.SUPABASE_DATABASE_CA,rejectUnauthorized:true,servername:target.hostname},
+  max:3,connectionTimeoutMillis:5000,statement_timeout:10000});
+ try{
+  const check=await pool.query("select current_user as role,rolsuper,rolbypassrls,has_schema_privilege(current_user,'pos','USAGE') as own_scope,has_schema_privilege(current_user,'pbos','USAGE') as other_scope,has_function_privilege(current_user,'pos.resolve_active_membership(uuid,uuid,text,text,text)','EXECUTE') as raw_access,has_function_privilege(current_user,'pos.verify_opening_owner(uuid,uuid,bigint,bytea)','EXECUTE') as resolver,rolcreaterole,rolcreatedb,rolreplication from pg_roles where rolname=current_user");
+  const s=check.rows[0];
+  if(!s||s.role!==expectedRole||s.rolsuper||s.rolbypassrls||!s.own_scope||s.other_scope||s.raw_access||s.rolcreaterole||s.rolcreatedb||s.rolreplication||!s.resolver)throw Error('Dedicated app-scoped database role not ready');
+  const scope=await pool.query("select organization_id,outlet_id,opening_mode from pos.opening_scope where organization_id=$1 and outlet_id=$2",['paanagam','branch_valayapatty']);
+  if(scope.rows.length!==1||scope.rows[0].opening_mode!=='FRESH_START')throw Error('Approved opening scope missing');
+  const authClient=createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+  const verifyClaims=createVerifiedAuthAdapter(authClient);
+  const query=(sql,params)=>pool.query(sql,params);
+  const ownerLookup=async(uid,sid,exp)=>{
+   const deadline=Math.min(exp,Math.floor(Date.now()/1000)+20);
+   const message=['v1','pos','paanagam','branch_valayapatty','aal2',uid.toLowerCase(),sid.toLowerCase(),deadline].join(':');
+   const proof=createHmac('sha256',Buffer.from(key,'hex')).update(message).digest();
+   const result=await query('select pos.verify_opening_owner($1,$2,$3,$4) as role',[uid,sid,deadline,proof]);
+   return result.rows[0]?.role;
+  };
+  const authorize=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup}));
+  return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
+ }catch(e){await pool.end();throw e;}
+}

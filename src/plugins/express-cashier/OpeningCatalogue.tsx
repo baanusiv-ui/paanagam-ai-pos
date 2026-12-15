@@ -1,0 +1,49 @@
+import React,{useState,useEffect} from 'react';
+import type {Book} from '../../services/openingBook';
+import {Dialog} from './dialogs';
+
+type Summary={book?:Book;ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
+export type Manage=(op:string,input?:unknown)=>Promise<any>;
+export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}){
+ const [data,set]=useState<Summary>();
+ const [tab,choose]=useState('Products');
+ const [busy,lock]=useState(false);
+ const [message,report]=useState('');
+ const [source,file]=useState('');
+ async function load(){
+  try{set(await command('catalogue'));}catch{report('Owner access or outlet setup unavailable.');}
+ }
+ useEffect(()=>{void load();},[]);
+ async function save(input:unknown){
+  if(busy)return;
+  lock(true);
+  try{await command('editCatalogue',input);await load();report('Saved. Reopen the register to refresh other terminals.');}
+  catch{report('Change rejected. Verify the file, price and revision, then reopen.');}
+  finally{lock(false);}
+ }
+ const book=data?.book;
+ return <Dialog wide label="Owner catalogue">
+  <div className="xc-actions"><h2>Owner catalogue</h2><button disabled={busy} onClick={close}>Close</button></div>
+  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+  <p role="status">{message}</p>
+  {data&&!book&&tab==='Products'&&<section>
+   <p>Import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
+   <input aria-label="Opening JSON" type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];file('');if(f&&f.size<50000)file(await f.text());}}/>
+   <button disabled={!source||busy} onClick={()=>save({source})}>Import 10 recipes</button>
+  </section>}
+  {book&&tab==='Products'&&<><p>Regular 90 ml · Leave price blank to disable. FIFO requires an independently approved BOM and stock.</p>
+  {book.recipes.map(r=><form className="xc-book-row" key={r.id+book.version} onSubmit={e=>{
+   e.preventDefault();const values=new FormData(e.currentTarget),amount=String(values.get('price')||'');
+   void save({id:r.id,expectedVersion:book.version,tracking:values.get('mode'),pricePaise:amount?Math.round(Number(amount)*100):null});
+  }}>
+   <strong>{r.name}</strong>
+   <input name="price" aria-label={r.name+' INR'} type="number" min="0.01" step="0.01" placeholder="INR" defaultValue={r.pricePaise?r.pricePaise/100:''}/>
+   <select name="mode" aria-label={r.name+' tracking'} defaultValue={r.tracking}><option value="FIFO">FIFO</option><option value="BILLING_ONLY">Billing only</option></select>
+   <button disabled={busy}>Save</button>
+  </form>)}</>}
+  {book&&tab==='Recipes'&&<><p>Source note · Sugar {book.sugarNote}. No automatic conversion or BOM approval.</p>
+  {book.recipes.map(r=><details key={r.id}><summary>{r.name} · {r.category}</summary>{r.lines.map(([name,size,amount],i)=><p key={i}>{size} · {name} · {amount}</p>)}</details>)}</>}
+  {tab==='Ingredients'&&<><p>Verified ingredient master</p>{data?.ingredients.map(i=><p key={i.id}>{i.name} · {i.unit}</p>)}</>}
+  {tab==='Staff'&&<><p>Outlet roster · Invitation access remains restricted.</p>{data?.staff.map((u,i)=><p key={i}>{u.name} · {u.role} · {u.active?'Active':'Inactive'}</p>)}</>}
+ </Dialog>;
+}
