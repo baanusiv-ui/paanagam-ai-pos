@@ -21,3 +21,9 @@ jobs:
         run: node --test tests/supabase-membership-guard.check.mjs tests/reviewed-firestore-snapshot.check.mjs
       - name: Read-only dependency inventory syntax
         run: node --check scripts/firebase-dependency-inventory.mjs
+      - name: Install locked POS dependencies
+        run: npm ci
+      - name: Typecheck candidate source
+        run: npm run lint
+      - name: Test existing checkout engine through SQL rehearsal
+        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts
