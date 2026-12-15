@@ -1,0 +1,23 @@
+name: Supabase migration isolation checks
+on:
+  push:
+    branches: [migration/supabase-foundation]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Candidate-only auth and staging tests
+        run: node --test tests/supabase-membership-guard.check.mjs tests/reviewed-firestore-snapshot.check.mjs
+      - name: Read-only dependency inventory syntax
+        run: node --check scripts/firebase-dependency-inventory.mjs
