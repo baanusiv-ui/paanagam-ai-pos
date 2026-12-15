@@ -44,8 +44,8 @@ export const PaymentScreen: React.FC<{
       <main className="xc-pay">
         <section className="xc-order">
           <div className="xc-chips">
-            <button type="button" aria-pressed={allDineIn} onClick={() => onOrderType('DINE_IN')}>{t.dineIn}</button>
-            <button type="button" aria-pressed={allTakeaway} onClick={() => onOrderType('TAKEAWAY')}>{t.takeaway}</button>
+            <button type="button" disabled={busy} aria-pressed={allDineIn} onClick={() => onOrderType('DINE_IN')}>{t.dineIn}</button>
+            <button type="button" disabled={busy} aria-pressed={allTakeaway} onClick={() => onOrderType('TAKEAWAY')}>{t.takeaway}</button>
           </div>
           <ul>
             {lines.map((l) => {
@@ -54,11 +54,11 @@ export const PaymentScreen: React.FC<{
               return (
                 <li key={lineKey(l)}>
                   <span className="xc-lname">{name}{variant && <small>{variant}</small>}<small>{formatINR(unitPrice(l))}</small></span>
-                  <button type="button" aria-label={`- ${name}`} disabled={l.qty <= 1} onClick={() => onQty(l, l.qty - 1)}><Minus /></button>
+                  <button type="button" aria-label={`- ${name}`} disabled={busy || l.qty <= 1} onClick={() => onQty(l, l.qty - 1)}><Minus /></button>
                   <b>{l.qty}</b>
-                  <button type="button" aria-label={`+ ${name}`} onClick={() => onQty(l, l.qty + 1)}><Plus /></button>
+                  <button type="button" aria-label={`+ ${name}`} disabled={busy} onClick={() => onQty(l, l.qty + 1)}><Plus /></button>
                   <b className="xc-lsum">{formatINR(unitPrice(l) * l.qty)}</b>
-                  <button type="button" aria-label={`${t.remove} ${name}`} onClick={() => onQty(l, 0)}><Trash2 /></button>
+                  <button type="button" aria-label={`${t.remove} ${name}`} disabled={busy} onClick={() => onQty(l, 0)}><Trash2 /></button>
                 </li>
               );
             })}
