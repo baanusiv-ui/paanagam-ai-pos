@@ -23,6 +23,8 @@ jobs:
         run: node --check scripts/firebase-dependency-inventory.mjs
       - name: Install locked POS dependencies
         run: npm ci
+      - name: Install locked Supabase runtime dependencies
+        run: npm ci --prefix supabase-runtime --ignore-scripts
       - name: Typecheck candidate source
         run: npm run lint
       - name: Test existing checkout engine through SQL rehearsal
@@ -30,3 +32,11 @@ jobs:
 
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
+      - name: Official SDK runtime checks
+        run: node --test tests/supabase-runtime.check.mjs
+      - name: Build independent Supabase authentication candidate
+        run: npx --no-install vite build --config vite.supabase-candidate.config.ts
+      - name: Verify candidate excludes server-only runtime configuration
+        run: |
+          test -f dist-supabase-candidate/supabase-candidate.html
+          if grep -R -E 'POS_SUPABASE_AUTH_SECRET_KEY|POS_SUPABASE_DATABASE_URL|PBOS_SUPABASE_DATABASE_URL|SUPABASE_DATABASE_CA' dist-supabase-candidate; then exit 1; fi
