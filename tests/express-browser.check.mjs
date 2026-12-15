@@ -82,5 +82,17 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
   assert.equal(rows[0].authoritative,false);
  }finally{reader.release(true);}
  console.log('PBOS read-only totals reconciled');
+ await page.getByText('Next order').click();
+ await page.getByRole('button',{name:'Bills',exact:true}).click();
+ await page.locator('.xc-dialog button').filter({hasText:'PAID'}).first().click();
+ await page.locator('.xc-dialog input[type=number]').fill('1');
+ await page.getByLabel('Reason').fill('Synthetic reversal');
+ await page.getByLabel('Settlement reference').fill('fixture');
+ await page.getByRole('button',{name:/Record refund/}).click();
+ await page.locator('.xc-dialog').waitFor({state:'hidden'});
+ const refunds=await q("select body from pos.checkout_candidate_documents where collection_path=$1",[root+'/refundRecords']);
+ assert.equal(refunds.rows.length,1);
+ assert.equal(refunds.rows[0].body.totalPaise,1000);
+ console.log('Owner recorded refund on mobile');
 }finally{await browser?.close();server?.close();await pool.end()}
 

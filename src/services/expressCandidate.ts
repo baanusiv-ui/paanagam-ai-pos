@@ -28,6 +28,10 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    return {sale,deduplicated:result.deduplicated};
   });
  }
+ if(op==='recordRefund'){
+  if(!Number.isSafeInteger(input.previous)||input.previous<0)throw Error('Refund revision required');
+  return pos.refundPartial(actor,input.saleId,'refund_'+input.saleId+'_'+input.previous,input.refund);
+ }
  if(op==='refund')return pos.refundPartial(actor,command.saleId,command.key,input);
  if(op==='fullRefund')return pos.refundFullSettled(actor,command.saleId,command.key,input);
  if(op==='produce')return pos.produce(actor,command.key,input);
@@ -76,7 +80,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   if(op==='close'){
    if(held.length||!money(input.countedPettyCashPaise)||!['500','200','100','50','20','10','coinsPaise'].every(k=>money(input.denominations[k])))throw Error('Invalid count');
    const sales:Sale[]=(await all(nested('sales'))).filter(s=>s.shiftId===active.id);
-   if(sales.length!==input.billCount)throw Error('Sales changed');
+   if(sales.length!==input.billCount||sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)!==input.refundCount)throw Error('Sales changed');
    const {closedShift}=closeShiftBlind({shift:active,salesInShift:sales,pettyExpensesInShift:[],configuredPettyFloatPaise:branch.pettyCashFloatPaise??0,denominations:input.denominations,countedPettyCashPaise:input.countedPettyCashPaise});
    const partial=sales.reduce((n,s)=>n+(s.paymentStatus==='REFUNDED'?0:s.sharedRefundSummary?.tenders.CASH??0),0);
    closedShift.expectedSalesCashPaise!-=partial;

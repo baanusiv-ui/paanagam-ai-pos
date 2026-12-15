@@ -121,7 +121,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await run('fullRefund',refund,{saleId:order.txId,key:'r2'});
   expect((await run('fullRefund',refund,{saleId:order.txId,key:'r2'})).deduplicated).toBe(true);
   expect((await docs('sales'))[0].body.paymentStatus).toBe('REFUNDED');
-  await run('close',{billCount:1,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}},{shiftId});
+  await run('close',{billCount:1,refundCount:2,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}},{shiftId});
   expect((await run('state')).activeShift).toBeUndefined();
   await expect(run('checkout',{...order,txId:'after_close'})).rejects.toThrow();
 

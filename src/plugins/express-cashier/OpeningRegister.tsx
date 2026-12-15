@@ -83,8 +83,9 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
   receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),
-  submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length})}),
+  submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
   holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
   resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),
   completePosSale:async v=>{

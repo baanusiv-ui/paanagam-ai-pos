@@ -13,6 +13,7 @@ type Context=RegisterState & {
  receiptPrinterConfig:ReceiptPrinterConfig;
  logout:()=>void;syncOfflineOutboxNow:()=>void;
  resolveRecipeImage:(o:unknown)=>{url:string};
+ recordRefund:(saleId:string,previous:number,input:unknown)=>Promise<boolean>;
  openNewShift:(cash:number,petty:number)=>void;
  submitBlindShiftClose:(v:{denominations:DenominationCount;countedPettyCashPaise:number;remarks:string})=>Promise<{ok:boolean;error?:string}>;
  holdPosCart:(v:Cart & {label:string})=>Promise<boolean>;

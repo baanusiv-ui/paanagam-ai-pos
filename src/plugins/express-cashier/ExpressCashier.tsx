@@ -1,3 +1,4 @@
+import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
 import logo from '../../assets/images/paanagam_brand_logo_1795600408911.jpg';
@@ -35,6 +36,7 @@ export const ExpressCashier: React.FC = () => {
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Product | null>(null);
   const [retrieving, setRetrieving] = useState(false);
+  const [historyOpen,history]=useState(false);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
@@ -178,6 +180,7 @@ export const ExpressCashier: React.FC = () => {
         <span className="xc-grow" />
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        {shiftOpen&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={!shiftOpen} onClick={() => setClosing(true)}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} onClick={() => void os.logout()}><LogOut /></button>
       </header>
@@ -262,6 +265,7 @@ export const ExpressCashier: React.FC = () => {
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
+      {historyOpen&&<BillHistory close={()=>history(false)}/>}
       {closing && shiftOpen && !retrieving && (
         <CloseShiftDialog t={t} shift={activeShift!} heldCount={held.length} cartCount={lines.length} onClose={() => setClosing(false)} onRetrieve={() => setRetrieving(true)} />
       )}

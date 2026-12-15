@@ -187,6 +187,7 @@ export class PosSqlCheckoutRehearsal{
    const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
    if(!snap.exists)throw Error('Sale not found.');
    const sale=snap.data() as Sale;
+   if(this.db.opening&&key.startsWith('refund_')&&key!=='refund_'+sale.id+'_'+(sale.sharedRefundSummary?.count??0))throw Error('Stale refund revision');
    const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
    const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
    if((this.db.opening||managed?.shiftId===sale.shiftId)&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
