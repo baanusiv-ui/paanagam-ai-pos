@@ -81,3 +81,19 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect(saved.rows[0].count).toBe(1);
  }finally{await pool.end();}
 },30000);
+
+it('explicit settled full refund and daily exchange share one reconciled ledger contract',async()=>{
+ // This test uses pure source reconstruction and a transaction-shaped adapter.
+ // The preceding disposable PostgreSQL test separately verifies actual RLS and driver.
+ const t=setup();
+ const {planSharedPartialRefund}=await import('../engines/sharedPartialRefund');
+ const original=t.data[root+'/sales'][0] as unknown as import('../types/domain').Sale;
+ const originalJournals=t.data[root+'/journals'] as unknown as import('../types/domain').JournalEntry[];
+ const refund=planSharedPartialRefund('synthetic-refund',original,originalJournals,{...actor,role:'BRANCH_MANAGER'},{lines:[{index:0,qty:2}],settlements:[{method:'CASH',amountPaise:1000,reference:'synthetic-cash'},{method:'UPI',amountPaise:890,reference:'synthetic-upi'}],reason:'Synthetic',disposition:'DISCARDED_NO_RESTOCK'},'2026-12-10T01:00:00Z');
+ expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:1,state:'published'});
+ t.data[root+'/sales']=[refund.sale as any];t.data[root+'/refundRecords']=[refund.record as any];t.data[root+'/journals']=[...originalJournals,...refund.journals] as any;
+ expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:2,state:'published'});
+ const args=t.getStored()!;expect(args[5]).toBe(1);expect(args[9]).toBe(1890);expect(args[10]).toBe(0);expect(args[11]).toBe(0);expect(args[12]).toBe(0);
+ expect(JSON.parse(String(args[13]))).toEqual([{productId:'p',grossUnitsSold:2}]);
+ expect(JSON.stringify(args)).not.toMatch(/synthetic-cash|synthetic-upi|synthetic-refund/);
+});
