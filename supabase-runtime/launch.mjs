@@ -19,6 +19,9 @@ app.get('/api/candidate/session',async(req,res)=>{
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express);
+ const {mountPublicIntegrations}=await import('./public-integrations.mjs');
+ mountPublicIntegrations(app,runtime.pool,express);
+ if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(!process.env.POS_META_APP_SECRET||!process.env.POS_META_VERIFY_TOKEN))throw Error('POS delivery verification required');
  if(process.env.POS_META_RECEIPTS_ENABLED==='1'){
   const {dispatchNextReceipt}=await import('../src/services/expressReceipts.ts');
   const poll=async()=>{

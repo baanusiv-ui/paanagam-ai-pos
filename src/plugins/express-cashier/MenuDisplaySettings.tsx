@@ -38,7 +38,7 @@ export function MenuDisplaySettings({products,display,language,save,close}:{prod
   <h2>{tamil?'மெனு காட்சி':'Menu Display'}</h2>
   <p>{tamil?'பில்லிங் திரையில் காட்ட வேண்டிய பொருட்களை தேர்வு செய்யவும்.':'Choose items to show on the cashier screen. Hidden items remain in the product catalogue and existing bills.'}</p>
   <label>{tamil?'தேடல்':'Search menu'}<input value={query} disabled={busy} onChange={e=>search(e.target.value)} /></label>
-  <label>{tamil?'வகை':'Category'}<select value={category} disabled={busy} onChange={e=>filter(e.target.value)}>
+  <label>{tamil?'வகை':'Category'}<select aria-label={tamil?'வகை':'Category'} value={category} disabled={busy} onChange={e=>filter(e.target.value)}>
    <option value="">{tamil?'அனைத்தும்':'All categories'}</option>
    {[...new Set(products.map(p=>p.category))].map(c=><option key={c}>{c}</option>)}
   </select></label>

@@ -1,3 +1,5 @@
+import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
+import {createHmac,randomUUID} from 'node:crypto';
 // Runs only after migration replay in the loopback-only disposable CI service.
 // Use an injected fixture identity. The browser and all SQL requests are real.
 import {createExchangeCiPool} from '../supabase-runtime/exchange-ci-pool.mjs';
@@ -37,6 +39,9 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const ready=await cashierCommand(posPool,access,{op:'openingReadiness'});
  assert.deepEqual(ready,{checks:{ownerMirror:true,outlet:true,gstEvidence:true,inventoryBaselinePresent:true,sellableProducts:1,approvedLinkedRecipes:1},diagnosticOnly:true});
  const app=express();
+ const secret=randomUUID(),verify=randomUUID();
+ const config={POS_META_APP_SECRET:secret,POS_META_VERIFY_TOKEN:verify,POS_META_WABA_ID:'1153607770460877',POS_META_PHONE_ID:'1538899789298059',POS_PUBLIC_MENU_ENABLED:'1'};
+ mountPublicIntegrations(app,posPool,express,config);
  mountCashier(app,{authorize:async()=>access,pool:posPool},express);
  const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';createRoot(document.getElementById('app')).render(<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
  app.get('/',(req,res)=>res.send('<div id="app"></div><link rel="stylesheet" href="/test.css"><script src="/test.js"></script>'));
@@ -131,4 +136,31 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(report.stock[0].quantity,100);
  assert.equal(report.orders.length,0);
  console.log('Approved order receipt recorded on mobile');
+ const base=new URL(page.url()).origin;
+ const menu=base+'/api/v1/public-menu';
+ assert.equal((await fetch(menu,{headers:{Origin:'https://unrelated.invalid'}})).status,403);
+ assert.deepEqual((await (await fetch(menu)).json()).menu,[]);
+ await seed('products','visible',{...product,id:'visible',isPublic:true,supplierId:'private-fixture'});
+ const response=await fetch(menu,{headers:{Origin:'https://96degree.co.in'}});
+ assert.equal(response.headers.get('access-control-allow-origin'),'https://96degree.co.in');
+ const data=await response.json();
+ assert.equal(data.menu.length,1);
+ assert.equal(data.menu[0].id,'visible');
+ assert.doesNotMatch(JSON.stringify(data),/supplierId|private-fixture|pricePaise|recipeId/);
+ const hook=base+'/api/webhooks/whatsapp';
+ assert.equal(await (await fetch(hook+'?hub.mode=subscribe&hub.verify_token='+verify+'&hub.challenge=123')).text(),'123');
+ await seed(root+'/receiptResults','receiptTest',{id:'receiptTest',state:'ACCEPTED',providerId:'wamid.synthetic'});
+ const payload=sender=>JSON.stringify({object:'whatsapp_business_account',entry:[{id:config.POS_META_WABA_ID,changes:[{field:'messages',value:{metadata:{phone_number_id:sender},statuses:[{id:'wamid.synthetic',status:'delivered',timestamp:'1797300000',recipient_id:'private-fixture'}]}}]}]});
+ const send=(body,key=secret)=>fetch(hook,{method:'POST',headers:{'content-type':'application/json','x-hub-signature-256':'sha256='+createHmac('sha256',key).update(body).digest('hex')},body});
+ const event=payload(config.POS_META_PHONE_ID);
+ assert.equal((await send(event,'incorrect')).status,401);
+ assert.equal((await send(payload('wrong'))).status,200);
+ const delivery=()=>q('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/receiptDelivery']);
+ assert.equal((await delivery()).rowCount,0);
+ for(let i=0;i<2;i++)assert.equal((await send(event)).status,200);
+ const events=await delivery();
+ assert.equal(events.rowCount,1);
+ assert.equal(events.rows[0].body.saleId,'receiptTest');
+ assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
+ console.log('Website menu and signed delivery tracking confirmed');
 }finally{await browser?.close();server?.close();await pool.end()}
