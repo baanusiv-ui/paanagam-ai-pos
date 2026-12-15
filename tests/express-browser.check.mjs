@@ -7,6 +7,7 @@ import {chromium} from '../supabase-runtime/node_modules/playwright-core/index.m
 import express from 'express';
 import {build} from 'esbuild';
 import {mountCashier} from '../supabase-runtime/cashier.mjs';
+import {commercialOpeningAt} from '../src/services/zeroOpening.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {reconcileInventoryBaseline,finishedInventoryDigest} from '../src/services/posInventoryBaseline';
 import {createPosExchangeTick} from '../src/services/pos-exchange-tick';
@@ -42,11 +43,19 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const secret=randomUUID(),verify=randomUUID();
  const config={POS_META_APP_SECRET:secret,POS_META_VERIFY_TOKEN:verify,POS_META_WABA_ID:'1153607770460877',POS_META_PHONE_ID:'1538899789298059',POS_PUBLIC_MENU_ENABLED:'1'};
  mountPublicIntegrations(app,posPool,express,config);
- mountCashier(app,{authorize:async()=>access,pool:posPool},express);
+ let gateTime=Date.parse(commercialOpeningAt)-1;
+ mountCashier(app,{authorize:async()=>access,pool:posPool},express,()=>gateTime);
  const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';createRoot(document.getElementById('app')).render(<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
  app.get('/',(req,res)=>res.send('<div id="app"></div><link rel="stylesheet" href="/test.css"><script src="/test.js"></script>'));
  for(const f of result.outputFiles){const ext=f.path.split('.').pop();app.get('/test.'+ext,(_,res)=>res.type(ext).send(f.text));}
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+ const cashierUrl='http://127.0.0.1:'+server.address().port+'/api/candidate/cashier';
+ for(const op of ['open','hold','checkout']){
+  const blocked=await fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op,input:{cash:0,petty:0}})});
+  assert.equal(blocked.status,409);
+ }
+ assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path='shifts'")).rows[0].n,'0');
+ gateTime=Date.parse(commercialOpeningAt);
  browser=await chromium.launch({channel:'chrome'});
  const page=await browser.newPage({viewport:{width:1280,height:760}});
  page.setDefaultTimeout(15000);
