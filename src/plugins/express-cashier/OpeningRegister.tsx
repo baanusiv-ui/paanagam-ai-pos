@@ -131,7 +131,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   // The outbox entry is committed with the sale. Never send from the browser.
   sendWhatsAppReceipt:async()=>({ok:true,item:{status:'QUEUED'}})
  }}>
- <ExpressCashier/>
+ <ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
  </RegisterContext.Provider>;
 }
