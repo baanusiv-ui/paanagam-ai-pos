@@ -1,7 +1,6 @@
 import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
-import {PosUserManagementCandidate} from './components/PosUserManagementCandidate';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
 type Access={ok:boolean;role?:string;aal?:string};
@@ -42,7 +41,6 @@ function CandidateAuth({client}:{client:Client}){
  },[signed,revision,token]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch{setMessage(verifiedError);}finally{setBusy(false);}};
  const login=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{const r=await client.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(r.error)throw r.error;});};
- const google=()=>void action(async()=>{const r=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:callback()}});if(r.error)throw r.error;});
  const beginMfa=()=>void action(async()=>{
   const r=await client.auth.mfa.listFactors();if(r.error)throw r.error;
   const verified=r.data.totp.find(f=>f.status==='verified');
@@ -59,13 +57,13 @@ function CandidateAuth({client}:{client:Client}){
  const signout=()=>void action(async()=>{const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setQr('');setFactor('');setInviteRecovery(false);});
  return <main>
  <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>
- {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><button disabled={busy} onClick={google}>Sign in with Google</button><p>Invitation only. Contact your administrator to obtain an account.</p></>:
+ {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><p>Owner-only opening mode. Email/password and authenticator required.</p></>:
  <><button disabled={busy} onClick={signout}>Sign out</button>
  {inviteRecovery&&<form onSubmit={e=>{e.preventDefault();void action(async()=>{const r=await client.auth.updateUser({password:newPassword});setNewPassword('');if(r.error)throw r.error;setInviteRecovery(false);setMessage('Password set. Await POS/PBOS administrator approval.');});}}><label>Choose a password<input required minLength={12} type="password" autoComplete="new-password" value={newPassword} onChange={e=>setNewPassword(e.target.value)}/></label><button disabled={busy}>Save password</button></form>}
  <button disabled={busy} onClick={beginMfa}>Set up or verify authenticator MFA</button>
  {factor&&<form onSubmit={verifyMfa}>{qr&&<img alt="Scan this QR with your authenticator app" src={qr}/>}<label>Six-digit authenticator code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label><button disabled={busy}>Verify MFA</button></form>}
  {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>Access pending: verify MFA and obtain administrator approval for this application.</p>}
- {access?.ok&&access.aal==='aal2'&&['OWNER','SUPER_ADMIN','ADMIN'].includes(access.role??'')&&<PosUserManagementCandidate getAccessToken={token}/>}
+ {access?.ok&&<p>Owner-only opening mode. Staff management is deferred.</p>}
  {access?.ok&&<p>Billing and other business modules remain disabled in this candidate.</p>}
  </>}
  <p role="status">{message}</p>

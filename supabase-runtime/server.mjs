@@ -14,6 +14,16 @@ export function createVerifiedAuthAdapter(client){
   return {data:{claims:claims.data.claims}};
  };
 }
+// Opening policy: existing owner only; future staff flows remain in source but inactive.
+export function createOwnerOnlyAuthorization(authorize){
+ if(typeof authorize!=='function')throw new TypeError('Membership guard required');
+ return async request=>{
+  const result=await authorize(request);
+  if(!result.ok)return result;
+  if(result.role!=='OWNER'||result.aal!=='aal2'||result.organizationId!=='paanagam'||result.outletId!=='branch_valayapatty')return Object.freeze({ok:false,status:403});
+  return result;
+ };
+}
 export async function createCandidateRuntime(env=process.env){
  if(env.PAANAGAM_SUPABASE_CANDIDATE!=='1')throw Error('Explicit candidate mode required');
  const publishable=env.SUPABASE_PUBLISHABLE_KEY;
@@ -32,13 +42,7 @@ export async function createCandidateRuntime(env=process.env){
   const authClient=createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
   const verifyClaims=createVerifiedAuthAdapter(authClient);
   const query=(sql,params)=>pool.query(sql,params);
-  const authorize=createSupabaseMembershipGuard({verifyClaims,query});
-  const secret=env.POS_SUPABASE_AUTH_SECRET_KEY;
-  if(typeof secret!=='string'||!/^sb_secret_[A-Za-z0-9_-]+$/.test(secret))throw Error('Server-only Auth invitation secret required');
-  const admin=createClient(URL,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
-  const inviteUserByEmail=email=>admin.auth.admin.inviteUserByEmail(email,{redirectTo:env.POS_SUPABASE_INVITE_REDIRECT});
-  const redirect=new globalThis.URL(env.POS_SUPABASE_INVITE_REDIRECT??'');
-  if(redirect.protocol!=='https:'||redirect.username||redirect.password||redirect.search||redirect.hash||redirect.pathname!=='/supabase-candidate.html')throw Error('Approved candidate invitation redirect required');
-  return {pool,query,verifyClaims,authorize,inviteUserByEmail,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
+  const authorize=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query}));
+  return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
  }catch(e){await pool.end();throw e;}
 }

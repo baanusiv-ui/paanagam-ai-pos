@@ -1,7 +1,6 @@
 import express from 'express';
 import {resolve} from 'node:path';
 import {createCandidateRuntime} from './server.mjs';
-import {createPosUserManagementRouter} from '../src/security/pos-user-management-router.mjs';
 const runtime=await createCandidateRuntime();
 const app=express();
 app.disable('x-powered-by');
@@ -17,7 +16,8 @@ app.get('/api/candidate/session',async(req,res)=>{
   return res.json({ok:true,role:r.role,aal:r.aal});
  }catch{return res.status(503).json({ok:false});}
 });
-app.use('/api/pos/user-management',createPosUserManagementRouter({...runtime,...runtime.scope}));
+// Opening scope is owner-only. Do not instantiate an Auth admin client or invitation endpoints.
+app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}));
 app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
 app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrough:true}));
 app.get('/',(_req,res)=>res.redirect('/supabase-candidate.html'));
