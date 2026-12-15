@@ -48,3 +48,16 @@ test('reject wildcard scope and noninteger token times before verification',asyn
  assert.equal((await build({exp:2000.5})(request)).ok,false);
  assert.equal((await build({nbf:999.5})(request)).ok,false);
 });
+
+test('opening broker receives only verified identity at the fixed AAL2 scope',async()=>{
+ const calls=[];
+ const run=(patch={},scope={})=>createSupabaseMembershipGuard({
+  verifyClaims:async()=>({data:{claims:{...claims,...patch}}}),now:()=>1000,
+  query:async()=>{throw Error('raw resolver prohibited');},
+  ownerLookup:async(...args)=>{calls.push(args);return 'OWNER';}
+ })({...request,organizationId:'paanagam',outletId:'branch_valayapatty',...scope});
+ assert.equal((await run()).ok,true);
+ for(const patch of [{aal:'aal1'},{exp:1},{session_id:'invalid'}])assert.equal((await run(patch)).ok,false);
+ assert.equal((await run({},{outletId:'foreign'})).ok,false);
+ assert.deepEqual(calls,[[claims.sub,claims.session_id,claims.exp]]);
+});
