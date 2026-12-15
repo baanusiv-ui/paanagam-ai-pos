@@ -2,7 +2,6 @@ import {cashierCommand} from './expressCandidate';
 import {checkoutQuoteFingerprint} from '../engines/checkoutQuote';
 import {afterEach,describe,it,expect,vi} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {createExchangeCiPool} from '../../supabase-runtime/exchange-ci-pool.mjs';
 import {runPosSqlExchangeRehearsal} from './pos-sql-exchange-rehearsal';
 import {planSharedCheckout,type CheckoutInput} from '../engines/sharedCheckoutEngine';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
@@ -48,6 +47,7 @@ describe('SQL checkout to exchange rehearsal',()=>{
 });
 
 it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data through PostgreSQL policies and immutable exchange',async()=>{
+ const {createExchangeCiPool}=await import('../../supabase-runtime/exchange-ci-pool.mjs');
  const t=setup(),pool=createExchangeCiPool();
  const migrationNames=["20261215004425_create_private_pos_and_pbos_schemas.sql","20261215014939_pos_checkout_candidate_document_store.sql","20261215015349_fix_pos_candidate_document_id_constraint.sql","20261215020039_owner_approved_fresh_start_opening_scopes.sql","20261215021919_isolated_disabled_pos_pbos_runtime_roles.sql","20261215023247_restricted_pos_pbos_candidate_exchange.sql","20261215031050_candidate_hourly_sales_reconciliation.sql"];
  try{
