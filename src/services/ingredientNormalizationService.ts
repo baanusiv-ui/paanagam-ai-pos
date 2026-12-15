@@ -257,14 +257,24 @@ export const CANONICAL_INGREDIENT_REGISTRY: CanonicalIngredientDefinition[] = [
   },
 ];
 
+// Reuse pure string transformations during BOM imports. Ingredient records
+// and matches remain live as the importer creates semi-finished ingredients.
+const normalizedNames = new Map<string, string>();
 export function normalizeIngredientName(raw: string): string {
-  return raw
+  const cached = normalizedNames.get(raw);
+  if (cached !== undefined) return cached;
+  const result = raw
     .trim()
     .toLowerCase()
     .replace(/\([^)]*\)/g, (m) => ` ${m.slice(1, -1)} `)
     .replace(/[^a-z0-9:\s]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  if (raw.length <= 256) {
+    if (normalizedNames.size >= 4096) normalizedNames.clear();
+    normalizedNames.set(raw, result);
+  }
+  return result;
 }
 
 export function normalizeTamilName(raw: string): string {
