@@ -1,16 +1,23 @@
 // Exact checkout/reconciliation business logic derived from posSharedCheckoutRepository.
 // The original production and Firebase rehearsal routes are unchanged.
 import {createHash} from 'node:crypto';
-import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,ProductionBatch,Supplier,JournalEntry} from '../types/domain';
+import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,ProductionBatch,Supplier,JournalEntry,Sale} from '../types/domain';
 import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDigest,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
-import {planSharedCheckout} from '../engines/sharedCheckoutEngine';
+import {planSharedCheckout,planSharedPreparedRefund} from '../engines/sharedCheckoutEngine';
 import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine';
 import type {SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
 import {resolveDormantGstPolicy} from '../engines/checkoutGstPolicy';
 import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
+import {canExecuteProduction} from '../utils/rbac';
+import {planSharedProduction} from '../engines/sharedProductionEngine';
+import type {SharedProductionInput} from '../engines/sharedProductionEngine';
+import {planSharedPacking} from '../engines/sharedPackingEngine';
+import type {PackingPlanInput} from '../engines/packingEngine';
+import {planSharedPartialRefund} from '../engines/sharedPartialRefund';
+import type {PartialRefundInput} from '../engines/sharedPartialRefund';
 import type {createPosSqlCheckoutStore} from './posSqlCheckoutStore';
 type SqlStore=ReturnType<typeof createPosSqlCheckoutStore>;
 type SqlTx=Parameters<Parameters<SqlStore['runTransaction']>[0]>[0];
@@ -92,6 +99,110 @@ export class PosSqlCheckoutRehearsal{
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
+  });
+ }
+ async produce(a:CheckoutActor,key:string,input:SharedProductionInput){
+  this.db.assertActor(a);
+  if(!id(key)||!id(input.recipeId)||!canExecuteProduction(a.role))throw Error('Invalid production command.');
+  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('productionCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Production command conflict.');return {ok:true,productionId:key,deduplicated:true};}
+   const manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),raw=await tx.get(root.collection('lots').limit(1001)),fg=await tx.get(root.collection('finishedGoods').limit(501)),recipes=await tx.get(this.db.collection('bomRecipes').limit(501)),products=await tx.get(this.db.collection('products').limit(501));
+   if(master.size>500||raw.size>1000||fg.size>500||recipes.size>500||products.size>500)throw Error('Inventory exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=raw.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),finished=fg.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot)),m=manifest.data() as InventoryBaselineManifest|undefined;
+   assertInventoryBaseline(m,a.branchId,ingredients,batches);assertFinishedInventoryDigest(m,finished);
+   const plan=planSharedProduction({id:key,input,actor:a,ingredients,batches,products:products.docs.map(d=>({...d.data(),id:d.id} as Product)),recipes:recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe)),day,now});
+   const changes=plan.batches.filter(l=>{const old=batches.find(x=>x.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
+   if(changes.length+plan.movements.length+5>450)throw Error('Production exceeds safe write limit.');
+   const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches),finishedNext=plan.finished?[...finished,plan.finished]:finished;
+   for(const l of changes)if(batches.some(x=>x.id===l.id))tx.set(root.collection('lots').doc(l.id),l);else tx.create(root.collection('lots').doc(l.id),l);
+   if(plan.finished)tx.create(root.collection('finishedGoods').doc(plan.finished.id),plan.finished);
+   for(const move of plan.movements)tx.create(root.collection('movements').doc(move.id),move);
+   tx.create(root.collection('journals').doc(plan.journal.id),plan.journal);
+   tx.create(this.db.collection('productionBatches').doc(key),plan.record);
+   tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(finishedNext)});
+   tx.create(ackRef,{actorUid:a.uid,hash,productionId:key,createdAt:now});
+   return {ok:true,productionId:key,deduplicated:false};
+  });
+ }
+ async pack(a:CheckoutActor,key:string,input:PackingPlanInput){
+  this.db.assertActor(a);
+  if(!id(key)||!canExecuteProduction(a.role)||!id(input.batchId)||typeof input.notes!=='string'||input.notes.length>500||!Array.isArray(input.materials)||!input.materials.length||input.materials.length>100)throw Error('Invalid packing command.');
+  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('packingCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Packing command conflict.');return {ok:true,packingId:key,deduplicated:true};}
+   const manifest=await tx.get(root),master=await tx.get(this.db.collection('ingredients').limit(501)),raw=await tx.get(root.collection('lots').limit(1001)),fg=await tx.get(root.collection('finishedGoods').limit(501));
+   if(master.size>500||raw.size>1000||fg.size>500)throw Error('Inventory exceeds rehearsal limits.');
+   const ingredients=master.docs.map(d=>({...d.data(),id:d.id} as Ingredient)),batches=raw.docs.map(d=>({...d.data(),id:d.id} as PurchaseBatch)),finished=fg.docs.map(d=>({...d.data(),id:d.id} as ValuedFinishedLot)),m=manifest.data() as InventoryBaselineManifest|undefined;
+   assertInventoryBaseline(m,a.branchId,ingredients,batches);assertFinishedInventoryDigest(m,finished);
+   const target=finished.find(l=>l.id===input.batchId);
+   if(!target||!id(target.productId)||!id(target.recipeId))throw Error('Finished batch not found.');
+   const sources=[...new Set(finished.map(l=>l.productionBatchId))],packed=finished.flatMap(l=>l.packing?[l.packing.id]:[]);
+   if(sources.some(i=>!id(i))||packed.some(i=>!id(i)))throw Error('Missing production or packing provenance.');
+   const production=await tx.getAll(...sources.map(i=>this.db.collection('productionBatches').doc(i!)));
+   const journalDocs=await tx.getAll(...sources.map(i=>root.collection('journals').doc('je_prod_'+i)),...packed.map(i=>root.collection('journals').doc('je_pack_'+i)));
+   const product=await tx.get(this.db.collection('products').doc(target.productId)),recipe=await tx.get(this.db.collection('bomRecipes').doc(target.recipeId));
+   const plan=planSharedPacking({id:key,input,actor:a,ingredients,batches,finished,production:production.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),journals:journalDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),products:product.exists?[{...product.data(),id:product.id} as Product]:[],recipes:recipe.exists?[{...recipe.data(),id:recipe.id} as Recipe]:[],day,now});
+   const changes=plan.batches.filter(l=>{const old=batches.find(x=>x.id===l.id);return old?.remainingQty!==l.remainingQty||old?.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
+   if(changes.length+plan.movements.length+5>450)throw Error('Packing exceeds safe transaction write limit.');
+   const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches);
+   for(const l of changes)tx.set(root.collection('lots').doc(l.id),l);
+   tx.set(root.collection('finishedGoods').doc(target.id),plan.finishedLots.find(l=>l.id===target.id)!);
+   for(const movement of plan.movements)tx.create(root.collection('movements').doc(movement.id),movement);
+   tx.create(root.collection('journals').doc(plan.journal.id),plan.journal);
+   tx.create(root.collection('packingRecords').doc(key),plan.record);
+   tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
+   tx.create(ackRef,{actorUid:a.uid,hash,packingId:key,createdAt:now});
+   return {ok:true,packingId:key,deduplicated:false};
+  });
+ }
+ async refundPartial(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput){
+  this.db.assertActor(a);
+  if(!id(saleId)||!id(key)||!input||Buffer.byteLength(JSON.stringify(input),'utf8')>32000)throw Error('Invalid refund command.');
+  const hash=digest([saleId,input]),now=new Date().toISOString();
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Refund command conflict.');return {ok:true,saleId,refundId:key,deduplicated:true};}
+   const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
+   if(!snap.exists)throw Error('Sale not found.');
+   const sale=snap.data() as Sale;
+   const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
+   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
+   const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
+   const plan=planSharedPartialRefund(key,sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,input,now);
+   tx.set(saleRef,plan.sale);
+   for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
+   tx.create(root.collection('refundRecords').doc(key),plan.record);
+   tx.create(ackRef,{actorUid:a.uid,hash,saleId,refundId:key,createdAt:now});
+   return {ok:true,saleId,refundId:key,deduplicated:false};
+  });
+ }
+ async refundPrepared(a:CheckoutActor,saleId:string,key:string,reason:string){
+  this.db.assertActor(a);
+  if(!id(saleId)||!id(key))throw Error('Invalid refund command.');
+  const now=new Date().toISOString(),hash=digest([saleId,reason]);
+  return this.db.runTransaction(async tx=>{
+   await this.auth(tx,a);
+   const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);
+   if(ack.exists){const d=ack.data()!;if(d.actorUid!==a.uid||d.hash!==hash)throw Error('Refund command conflict.');return {ok:true,saleId,deduplicated:true};}
+   const saleRef=root.collection('sales').doc(saleId),snap=await tx.get(saleRef);
+   if(!snap.exists)throw Error('Sale not found.');
+   const sale=snap.data() as Sale;
+   const firstManaged=(await tx.get(root.collection('firstShiftLifecycle').doc('first'))).data();
+   const managed=firstManaged?.shiftId===sale.shiftId?firstManaged:(await tx.get(root.collection('nextShiftLifecycle').doc(sale.shiftId))).data();
+   if(managed?.shiftId===sale.shiftId&&(await tx.get(root.collection('blindShiftCounts').doc(sale.shiftId))).exists)throw Error('Managed first shift count submitted; refund requires separate settlement.');
+   const originals=await tx.getAll(root.collection('journals').doc('je_sale_'+saleId),root.collection('journals').doc('je_cogs_'+saleId));
+   const plan=planSharedPreparedRefund(sale,originals.filter(d=>d.exists).map(d=>d.data() as JournalEntry),a,reason,now);
+   tx.set(saleRef,plan.sale);
+   for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
+   tx.create(ackRef,{actorUid:a.uid,hash,saleId,createdAt:now});
+   return {ok:true,saleId,deduplicated:false};
   });
  }
 }
