@@ -61,3 +61,9 @@ test('opening broker receives only verified identity at the fixed AAL2 scope',as
  assert.equal((await run({},{outletId:'foreign'})).ok,false);
  assert.deepEqual(calls,[[claims.sub,claims.session_id,claims.exp]]);
 });
+
+test('MFA is mandatory for owner and manager roles only; cashier and inventory staff pass at aal1',async()=>{
+ for(const role of ['CASHIER','INVENTORY_MANAGER'])assert.equal((await build({aal:'aal1'},async()=>({rows:[{role}]}))(request)).ok,true,role+' aal1');
+ for(const role of ['OWNER','BRANCH_MANAGER'])assert.equal((await build({aal:'aal1'},async()=>({rows:[{role}]}))(request)).ok,false,role+' aal1');
+ for(const role of ['OWNER','BRANCH_MANAGER','CASHIER','INVENTORY_MANAGER'])assert.equal((await build({aal:'aal2'},async()=>({rows:[{role}]}))(request)).ok,true,role+' aal2');
+});
