@@ -46,8 +46,7 @@ app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}))
 app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
 app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrough:true}));
 app.get('/',(_req,res)=>res.redirect('/supabase-candidate.html'));
-app.get('/expenses',(_req,res)=>res.sendFile(resolve('dist-supabase-candidate/expenses.html')));
-app.get('/expenses-manifest.webmanifest',(_req,res)=>res.sendFile(resolve('public/expenses-manifest.webmanifest')));
+app.get(['/expenses','/expenses/'],(_req,res)=>res.sendFile(resolve('dist-supabase-candidate/expenses.html')));
 const port=Number(process.env.PORT??8080);
 if(!Number.isInteger(port)||port<1||port>65535){await runtime.pool.end();throw Error('Invalid port');}
 const server=app.listen(port,process.env.RENDER==='true'?'0.0.0.0':'127.0.0.1',()=>console.log('Isolated POS candidate listening'));

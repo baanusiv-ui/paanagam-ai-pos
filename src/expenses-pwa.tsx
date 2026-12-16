@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createCandidateBrowserClient } from '../supabase-runtime/browser.mjs';
 import { OwnerFinance } from './plugins/finance/OwnerFinance';
+import { registerPwa } from './pwa-register';
 import './supabase-candidate.css';
 
 type Client = ReturnType<typeof createCandidateBrowserClient>;
@@ -166,6 +167,7 @@ function ExpensesPwa({ client }: { client: Client }) {
   );
 }
 
+registerPwa('/expenses');
 const root = createRoot(document.getElementById('root')!);
 void (async () => {
   try {

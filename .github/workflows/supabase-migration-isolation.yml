@@ -87,6 +87,8 @@ jobs:
           POS_FINANCE_PG_TEST: '1'
           POS_FINANCE_PG_URL: postgres://postgres:exchange-ci-fixture-only@127.0.0.1:54329/paanagam_exchange_ci
         run: npx --no-install vitest run src/services/ownerFinancePg.test.ts
+      - name: Check PWA manifests, icons and service worker
+        run: node --test tests/pwa-assets.check.mjs
       - name: Owner finance mobile screen in Chrome against PostgreSQL
         env:
           NODE_ENV: test
