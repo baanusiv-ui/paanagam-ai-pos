@@ -135,7 +135,7 @@ function ExpensesPwa({ client }: { client: Client }) {
     });
 
   if (access?.ok && access.role === 'OWNER' && access.aal === 'aal2') {
-    return <OwnerFinance token={token} back={() => {}} logout={signout} />;
+    return <OwnerFinance token={token} logout={signout} />;
   }
 
   return (
