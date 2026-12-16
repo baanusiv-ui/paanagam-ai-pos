@@ -1,5 +1,10 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, cp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import worker from '../deploy/cloudflare/worker.mjs';
 import originGateway from '../deploy/cloudflare/origin-gateway.mjs';
 
@@ -203,4 +208,25 @@ test('unavailable Supabase origin never falls back to Firebase or old assets', a
   assert.equal(calls, 1);
   assert.equal((await worker.fetch(new Request('https://pos.96degree.co.in/'), {...bindings, POS_PROXY_ENABLED:'0'})).status, 503);
   assert.equal(calls, 1);
+});
+
+test('Pages packaging produces a self-contained worker that serves Supabase routes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pos-pages-package-'));
+  try {
+    await mkdir(join(dir, 'dist'));
+    await writeFile(join(dir, 'dist/index.html'), '<html>preview</html>');
+    await mkdir(join(dir, 'deploy'));
+    await cp(fileURLToPath(new URL('../deploy/cloudflare', import.meta.url)), join(dir, 'deploy/cloudflare'), { recursive: true });
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/package-cloudflare-pages.mjs', import.meta.url))], { cwd: dir });
+    const js = await readFile(join(dir, 'dist/_worker.js'), 'utf8');
+    const packaged = (await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))).default;
+    globalThis.fetch = async (url) => {
+      assert.equal(url.origin, 'https://paanagam-pos-supabase-candidate.onrender.com');
+      return new Response('supabase');
+    };
+    assert.equal(await (await packaged.fetch(new Request('https://pos.96degree.co.in/'), env)).text(), 'supabase');
+    assert.equal((await packaged.fetch(new Request('https://preview.paanagam-pos.pages.dev/api/transactions'), env)).status, 503);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
