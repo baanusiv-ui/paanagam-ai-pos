@@ -25,8 +25,8 @@ export function createPosSqlCheckoutStore(pool:Pool,scope:CheckoutScope){
 export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string}){
  function check(){
   if(process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_EXPRESS_CANDIDATE!=='1'||
-   scope.role!=='OWNER'||scope.aal!=='aal2'||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')
-   throw Error('Opening owner required');
+   !['OWNER','CASHIER','BRANCH_MANAGER','INVENTORY_MANAGER'].includes(scope.role)||scope.aal!=='aal2'||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')
+   throw Error('Verified outlet membership required');
  }
  return scopedStore(pool,scope,check,true);
 }

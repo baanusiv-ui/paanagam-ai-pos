@@ -12,7 +12,7 @@ app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.pub
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
-  if(!r.ok)return res.status(r.status).json({ok:false});
+  if(!r.ok)return res.status(r.status).json({ok:false,enroll:r.enroll,pending:r.pending});
   return res.json({ok:true,role:r.role,aal:r.aal,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
@@ -39,7 +39,7 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
   setInterval(poll,60000).unref();
  }
 }
-// Opening scope is owner-only. Do not instantiate an Auth admin client or invitation endpoints.
+// Auth administration is isolated from this runtime.
 app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}));
 app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
 app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrough:true}));

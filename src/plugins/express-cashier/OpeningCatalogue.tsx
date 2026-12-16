@@ -1,3 +1,5 @@
+import {OutletStaff} from './OutletStaff';
+import {printText} from '../../utils/printReceipt';
 import {ZeroOpening,type FreshOpeningSummary} from './ZeroOpening';
 import React,{useState,useEffect} from 'react';
 import type {Book} from '../../services/openingBook';
@@ -25,7 +27,7 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
  const book=data?.book;
  return <Dialog wide label="Owner catalogue">
   <div className="xc-actions"><h2>Owner catalogue</h2><button disabled={busy} onClick={close}>Close</button></div>
-  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening','Device'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{message}</p>
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
@@ -56,6 +58,34 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
    </details>;
   })}</>}
   {tab==='Ingredients'&&<><p>Verified ingredient master</p>{data?.ingredients.map(i=><p key={i.id}>{i.name} · {i.unit}</p>)}</>}
-  {tab==='Staff'&&<><p>Outlet roster · Invitation access remains restricted.</p>{data?.staff.map((u,i)=><p key={i}>{u.name} · {u.role} · {u.active?'Active':'Inactive'}</p>)}</>}
+  {tab==='Device'&&<DeviceChecks/>}
+  {tab==='Staff'&&<OutletStaff command={command}/>}
  </Dialog>;
+}
+
+function DeviceChecks(){
+ const [status,setStatus]=useState('');
+ const [auto,setAuto]=useState(false);
+ useEffect(()=>{try{setAuto(localStorage.getItem('pos_auto_print_80')==='1');}catch{setStatus('Device storage unavailable.');}},[]);
+ function checkStorage(){
+  try{
+   const key='pos_device_probe_'+crypto.randomUUID();
+   localStorage.setItem(key,key);
+   const ok=localStorage.getItem(key)===key;
+   localStorage.removeItem(key);
+   setStatus(ok?'Local storage read and write passed. Check recovery separately.':'Storage verification failed.');
+  }catch{setStatus('Device storage unavailable.');}
+ }
+ return <section>
+  <h3>Cashier device</h3>
+  <p>Keep this browser profile on the register. Clearing its data can lose unconfirmed cash orders.</p>
+  <button onClick={checkStorage}>Check local storage</button>
+  <p role="status">{status}</p>
+  <button onClick={()=>printText('Paanagam • Printer alignment\n1234567890  ₹  தமிழ்\nEnd of check',80)}>Check 80 mm printer</button>
+  <p>Verify the paper output before enabling the browser print dialog after each sale.</p>
+  <label><input type="checkbox" checked={auto} onChange={e=>{
+   try{localStorage.setItem('pos_auto_print_80',e.target.checked?'1':'0');setAuto(e.target.checked);}
+   catch{setStatus('Printer preference could not be saved.');}
+  }}/> Print receipts on this device</label>
+ </section>;
 }

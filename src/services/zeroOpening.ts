@@ -107,17 +107,19 @@ export function ownerMfaFreshOpening(access:OwnerScope,ingredients:Ingredient[],
 }
 // Existing GST documents always take precedence, including expired or invalid evidence.
 export function registerGst(stored:unknown,manifest:any,day:string){
- if(stored!==undefined||!manifest?.opening)return resolveDormantGstPolicy(stored,day);
+ const fresh=manifest?.openingMode==='FRESH_START'||manifest?.approvalMode===freshMode||manifest?.opening?.approvalMode===freshMode;
+ if(fresh&&manifest?.opening?.approvalMode!==freshMode)throw Error('Missing fresh opening proof');
+ if(!fresh&&(stored!==undefined||!manifest?.opening))return resolveDormantGstPolicy(stored,day);
  const signed=manifest.opening;
  if(signed.approvalMode===freshMode){
   if(manifest.approvalMode!==freshMode||manifest.openingMode!=='FRESH_START'||manifest.verifiedBy!==soloVerifier||manifest.branchId!==outlet||
    manifest.legacyWritesFrozen!==true||typeof signed.payload!=='string'||typeof signed.mac!=='string'||!/^[a-f0-9]{64}$/.test(signed.mac)||
    !timingSafeEqual(Buffer.from(signed.mac,'hex'),Buffer.from(openingMac(signed.payload),'hex')))throw Error('Invalid fresh opening proof');
   const original=JSON.parse(signed.payload);
-  const evidence=assertFreshOpeningEvidence({opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:original.scopeReference},original.legacyExclusion,original.gst,day);
+  const evidence=assertFreshOpeningEvidence({opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:original.scopeReference},original.legacyExclusion,original.gst,stored===undefined?day:'2026-12-20');
   if(original.owner!==manifest.preparedBy||original.source!==manifest.sourceRevision||!/^[a-f0-9]{64}$/.test(original.digest)||
    signed.payload!==freshMessage(original.owner,original.digest,original.source,evidence))throw Error('Fresh opening evidence mismatch');
-  return evidence.gst;
+  return stored===undefined?evidence.gst:resolveDormantGstPolicy(stored,day);
  }
  if(signed.approvalMode===soloMode){
   if(manifest.approvalMode!==soloMode||manifest.verifiedBy!==soloVerifier||manifest.branchId!==outlet||

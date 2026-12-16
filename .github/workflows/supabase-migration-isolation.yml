@@ -1,7 +1,7 @@
 name: Supabase migration isolation checks
 on:
   push:
-    branches: [migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation]
   pull_request:
     branches: [main, migration/supabase-foundation]
 permissions:
@@ -25,10 +25,12 @@ jobs:
         run: npm ci
       - name: Install locked Supabase runtime dependencies
         run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Bundle isolated server and check runtime imports
+        run: node scripts/build-isolated-pos.mjs
       - name: Typecheck candidate source
         run: npm run lint
       - name: Test existing checkout engine through SQL rehearsal
-        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts
+        run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts src/services/staffPermissions.test.ts src/services/zeroOpening.test.ts src/services/openingBook.test.ts
 
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs

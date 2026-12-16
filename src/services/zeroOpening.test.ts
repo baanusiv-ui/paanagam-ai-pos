@@ -79,6 +79,11 @@ it('fresh outlet needs no migration cutoff, uses actual GST evidence and rejects
  const {manifest}=ownerMfaFreshOpening(access,[],scope,exclusion,gst,date,true,preview.payload);
  expect(assertInventoryBaseline(manifest as any,'branch_valayapatty',[],[])).toMatchObject({lotCount:0,valuePaise:0});
  expect(registerGst(undefined,manifest,date)).toEqual(gst);
+ expect(registerGst(gst,manifest,date)).toEqual(gst);
+ expect(()=>registerGst(gst,{...manifest,opening:undefined},date)).toThrow();
+ expect(()=>registerGst(gst,{...manifest,opening:{...manifest!.opening,mac:'0'.repeat(64)}},date)).toThrow();
+ const renewed={...gst,revision:'renewed',validThrough:'2027-12-31'};
+ expect(registerGst(renewed,manifest,'2027-01-01')).toEqual(renewed);
  for(const bad of [{opening_mode:'MIGRATION'},{opening_state:'active'},{historical_import_required:true}])
   expect(()=>assertFreshOpeningEvidence({...scope,...bad},exclusion,gst,date)).toThrow();
  for(const bad of [undefined,{...exclusion,state:'UNVERIFIED'},{...exclusion,outletId:'other'},{...exclusion,verifiedAt:'2026-12-20T00:00:00.000Z'}])

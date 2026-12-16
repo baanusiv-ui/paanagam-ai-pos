@@ -1,5 +1,10 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, cp, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import worker from '../deploy/cloudflare/worker.mjs';
 import originGateway from '../deploy/cloudflare/origin-gateway.mjs';
 
@@ -10,7 +15,7 @@ const env = {
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 
-test('preview and disabled production binding cannot reach Cloud Run', async () => {
+test('preview and disabled production binding cannot reach the POS origin', async () => {
   globalThis.fetch = async () => assert.fail('unexpected upstream access');
   for (const [url, bindings] of [
     ['https://preview.paanagam-pos.pages.dev/api/transactions', env],
@@ -24,7 +29,7 @@ test('preview and disabled production binding cannot reach Cloud Run', async () 
 
 test('production proxy preserves request semantics and denies caching', async () => {
   globalThis.fetch = async (url, options) => {
-    assert.equal(url.href, 'https://paanagampos-1000670241728.asia-southeast1.run.app/api/transactions?branch=b1&branch=b2');
+    assert.equal(url.href, 'https://paanagam-pos-supabase-candidate.onrender.com/api/transactions?branch=b1&branch=b2');
     assert.equal(options.method, 'POST');
     assert.equal(options.headers.get('authorization'), 'Bearer synthetic');
     assert.equal(options.headers.get('x-idempotency-key'), 'synthetic-id');
@@ -119,7 +124,7 @@ test('origin gateway preserves signed bytes and authorization, strips spoofed he
   const raw = '{ "entry": [] }\n';
   const signature = 'sha256=' + 'a'.repeat(64);
   globalThis.fetch = async (url, options) => {
-    assert.equal(url.href, 'https://paanagampos-1000670241728.asia-southeast1.run.app/api/webhooks/whatsapp?x=1&x=2');
+    assert.equal(url.href, 'https://paanagam-pos-supabase-candidate.onrender.com/api/webhooks/whatsapp?x=1&x=2');
     assert.equal(options.method, 'POST');
     assert.equal(options.headers.get('x-hub-signature-256'), signature);
     assert.equal(options.headers.get('authorization'), 'Bearer synthetic');
@@ -157,7 +162,7 @@ test('origin gateway preserves verification query and exact challenge', async ()
 
 test('origin gateway rewrites only origin redirects and handles upstream failure', async () => {
   for (const [location, expected] of [
-    ['https://paanagampos-1000670241728.asia-southeast1.run.app/login?x=1', 'https://pos.96degree.co.in/login?x=1'],
+    ['https://paanagam-pos-supabase-candidate.onrender.com/login?x=1', 'https://pos.96degree.co.in/login?x=1'],
     ['/login', '/login'],
     ['https://example.invalid/login', 'https://example.invalid/login']
   ]) {
@@ -173,4 +178,55 @@ test('origin gateway rewrites only origin redirects and handles upstream failure
   const failed = await originGateway.fetch(new Request('https://pos.96degree.co.in/api/health'));
   assert.equal(failed.status, 502);
   assert.match(failed.headers.get('cache-control'), /no-store/);
+});
+
+test('production navigation and assets bypass the legacy static shell', async () => {
+  const calls = [];
+  const bindings = { ...env, ASSETS: { fetch: async () => assert.fail('legacy shell served') } };
+  globalThis.fetch = async (url, options) => {
+    calls.push(url.href);
+    assert.equal(options.redirect, 'manual');
+    return new Response('supabase-only', { headers: { 'Content-Type': 'text/html' } });
+  };
+  for (const path of ['/', '/billing', '/index.html', '/assets/app.js', '/api/candidate/session']) {
+    const res = await worker.fetch(new Request('https://pos.96degree.co.in' + path), bindings);
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), 'supabase-only');
+  }
+  assert.deepEqual(calls, ['/', '/supabase-candidate.html', '/supabase-candidate.html', '/assets/app.js', '/api/candidate/session'].map(p => 'https://paanagam-pos-supabase-candidate.onrender.com' + p));
+});
+
+test('unavailable Supabase origin never falls back to Firebase or old assets', async () => {
+  let calls = 0;
+  globalThis.fetch = async (url) => {
+    calls++;
+    assert.equal(url.origin, 'https://paanagam-pos-supabase-candidate.onrender.com');
+    throw new Error('synthetic unavailable');
+  };
+  const bindings = { ...env, ASSETS: { fetch: async () => assert.fail('legacy shell served') } };
+  assert.equal((await worker.fetch(new Request('https://pos.96degree.co.in/'), bindings)).status, 502);
+  assert.equal(calls, 1);
+  assert.equal((await worker.fetch(new Request('https://pos.96degree.co.in/'), {...bindings, POS_PROXY_ENABLED:'0'})).status, 503);
+  assert.equal(calls, 1);
+});
+
+test('Pages packaging produces a self-contained worker that serves Supabase routes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'pos-pages-package-'));
+  try {
+    await mkdir(join(dir, 'dist'));
+    await writeFile(join(dir, 'dist/index.html'), '<html>preview</html>');
+    await mkdir(join(dir, 'deploy'));
+    await cp(fileURLToPath(new URL('../deploy/cloudflare', import.meta.url)), join(dir, 'deploy/cloudflare'), { recursive: true });
+    execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/package-cloudflare-pages.mjs', import.meta.url))], { cwd: dir });
+    const js = await readFile(join(dir, 'dist/_worker.js'), 'utf8');
+    const packaged = (await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'))).default;
+    globalThis.fetch = async (url) => {
+      assert.equal(url.origin, 'https://paanagam-pos-supabase-candidate.onrender.com');
+      return new Response('supabase');
+    };
+    assert.equal(await (await packaged.fetch(new Request('https://pos.96degree.co.in/'), env)).text(), 'supabase');
+    assert.equal((await packaged.fetch(new Request('https://preview.paanagam-pos.pages.dev/api/transactions'), env)).status, 503);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -1,5 +1,5 @@
 const HOST = 'pos.96degree.co.in';
-const ORIGIN = 'https://paanagampos-1000670241728.asia-southeast1.run.app';
+const ORIGIN = 'https://paanagam-pos-supabase-candidate.onrender.com';
 const HOP = ['connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailer','transfer-encoding','upgrade'];
 function strip(h) {
  const nominated=(h.get('connection')||'').split(',').map(v=>v.trim()).filter(Boolean);
@@ -16,7 +16,8 @@ export default {async fetch(request) {
   return new Response(null,{status:308,headers:{Location:incoming.href,'Cache-Control':'no-store'}});
  }
  const upstream=new URL(ORIGIN);
- upstream.pathname=incoming.pathname;
+ // Old cashier entry URLs must load the new Supabase shell, not the Firebase bundle.
+ upstream.pathname=(['GET','HEAD'].includes(request.method)&&['/billing','/index.html'].includes(incoming.pathname))?'/supabase-candidate.html':incoming.pathname;
  upstream.search=incoming.search;
  const headers=new Headers(request.headers);
  strip(headers);

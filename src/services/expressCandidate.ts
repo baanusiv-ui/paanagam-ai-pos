@@ -13,9 +13,17 @@ import type { Sale, Shift } from '../types/domain';
 const money=(v:number)=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 const branchId='branch_valayapatty';
 type StoreArgs=Parameters<typeof createOpeningStore>;
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], command:any){
+const registerOps=['state','menuDisplay','open','close','checkout','hold','retrieve','discard','reconcile'];
+export function permitsCommand(role:string,op:string){
+ if(role==='OWNER')return true;
+ if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'stock','receive','recordRefund'].includes(op);
+ return role==='CASHIER'&&registerOps.includes(op);
+}
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any){
  const db=createOpeningStore(pool,access);
- const actor={uid:access.userId,role:'OWNER' as const,branchId,name:'Owner'};
+ if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
+ const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const pos=new PosSqlCheckoutRehearsal(db);
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
@@ -31,7 +39,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   return db.runTransaction(async tx=>{
    const sale=(await tx.get(nested('sales').doc(result.saleId))).data();
    if(!sale||sale.cashierUid!==actor.uid)throw Error('Missing receipt');
-   return {sale,deduplicated:result.deduplicated};
+   const outbox=sale.receiptConsent?(await tx.get(nested('receiptOutbox').doc(result.saleId))).data():undefined;
+   const receiptQueued=!!outbox&&outbox.saleId===sale.id&&outbox.channel==='POS_META'&&outbox.status==='QUEUED';
+   return {sale,receiptQueued,deduplicated:result.deduplicated};
   });
  }
  if(op==='recordRefund'){
@@ -60,7 +70,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    const scope=await tx.openingScope() as FreshScope;
    const fresh=scope.opening_mode==='FRESH_START';
    if(scope.opening_state!=='pending'||(fresh?input.openingMode!=='FRESH_START':input.openingMode==='FRESH_START'||input.legacyWritesFrozen!==true))throw Error('Opening mode or approval invalid');
-   if(fresh&&await tx.hasOpeningActivity())throw Error('Existing activity prevents fresh opening');
+   if(fresh&&(branch.pettyCashFloatPaise!==0||await tx.hasOpeningActivity()))throw Error('Existing activity prevents fresh opening');
    openingProducts(await all(db.collection('products')),book);
    for(const ref of [db.collection('shifts'),db.collection('productionBatches'),...['sales','journals','lots','finishedGoods','movements','refundRecords','purchaseReceipts','checkoutCommands','heldBills','blindShiftCounts','productionCommands','packingCommands','packingRecords'].map(nested)]){
     if((await tx.get(ref.limit(1))).size)throw Error('Existing activity prevents opening');
@@ -90,18 +100,18 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    const master=await all(db.collection('products'));
    const prepared=(await tx.get(nested('settings').doc('opening_catalog_prepared_v1'))).data();
    if(op==='catalogue'){
-    let freshOpening: {mode:'FRESH_START';ready:boolean;gstReference?:string;gstValidThrough?:string}|undefined;
+    let freshOpening: {mode:'FRESH_START';ready:boolean;empty:boolean;gstReference?:string;gstValidThrough?:string}|undefined;
     if(book&&!baseline){
      const scope=await tx.openingScope() as FreshScope;
      if(scope.opening_mode==='FRESH_START'){
-      freshOpening={mode:'FRESH_START',ready:false};
+      freshOpening={mode:'FRESH_START',ready:false,empty:!(await tx.hasOpeningActivity())&&branch.pettyCashFloatPaise===0};
       const day=istDateKey(new Date().toISOString());
       const stored=(await tx.get(nested('settings').doc('gst'))).data();
       try{
        const gst=registerGst(stored,undefined,day);
        if(gst){freshOpening.gstReference=gst.reviewReference;freshOpening.gstValidThrough=gst.validThrough;}
        assertFreshOpeningEvidence(scope,(await tx.get(nested('settings').doc('legacy_write_exclusion'))).data(),stored,day);
-       freshOpening.ready=!(await tx.hasOpeningActivity())&&!branch.pettyCashFloatPaise;
+       freshOpening.ready=freshOpening.empty;
       }catch{/* Missing or invalid evidence fails closed. */}
      }
     }
@@ -126,7 +136,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
-  if(!activeOwner)throw Error('Opening master not provisioned');
+  if(!user||user.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branchId||branch?.active!==true)throw Error('Inactive outlet membership');
+  if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='menuDisplay')return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
   if(op==='saveMenuDisplay'){
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
