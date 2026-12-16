@@ -12,7 +12,7 @@ alter table pos.staff_events force row level security;
 revoke all on pos.staff_events from public, anon, authenticated, paanagam_pos_runtime;
 
 -- Only the isolated edge worker may exchange a random, short-lived owner invitation.
-create function public.pos_claim_staff_invite_v1(secret text) returns jsonb
+create or replace function public.pos_claim_staff_invite_v1(secret text) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare i pos.staff_invitations;
 begin
@@ -30,7 +30,7 @@ end $$;
 revoke all on function public.pos_claim_staff_invite_v1(text) from public,anon,authenticated,paanagam_pos_runtime;
 grant execute on function public.pos_claim_staff_invite_v1(text) to service_role;
 
-create function pos.staff_broker_v1(p_uid uuid,p_sid uuid,deadline bigint,payload text,signature bytea,owner_proof bytea)
+create or replace function pos.staff_broker_v1(p_uid uuid,p_sid uuid,deadline bigint,payload text,signature bytea,owner_proof bytea)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
  org constant text:='paanagam'; outlet constant text:='branch_valayapatty';
