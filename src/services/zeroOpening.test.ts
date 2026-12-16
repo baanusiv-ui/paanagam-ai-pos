@@ -1,6 +1,6 @@
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {afterEach,expect,it,vi} from 'vitest';
-import {zeroOpening,registerGst,ownerMfaZeroOpening,assertCommercialOpening,commercialOpeningAt} from './zeroOpening';
+import {zeroOpening,registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,assertCommercialOpening,commercialOpeningAt} from './zeroOpening';
 import {assertInventoryBaseline} from './posInventoryBaseline';
 const make=()=>generateKeyPairSync('ed25519');
 const owner=make(),reviewer=make();
@@ -61,4 +61,32 @@ it('separates factual opening preparation from commercial trading time',()=>{
   expect(()=>assertCommercialOpening(op,opening)).not.toThrow();
  }
  for(const op of ['previewZero','approveZero','catalogue','receive','state','reconcile','close'])expect(()=>assertCommercialOpening(op,opening-1)).not.toThrow();
+});
+
+it('fresh outlet needs no migration cutoff, uses actual GST evidence and rejects missing or changed legacy exclusion',()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-16T00:00:00.000Z'));
+ vi.stubEnv('POS_OWNER_BROKER_KEY_HEX',Buffer.alloc(32,7).toString('hex'));
+ const access={ok:true,role:'OWNER',aal:'aal2',organizationId:'paanagam',outletId:'branch_valayapatty',userId:'owner'};
+ const scope={opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:'synthetic-fresh-scope'};
+ const exclusion={organizationId:'paanagam',outletId:'branch_valayapatty',state:'VERIFIED_BLOCKED',method:'VERIFIED_LEGACY_WRITE_GUARD',reference:'synthetic-test-only',verifiedAt:'2026-12-15T00:00:00.000Z'};
+ const gst={mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'actual-test-gst',validThrough:'2026-12-31',revision:'test'};
+ const date='2026-12-16';
+ const preview=ownerMfaFreshOpening(access,[],scope,exclusion,gst,date,true);
+ const statement=JSON.parse(preview.payload);
+ expect(statement).toMatchObject({openingMode:'FRESH_START',commercialOpeningAt,financialBalancePaise:0,inventoryPaise:0,gst});
+ expect(statement).not.toHaveProperty('cutoff');
+ expect(preview.manifest).toBeUndefined();
+ const {manifest}=ownerMfaFreshOpening(access,[],scope,exclusion,gst,date,true,preview.payload);
+ expect(assertInventoryBaseline(manifest as any,'branch_valayapatty',[],[])).toMatchObject({lotCount:0,valuePaise:0});
+ expect(registerGst(undefined,manifest,date)).toEqual(gst);
+ for(const bad of [{opening_mode:'MIGRATION'},{opening_state:'active'},{historical_import_required:true}])
+  expect(()=>assertFreshOpeningEvidence({...scope,...bad},exclusion,gst,date)).toThrow();
+ for(const bad of [undefined,{...exclusion,state:'UNVERIFIED'},{...exclusion,outletId:'other'},{...exclusion,verifiedAt:'2026-12-20T00:00:00.000Z'}])
+  expect(()=>assertFreshOpeningEvidence(scope,bad,gst,date)).toThrow();
+ expect(()=>assertFreshOpeningEvidence(scope,exclusion,{...gst,validThrough:'2026-12-19'},date)).toThrow();
+ expect(()=>ownerMfaFreshOpening(access,[],scope,exclusion,gst,date,false)).toThrow();
+ expect(()=>ownerMfaFreshOpening({...access,aal:'aal1'},[],scope,exclusion,gst,date,true)).toThrow();
+ expect(()=>ownerMfaFreshOpening(access,[],scope,{...exclusion,reference:'changed'},gst,date,true,preview.payload)).toThrow();
+ expect(()=>ownerMfaFreshOpening(access,[],scope,exclusion,{...gst,revision:'changed'},date,true,preview.payload)).toThrow();
+ expect(()=>registerGst(undefined,{...manifest,opening:{...manifest!.opening,payload:preview.payload+' '}},date)).toThrow();
 });

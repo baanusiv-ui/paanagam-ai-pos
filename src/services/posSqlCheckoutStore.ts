@@ -1,6 +1,6 @@
 // The test factory and the explicitly enabled owner candidate share transaction semantics.
 // Every query is scoped to the same organization and outlet. No runtime grant.
-type Row={body:any;document_id?:string};
+type Row={body:any;document_id?:string;opening_mode?:string;opening_state?:string;historical_import_required?:boolean;owner_approval_reference?:string};
 type Client={query(sql:string,args?:unknown[]):Promise<{rows:Row[]}>;release(destroy?:boolean):void};
 type Pool={connect():Promise<Client>};
 export type CheckoutScope={organizationId:string;outletId:string;userId:string;role:string;ok:true};
@@ -8,7 +8,7 @@ type Doc={kind:'doc';collectionPath:string;id:string;collection:(name:string)=>C
 type Collection={kind:'collection';path:string;max:number;doc:(id:string)=>Doc;limit:(n:number)=>Collection};
 type DocSnap={id:string;exists:boolean;data:()=>any};
 type QuerySnap={docs:DocSnap[];size:number;empty:boolean};
-type Tx={get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
+type Tx={openingScope():Promise<unknown>;hasOpeningActivity():Promise<boolean>;get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
 const roots=new Set(['users','branches','posInventory','ingredients','bomRecipes','products','shifts','productionBatches','posProcurement']);
 const nested=new Set(['checkoutCommands','purchaseReceipts','receiptOutbox','heldBills','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
 const safe=(v:unknown,max=128):v is string=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
@@ -61,7 +61,20 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
     const sql='insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)'+(replace?' on conflict (organization_id,outlet_id,collection_path,document_id) do update set body=excluded.body,updated_at=now()':'');
     pending.push({sql,args:[...scopeArgs,v.collectionPath,v.id,encode(data)]});
    };
-   const tx:Tx={get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
+   const openingScope=async()=>{
+    if(!opening)throw Error('Opening scope only');
+    const result=await c.query('select opening_mode,opening_state,historical_import_required,owner_approval_reference from pos.opening_scope where organization_id=$1 and outlet_id=$2',scopeArgs);
+    if(result.rows.length!==1)throw Error('Approved opening scope missing');
+    return result.rows[0];
+   };
+   // Fail closed for any visible operational collection, including future
+   // collection names. Master data and settings are not transactions.
+   const hasOpeningActivity=async()=>{
+    if(!opening)throw Error('Opening scope only');
+    const result=await c.query("select document_id from pos.checkout_candidate_documents where organization_id=$1 and outlet_id=$2 and collection_path not in ('users','branches','ingredients','bomRecipes','products','posProcurement','posInventory/'||$2||'/settings') limit 1",scopeArgs);
+    return result.rows.length!==0;
+   };
+   const tx:Tx={openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
    const value=await fn(tx);for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}

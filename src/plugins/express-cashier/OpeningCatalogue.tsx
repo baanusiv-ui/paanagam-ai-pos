@@ -1,9 +1,9 @@
-import {ZeroOpening} from './ZeroOpening';
+import {ZeroOpening,type FreshOpeningSummary} from './ZeroOpening';
 import React,{useState,useEffect} from 'react';
 import type {Book} from '../../services/openingBook';
 import {Dialog} from './dialogs';
 
-type Summary={hasBaseline:boolean;preparedAvailable?:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
+type Summary={hasBaseline:boolean;freshOpening?:FreshOpeningSummary;preparedAvailable?:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
 export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}){
  const [data,set]=useState<Summary>();
@@ -27,7 +27,7 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
   <div className="xc-actions"><h2>Owner catalogue</h2><button disabled={busy} onClick={close}>Close</button></div>
   <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{message}</p>
-  {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close}/>:<p>Import the approved catalogue first.</p>)}
+  {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
    {data.preparedAvailable&&<><p>Owner-confirmed regular prices and approved BOM links are prepared. Import once using your verified owner session. No stock or balances are posted.</p><button disabled={busy} onClick={()=>save({importPrepared:true})}>Import confirmed catalogue and BOMs</button></>}
    <p>Alternatively, import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
