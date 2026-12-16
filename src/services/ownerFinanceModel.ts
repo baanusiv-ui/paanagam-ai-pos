@@ -9,8 +9,26 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const EXPENSE_CATEGORIES = [
   'RAW_MATERIALS', 'SALARIES', 'RENT', 'ELECTRICITY', 'WATER', 'GAS', 'MARKETING', 'DELIVERY_COMMISSION',
   'GATEWAY_CHARGES', 'REPAIRS', 'HOUSEKEEPING', 'LICENCES', 'TRANSPORT', 'ADMIN', 'OTHER',
+  'LABOUR_CHARGES', 'INTERIOR_WORK', 'CIVIL_WORK', 'ELECTRICAL_WORK', 'PLUMBING', 'CARPENTRY',
+  'PAINTING', 'FURNITURE_AND_FIXTURES', 'EQUIPMENT_AND_MACHINERY', 'SIGNBOARD_AND_BRANDING',
+  'TRANSPORTATION', 'INSTALLATION_CHARGES', 'PRE_OPERATIVE_EXPENSES', 'MAINTENANCE', 'MISCELLANEOUS',
 ] as const;
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+export const CAPEX_CATEGORIES = new Set<string>([
+  'EQUIPMENT', 'FURNITURE_AND_FIXTURES', 'EQUIPMENT_AND_MACHINERY',
+]);
+
+export function isCapitalExpenditure(entryType: EntryType, category: string): boolean {
+  return entryType === 'EQUIPMENT' || CAPEX_CATEGORIES.has(category);
+}
+
+export interface CustomExpenseHead {
+  code: string;
+  label: string;
+  capex: boolean;
+  active: boolean;
+}
 export const TYPE_LABELS: Record<EntryType, string> = {
   OWNER_CAPITAL: 'Owner capital investment',
   ADDITIONAL_CAPITAL: 'Additional capital',
@@ -198,6 +216,42 @@ export function toCsv(rows: FinanceRow[]): string {
     lines.push([r.seq, r.occurredOn, TYPE_LABELS[r.entryType], r.category, r.direction, rupees(r.amountPaise), r.paymentMethod, r.payee,
       r.supplierPhone, r.supplierGstin, r.invoiceRef, r.description, status, r.reversesId ? seqOf.get(r.reversesId) ?? '' : '', r.reason,
       r.attachmentName ? 'Yes' : 'No', r.createdAt].map(cell).join(','));
+  }
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+export interface ExpenseHeadSummary {
+  category: string;
+  capex: boolean;
+  totalPaise: number;
+  count: number;
+}
+
+export function summarizeByExpenseHead(rows: FinanceRow[], fromDate?: string, toDate?: string): ExpenseHeadSummary[] {
+  const reversed = isReversed(rows);
+  const map = new Map<string, ExpenseHeadSummary>();
+  for (const r of rows) {
+    if (r.kind === 'REVERSAL' || reversed.has(r.id) || r.direction !== 'OUT') continue;
+    if (fromDate && r.occurredOn < fromDate) continue;
+    if (toDate && r.occurredOn > toDate) continue;
+    const prev = map.get(r.category) ?? {
+      category: r.category,
+      capex: isCapitalExpenditure(r.entryType, r.category),
+      totalPaise: 0,
+      count: 0,
+    };
+    prev.totalPaise += r.amountPaise;
+    prev.count += 1;
+    map.set(r.category, prev);
+  }
+  return [...map.values()].sort((a, b) => b.totalPaise - a.totalPaise);
+}
+
+export function exportExpenseHeadsCsv(rows: FinanceRow[], fromDate?: string, toDate?: string): string {
+  const summary = summarizeByExpenseHead(rows, fromDate, toDate);
+  const lines = [['Expense Head', 'Classification', 'Entries', 'Total (INR)'].join(',')];
+  for (const s of summary) {
+    lines.push([s.category, s.capex ? 'Capital Expenditure (CapEx)' : 'Operating Expense (OpEx)', s.count, rupees(s.totalPaise)].map(cell).join(','));
   }
   return '﻿' + lines.join('\r\n') + '\r\n';
 }
