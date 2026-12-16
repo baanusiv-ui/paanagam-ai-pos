@@ -48,7 +48,7 @@ export function OutletStaff({command}:{command:Manage}){
   </section>}
   {rows.map(s=><section key={s.id}>
    <h4>{s.name} · {roles[s.role]}</h4><p>{s.email} · {s.state==='reserved'?
-    (!s.expires?'Draft':Date.parse(s.expires)<Date.now()?'Expired':s.claimed?'Setting up MFA':'Invitation issued'):
+    (!s.expires?'Draft':Date.parse(s.expires)<Date.now()?'Expired':s.claimed?(s.role==='BRANCH_MANAGER'?'Setting up MFA':'Claimed, signing in'):'Invitation issued'):
     s.state==='invited'?'Awaiting owner activation':s.state==='activated'?'Active':'Inactive'}</p>
    <div className="xc-actions">
    {s.state==='reserved'&&<><button disabled={busy} onClick={()=>run('invite',s)}>Invite Staff</button>

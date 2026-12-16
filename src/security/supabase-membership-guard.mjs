@@ -5,7 +5,8 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const scopeOk=value=>typeof value==='string'&&value.length>0&&value.length<=128&&value.trim()===value;
 const issuer='https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1';
 const allowedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRANCH_MANAGER","ACCOUNTANT","INVENTORY_MANAGER","PURCHASE_MANAGER","MARKETING_MANAGER","CASHIER","KITCHEN_STAFF","HOUSEKEEPING_STAFF","MAINTENANCE_STAFF","AUDITOR","CUSTOMER"]);
-const privilegedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRANCH_MANAGER","ACCOUNTANT","INVENTORY_MANAGER","PURCHASE_MANAGER","MARKETING_MANAGER","AUDITOR"]);
+// MFA (aal2) is mandatory for owner/manager-level roles. CASHIER and INVENTORY_MANAGER are intentionally excluded.
+const privilegedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRANCH_MANAGER","ACCOUNTANT","PURCHASE_MANAGER","MARKETING_MANAGER","AUDITOR"]);
 const denied=()=>Object.freeze({ok:false,status:403});
 const unavailable=()=>Object.freeze({ok:false,status:503});
 export function createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,now=()=>Math.floor(Date.now()/1000)}){
