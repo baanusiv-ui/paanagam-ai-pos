@@ -68,10 +68,57 @@ export function ownerMfaZeroOpening(access:OwnerScope,ingredients:Ingredient[],e
   preparedBy:access.userId,verifiedBy:soloVerifier,approvalMode:soloMode,...inventory,finishedDigest:finishedInventoryDigest([]),
   opening:{payload,approvalMode:soloMode,mac}}};
 }
+// Fresh outlet approval is separate from historical migration reconciliation.
+// The scope and exclusion evidence are read from trusted server-side records.
+// Neither a client-supplied cutoff nor a client-supplied freeze flag is proof.
+export type FreshScope={opening_mode:string;opening_state:string;historical_import_required:boolean;owner_approval_reference:string};
+export type LegacyExclusion={organizationId:string;outletId:string;state:'VERIFIED_BLOCKED';method:'LEGACY_ACCESS_DISABLED'|'VERIFIED_LEGACY_WRITE_GUARD';reference:string;verifiedAt:string};
+const freshMode='OWNER_MFA_FRESH_START';
+const freshRef=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_./:-]{1,200}$/.test(v);
+export function assertFreshOpeningEvidence(scope:unknown,exclusion:unknown,storedGst:unknown,day:string){
+ const s=scope as FreshScope|undefined;
+ const e=exclusion as LegacyExclusion|undefined;
+ if(!s||s.opening_mode!=='FRESH_START'||s.opening_state!=='pending'||s.historical_import_required!==false||!freshRef(s.owner_approval_reference))throw Error('Approved fresh-start scope required');
+ if(!e||e.organizationId!=='paanagam'||e.outletId!==outlet||e.state!=='VERIFIED_BLOCKED'||
+  !['LEGACY_ACCESS_DISABLED','VERIFIED_LEGACY_WRITE_GUARD'].includes(e.method)||!freshRef(e.reference)||
+  typeof e.verifiedAt!=='string'||!Number.isFinite(Date.parse(e.verifiedAt))||new Date(e.verifiedAt).toISOString()!==e.verifiedAt||Date.parse(e.verifiedAt)>Date.now())throw Error('Verified legacy-write exclusion required');
+ const gst=resolveDormantGstPolicy(storedGst,day);
+ if(!gst||gst.validThrough<'2026-12-20')throw Error('Valid unregistered GST evidence required through opening');
+ return {scopeReference:s.owner_approval_reference,legacyExclusion:{organizationId:e.organizationId,outletId:e.outletId,state:e.state,method:e.method,reference:e.reference,verifiedAt:e.verifiedAt},
+  gst:{mode:gst.mode,registration:gst.registration,reviewReference:gst.reviewReference,validThrough:gst.validThrough,revision:gst.revision}};
+}
+function freshMessage(owner:string,digest:string,source:string,evidence:ReturnType<typeof assertFreshOpeningEvidence>){
+ if(!isApprovedOpeningDigest(source))throw Error('Unapproved opening source');
+ return JSON.stringify({purpose:'pos-fresh-opening-mfa-v1',organization:'paanagam',outlet,owner,reviewer:soloVerifier,openingMode:'FRESH_START',approvalMode:freshMode,
+  commercialOpeningAt,source,digest,inventoryPaise:0,financialBalancePaise:0,legacyWritesFrozen:true,...evidence});
+}
+export function ownerMfaFreshOpening(access:OwnerScope,ingredients:Ingredient[],scope:unknown,exclusion:unknown,storedGst:unknown,day:string,confirmed:boolean,approvalPayload?:string,source=approvedDigest){
+ if(access.ok!==true||access.role!=='OWNER'||access.aal!=='aal2'||access.organizationId!=='paanagam'||access.outletId!==outlet||
+  !/^[A-Za-z0-9_-]{1,128}$/.test(access.userId)||confirmed!==true)throw Error('Verified owner fresh-start confirmation required');
+ const evidence=assertFreshOpeningEvidence(scope,exclusion,storedGst,day);
+ const inventory=reconcileInventoryBaseline(outlet,ingredients,[]);
+ const payload=freshMessage(access.userId,inventory.digest,source,evidence);
+ if(approvalPayload===undefined)return {payload};
+ if(approvalPayload!==payload)throw Error('Opening approval changed');
+ const mac=openingMac(payload);
+ return {payload,manifest:{branchId:outlet,state:'RECONCILED_READ_ONLY',sourceRevision:source,legacyWritesFrozen:true,
+  preparedBy:access.userId,verifiedBy:soloVerifier,approvalMode:freshMode,openingMode:'FRESH_START',...inventory,finishedDigest:finishedInventoryDigest([]),
+  opening:{payload,approvalMode:freshMode,mac}}};
+}
 // Existing GST documents always take precedence, including expired or invalid evidence.
 export function registerGst(stored:unknown,manifest:any,day:string){
  if(stored!==undefined||!manifest?.opening)return resolveDormantGstPolicy(stored,day);
  const signed=manifest.opening;
+ if(signed.approvalMode===freshMode){
+  if(manifest.approvalMode!==freshMode||manifest.openingMode!=='FRESH_START'||manifest.verifiedBy!==soloVerifier||manifest.branchId!==outlet||
+   manifest.legacyWritesFrozen!==true||typeof signed.payload!=='string'||typeof signed.mac!=='string'||!/^[a-f0-9]{64}$/.test(signed.mac)||
+   !timingSafeEqual(Buffer.from(signed.mac,'hex'),Buffer.from(openingMac(signed.payload),'hex')))throw Error('Invalid fresh opening proof');
+  const original=JSON.parse(signed.payload);
+  const evidence=assertFreshOpeningEvidence({opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:original.scopeReference},original.legacyExclusion,original.gst,day);
+  if(original.owner!==manifest.preparedBy||original.source!==manifest.sourceRevision||!/^[a-f0-9]{64}$/.test(original.digest)||
+   signed.payload!==freshMessage(original.owner,original.digest,original.source,evidence))throw Error('Fresh opening evidence mismatch');
+  return evidence.gst;
+ }
  if(signed.approvalMode===soloMode){
   if(manifest.approvalMode!==soloMode||manifest.verifiedBy!==soloVerifier||manifest.branchId!==outlet||
      typeof signed.payload!=='string'||typeof signed.mac!=='string'||!/^[a-f0-9]{64}$/.test(signed.mac)||
