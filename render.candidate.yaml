@@ -2,7 +2,7 @@ services:
   - type: web
     name: paanagam-pos-supabase-candidate
     runtime: node
-    branch: fix/pos-opening-readiness
+    branch: main
     plan: free
     region: singapore
     autoDeployTrigger: off
