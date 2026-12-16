@@ -26,7 +26,7 @@ export function staffAuthorization({owner,verifyClaims,query,key}){
   const result=(await query('select pos.staff_broker_v1($1,$2,$3,$4,$5,$6) as result',
     [c.sub,c.session_id,deadline,body,proof,ownerProof])).rows[0]?.result;
   if(action)return {ok:true,result};
-  if(c.aal!=='aal2'||!roles.includes(result?.role))return {...deny,enroll:result?.enroll===true,pending:result?.pending===true};
-  return Object.freeze({ok:true,userId:c.sub,organizationId:'paanagam',outletId:outlet,role:result.role,name:result.name,aal:'aal2'});
+  if(!roles.includes(result?.role)||(result?.role==='BRANCH_MANAGER'&&c.aal!=='aal2'))return {...deny,enroll:result?.enroll===true,pending:result?.pending===true};
+  return Object.freeze({ok:true,userId:c.sub,organizationId:'paanagam',outletId:outlet,role:result.role,name:result.name,aal:c.aal});
  };
 }
