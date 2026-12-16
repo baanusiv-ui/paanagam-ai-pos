@@ -6,4 +6,4 @@ export default defineConfig({plugins:[react(),{
  moduleParsed({id}){
   if(/\/node_modules\/(?:@firebase|firebase|firebase-admin)\//.test(id.replaceAll('\\','/')))this.error('Firebase in candidate browser graph');
  }
-}],publicDir:false,build:{outDir:'dist-supabase-candidate',emptyOutDir:true,sourcemap:false,rollupOptions:{input:resolve(process.cwd(),'supabase-candidate.html')}}});
+}],publicDir:false,build:{outDir:'dist-supabase-candidate',emptyOutDir:true,sourcemap:false,rollupOptions:{input:{candidate:resolve(process.cwd(),'supabase-candidate.html'),expenses:resolve(process.cwd(),'expenses.html')}}}});
