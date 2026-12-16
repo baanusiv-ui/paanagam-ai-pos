@@ -54,7 +54,7 @@ begin
    and role in ('CASHIER','BRANCH_MANAGER','INVENTORY_MANAGER');
   if not found or i.requested_by=p_uid or i.state='revoked' then return result; end if;
   if i.state='reserved' and i.claimed_at is not null and i.expires_at>now() then
-   if not mfa then return '{"enroll":true}'::jsonb; end if;
+   if i.role='BRANCH_MANAGER' and not mfa then return '{"enroll":true}'::jsonb; end if;
    perform 1 from pos.staff_invitations where invitation_id=i.invitation_id and state='reserved' and claimed_at=i.claimed_at and expires_at>clock_timestamp() for update;
    if not found then return result; end if;
    insert into pos.auth_memberships(user_id,organization_id,outlet_id,role,status) values(p_uid,org,outlet,i.role,'pending');
@@ -64,10 +64,10 @@ begin
    insert into pos.staff_events(invitation_id,actor,event) values(i.invitation_id,p_uid,'accepted');
    return '{"pending":true}'::jsonb;
   end if;
-  if i.invited_user_id is distinct from p_uid or not mfa then return result; end if;
+  if i.invited_user_id is distinct from p_uid or (i.role='BRANCH_MANAGER' and not mfa) then return result; end if;
   if i.state='invited' then return '{"pending":true}'::jsonb; end if;
   if i.state='activated' and issued>i.sessions_after and i.approved_by<>p_uid then
-   staff_role:=pos.resolve_active_membership(p_uid,p_sid,org,outlet,'aal2');
+   staff_role:=pos.resolve_active_membership(p_uid,p_sid,org,outlet,case when i.role='BRANCH_MANAGER' then 'aal2' when mfa then 'aal2' else 'aal1' end);
    if staff_role=i.role then return jsonb_build_object('role',staff_role,'name',i.display_name); end if;
   end if;
   return result;

@@ -29,5 +29,9 @@ it('denies staff changes, cross-outlet access, stale sessions, owner substitutio
  role='OWNER';
  expect((await auth(req,undefined)).ok).toBe(false);
  role='CASHIER';claims.aal='aal1';
+ expect((await auth(req,undefined)).ok).toBe(true);
+ role='INVENTORY_MANAGER';claims.aal='aal1';
+ expect((await auth(req,undefined)).ok).toBe(true);
+ role='BRANCH_MANAGER';claims.aal='aal1';
  expect((await auth(req,undefined)).ok).toBe(false);
 });
