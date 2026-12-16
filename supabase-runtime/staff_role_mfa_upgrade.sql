@@ -1,9 +1,46 @@
--- Role-based staff MFA upgrade (re-runnable; owner approval required before applying to any database).
--- Owner and BRANCH_MANAGER keep mandatory TOTP (aal2). CASHIER and INVENTORY_MANAGER sign in with
--- email/password (aal1); they may still use aal2 if they happen to hold a verified factor.
--- Must stay byte-identical to the staff_broker_v1 definition in staff.sql (enforced by tests).
--- Prerequisite: pos.resolve_active_membership must accept aal1 for CASHIER and INVENTORY_MANAGER
--- (defined in the shared migrations, not in this repository; verify before applying).
+-- Role-based staff MFA upgrade. Idempotent: safe to run more than once. Owner approval required before
+-- applying to any hosted database; NOT applied by this repository.
+-- Owner and BRANCH_MANAGER keep mandatory verified TOTP (aal2). CASHIER and INVENTORY_MANAGER sign in
+-- with email/password (aal1); they may still use aal2 if they hold a verified factor.
+--
+-- Part 1 changes pos.resolve_active_membership. Its canonical definition lives in the shared migration ledger
+-- (baanusiv-ui/Localboostanalysis, 20261215005151_private_auth_session_and_mfa_guard.sql), which listed
+-- INVENTORY_MANAGER among the roles that require aal2 + verified TOTP. The same change must be recorded in that
+-- ledger so source and live stay in parity.
+-- Part 2 re-creates pos.staff_broker_v1; keep it identical to staff.sql (enforced by tests).
+
+-- Refuse to overwrite a resolver that differs from the known ledger state (or this migration's own result).
+do $guard$
+declare def text;
+begin
+ select pg_get_functiondef(p.oid) into def
+ from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+ where n.nspname='pos' and p.proname='resolve_active_membership'
+ and pg_get_function_identity_arguments(p.oid)='p_user_id uuid, p_session_id uuid, p_org text, p_outlet text, p_verified_aal text';
+ if def is null then raise exception 'pos.resolve_active_membership is missing; apply the shared ledger first'; end if;
+ if def not like '%''ACCOUNTANT'',''INVENTORY_MANAGER'',''PURCHASE_MANAGER'',''MARKETING_MANAGER'',''AUDITOR''%'
+  and def not like '%''ACCOUNTANT'',''PURCHASE_MANAGER'',''MARKETING_MANAGER'',''AUDITOR''%' then
+  raise exception 'pos.resolve_active_membership differs from the reviewed ledger definition; review before changing';
+ end if;
+end $guard$;
+
+create or replace function pos.resolve_active_membership(p_user_id uuid, p_session_id uuid, p_org text, p_outlet text, p_verified_aal text)
+returns text language sql stable security invoker set search_path = '' as $fn$
+select m.role
+from pos.auth_memberships m
+join auth.users u on u.id = m.user_id
+join auth.sessions sess on sess.user_id = u.id and sess.id = p_session_id
+where m.user_id = p_user_id and m.organization_id = p_org and m.outlet_id = p_outlet
+and m.status = 'active'
+and u.email_confirmed_at is not null and u.deleted_at is null and u.is_anonymous is false
+and (u.banned_until is null or u.banned_until <= now())
+and (sess.not_after is null or sess.not_after > now())
+and p_verified_aal in ('aal1','aal2')
+and (m.role not in ('SUPER_ADMIN','OWNER','ADMIN','FRANCHISE_OWNER','BRANCH_MANAGER','ACCOUNTANT','PURCHASE_MANAGER','MARKETING_MANAGER','AUDITOR') or
+(p_verified_aal = 'aal2' and sess.aal::text = 'aal2' and exists (select 1 from auth.mfa_factors f where f.user_id = u.id and f.factor_type::text = 'totp' and f.status::text = 'verified')))
+$fn$;
+revoke all on function pos.resolve_active_membership(uuid,uuid,text,text,text) from public,anon,authenticated,service_role;
+
 create or replace function pos.staff_broker_v1(p_uid uuid,p_sid uuid,deadline bigint,payload text,signature bytea,owner_proof bytea)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare

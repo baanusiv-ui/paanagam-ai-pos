@@ -87,6 +87,12 @@ jobs:
           POS_FINANCE_PG_TEST: '1'
           POS_FINANCE_PG_URL: postgres://postgres:exchange-ci-fixture-only@127.0.0.1:54329/paanagam_exchange_ci
         run: npx --no-install vitest run src/services/ownerFinancePg.test.ts
+      - name: Staff role-based MFA upgrade against PostgreSQL
+        env:
+          NODE_ENV: test
+          POS_STAFF_MFA_PG_TEST: '1'
+          POS_STAFF_MFA_PG_URL: postgres://postgres:exchange-ci-fixture-only@127.0.0.1:54329/paanagam_exchange_ci
+        run: npx --no-install vitest run src/services/staffRoleMfaPg.test.ts
       - name: Owner finance mobile screen in Chrome against PostgreSQL
         env:
           NODE_ENV: test
