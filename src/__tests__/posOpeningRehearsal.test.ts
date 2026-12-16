@@ -51,5 +51,5 @@ describe('opening rehearsal', () => {
       await db.recursiveDelete(db.collection('posOpeningRehearsals').doc(rehearsal.branchId));
       await db.terminate();
     }
-  });
+  }, 60000); // Emulator transaction retries and cleanup can exceed the unit-test timeout.
 });
