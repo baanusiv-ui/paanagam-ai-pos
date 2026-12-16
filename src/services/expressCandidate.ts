@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
-import {registerGst,ownerMfaZeroOpening} from './zeroOpening';
+import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
 import type { Sale, Shift } from '../types/domain';
@@ -56,18 +56,26 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
   const baseline=(await tx.get(root)).data();
   const gst=async(day:string)=>registerGst((await tx.get(nested('settings').doc('gst'))).data(),baseline,day);
   if(op==='previewZero'||op==='approveZero'){
-   if(!activeOwner||!book||baseline||branch.pettyCashFloatPaise||!input||input.legacyWritesFrozen!==true)throw Error('Opening prerequisites missing');
+   if(!activeOwner||!book||baseline||branch.pettyCashFloatPaise||!input)throw Error('Opening prerequisites missing');
+   const scope=await tx.openingScope() as FreshScope;
+   const fresh=scope.opening_mode==='FRESH_START';
+   if(scope.opening_state!=='pending'||(fresh?input.openingMode!=='FRESH_START':input.openingMode==='FRESH_START'||input.legacyWritesFrozen!==true))throw Error('Opening mode or approval invalid');
+   if(fresh&&await tx.hasOpeningActivity())throw Error('Existing activity prevents fresh opening');
    openingProducts(await all(db.collection('products')),book);
    for(const ref of [db.collection('shifts'),db.collection('productionBatches'),...['sales','journals','lots','finishedGoods','movements','refundRecords','purchaseReceipts','checkoutCommands','heldBills','blindShiftCounts','productionCommands','packingCommands','packingRecords'].map(nested)]){
     if((await tx.get(ref.limit(1))).size)throw Error('Existing activity prevents opening');
    }
    const day=istDateKey(new Date().toISOString());
    const stored=(await tx.get(nested('settings').doc('gst'))).data();
-   if(stored!==undefined){
+   if(!fresh&&stored!==undefined){
     const existing=registerGst(stored,undefined,day);
     if(!existing||existing.validThrough!==input.validThrough||existing.reviewReference!==input.reviewReference)throw Error('Existing GST evidence must match');
    }
-   const result=ownerMfaZeroOpening(access,await all(db.collection('ingredients')),input,day,op==='approveZero'?input.payload:undefined,book.digest);
+   const ingredients=await all(db.collection('ingredients'));
+   if(op==='approveZero'&&(typeof input.payload!=='string'||!input.payload))throw Error('Preview statement required');
+   const approval=op==='approveZero'?input.payload:undefined;
+   const result=fresh?ownerMfaFreshOpening(access,ingredients,scope,(await tx.get(nested('settings').doc('legacy_write_exclusion'))).data(),stored,day,input.confirmed,approval,book.digest):
+    ownerMfaZeroOpening(access,ingredients,input,day,approval,book.digest);
    if(op==='approveZero'){
     if(!result.manifest||input.payload!==result.payload)throw Error('Opening approval changed');
     tx.create(root,result.manifest);
@@ -81,9 +89,26 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const master=await all(db.collection('products'));
    const prepared=(await tx.get(nested('settings').doc('opening_catalog_prepared_v1'))).data();
-   if(op==='catalogue')return {book,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
+   if(op==='catalogue'){
+    let freshOpening: {mode:'FRESH_START';ready:boolean;gstReference?:string;gstValidThrough?:string}|undefined;
+    if(book&&!baseline){
+     const scope=await tx.openingScope() as FreshScope;
+     if(scope.opening_mode==='FRESH_START'){
+      freshOpening={mode:'FRESH_START',ready:false};
+      const day=istDateKey(new Date().toISOString());
+      const stored=(await tx.get(nested('settings').doc('gst'))).data();
+      try{
+       const gst=registerGst(stored,undefined,day);
+       if(gst){freshOpening.gstReference=gst.reviewReference;freshOpening.gstValidThrough=gst.validThrough;}
+       assertFreshOpeningEvidence(scope,(await tx.get(nested('settings').doc('legacy_write_exclusion'))).data(),stored,day);
+       freshOpening.ready=!(await tx.hasOpeningActivity())&&!branch.pettyCashFloatPaise;
+      }catch{/* Missing or invalid evidence fails closed. */}
+     }
+    }
+    return {book,freshOpening,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
     ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
+   }
    const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
