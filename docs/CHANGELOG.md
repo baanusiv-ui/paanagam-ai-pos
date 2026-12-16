@@ -77,3 +77,6 @@ New owner-only finance ledger (capital, equipment, pre-opening, daily and petty 
 
 ## 2026-12-17 — Expenses PWA completion (PR #44)
 Candidate build now emits an explicit allow-list of PWA files (`scripts/pwa-assets.mjs`: icons, manifest, no-cache pass-through service worker) because `publicDir:false` previously published none, so the manifest's `/assets/paanagam-icon-*.png` icons 404'd. Manifest icons now point at real 192/512 `any` and separate `maskable` PNGs, gains `id`; `/expenses` and `/expenses/` are served directly from the runtime inside the manifest scope (no redirect). Service worker never caches, so finance/auth responses stay network-only. Hosted Android/iOS install and owner AAL2 round-trip remain operational acceptance checks.
+
+## 2026-12-17 — Cashier PWA Android installation
+`supabase-candidate.html` previously had no manifest, icons or service worker, so Android Chrome offered no install. Added `cashier-manifest.webmanifest` (id/start/scope `/supabase-candidate.html`, orientation `any`, 192/512/maskable icons), manifest and touch-icon links, and the shared no-cache service worker. The register UI, 6×4 landscape menu grid and cashier controls are unchanged (regression-tested). Stacked on the expenses PWA branch because both share the asset pipeline. Real-device Android install remains an operational check.
