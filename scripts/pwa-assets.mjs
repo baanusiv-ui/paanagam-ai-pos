@@ -9,8 +9,9 @@ export const pwaAssets = Object.freeze([
   'apple-touch-icon.png',
   'pwa-sw.js',
   'expenses-manifest.webmanifest',
+  'cashier-manifest.webmanifest',
 ]);
-export const pwaManifests = Object.freeze(['expenses-manifest.webmanifest']);
+export const pwaManifests = Object.freeze(['expenses-manifest.webmanifest','cashier-manifest.webmanifest']);
 export function pwaAssetsPlugin(root = process.cwd()) {
   return {
     name: 'candidate-pwa-assets',

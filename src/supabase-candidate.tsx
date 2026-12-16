@@ -3,6 +3,7 @@ import {OwnerHome} from './plugins/finance/OwnerHome';
 import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
+import {registerPwa} from './pwa-register';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
 type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
@@ -102,6 +103,7 @@ function CandidateAuth({client}:{client:Client}){
  <p role="status">{message}</p>
  </main>;
 }
+registerPwa('/supabase-candidate.html');
 const root=createRoot(document.getElementById('root')!);
 void(async()=>{
  try{

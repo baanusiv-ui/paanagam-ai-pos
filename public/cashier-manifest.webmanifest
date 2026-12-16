@@ -1,0 +1,17 @@
+{
+  "id": "/supabase-candidate.html",
+  "name": "Paanagam POS Cashier",
+  "short_name": "Paanagam POS",
+  "description": "Paanagam cashier register: billing, shifts and receipts.",
+  "start_url": "/supabase-candidate.html",
+  "scope": "/supabase-candidate.html",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#faf7f2",
+  "theme_color": "#8c3b20",
+  "icons": [
+    {"src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/pwa-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/pwa-maskable-512x512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

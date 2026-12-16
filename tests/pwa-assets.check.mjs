@@ -37,3 +37,16 @@ test('runtime serves the expenses entry inside its manifest scope without redire
  assert.doesNotMatch(launch,/redirect\('\/expenses/);
  assert.match(read('expenses.html').toString(),/rel="manifest" href="\/expenses-manifest\.webmanifest"/);
 });
+test('cashier entry links its manifest and registers the service worker',()=>{
+ const html=read('supabase-candidate.html').toString();
+ assert.match(html,/rel="manifest" href="\/cashier-manifest\.webmanifest"/);
+ assert.match(html,/rel="apple-touch-icon"/);
+ assert.match(read('src/supabase-candidate.tsx').toString(),/registerPwa\('\/supabase-candidate\.html'\)/);
+ const m=JSON.parse(read('public/cashier-manifest.webmanifest').toString());
+ assert.equal(m.orientation,'landscape','installed cashier must request landscape orientation');
+});
+test('installation work leaves the landscape 6x4 menu grid and its controls untouched',()=>{
+ const css=read('src/plugins/express-cashier/express.css').toString();
+ assert.match(css,/\.xc-grid\{[^}]*grid-template-columns:repeat\(6,minmax\(0,1fr\)\);grid-template-rows:repeat\(4,minmax\(0,1fr\)\)/);
+ assert.match(css,/@media \(orientation:portrait\)/);
+});
