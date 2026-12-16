@@ -71,3 +71,6 @@ Rehearsal navigation and legacy background isolation, verified-session-only mode
 Pin browser CI runner to Ubuntu 24.04; harden concurrent device key recovery. Add independent emulator cash-refund drawer attribution and scoped settlement review, with closure and external settlement still gated.
 
 Add scoped read-only petty cash and electronic payment evidence reconciliation to shared shift review; exact journal matching, unmatched items, and no assumed opening or bank settlement. No live writes or closure.
+
+## 2026-12-16 — Owner Investments & Expenses
+New owner-only finance ledger (capital, equipment, pre-opening, daily and petty cash expenses; cash/UPI/bank; supplier, invoice and bill attachments; filters, CSV, print) with append-only Supabase storage, RLS, audit trail, duplicate prevention and audited reversals. Independent of billing and cashier launch. Requires applying `supabase-runtime/finance.sql` (new tables and one function only; no existing table changed). See `docs/OWNER_FINANCE.md`.

@@ -16,6 +16,8 @@ app.get('/api/candidate/session',async(req,res)=>{
   return res.json({ok:true,role:r.role,aal:r.aal,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
+const {mountFinance}=await import('./finance.mjs');
+mountFinance(app,runtime,express);
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express);
