@@ -7,6 +7,7 @@ import {checkoutQuoteFingerprint} from '../../engines/checkoutQuote';
 import {checkoutPricingProducts} from '../../engines/checkoutGstPolicy';
 import type {Language} from '../../types/domain';
 
+const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
 export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
  const [setup,configure]=useState(false);
@@ -122,7 +123,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   products:checkoutPricingProducts(state.products,state.revision),
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
-  receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  receiptPrinterConfig:{autoPrintOnSale:localStorage.getItem('pos_auto_print_80')==='1',connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
   saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds)=>{
    try{
     const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds});
@@ -154,12 +155,13 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    try{receipt=await command('checkout',order);}
    catch(e){if(cashOnly)queue(true);throw e;}
    if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
    if(cashOnly)localStorage.removeItem(key);
    await reload();
    return {ok:true,sale:receipt.sale};
   },
   // The outbox entry is committed with the sale. Never send from the browser.
-  sendWhatsAppReceipt:async()=>({ok:true,item:{status:'QUEUED'}})
+  sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
  <ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}

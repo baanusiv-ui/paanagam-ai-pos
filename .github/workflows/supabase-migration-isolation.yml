@@ -25,6 +25,8 @@ jobs:
         run: npm ci
       - name: Install locked Supabase runtime dependencies
         run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Bundle isolated server and check runtime imports
+        run: node scripts/build-isolated-pos.mjs
       - name: Typecheck candidate source
         run: npm run lint
       - name: Test existing checkout engine through SQL rehearsal

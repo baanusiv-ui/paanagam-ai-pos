@@ -5,6 +5,8 @@
   "type": "module",
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
+    "express": "4.22.3",
+    "jspdf": "4.2.1",
     "pg": "8.23.1"
   },
   "devDependencies": {

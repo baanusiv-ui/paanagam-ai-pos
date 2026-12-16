@@ -1,7 +1,7 @@
 import React,{useState} from 'react';
 import type {Manage} from './OpeningCatalogue';
 
-export type FreshOpeningSummary={mode:'FRESH_START';ready:boolean;gstReference?:string;gstValidThrough?:string};
+export type FreshOpeningSummary={mode:'FRESH_START';ready:boolean;empty?:boolean;gstReference?:string;gstValidThrough?:string};
 export function ZeroOpening({command,done,freshOpening}:{command:Manage;done:()=>void;freshOpening?:FreshOpeningSummary}){
  const [payload,show]=useState('');
  const [busy,lock]=useState(false);
@@ -25,6 +25,7 @@ export function ZeroOpening({command,done,freshOpening}:{command:Manage;done:()=
  {freshOpening?<section>
   <h3>Fresh outlet — no historical migration cutoff</h3>
   <p>GST evidence: {freshOpening.gstReference??'Not available'} · Valid through {freshOpening.gstValidThrough??'Not available'}</p>
+  <p>{freshOpening.empty===true?'No activity found and opening cash is zero.':'Empty outlet and zero cash have not been verified.'}</p>
   {!freshOpening.ready&&<p role="alert">Fresh opening blocked: verified legacy-write exclusion, current GST evidence and an empty outlet are required. No migration cutoff is needed. Contact the authorized administrator to verify the missing control.</p>}
   <label><input type="checkbox" required name="confirmed" disabled={!freshOpening.ready}/> I confirm this is a new outlet, no historical balances are to be imported, and opening inventory and financial balances are zero.</label>
  </section>:<>

@@ -6,8 +6,8 @@ services:
     plan: free
     region: singapore
     autoDeployTrigger: off
-    buildCommand: npm ci && npm ci --prefix supabase-runtime --ignore-scripts && npx --no-install vite build --config vite.supabase-candidate.config.ts
-    startCommand: node --import tsx supabase-runtime/launch.mjs
+    buildCommand: npm ci && npm ci --prefix supabase-runtime --ignore-scripts && npx --no-install vite build --config vite.supabase-candidate.config.ts && node scripts/build-isolated-pos.mjs && npm prune --prefix supabase-runtime --omit=dev --ignore-scripts
+    startCommand: node supabase-runtime/dist/launch.mjs
     healthCheckPath: /api/candidate/config
     envVars:
       - key: NODE_VERSION
