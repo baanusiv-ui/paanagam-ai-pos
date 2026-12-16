@@ -130,7 +130,13 @@ begin
   v_descr:=coalesce(v_e->>'description',''); v_invoice:=coalesce(v_e->>'invoiceRef',''); v_amount:=(v_e->>'amountPaise')::bigint; v_day:=(v_e->>'occurredOn')::date;
   if v_type is null or v_type not in ('OWNER_CAPITAL','ADDITIONAL_CAPITAL','EQUIPMENT','PRE_OPENING','DAILY','PETTY_CASH') then raise exception 'Invalid type'; end if;
   if v_type in ('PRE_OPENING','DAILY','PETTY_CASH') then
-   if v_cat is null or not (v_cat = any(array['RAW_MATERIALS','SALARIES','RENT','ELECTRICITY','WATER','GAS','MARKETING','DELIVERY_COMMISSION','GATEWAY_CHARGES','REPAIRS','HOUSEKEEPING','LICENCES','TRANSPORT','ADMIN','OTHER'])) then
+   if v_cat is null or not (v_cat = any(array[
+    'RAW_MATERIALS','SALARIES','RENT','ELECTRICITY','WATER','GAS','MARKETING','DELIVERY_COMMISSION',
+    'GATEWAY_CHARGES','REPAIRS','HOUSEKEEPING','LICENCES','TRANSPORT','ADMIN','OTHER',
+    'LABOUR_CHARGES','INTERIOR_WORK','CIVIL_WORK','ELECTRICAL_WORK','PLUMBING','CARPENTRY',
+    'PAINTING','FURNITURE_AND_FIXTURES','EQUIPMENT_AND_MACHINERY','SIGNBOARD_AND_BRANDING',
+    'TRANSPORTATION','INSTALLATION_CHARGES','PRE_OPERATIVE_EXPENSES','MAINTENANCE','MISCELLANEOUS'
+   ])) then
     raise exception 'Invalid category';
    end if;
   elsif v_cat is distinct from v_type then raise exception 'Invalid category'; end if;
