@@ -43,7 +43,7 @@ function CandidateAuth({client}:{client:Client}){
   setInvite('');
   const result=await response.json();
   if(!response.ok)throw Error();
-  if(result.existing){change('');setMessage('Invitation claimed. Sign in with your existing account and verify MFA.');return;}
+  if(result.existing){change('');setMessage('Invitation claimed. Sign in with your existing account.');return;}
   if(!result.hash)throw Error();
   const verified=await client.auth.verifyOtp({type:'invite',token_hash:result.hash});
   if(verified.error)throw verified.error;
@@ -54,7 +54,7 @@ function CandidateAuth({client}:{client:Client}){
   const update=await client.auth.updateUser({password:newPassword});
   change('');
   if(update.error){setMessage('Password setup failed. Keep this tab open and retry password setup.');return;}
-  requirePassword(false);setMessage('Password set. Set up your authenticator to finish.');
+  requirePassword(false);setMessage('Password set. Owners and managers must now set up an authenticator; cashiers and inventory staff wait for owner activation.');
  });};
  const beginMfa=()=>void action(async()=>{
   const r=await client.auth.mfa.listFactors();if(r.error)throw r.error;
@@ -95,7 +95,7 @@ function CandidateAuth({client}:{client:Client}){
   {!access?.pending&&<button disabled={busy||!!factor} onClick={beginMfa}>{access?.enroll?'Set up or verify authenticator':'Verify existing authenticator'}</button>}
  {secret&&<p>Enter this private setup key in your authenticator app. <code style={{overflowWrap:'anywhere'}}>{secret}</code></p>}
  {factor&&<form onSubmit={verifyMfa}><label>Six-digit authenticator code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label><button disabled={busy}>Verify MFA</button></form>}
- {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>{access?.pending?'Setup complete. Sign out and sign in again after the owner activates your access.':'Verify your authenticator to continue.'}</p>}
+ {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>{access?.pending?'Setup complete. Sign out and sign in again after the owner activates your access.':'Owners and managers must verify their authenticator to continue.'}</p>}
  {access?.ok&&<p>Outlet membership verified.</p>}
  {access?.ok&&<p>Billing and other business modules remain disabled in this candidate.</p>}
  </>}

@@ -2,6 +2,9 @@
 
 > Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
 
+## 2026-12-17 — Role-based staff MFA (owner/manager only)
+Owner and BRANCH_MANAGER keep mandatory TOTP (aal2). CASHIER and INVENTORY_MANAGER no longer require MFA. Root cause found in the shared ledger (`Localboostanalysis` `20261215005151_private_auth_session_and_mfa_guard.sql`): `pos.resolve_active_membership` listed INVENTORY_MANAGER as requiring aal2 plus a verified TOTP, so inventory staff were denied at aal1 even though the broker and Node guard allowed them. `supabase-runtime/staff_role_mfa_upgrade.sql` is now an idempotent migration that (1) refuses to run if the resolver differs from the reviewed ledger definition, (2) redefines the resolver without INVENTORY_MANAGER, and (3) re-creates `pos.staff_broker_v1` (identical to `staff.sql`, enforced by test). Node guard and UI copy aligned. PostgreSQL tests reproduce the defect, prove idempotence, MFA for owner/manager, rejection of revoked/expired/forged sessions and the drift guard. Not applied to any hosted database; the same change must also be recorded in the shared ledger.
+
 ## 2026-12-09 — Blueprint baseline
 Documentation-only addition based on inspected main and the supplied Vibe Coding Blueprint. Existing docs, application source, workflows, database rules, migrations and secrets preserved. No tests or live deployment verified by this documentation entry. Record future change summaries with commit, validation, and migration/rollback notes.
 
