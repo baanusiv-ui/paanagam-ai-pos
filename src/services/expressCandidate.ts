@@ -13,9 +13,17 @@ import type { Sale, Shift } from '../types/domain';
 const money=(v:number)=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 const branchId='branch_valayapatty';
 type StoreArgs=Parameters<typeof createOpeningStore>;
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], command:any){
+const registerOps=['state','menuDisplay','open','close','checkout','hold','retrieve','discard','reconcile'];
+export function permitsCommand(role:string,op:string){
+ if(role==='OWNER')return true;
+ if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'stock','receive','recordRefund'].includes(op);
+ return role==='CASHIER'&&registerOps.includes(op);
+}
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any){
  const db=createOpeningStore(pool,access);
- const actor={uid:access.userId,role:'OWNER' as const,branchId,name:'Owner'};
+ if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
+ const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const pos=new PosSqlCheckoutRehearsal(db);
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
@@ -128,7 +136,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1], com
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
-  if(!activeOwner)throw Error('Opening master not provisioned');
+  if(!user||user.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branchId||branch?.active!==true)throw Error('Inactive outlet membership');
+  if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='menuDisplay')return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
   if(op==='saveMenuDisplay'){
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');

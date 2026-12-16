@@ -6,7 +6,7 @@ import {istDateKey} from '../utils/navigation';
 import type {createOpeningStore} from './posSqlCheckoutStore';
 
 type Store=ReturnType<typeof createOpeningStore>;
-type Actor={uid:string;branchId:string;role:'OWNER'};
+type Actor={uid:string;branchId:string;role:'OWNER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER'|'CASHIER'};
 type Receipt=PurchaseReceiptPlan & {requestDigest:string;sequence:number};
 type Procurement={suppliers:Supplier[];purchaseOrders:PurchaseOrder[]};
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -18,7 +18,7 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
  return db.runTransaction(async tx=>{
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
   const outlet=(await tx.get(db.collection('branches').doc(branch))).data();
-  if(user?.uid!==actor.uid||user.role!=='OWNER'||user.active!==true||user.branchId!==branch||outlet?.active!==true)throw Error('Inactive owner or outlet');
+  if(user?.uid!==actor.uid||user.role!==actor.role||actor.role==='CASHIER'||user.active!==true||user.branchId!==branch||outlet?.active!==true)throw Error('Inactive owner or outlet');
   const source=(await tx.get(db.collection('posProcurement').doc(branch))).data() as Procurement|undefined;
   const receipts=root.collection('purchaseReceipts');
   const list=async<T>(ref:ReturnType<Store['collection']>,limit:number):Promise<T[]>=>{

@@ -1,3 +1,4 @@
+import {staffAuthorization} from './staff.mjs';
 import {createHmac} from 'node:crypto';
 // Isolated runtime composition; no production server import, no automatic grants.
 import {createClient} from '@supabase/supabase-js';
@@ -15,7 +16,7 @@ export function createVerifiedAuthAdapter(client){
   return {data:{claims:claims.data.claims}};
  };
 }
-// Opening policy: existing owner only; future staff flows remain in source but inactive.
+// Owner proof remains independent from outlet staff verification.
 export function createOwnerOnlyAuthorization(authorize){
  if(typeof authorize!=='function')throw new TypeError('Membership guard required');
  return async request=>{
@@ -60,7 +61,8 @@ export async function createCandidateRuntime(env=process.env){
    const result=await query('select pos.verify_opening_owner($1,$2,$3,$4) as role',[uid,sid,deadline,proof]);
    return result.rows[0]?.role;
   };
-  const authorize=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup}));
+  const owner=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup}));
+  const authorize=staffAuthorization({owner,verifyClaims,query,key});
   return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
  }catch(e){await pool.end();throw e;}
 }

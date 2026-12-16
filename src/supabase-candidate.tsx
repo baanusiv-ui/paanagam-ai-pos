@@ -4,14 +4,16 @@ import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
-type Access={expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
+type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
 function CandidateAuth({client}:{client:Client}){
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
+ const [needsPassword,requirePassword]=useState(false);
+ const [invite,setInvite]=useState(''),[newPassword,change]=useState(''),[secret,setSecret]=useState('');
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
  useEffect(()=>{
   let active=true;
-  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED')setRevision(x=>x+1);}}});
+  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){requirePassword(false);setSecret('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED')setRevision(x=>x+1);}}});
   void(async()=>{
    try{
     if(location.search||location.hash)history.replaceState({},'',location.pathname);
@@ -27,16 +29,40 @@ function CandidateAuth({client}:{client:Client}){
     const t=await token();if(!t)return;
     const r=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+t}});
     const v=await r.json() as Access;
-    if(alive)setAccess(r.ok&&v.ok?v:{ok:false});
+    if(alive)setAccess(r.ok&&v.ok?v:{ok:false,enroll:v.enroll,pending:v.pending});
    }catch{if(alive)setAccess({ok:false});}
   })();
   return()=>{alive=false;};
  },[signed,revision,token]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch{setMessage(verifiedError);}finally{setBusy(false);}};
  const login=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{const r=await client.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(r.error)throw r.error;});};
+ const accept=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
+  const response=await fetch('https://dmazzhiyljwxwthkzsuv.supabase.co/functions/v1/pos-staff-claim',{
+   method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:invite.trim()})});
+  setInvite('');
+  const result=await response.json();
+  if(!response.ok)throw Error();
+  if(result.existing){change('');setMessage('Invitation claimed. Sign in with your existing account and verify MFA.');return;}
+  if(!result.hash)throw Error();
+  const verified=await client.auth.verifyOtp({type:'invite',token_hash:result.hash});
+  if(verified.error)throw verified.error;
+  requirePassword(true);
+  setMessage('Choose a new password to finish setup.');
+ });};
+ const savePassword=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
+  const update=await client.auth.updateUser({password:newPassword});
+  change('');
+  if(update.error){setMessage('Password setup failed. Keep this tab open and retry password setup.');return;}
+  requirePassword(false);setMessage('Password set. Set up your authenticator to finish.');
+ });};
  const beginMfa=()=>void action(async()=>{
   const r=await client.auth.mfa.listFactors();if(r.error)throw r.error;
   const verified=r.data.totp.find((f:{status:string;id:string})=>f.status==='verified');
+  if(!verified&&access?.enroll){
+   const enrollment=await client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'});
+   if(enrollment.error)throw enrollment.error;
+   setSecret(enrollment.data.totp.secret);setFactor(enrollment.data.id);return;
+  }
   if(!verified)throw Error('Existing authenticator required');
   setFactor(verified.id);
  });
@@ -47,19 +73,28 @@ function CandidateAuth({client}:{client:Client}){
   if(!aal2Token)throw Error('Session unavailable');
   const res=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+aal2Token}});
   const v=await res.json() as Access;
+  setSecret('');
+  if(v.pending){setAccess(v);setFactor('');return;}
   if(!res.ok||!v.ok)throw Error('Authorization failed');
   setFactor('');setAccess(v);
  });};
- const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
+ const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');setSecret('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
+ if(needsPassword&&signed)return <main className="auth"><h1>Set staff password</h1>
+ <form onSubmit={savePassword}><label>New password (at least 12 characters)<input type="password" minLength={12} maxLength={72} autoComplete="new-password" required value={newPassword} onChange={e=>change(e.target.value)}/></label>
+ <button disabled={busy}>Save password</button></form><p role="status">{message}</p></main>;
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
  <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>
- {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><p>Owner-only opening mode. Email/password and authenticator required.</p></>:
+ {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
+ <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
+
+ <p>Existing accounts keep their current password.</p><button disabled={busy}>Accept invitation</button></form></details></>:
  <><button disabled={busy} onClick={signout}>Sign out</button>
- <button disabled={busy} onClick={beginMfa}>Verify existing authenticator</button>
+  {!access?.pending&&<button disabled={busy||!!factor} onClick={beginMfa}>{access?.enroll?'Set up or verify authenticator':'Verify existing authenticator'}</button>}
+ {secret&&<p>Enter this private setup key in your authenticator app. <code style={{overflowWrap:'anywhere'}}>{secret}</code></p>}
  {factor&&<form onSubmit={verifyMfa}><label>Six-digit authenticator code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label><button disabled={busy}>Verify MFA</button></form>}
- {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>Verify your authenticator to continue. Only the approved owner can sign in.</p>}
- {access?.ok&&<p>Owner-only opening mode. Staff management is deferred.</p>}
+ {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>{access?.pending?'Setup complete. Sign out and sign in again after the owner activates your access.':'Verify your authenticator to continue.'}</p>}
+ {access?.ok&&<p>Outlet membership verified.</p>}
  {access?.ok&&<p>Billing and other business modules remain disabled in this candidate.</p>}
  </>}
  <p role="status">{message}</p>

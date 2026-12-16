@@ -1,3 +1,4 @@
+import {OutletStaff} from './OutletStaff';
 import {printText} from '../../utils/printReceipt';
 import {ZeroOpening,type FreshOpeningSummary} from './ZeroOpening';
 import React,{useState,useEffect} from 'react';
@@ -58,7 +59,7 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
   })}</>}
   {tab==='Ingredients'&&<><p>Verified ingredient master</p>{data?.ingredients.map(i=><p key={i.id}>{i.name} · {i.unit}</p>)}</>}
   {tab==='Device'&&<DeviceChecks/>}
-  {tab==='Staff'&&<><p>Outlet roster · Invitation access remains restricted.</p>{data?.staff.map((u,i)=><p key={i}>{u.name} · {u.role} · {u.active?'Active':'Inactive'}</p>)}</>}
+  {tab==='Staff'&&<OutletStaff command={command}/>}
  </Dialog>;
 }
 

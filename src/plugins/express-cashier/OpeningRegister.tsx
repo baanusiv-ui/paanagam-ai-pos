@@ -1,3 +1,4 @@
+import {Receiving} from './Receiving';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import React,{useEffect,useState} from 'react';
 import {RegisterContext,type RegisterState} from './candidateContext';
@@ -25,7 +26,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   const r=await fetch('/api/candidate/cashier',{method:'POST',cache:'no-store',credentials:'omit',
    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
    body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
-  if(r.status===403){set(undefined);notify('Session expired. Sign in again.');}
+  if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
   if(!r.ok)throw Error('Register request rejected');
   const body=await r.json();
   if(!body.ok)throw Error('No acknowledgement');
@@ -55,6 +56,10 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  },[]);
  useEffect(()=>{
   if(!state||!online)return;
+  if(state.sessionUser.role==='INVENTORY_MANAGER'){
+   const timer=window.setInterval(()=>{void command('state').catch(()=>{});},30000);
+   return ()=>window.clearInterval(timer);
+  }
   let stopped=false,busy=false;
   async function sync(){
    if(document.hidden||busy)return;
@@ -132,8 +137,8 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    }catch{return false;}
   },
   manageCatalogue:async(op,input)=>{const result=await command(op,input);if(op==='editCatalogue')await reload();return result;},
-  stock:()=>command('stock'),receive:input=>post('receive',input),
-  recordRefund:(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}),
+  stock:state.sessionUser.role==='CASHIER'?undefined:()=>command('stock'),receive:input=>post('receive',input),
+  recordRefund:['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),
   submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
   holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
@@ -163,7 +168,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   // The outbox entry is committed with the sale. Never send from the browser.
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
- <ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>
+ {state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
  </RegisterContext.Provider>;
 }
