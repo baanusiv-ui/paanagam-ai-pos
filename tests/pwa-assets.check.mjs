@@ -43,7 +43,7 @@ test('cashier entry links its manifest and registers the service worker',()=>{
  assert.match(html,/rel="apple-touch-icon"/);
  assert.match(read('src/supabase-candidate.tsx').toString(),/registerPwa\('\/supabase-candidate\.html'\)/);
  const m=JSON.parse(read('public/cashier-manifest.webmanifest').toString());
- assert.equal(m.orientation,'any','installed cashier must not lock out the existing portrait/landscape layouts');
+ assert.equal(m.orientation,'landscape','installed cashier must request landscape orientation');
 });
 test('installation work leaves the landscape 6x4 menu grid and its controls untouched',()=>{
  const css=read('src/plugins/express-cashier/express.css').toString();
