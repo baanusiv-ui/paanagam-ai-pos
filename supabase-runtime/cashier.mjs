@@ -1,3 +1,4 @@
+import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {assertCommercialOpening} from '../src/services/zeroOpening.ts';
 export function mountCashier(app,runtime,express,clock=Date.now){
@@ -13,6 +14,7 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    }
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
+   if(req.body?.op==='purchase')return res.json({ok:true,result:await purchase(runtime.query,a,req.body.input)});
    assertCommercialOpening(req.body?.op,clock());
    for(let retry=0;;retry++){
     try{return res.json({ok:true,result:await cashierCommand(runtime.pool,a,req.body)});}
