@@ -2,6 +2,9 @@
 
 > Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
 
+## 2026-12-17 — Role-based staff MFA (owner/manager only)
+Owner and BRANCH_MANAGER keep mandatory TOTP (aal2). CASHIER and INVENTORY_MANAGER no longer require MFA: `INVENTORY_MANAGER` removed from the membership guard's aal2-privileged set, UI copy no longer tells cashiers to set up an authenticator, and `supabase-runtime/staff_role_mfa_upgrade.sql` is now a re-runnable `create or replace` of `pos.staff_broker_v1` (kept identical to `staff.sql` by test). Not applied to any database. Pre-apply check: the shared `pos.resolve_active_membership` (not in this repository) must accept aal1 for CASHIER and INVENTORY_MANAGER.
+
 ## 2026-12-09 — Blueprint baseline
 Documentation-only addition based on inspected main and the supplied Vibe Coding Blueprint. Existing docs, application source, workflows, database rules, migrations and secrets preserved. No tests or live deployment verified by this documentation entry. Record future change summaries with commit, validation, and migration/rollback notes.
 
@@ -74,6 +77,3 @@ Add scoped read-only petty cash and electronic payment evidence reconciliation t
 
 ## 2026-12-16 — Owner Investments & Expenses
 New owner-only finance ledger (capital, equipment, pre-opening, daily and petty cash expenses; cash/UPI/bank; supplier, invoice and bill attachments; filters, CSV, print) with append-only Supabase storage, RLS, audit trail, duplicate prevention and audited reversals. Independent of billing and cashier launch. Requires applying `supabase-runtime/finance.sql` (new tables and one function only; no existing table changed). See `docs/OWNER_FINANCE.md`.
-
-## 2026-12-17 — Role-based staff MFA (owner/manager only)
-Owner and BRANCH_MANAGER keep mandatory TOTP (aal2). CASHIER and INVENTORY_MANAGER no longer require MFA: `INVENTORY_MANAGER` removed from the membership guard's aal2-privileged set, UI copy no longer tells cashiers to set up an authenticator, and `supabase-runtime/staff_role_mfa_upgrade.sql` is now a re-runnable `create or replace` of `pos.staff_broker_v1` (kept identical to `staff.sql` by test). Not applied to any database. Pre-apply check: the shared `pos.resolve_active_membership` (not in this repository) must accept aal1 for CASHIER and INVENTORY_MANAGER.
