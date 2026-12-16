@@ -137,6 +137,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    }catch{return false;}
   },
   manageCatalogue:async(op,input)=>{const result=await command(op,input);if(op==='editCatalogue')await reload();return result;},
+  purchase:input=>command('purchase',input),
   stock:state.sessionUser.role==='CASHIER'?undefined:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
   openNewShift:(cash,petty)=>void post('open',{cash,petty}),

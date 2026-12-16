@@ -8,7 +8,7 @@ import type {createOpeningStore} from './posSqlCheckoutStore';
 type Store=ReturnType<typeof createOpeningStore>;
 type Actor={uid:string;branchId:string;role:'OWNER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER'|'CASHIER'};
 type Receipt=PurchaseReceiptPlan & {requestDigest:string;sequence:number};
-type Procurement={suppliers:Supplier[];purchaseOrders:PurchaseOrder[]};
+type Procurement={revision?:number;suppliers:Supplier[];purchaseOrders:PurchaseOrder[]};
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poId:string;receipt:ReceiptInput}){
  db.assertActor(actor);
@@ -37,7 +37,9 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
    if(latest&&latest.sequence!==history.length)throw Error('Receipt history incomplete');
    return latest?.updatedOrder??po;
   }).filter(po=>po.status!=='RECEIVED');
-  if(!request)return {orders,stock:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit,
+  if(!request)return {orders,revision:source?.revision??0,
+   suppliers:(source?.suppliers??[]).filter(s=>s.active!==false).map(s=>({id:s.id,name:s.name})),
+   pending:(source?.purchaseOrders??[]).filter(o=>o.branchId===branch&&['SUBMITTED','APPROVED'].includes(o.status)),stock:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit,
    quantity:lots.filter(l=>l.ingredientId===i.id&&l.status==='ACTIVE').reduce((sum,l)=>sum+l.remainingQty,0)}))};
   const {key,poId,receipt}=request;
   if(typeof key!=='string'||typeof poId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(key)||!receipt||receipt.taxTreatment!=='NON_RECOVERABLE')throw Error('Invalid receipt request');
