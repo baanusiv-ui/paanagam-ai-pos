@@ -331,7 +331,15 @@ export async function inventoryImport(
       vendors = procurement?.suppliers ?? [];
     assertInventoryBaseline(manifest, branchId, master, lots);
     const history = await list('imports');
-    if (!input) return { master, lots, vendors, history };
+    if (!input) {
+      const key = process.env.POS_OWNER_BROKER_KEY_HEX;
+      const draftKey = key && /^[a-f0-9]{64}$/.test(key)
+        ? createHmac('sha256', Buffer.from(key, 'hex'))
+            .update(JSON.stringify(['inventory-local-draft-v1', 'paanagam', branchId, uid]))
+            .digest('hex')
+        : undefined;
+      return { master, lots, vendors, history, draftKey };
+    }
     const now = new Date().toISOString();
     const { added, suppliers, review, receipts } = planImport(
       input.draft,
