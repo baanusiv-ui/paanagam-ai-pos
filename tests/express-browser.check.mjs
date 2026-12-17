@@ -135,18 +135,21 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  });
  gateTime=Date.parse(commercialOpeningAt)-60000;
  await page.goto('http://127.0.0.1:'+server.address().port);
- await page.getByRole('button',{name:'Printer Settings'}).click();
+ await page.getByRole('button',{name:'Tools',exact:true}).click();
+ await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Printer Settings',exact:true}).click();
  await page.getByRole('button',{name:'Test Print'}).click();
  await page.waitForFunction(()=>window.paper.join('').includes('TEST PRINT - NO SALE'));
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path like '%/sales'")).rows[0].n,'0');
  gateTime=Date.parse(commercialOpeningAt);
  await page.reload();
- await page.getByRole('button',{name:'Manage',exact:true}).click();
+ await page.getByRole('button',{name:'Tools',exact:true}).click();
+ await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Manage',exact:true}).click();
  const settings=page.getByRole('dialog',{name:'Owner catalogue'});
  await settings.getByRole('button',{name:'Opening',exact:true}).click();
  await settings.getByText('Opening already recorded. No reset is permitted.').waitFor();
  await settings.getByRole('button',{name:'Close',exact:true}).click();
- await page.getByRole('button',{name:'Menu Display',exact:true}).click();
+ await page.getByRole('button',{name:'Tools',exact:true}).click();
+ await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Menu Display',exact:true}).click();
  assert.equal(await page.locator('.xc-menu-preview span').count(),24);
  await page.getByLabel('Category',{exact:true}).selectOption({index:1});
  await page.getByLabel('Search menu').fill('no-match-fixture');
@@ -156,7 +159,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.getByRole('button',{name:'Save display'}).click();
  await page.getByRole('dialog',{name:'Menu Display'}).waitFor({state:'hidden'});
  await page.reload();
- await page.getByRole('button',{name:'Menu Display',exact:true}).click();
+ await page.getByRole('button',{name:'Tools',exact:true}).click();
+ await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Menu Display',exact:true}).click();
  assert.equal(await page.getByRole('dialog',{name:'Menu Display'}).getByRole('checkbox').isChecked(),false);
  await page.getByRole('dialog',{name:'Menu Display'}).getByRole('checkbox').check();
  await page.getByRole('button',{name:'Save display'}).click();
@@ -220,7 +224,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  console.log('Owner recorded refund on mobile');
  await seed('posProcurement',branchId,{suppliers:[{id:lot.supplierId,active:true}],purchaseOrders:[
  {id:'order',poNumber:'PO-A',supplierId:lot.supplierId,branchId,status:'ORDERED',approvedByUid:'reviewer',createdByUid:'buyer',items:[{ingredientId:'i',unit:'ml',qty:20,unitCostPaise:2}]}]});
- await page.getByRole('button',{name:'Stock',exact:true}).click();
+ await page.getByRole('button',{name:'Tools',exact:true}).click();
+ await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Stock',exact:true}).click();
  await page.getByLabel('Purchase order').selectOption('order');
  await page.getByLabel('Invoice number').fill('synthetic');
  await page.getByLabel('Invoice date').fill(now.slice(0,10));
