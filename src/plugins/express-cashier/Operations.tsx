@@ -1,0 +1,130 @@
+import React,{useEffect,useState} from 'react';
+import {useBusinessOS} from './candidateContext';
+import {OpeningCatalogue,type Manage} from './OpeningCatalogue';
+import {Receiving,type Stock} from './Receiving';
+import {PrinterSettings} from './PrinterSettings';
+import {OutletStaff} from './OutletStaff';
+import {formatINR as money} from '../../utils/formatters';
+import {summarize,type Summary} from '../../services/ownerFinanceModel';
+
+export type Overview={
+ version:string;issue:string;held:number;bills:number;refunds:number;revenue:number;cost:number;
+ active?:{id:string;opened:string;name:string;own:boolean;cashier:boolean};
+ history:{closed:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
+};
+const when=(iso:string)=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
+const amount=(v:number)=>Number.isSafeInteger(v)?money(v):'Unavailable';
+const units=['500','200','100','50','20','10','coins','petty'];
+function Review({data,command,refresh}:{data:Overview;command:Manage;refresh:()=>Promise<unknown>}){
+ const [busy,lock]=useState(false);
+ const [notice,say]=useState('');
+ const [failed,block]=useState(false);
+ async function close(e:React.FormEvent<HTMLFormElement>){
+  e.preventDefault();
+  if(busy||failed||!data.active)return;
+  const fields=new FormData(e.currentTarget);
+  const values=units.map(k=>String(fields.get(k)??'').trim());
+  if(values.some((v,i)=>!(i<6?/^\d{1,6}$/:/^\d{1,6}(\.\d{1,2})?$/).test(v)))return say('Count each denomination. Enter 0 only for empty groups.');
+  const remarks=String(fields.get('reason')).trim();
+  if(remarks.length<5)return say('Explain why the cashier cannot close this shift.');
+  const denominations=Object.fromEntries(units.slice(0,6).map((k,i)=>[k,Number(values[i])]));
+  denominations.coinsPaise=Math.round(Number(values[6])*100);
+  lock(true);
+  try{
+   await command('reviewClose',{id:data.active.id,version:data.version,billCount:data.bills,refundCount:data.refunds,
+    remarks,denominations,countedPettyCashPaise:Math.round(Number(values[7])*100),confirmed:fields.has('confirmed')});
+   block(true);say('Closure confirmed. Refresh for the reconciliation.');
+   await refresh();
+  }catch{block(true);say('Closure not confirmed. Refresh and check shift history before another count.');}
+  finally{lock(false);}
+ }
+ return <details><summary>Manager review and blind close</summary>
+ <p>Prefer closing on the cashier device. Stop billing and sync that device before counting. This action closes the original shift permanently.</p>
+ <form onSubmit={close}><fieldset disabled={busy||failed}><legend>Physical count</legend>
+ <div className="ops-grid">{units.map((k,i)=><label key={k}>{i<6?'₹'+k+' notes':i===6?'Coins (₹)':'Petty cash (₹)'}<input name={k} required inputMode={i<6?'numeric':'decimal'}/></label>)}</div>
+ <label>Review reason<input required name="reason" minLength={5} maxLength={500}/></label>
+ <label><input type="checkbox" name="confirmed" required/> Billing stopped, all devices synced, amounts physically verified</label>
+ <button type="submit">{busy?'Submitting count…':'Confirm count and close shift'}</button></fieldset></form>
+ <p role="status">{notice}</p></details>
+}
+function StockReview({stock,command}:{stock:Stock;command:Manage}){
+ const [rows,setRows]=useState<{date:string;ingredient:string;kind:string;quantity:number}[]>();
+ const [error,warn]=useState(false);
+ const [counts,change]=useState<Record<string,string>>({});
+ useEffect(()=>{void command('movements').then(setRows).catch(()=>warn(true))},[]);
+ return <>
+ <h3>Physical count comparison</h3>
+ <p>Preview only. Counts stay on this screen. Compare with active lots in the listed units. No adjustment is posted.</p>
+ <div className="ops-grid">{stock.stock.map(i=>{
+  const value=counts[i.id]??'';
+  return <article key={i.id}><label>{i.name} · {i.quantity} {i.unit}<input value={value} inputMode="decimal" placeholder="Physical quantity" onChange={e=>change({...counts,[i.id]:e.target.value})}/></label>
+   {value!==''&&<output>{/^\d{1,9}(\.\d{1,6})?$/.test(value)?'Variance '+Number((Number(value)-i.quantity).toFixed(6))+' '+i.unit:'Enter a nonnegative quantity.'}</output>}</article>;
+ })}</div>
+ <h3>Latest 50 stock movements</h3>
+ {error?'Movement history unavailable. Refresh to retry.':!rows?'Loading history…':!rows.length?'No stock movements recorded.':
+ rows.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}
+ </>
+}
+export function Operations({data,command,refresh,register,finance,token}:{data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
+ const os=useBusinessOS();
+ const owner=os.sessionUser.role==='OWNER';
+ const [tab,go]=useState('Dashboard');
+ const [funds,setFunds]=useState<Summary>();
+ const [stock,setStock]=useState<Stock>();
+ const [epoch,bump]=useState(0);
+ const [showPrinter,printer]=useState(false);
+ const [receiving,receive]=useState(false);
+ const back=()=>{go('Dashboard');receive(false);printer(false);void refresh()};
+ useEffect(()=>{
+  let valid=true;
+  const abort=new AbortController();
+  setStock(undefined);setFunds(undefined);
+  void os.stock?.().then(s=>{if(valid)setStock(s)}).catch(()=>{});
+  if(owner)void (async()=>{
+   const t=await token();
+   if(!t||!valid)return;
+   const r=await fetch('/api/candidate/finance',{method:'POST',credentials:'omit',cache:'no-store',signal:abort.signal,
+    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({op:'list'})});
+   const body=await r.json();
+   if(valid&&r.ok&&body.ok)setFunds(summarize(body.result.rows));
+  })().catch(()=>{});
+  return ()=>{valid=false;abort.abort()};
+ },[data,owner]);
+ const active=data.active;
+ const blocked=Boolean(data.issue||active&&!active.own);
+ const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases','Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
+ const shortage=stock?.stock.filter(i=>i.quantity<=0);
+ return <div className="xc-root ops">
+ <header><strong>Paanagam · Valayapatty</strong>
+ {tab!=='Dashboard'&&<button onClick={back}>Back to dashboard</button>}
+ <button onClick={async()=>{if(await refresh())bump(n=>n+1)}}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
+ <nav aria-label="Outlet modules">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
+ <main key={tab}><h2>{tab}</h2>
+ {['Dashboard','Cashier','Shifts'].includes(tab)&&<section>
+ <h3>{active?'Open shift · '+active.name:'No open shift'}</h3>
+ {active&&<p>{when(active.opened)} · {data.bills} bills · {data.refunds} refunds</p>}
+ <p>{data.held} held orders · {os.isOnline?'Online':'Offline — reconnect before making changes'}</p>
+ {data.issue&&<p role="alert">{data.issue}</p>}
+ {active&&!active.own&&<p>Resume on the assigned cashier’s account. A different account cannot take over billing.</p>}
+ {!blocked&&<button onClick={register}>{active?'Resume register':'Open register'}</button>}
+ {tab!=='Shifts'&&<button onClick={()=>go('Shifts')}>Review shifts</button>}
+ {tab==='Shifts'&&active&&!active.own&&active.cashier&&!data.issue&&<Review key={data.version+epoch} data={data} command={command} refresh={refresh}/>}
+ </section>}
+ {['Dashboard','Reports'].includes(tab)&&<><h3>Outlet totals · all recorded bills</h3><div className="ops-grid">
+ {Object.entries({'Sales after refunds':amount(data.revenue),'Cost of goods':amount(data.cost),'Gross profit':amount(data.revenue-data.cost),
+ 'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Recorded spending':funds?amount(funds.spentPaise):'Unavailable','Owner funds remaining':funds?amount(funds.availablePaise):'Unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
+ {owner&&<p>Owner funds exclude sales. Drawer cash is verified at blind close.</p>}
+ {shortage?.length?<p>Check stock · {shortage.map(i=>i.name).join(', ')}</p>:null}</>}
+ {['Shifts','Reports'].includes(tab)&&<section><h3>Last 30 closures · cash and petty cash variances</h3>
+ {!data.history.length&&<p>No closed shifts.</p>}
+ {data.history.map((s,i)=><p key={i}>{when(s.closed)} · {s.reviewed?'Manager review':'Register close'} · {s.counted?'Blind count recorded':'Check count record'} · {amount(s.variance)} / {amount(s.petty)}</p>)}</section>}
+ {tab==='Catalogue'&&<OpeningCatalogue command={command} close={back} openInventory={()=>go('Inventory')} openExpenses={finance}/>}
+ {tab==='Staff'&&<OutletStaff command={command}/>}
+ {tab==='Finance'&&<><p>Record owner capital, spending and reversals. Review audit history in the ledger. Bill refunds require an active authorized register.</p><button onClick={finance}>Investments &amp; Expenses</button></>}
+ {tab==='Inventory'&&<><button onClick={()=>receive(true)}>Stock receiving and Excel import</button>
+ {stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>}</>}
+ {(tab==='Purchases'||receiving)&&<Receiving close={back}/>}
+ {tab==='Settings'&&<><p>Valayapatty · Owner MFA verified</p><p>WhatsApp receipts use the consent-checked server outbox. Delivery requires provider confirmation.</p>
+ {os.printer&&os.savePrinter?<><button onClick={()=>printer(true)}>Printer Settings</button>{showPrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>printer(false)}/>}</>:<p>Printer configuration unavailable.</p>}</>}
+ </main></div>
+}

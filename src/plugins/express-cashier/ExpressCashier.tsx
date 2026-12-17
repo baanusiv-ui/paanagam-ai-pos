@@ -23,7 +23,7 @@ import './express.css';
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
 
-export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses}) => {
+export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> = ({openExpenses,back}) => {
   const os = useBusinessOS();
   const { sessionUser, language, products, activeShift, branches, heldBills, selectedBranchId, isOnline, offlineOutbox } = os;
   const t = COPY[language];
@@ -192,6 +192,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
 
       <header className="xc-header">
         <img src={logo} alt="Paanagam Café" />
+        {back&&<button disabled={busy} onClick={back}>Dashboard</button>}
         <b className="xc-name">{user.name}</b>
         <span className={isOnline ? 'xc-status ok' : 'xc-status bad'}>{isOnline ? t.online : t.offline}</span>
         <span className={shiftOpen ? 'xc-status ok' : 'xc-status bad'}>{shiftOpen ? t.shiftOpen : t.shiftClosed}</span>
@@ -199,7 +200,6 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
         <span className="xc-grow" />
         <button type="button" disabled={busy} onClick={()=>showTools(true)}>{language==='ta'?'அமைப்புகள்':'Tools'}</button>
         {shiftOpen&&(os.recordRefund||os.printer)&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
-        <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
       </header>
 
@@ -251,6 +251,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
             <span className="xc-total">{formatINR(summary.totalPaise)}</span>
             <button type="button" className="xc-outline" disabled={!lines.length} onClick={hold}>{t.hold}</button>
             <button type="button" className="xc-outline" onClick={() => { setError(''); setRetrieving(true); }}>{t.retrieve} ({held.length})</button>
+        <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
             <button type="button" className="xc-pay-btn" disabled={!lines.length} onClick={() => { setError(''); setScreen('pay'); }}>{t.payBill}</button>
           </footer>
         </>

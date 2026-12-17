@@ -85,6 +85,7 @@ function CandidateAuth({client}:{client:Client}){
  <form onSubmit={savePassword}><label>New password (at least 12 characters)<input type="password" minLength={12} maxLength={72} autoComplete="new-password" required value={newPassword} onChange={e=>change(e.target.value)}/></label>
  <button disabled={busy}>Save password</button></form><p role="status">{message}</p></main>;
  if(access?.ok&&access.role==='OWNER'&&access.aal==='aal2')return <OwnerHome token={token} logout={signout} expressEnabled={access.expressEnabled===true}/>;
+ if(access?.ok&&access.expressEnabled&&access.role==='BRANCH_MANAGER'&&access.aal==='aal2')return <OwnerHome manager token={token} logout={signout} expressEnabled/>;
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
  <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>

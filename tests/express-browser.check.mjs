@@ -63,7 +63,7 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  let gateTime=Date.parse(commercialOpeningAt)-1;
  let session=access;
  mountCashier(app,{authorize:async()=>session,pool:posPool},express,()=>gateTime);
- const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';createRoot(document.getElementById('app')).render(<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
+ const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';import {OwnerHome} from './src/plugins/finance/OwnerHome';createRoot(document.getElementById('app')).render(location.search==='?owner'?<OwnerHome expressEnabled token={async()=> 'fixture'} logout={()=>{}}/>:<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
  app.get('/',(req,res)=>res.send('<div id="app"></div><link rel="stylesheet" href="/test.css"><script src="/test.js"></script>'));
  for(const f of result.outputFiles){const ext=f.path.split('.').pop();app.get('/test.'+ext,(_,res)=>res.type(ext).send(f.text));}
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
@@ -95,6 +95,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  // Disposable PostgreSQL only. Race two AAL1 attempts at the exact launch boundary.
  const cashier={...access,role:'CASHIER',aal:'aal1',userId:'cashier'};
  const openShift=(requestId,cash=0,petty=0)=>fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op:'open',input:{cash,petty,requestId}})});
+ session={...cashier,organizationId:'foreign'};
+ assert.equal((await openShift(randomUUID())).status,403);
+ session={...cashier,userId:'missing'};
+ assert.equal((await (await openShift(randomUUID())).json()).code,'REGISTER_MEMBERSHIP');
  session={...cashier,outletId:'foreign'};
  assert.equal((await openShift(randomUUID())).status,403);
  session={...cashier,role:'INVENTORY_MANAGER',userId:'inventory_manager'};
@@ -120,8 +124,117 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  }});
  assert.equal((await (await openShift(requestId)).json()).code,'SHIFT_STALE');
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path='shifts' and body->>'status'='OPEN'")).rows[0].n,'0');
- session=access;
  browser=await chromium.launch({channel:'chrome'});
+ // Exercise the real cashier UI against the disposable outlet. No payment submission.
+ const staff=await browser.newPage({viewport:{width:1280,height:760}});
+ staff.setDefaultTimeout(15000);
+ gateTime=Date.parse(commercialOpeningAt)-60000;
+ let failRead=false;
+ const starts=[];
+ await staff.route('**/api/candidate/cashier',route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op==='state'&&failRead){
+   failRead=false;
+   return route.fulfill({status:503,json:{ok:false}});
+  }
+  if(op==='open'){
+   starts.push(input.requestId);
+   if(starts.length===1)return route.fulfill({status:503,json:{ok:false}});
+  }
+  return route.continue();
+ });
+ await staff.goto('http://127.0.0.1:'+server.address().port);
+ const form=staff.locator('.xc-openshift');
+ const start=form.locator('button[type=submit]');
+ const cash=form.locator('input').first();
+ await cash.fill('0');
+ assert.equal(await start.isDisabled(),true);
+ assert.match(await form.innerText(),/Commercial shifts start/);
+ gateTime=Date.parse(commercialOpeningAt);
+ failRead=true;
+ await form.getByText('Check again').click();
+ await form.getByText(/Register status unknown/).waitFor();
+ assert.equal(await start.isDisabled(),true);
+ await staff.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await form.locator('button[type=submit]:enabled').waitFor();
+ await cash.fill('-1');
+ assert.equal(await start.isDisabled(),true);
+ await cash.fill('0');
+ await start.click();
+ await staff.getByText(/No active shift found/).waitFor();
+ await start.click();
+ await staff.locator('.xc-tile').waitFor();
+ assert.deepEqual(starts,[starts[0],starts[0]]);
+ assert.equal((await (await stateRequest()).json()).result.activeShift.id,starts[0]);
+ assert.equal(await staff.getByRole('button',{name:'Close shift',exact:true}).isEnabled(),true);
+ await staff.locator('.xc-tile').click();
+ await staff.locator('.xc-dialog button[type=submit]').click();
+ await staff.locator('.xc-footer .xc-pay-btn').click();
+ await staff.locator('.xc-pay-btn').waitFor();
+ await staff.close();
+ session=access;
+ // The operator still owns the register. A different sign-in cannot take it over.
+ assert.equal((await (await stateRequest()).json()).code,'REGISTER_SHIFT');
+ const workspace={op:'workspace'};
+ const snapshot=(await cashierCommand(posPool,access,workspace)).overview;
+ assert.equal(snapshot.active.own,false);
+ const manager={...access,role:'BRANCH_MANAGER',userId:'branch_manager'};
+ assert.equal((await cashierCommand(posPool,manager,workspace)).overview.active.id,starts[0]);
+ for(const denied of [cashier,{...manager,aal:'aal1'},{...access,outletId:'foreign'},{...access,organizationId:'foreign'}]){
+  await assert.rejects(cashierCommand(posPool,denied,workspace));
+  await assert.rejects(cashierCommand(posPool,denied,{op:'reviewClose'}));
+ }
+ const review={op:'reviewClose',input:{id:starts[0],version:snapshot.version,remarks:'Fixture device unavailable',confirmed:true,
+  billCount:0,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}}};
+ for(const changes of [{id:requestId},{version:'stale'},{confirmed:false},{remarks:''},{billCount:1},{denominations:{}}])
+  await assert.rejects(cashierCommand(posPool,access,{...review,input:{...review.input,...changes}}));
+ const consolePage=await browser.newPage({viewport:{width:915,height:412}});
+ consolePage.setDefaultTimeout(12000);
+ await consolePage.route('**/api/candidate/cashier',route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op==='staff'&&input?.op==='list')return route.fulfill({json:{ok:true,result:[]}});
+  return route.continue();
+ });
+ await consolePage.route('**/api/candidate/finance',route=>route.fulfill({json:{ok:true,result:{rows:[]}}}));
+ await consolePage.goto('http://127.0.0.1:'+server.address().port+'/?owner');
+ const nav=consolePage.getByRole('navigation',{name:'Outlet modules'});
+ await nav.waitFor();
+ assert.equal(await nav.getByRole('button').count(),10);
+ for(const [name,dialog] of [['Catalogue','Owner catalogue'],['Purchases','Stock']]){
+  await nav.getByRole('button',{name,exact:true}).click();
+  const modal=consolePage.getByRole('dialog',{name:dialog,exact:true});
+  await modal.waitFor();
+  if(name==='Catalogue')await modal.getByRole('button',{name:'Recipes',exact:true}).click();
+  else {
+   await modal.getByRole('button',{name:'Excel Import',exact:true}).click();
+   await modal.getByLabel('Upload Excel workbook').waitFor();
+  }
+  await modal.getByRole('button',{name:'Close',exact:true}).first().click();
+  await modal.waitFor({state:'hidden'});
+ }
+ for(const name of ['Staff','Cashier','Inventory','Reports','Settings','Finance','Dashboard','Shifts']){
+  await nav.getByRole('button',{name,exact:true}).click();
+  await consolePage.getByRole('heading',{name,exact:true}).first().waitFor();
+  if(name==='Inventory'){
+   await consolePage.getByPlaceholder('Physical quantity').first().fill('99');
+   await consolePage.getByText('Variance -1 ml').waitFor();
+  }
+ }
+ assert.equal(await consolePage.getByText('Resume register').count(),0);
+ await consolePage.locator('summary').click();
+ const countForm=consolePage.locator('details form');
+ for(const k of ['500','200','100','50','20','10','coins','petty'])await countForm.locator('[name="'+k+'"]').fill('0');
+ await countForm.locator('[name="reason"]').fill(review.input.remarks);
+ await countForm.locator('[name="confirmed"]').check();
+ await countForm.getByRole('button').click();
+ await consolePage.getByText('No open shift',{exact:true}).waitFor();
+ await consolePage.getByText(/Manager review · Blind count recorded/).waitFor();
+ await consolePage.close();
+ await assert.rejects(cashierCommand(posPool,access,review));
+ const preserved=(await q("select body from pos.checkout_candidate_documents where collection_path='shifts' and document_id=$1",[starts[0]])).rows[0].body;
+ assert.equal(preserved.cashierUid,cashier.userId);
+ assert.equal(preserved.reviewedByUid,access.userId);
+ assert.equal(preserved.status,'CLOSED');
  const page=await browser.newPage({viewport:{width:1280,height:760}});
  page.setDefaultTimeout(15000);
  page.on('pageerror',e=>console.log(e.message.slice(0,110)));
@@ -210,9 +323,15 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await click('.xc-held .xc-primary');
  await page.locator('.xc-footer .xc-pay-btn:enabled').waitFor();await page.reload();
  await click('.xc-footer .xc-pay-btn');
+ for(const label of ['Back to menu','Edit order']){
+  await page.getByRole('button',{name:label,exact:true}).click();
+  await click('.xc-footer .xc-pay-btn');
+ }
+ await page.getByRole('button',{name:'UPI',exact:true}).click();
  await click('.xc-pay-btn');
  await page.locator('.xc-tile').waitFor();
  const sale=(await q("select body from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].body;
+ assert.equal(sale.paymentSplits[0].method,'UPI');
  assert.equal(sale.taxPaise,0);assert.equal(sale.totalPaise,1000);
  await page.waitForFunction(()=>window.paper.join('').includes('TOTAL INR'));
  console.log('browser confirmed sale');

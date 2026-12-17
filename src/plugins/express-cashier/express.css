@@ -107,3 +107,14 @@
 .xc-header button{flex-shrink:0}
 .xc-print-notice{position:fixed;top:55px;right:8px;max-width:52vw;z-index:95;background:#fff2cf;color:#402713;border-radius:8px;padding:10px}
 .xc-dialog select{font:inherit;max-width:100%;min-height:40px}
+.ops header,.ops nav{display:flex;gap:6px;align-items:center;overflow-x:auto;flex:none;padding:6px 12px;white-space:nowrap}
+.ops header{background:var(--green);color:white}.ops header strong{margin-right:auto}.ops header button{color:var(--ink)}
+.ops main{width:min(100%,1050px);margin:0 auto;overflow:auto;padding:12px 16px 64px;user-select:text}
+.ops section,.ops article{background:white;border:1px solid #dfd4bf;border-radius:14px;padding:16px;margin:8px 0}
+.ops-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:8px}
+.ops h3{margin:.6em 0}.ops summary{padding:14px 0;cursor:pointer;font-weight:bold;color:var(--green)}
+.ops input[type=checkbox]{width:24px;vertical-align:middle}.ops fieldset{min-width:0}.ops label{display:block;margin:8px 0}
+
+.xc-root .xc-footer button:not(.xc-outline):not(.xc-pay-btn){color:var(--ink)}
+@media(max-width:930px){.xc-footer .xc-count-items{display:none}.xc-footer button{padding:.25em .38em;font-size:1em}.xc-header{overflow-x:auto}}
+@media(max-width:680px){.xc-footer{overflow-x:auto;gap:4px}.xc-footer button{font-size:12px}.ops header{flex-wrap:wrap}.ops header strong{width:100%}}
