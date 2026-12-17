@@ -79,6 +79,17 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
    const message=code?registerMessages[code]:r.status===403?'Session expired or access denied. Sign in again.':'Register service unavailable. Retry shortly.';
    throw new RegisterFailure(message+' (HTTP '+r.status+')',failure?.canCheckOpening===true);
   }
+  if(!r.ok&&op==='checkout'){
+   const failure=await r.json().catch(()=>null);
+   const messages:Record<string,string>={
+    CHECKOUT_STOCK:'Insufficient verified ingredient stock. Ask the owner to receive actual stock before billing.',
+    CHECKOUT_SHIFT:'Shift unavailable or cash count submitted. Check shift status.',
+    CHECKOUT_QUOTE:'Price snapshot changed. Reconcile the original order before retrying.',
+    CHECKOUT_TENDER:'Payment total or tender is invalid. Check the payment amounts.',
+    CHECKOUT_REVIEW:'Payment not confirmed. Check bill history before retrying.'
+   };
+   throw new RegisterFailure(typeof failure?.code==='string'&&Object.hasOwn(messages,failure.code)?messages[failure.code]:messages.CHECKOUT_REVIEW);
+  }
   if(!r.ok)throw Error('Register request rejected');
   const body=await r.json();
   if(!body.ok)throw Error('No acknowledgement');
@@ -248,7 +259,7 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
    }
    let receipt;
    try{receipt=await command('checkout',order);}
-   catch(e){if(cashOnly)queue(true);throw e;}
+   catch(e){if(cashOnly)queue(true);return {ok:false,error:e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.'};}
    if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
    printConfirmed(receipt);
    if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
