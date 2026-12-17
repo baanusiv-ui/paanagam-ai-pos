@@ -20,10 +20,7 @@ export function OwnerHome({ token, logout, expressEnabled }: { token: () => Prom
     if (!body.ok || !Object.hasOwn(body, 'result')) throw Error('No acknowledgement');
     return body.result;
   }
-  if (view === 'register' && expressEnabled) return <>
-    <OpeningRegister token={token} logout={logout} />
-    <button type="button" onClick={() => setView('finance')} style={{ position: 'fixed', top: 8, right: 8, zIndex: 10000, minHeight: 44, padding: '8px 12px', borderRadius: 8, border: '1px solid #6b1d2f', background: '#fff', color: '#6b1d2f' }}>Investments &amp; Expenses</button>
-  </>;
+  if (view === 'register' && expressEnabled) return <OpeningRegister token={token} logout={logout} openExpenses={()=>setView('finance')} />;
   return <>
     <nav aria-label="Owner navigation" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 }}>
       <button type="button" onClick={() => setView('finance')} aria-pressed={view === 'finance'}>Investments &amp; Expenses</button>
