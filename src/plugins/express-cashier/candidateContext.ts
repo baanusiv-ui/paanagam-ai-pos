@@ -4,7 +4,9 @@ import type {useBusinessOS as useLegacyBusinessOS} from '../../store/BusinessOSC
 type Legacy = ReturnType<typeof useLegacyBusinessOS>;
 import type {CartLineInput} from '../../engines/posEngine';
 import type {Product,Sale,Shift,HeldBill,Language,PaymentSplit,ReceiptPrinterConfig,DenominationCount,OrderType} from '../../types/domain';
+import type {PrinterSettings} from '../../services/outletPrinter';
 export type RegisterState={
+ printer?:PrinterSettings;
  sessionUser:{uid:string;branchId:string;role:'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER';name:string};
  commercialOpeningAt?:string;openingDelayMs?:number;firstShiftZero?:boolean;openingBusy?:boolean;
  menuDisplay?:MenuDisplay;
@@ -16,6 +18,7 @@ type Context=Omit<RegisterState,'sessionUser'> & {
  sessionUser:Pick<NonNullable<Legacy['sessionUser']>,'uid'|'branchId'|'role'|'name'>;
  language:Language;setLanguage:(l:Language)=>void;selectedBranchId:string;isOnline:boolean;
  returnRefunds:Legacy['returnRefunds'];pettyCashExpenses:Legacy['pettyCashExpenses'];offlineOutbox:{status:string}[];
+ savePrinter?:(settings:PrinterSettings)=>Promise<PrinterSettings>;
  receiptPrinterConfig:ReceiptPrinterConfig;
  logout:()=>void|Promise<void>;syncOfflineOutboxNow:()=>void;
  resolveRecipeImage:(o:Parameters<Legacy['resolveRecipeImage']>[0])=>{url:string};
