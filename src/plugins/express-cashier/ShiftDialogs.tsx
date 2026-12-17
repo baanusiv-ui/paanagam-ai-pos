@@ -10,28 +10,36 @@ import type { Copy } from './text';
 const paise = (rupees: string) => Math.max(0, Math.round((Number(rupees) || 0) * 100));
 
 export const OpenShiftPanel: React.FC<{ t: Copy; pettyFloatPaise: number; onOpen: (cash: number, petty: number) => void }> = ({ t, pettyFloatPaise, onOpen }) => {
-  const {commercialOpeningAt,firstShiftZero,openingBusy,isOnline}=useBusinessOS();
-  const disabled=Boolean(commercialOpeningAt||openingBusy||!isOnline);
+  const {commercialOpeningAt,firstShiftZero,openingBusy,isOnline,checking,readFailed,recheck}=useBusinessOS();
   const [cash, setCash] = useState('');
-  const [petty, setPetty] = useState(String(Math.round(pettyFloatPaise / 100)));
-  const [error, setError] = useState('');
+  const [petty, setPetty] = useState(String(pettyFloatPaise / 100));
+  const reason = !isOnline ? 'Reconnect to check the register.'
+    : openingBusy ? 'Confirming your shift. Please wait.'
+    : checking ? 'Checking register availability…'
+    : readFailed ? 'Register status unknown. Check again before starting.'
+    : commercialOpeningAt ? 'Commercial shifts start '+new Date(commercialOpeningAt).toLocaleString('en-IN',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Kolkata'})+' IST.'
+    : !cash.trim() ? 'Enter opening cash. Enter 0 for an empty drawer.'
+    : !petty.trim() ? 'Enter petty cash. Enter 0 if empty.'
+    : ![cash,petty].every(value=>/^\d{1,7}(\.\d{1,2})?$/.test(value.trim())&&paise(value)<=100000000)
+      ? 'Enter ₹0 to ₹10,00,000 with up to two decimal places.'
+    : firstShiftZero&&(paise(cash)!==0||paise(petty)!==0) ? 'Check both opening balances with the owner.'
+    : '';
   return (
     <form
       className="xc-openshift"
       onSubmit={(e) => {
         e.preventDefault();
-        if(disabled)return;
-        if (![cash,petty].every(value=>/^\d{1,7}(\.\d{1,2})?$/.test(value.trim()))) return setError(t.openError);
+        if(reason)return;
         onOpen(paise(cash), paise(petty));
       }}
     >
       <h2>{t.openShift}</h2>
-      {commercialOpeningAt&&<p role="status">Commercial shifts start {new Date(commercialOpeningAt).toLocaleString('en-IN',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Kolkata'})} IST.</p>}
+      <p id="shift-reason" role="status">{reason}</p>
       {firstShiftZero&&<p>First shift requires ₹0 opening cash and ₹0 petty cash. Contact the owner if the amounts differ.</p>}
       <label>{t.openingCash}<input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} /></label>
       <label>{t.pettyFloat}<input inputMode="decimal" value={petty} onChange={(e) => setPetty(e.target.value)} /></label>
-      {error && <p className="xc-error" role="alert">{error}</p>}
-      <button type="submit" disabled={disabled} className="xc-btn xc-primary">{openingBusy?"Checking shift…":t.start}</button>
+      {recheck&&isOnline&&!openingBusy&&!checking&&(readFailed||commercialOpeningAt)&&<button type="button" onClick={recheck}>Check again</button>}
+      <button type="submit" aria-describedby="shift-reason" disabled={Boolean(reason)} className="xc-btn xc-primary">{openingBusy?"Checking shift…":t.start}</button>
     </form>
   );
 };

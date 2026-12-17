@@ -61,17 +61,38 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
    if(output.mode==='android')printStatus('Check RawBT. If no paper printed, tap Reprint in Bills.');
   }).catch(()=>printStatus('Payment confirmed. Check printer and paper. Use Bills to reprint.'));
  }
+ const nextCheck=useRef(0);
+ const reconnect=useRef(false);
+ const reading=useRef(false);
+ const [checking,check]=useState(false);
+ const [readFailed,failRead]=useState(false);
  const [online,network]=useState(navigator.onLine);
  async function command(op:string,input?:unknown){
+  if(!['state','open','openingReadiness'].includes(op))return request(op,input);
+  const controller=new AbortController();
+  let timer:number|undefined;
+  try{
+   return await Promise.race([request(op,input,controller.signal),new Promise<never>((_,reject)=>{
+    timer=window.setTimeout(()=>{
+     controller.abort();
+     reject(Error('Register timeout'));
+    },20000);
+   })]);
+  }finally{window.clearTimeout(timer);}
+ }
+ async function request(op:string,input?:unknown,signal?:AbortSignal){
   const t=await token();
+  signal?.throwIfAborted();
   if(!t)throw new RegisterFailure('Session expired. Sign in again.');
-  const r=await fetch('/api/candidate/cashier',{method:'POST',cache:'no-store',credentials:'omit',
+  const r=await fetch('/api/candidate/cashier',{signal,method:'POST',cache:'no-store',credentials:'omit',
    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
    body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
   if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
+  if(op==='open'&&r.status>=500)throw Error('Unknown shift outcome');
   if(!r.ok&&(op==='state'||op==='open')){
 
    const failure=await r.json().catch(()=>null);
+   if(op==='open'&&(!failure?.code||failure.code==='SHIFT_EXISTS'))throw Error('Check shift');
    if(failure?.code==='OPENING_SCHEDULED'&&Number.isFinite(Date.parse(failure.commercialOpeningAt))){
     throw new RegisterFailure('Commercial shifts start '+new Date(failure.commercialOpeningAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.');
    }
@@ -85,8 +106,13 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
   return body.result;
  }
  async function reload(){
+  if(reading.current)return;
+  reading.current=true;
+  check(true);
   try{
    const next:RegisterState=await command('state');
+   nextCheck.current=performance.now()+(next.openingDelayMs??10000)+500;
+   failRead(false);
    set(next);
    if(next.activeShift)requestId.current=null;
    queue(Boolean(localStorage.getItem(pendingKey(next))));
@@ -95,6 +121,7 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
    return next;
   }
   catch(reason){
+   failRead(true);
    setOpeningChecks(undefined);
    notify(reason instanceof RegisterFailure?reason.message:'Register connection failed. Check the network and retry.');
    if(!(reason instanceof RegisterFailure&&reason.canCheckOpening))return;
@@ -102,16 +129,29 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
     const result=await command('openingReadiness');
     if(result?.diagnosticOnly===true)setOpeningChecks(result.checks);
    }catch{setOpeningChecks(undefined);}
+  }finally{
+   reading.current=false;
+   check(false);
   }
  }
+ // Only refresh the server decision. Never start a shift from a timer or wake event.
  useEffect(()=>{
-  if(!state?.openingDelayMs||!online)return;
-  const timer=window.setTimeout(()=>void reload(),Math.min(state.openingDelayMs+500,2147483647));
-  return ()=>window.clearTimeout(timer);
- },[state?.openingDelayMs,online]);
+  if(!state||state.activeShift||!online||openingBusy||pending||state.sessionUser.role==='INVENTORY_MANAGER')return;
+  const refresh=()=>{if(!opening.current&&!document.hidden)void reload();};
+  if(reconnect.current){reconnect.current=false;refresh();}
+  const delay=readFailed?10000:state.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;
+  const timer=delay===null?undefined:window.setTimeout(refresh,delay);
+  window.addEventListener('pageshow',refresh);
+  document.addEventListener('visibilitychange',refresh);
+  return ()=>{
+   window.clearTimeout(timer);
+   window.removeEventListener('pageshow',refresh);
+   document.removeEventListener('visibilitychange',refresh);
+  };
+ },[state,online,openingBusy,pending,readFailed]);
  useEffect(()=>{
   void reload();
-  const update=()=>network(navigator.onLine);
+  const update=()=>{reconnect.current=navigator.onLine;network(navigator.onLine);};
   window.addEventListener('online',update);window.addEventListener('offline',update);
   return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
@@ -186,7 +226,7 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
  <p role="alert">{error}</p></main>;
  if(confirmed)return <main className="auth"><h1>Bill confirmed</h1><p>{confirmed}</p><button onClick={()=>showReceipt('')}>Next order</button></main>;
  async function startShift(cash:number,petty:number){
-  if(opening.current||!online||state?.commercialOpeningAt)return;
+  if(opening.current||reading.current||readFailed||!online||!state||state.activeShift||state.commercialOpeningAt)return;
   opening.current=true;
   setOpeningBusy(true);
   try{
@@ -194,7 +234,11 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
    await command('open',{cash,petty,requestId:requestId.current});
    await reload();
   }catch(reason){
-   if(reason instanceof RegisterFailure){notify(reason.message);return;}
+   if(reason instanceof RegisterFailure){
+    failRead(true);
+    notify(reason.message);
+    return;
+   }
    // The response may have been lost after commit. Read state before offering a retry.
    const latest=await reload();
    if(latest&&!latest.activeShift)notify('No active shift found. Check the amounts and retry Start Shift.');
@@ -229,7 +273,7 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
   purchase:input=>command('purchase',input),
   stock:state.sessionUser.role==='CASHIER'?undefined:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
-  openingBusy,openNewShift:startShift,
+  openingBusy,checking,readFailed,recheck:reload,openNewShift:startShift,
   submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
   holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
   resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),
