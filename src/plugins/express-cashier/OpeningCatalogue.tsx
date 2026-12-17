@@ -32,9 +32,9 @@ export function OpeningCatalogue({command,close,openExpenses}:{command:Manage;cl
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
    {data.preparedAvailable&&<><p>Owner-confirmed regular prices and approved BOM links are prepared. Import once using your verified owner session. No stock or balances are posted.</p><button disabled={busy} onClick={()=>save({importPrepared:true})}>Import confirmed catalogue and BOMs</button></>}
-   <p>Alternatively, import the approved HOT_BEVERAGES file once. Prices start disabled. This does not post stock or balances.</p>
+   <details><summary>Advanced catalogue recovery</summary><p>Import the approved HOT_BEVERAGES file only if the prepared catalogue is unavailable. Prices start disabled. No stock or balances are posted.</p>
    <input aria-label="Opening JSON" type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];file('');if(f&&f.size<50000)file(await f.text());}}/>
-   <button disabled={!source||busy} onClick={()=>save({source})}>Import 10 recipes</button>
+   <button disabled={!source||busy} onClick={()=>save({source})}>Import 10 recipes</button></details>
   </section>}
   {book&&tab==='Products'&&<><p>Regular 90 ml · Leave price blank to disable. FIFO requires an independently approved BOM and stock.</p>
   {book.recipes.map(r=><form className="xc-book-row" key={r.id+book.version} onSubmit={e=>{
