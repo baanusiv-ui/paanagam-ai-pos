@@ -188,7 +188,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   const queued = offlineOutbox.filter((e) => e.status === 'QUEUED').length;
 
   return (
-    <div className="xc-root" lang={language}>
+    <div className="xc-root xc-register" lang={language}>
 
       <header className="xc-header">
         <img src={logo} alt="Paanagam Café" />
@@ -203,6 +203,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
       </header>
 
+      <p className="xc-landscape-hint" role="status">{language==='ta'?'விற்பனைக்கு சாதனத்தைப் பக்கவாட்டில் திருப்பவும்.':'Turn your device to landscape for billing.'}</p>
       {!shiftOpen ? (
         <OpenShiftPanel t={t} pettyFloatPaise={branches.find((b) => b.id === branchId)?.pettyCashFloatPaise ?? 0} onOpen={os.openNewShift} />
       ) : screen === 'menu' ? (

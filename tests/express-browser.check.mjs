@@ -171,6 +171,11 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await staff.locator('.xc-dialog button[type=submit]').click();
  await staff.locator('.xc-footer .xc-pay-btn').click();
  await staff.locator('.xc-pay-btn').waitFor();
+ await staff.setViewportSize({width:390,height:844});
+ await staff.getByText('Turn your device to landscape for billing.').waitFor();
+ assert.equal(await staff.locator('.xc-pay-btn').isVisible(),false);
+ await staff.setViewportSize({width:844,height:390});
+ await staff.locator('.xc-pay-btn').waitFor();
  await staff.close();
  session=access;
  // The operator still owns the register. A different sign-in cannot take it over.

@@ -118,3 +118,11 @@
 .xc-root .xc-footer button:not(.xc-outline):not(.xc-pay-btn){color:var(--ink)}
 @media(max-width:930px){.xc-footer .xc-count-items{display:none}.xc-footer button{padding:.25em .38em;font-size:1em}.xc-header{overflow-x:auto}}
 @media(max-width:680px){.xc-footer{overflow-x:auto;gap:4px}.xc-footer button{font-size:12px}.ops header{flex-wrap:wrap}.ops header strong{width:100%}}
+
+/* Keep the header and tools accessible if the browser declines the orientation lock.
+   Hiding only the selling surfaces keeps the active order and payment inputs mounted. */
+.xc-landscape-hint{display:none}
+@media(orientation:portrait){
+ .xc-register>.xc-landscape-hint{display:block;margin:auto;padding:1rem;text-align:center}
+ .xc-register>:is(.xc-openshift,.xc-tabs,.xc-grid,.xc-footer,.xc-pay){display:none}
+}

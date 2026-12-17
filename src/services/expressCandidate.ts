@@ -206,7 +206,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
-     overview:{...total,version,issue,held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
+     overview:{...total,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
       active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
       history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
        .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};

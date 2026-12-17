@@ -8,7 +8,7 @@ import {formatINR as money} from '../../utils/formatters';
 import {summarize,type Summary} from '../../services/ownerFinanceModel';
 
 export type Overview={
- version:string;issue:string;held:number;bills:number;refunds:number;revenue:number;cost:number;
+ version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
  active?:{id:string;opened:string;name:string;own:boolean;cashier:boolean};
  history:{closed:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
 };
@@ -124,7 +124,9 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {tab==='Inventory'&&<><button onClick={()=>receive(true)}>Stock receiving and Excel import</button>
  {stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>}</>}
  {(tab==='Purchases'||receiving)&&<Receiving close={back}/>}
- {tab==='Settings'&&<><p>Valayapatty · Owner MFA verified</p><p>WhatsApp receipts use the consent-checked server outbox. Delivery requires provider confirmation.</p>
+ {tab==='Settings'&&<><p>Valayapatty · Owner MFA verified</p><p>WhatsApp receipt worker · {data.receiptWorker?'Enabled':'Off'}. Delivery requires consent and provider confirmation.</p>
+ <p>PBOS exchange · {data.exchangeWorker?'Enabled':'Off'}. Check reconciliation separately.</p>
+ <p>Printer · {os.printer?os.printer.model+' / '+os.printer.width+' mm / '+os.printer.mode:'Unavailable'}. Use Test Print to confirm the connection.</p>
  {os.printer&&os.savePrinter?<><button onClick={()=>printer(true)}>Printer Settings</button>{showPrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>printer(false)}/>}</>:<p>Printer configuration unavailable.</p>}</>}
  </main></div>
 }

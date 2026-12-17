@@ -88,7 +88,7 @@ function CandidateAuth({client}:{client:Client}){
  if(access?.ok&&access.expressEnabled&&access.role==='BRANCH_MANAGER'&&access.aal==='aal2')return <OwnerHome manager token={token} logout={signout} expressEnabled/>;
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
- <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>
+ <h1>Paanagam POS</h1><p className="notice">Valayapatty · Controlled trials. Confirmed entries change real outlet records. Use only verified amounts.</p>
  {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
  <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
 

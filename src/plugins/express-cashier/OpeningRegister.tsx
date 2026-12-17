@@ -20,7 +20,7 @@ const registerMessages:Record<string,string>={
  SHIFT_STALE:'This opening request has expired. Reload the register.',
  REGISTER_ACCESS:'Register access denied. Sign in again or ask the owner to verify your role and outlet.',
  REGISTER_MEMBERSHIP:'Your staff record or outlet is inactive or does not match. Contact the owner.',
- REGISTER_SHIFT:'An existing shift requires manager review. Contact the manager.',
+ REGISTER_SHIFT:'An existing shift requires manager review. Resume on the assigned account or ask an owner or manager to open Dashboard → Shifts.',
  REGISTER_POLICY:'Opening or GST evidence needs owner review.',
  REGISTER_STOCK:'Stock reconciliation needs owner review.',
  REGISTER_PERMISSION:'The register service lacks database permissions. Contact the owner.',
@@ -72,7 +72,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const [readFailed,failRead]=useState(false);
  const [online,network]=useState(navigator.onLine);
  async function command(op:string,input?:unknown){
-  if(!['workspace','reviewClose','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(!['workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
