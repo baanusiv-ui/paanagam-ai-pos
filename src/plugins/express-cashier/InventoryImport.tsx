@@ -64,6 +64,11 @@ export function InventoryImport({
       lock(false);
     }
   }
+  const totals = new Map<string,number>();
+  for(const row of draft.purchases){
+    const key=row[2]+' · '+row[0];
+    totals.set(key,(totals.get(key)??0)+Math.round(Number(row[6])*Number(row[8])*100));
+  }
   const review = draft.ingredients.filter((r) => r[3] === 'REVIEW');
   function editor(key: 'ingredients' | 'purchases') {
     const purchase = key === 'purchases',
@@ -260,6 +265,12 @@ export function InventoryImport({
                   One shared draft. Use g, kg, ml, L or nos. Enter actual purchase rates only. No GST. CASH
                   uses the sales drawer. BANK and UPI use the business bank account. CREDIT posts to payables.
                 </p>
+                {!!totals.size && <section>
+                  <strong>Draft total · {currency([...totals.values()].reduce((a,b)=>a+b,0))}</strong>
+                  {[...totals].map(([label,value])=><p key={label}>{label} · {currency(value)}</p>)}
+                  {draft.purchases.some(r=>!r[10])&&<p>Select payment for each invoice before posting.</p>}
+                  {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
+                </section>}
                 {!!review.length && (
                   <details>
                     <summary>
