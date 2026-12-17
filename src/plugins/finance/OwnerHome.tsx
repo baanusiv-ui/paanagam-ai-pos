@@ -5,7 +5,7 @@ import { OwnerFinance } from './OwnerFinance';
 
 // Owner setup is independent of commercial shift opening.
 export function OwnerHome({ token, logout, expressEnabled }: { token: () => Promise<string | null>; logout: () => void; expressEnabled: boolean }) {
-  const [view, setView] = useState<'finance' | 'register' | 'staff'>('finance');
+  const [view, setView] = useState<'finance' | 'register' | 'staff'>(expressEnabled ? 'register' : 'finance');
   async function staffCommand(op: string, input?: unknown) {
     if (op !== 'staff') throw Error('Unsupported staff command');
     const t = await token();
@@ -23,8 +23,8 @@ export function OwnerHome({ token, logout, expressEnabled }: { token: () => Prom
   if (view === 'register' && expressEnabled) return <OpeningRegister token={token} logout={logout} openExpenses={()=>setView('finance')} />;
   return <>
     <nav aria-label="Owner navigation" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 }}>
-      <button type="button" onClick={() => setView('finance')} aria-pressed={view === 'finance'}>Investments &amp; Expenses</button>
-      {expressEnabled && <><button type="button" onClick={() => setView('staff')} aria-pressed={view === 'staff'}>Staff Management</button><button type="button" onClick={() => setView('register')}>Open Register</button></>}
+      {view !== 'finance' && <button type="button" onClick={() => setView('finance')}>Investments &amp; Expenses</button>}
+      {expressEnabled && <><button type="button" onClick={() => setView('staff')} aria-pressed={view === 'staff'}>Staff Management</button></>}
     </nav>
     {view === 'staff' && expressEnabled ? <main className="auth"><h1>Staff Management</h1><OutletStaff command={staffCommand}/><button type="button" onClick={logout}>Sign out</button></main> :
       <OwnerFinance token={token} logout={logout} openRegister={expressEnabled ? () => setView('register') : undefined} />}
