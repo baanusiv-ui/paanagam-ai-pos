@@ -1,5 +1,7 @@
 import {sendPrint} from './pbx1';
 import type {Sale} from '../../types/domain';
+import {InventoryImport} from './InventoryImport';
+import {Dialog} from './dialogs';
 import {Receiving} from './Receiving';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import React,{useEffect,useRef,useState} from 'react';
@@ -29,6 +31,7 @@ class RegisterFailure extends Error{
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
 export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
+ const [previewExcel,setPreviewExcel]=useState(false);
  const [setup,configure]=useState(false);
  const [state,set]=useState<RegisterState>();
  const [language,setLanguage]=useState<Language>('en');
@@ -140,6 +143,13 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
   void sync();
   return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
  },[online,state?.sessionUser.uid,state?.sessionUser.branchId]);
+ const canPreviewExcel=!state&&openingChecks?.ownerMirror&&openingChecks.outlet&&openingChecks.inventoryBaselinePresent;
+ if(canPreviewExcel&&previewExcel)return <div className="xc-root"><Dialog wide label="Excel Import">
+  <button onClick={()=>setPreviewExcel(false)}>Close preview</button>
+  <p role="status">{error}</p>
+  <p>Owner preview only. Checkout and shift controls remain unavailable.</p>
+  <InventoryImport previewOnly refresh={()=>{}} run={input=>command('inventoryImport',input&&typeof input==='object'&&'draft' in input?{draft:input.draft}:undefined)}/>
+ </Dialog></div>;
  if(!state&&setup&&openingChecks?.ownerMirror&&openingChecks.outlet)return <div className="xc-root"><OpeningCatalogue command={command} close={()=>{configure(false);void reload();}}/></div>;
  if(!state)return <main className="auth"><h1>Express Cashier</h1><p role="status">{error||'Loading register…'}</p>
  {openingChecks&&<section aria-label="Opening setup checks">
@@ -151,6 +161,7 @@ export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<s
  <p>Available products: {openingChecks.sellableProducts}</p>
  <p>Products meeting recipe policy: {openingChecks.approvedLinkedRecipes}</p>
  {openingChecks.ownerMirror&&openingChecks.outlet&&<button disabled={!online} onClick={()=>configure(true)}>Manage opening catalogue</button>}
+ {canPreviewExcel&&<button disabled={!online} onClick={()=>setPreviewExcel(true)}>Excel Import</button>}
  <p>These checks are diagnostic only. Stock, costing and checkout validation remain required.</p>
  </section>}
  <button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
