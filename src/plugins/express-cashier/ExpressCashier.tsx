@@ -13,7 +13,7 @@ import type { HeldBill, Product, Sale } from '../../types/domain';
 import { formatINR } from '../../utils/formatters';
 import { effectiveBranch, visibleHeldBills } from '../../utils/navigation';
 import { printThermalReceipt } from '../../utils/printReceipt';
-import { QuantityDialog, RetrieveDialog } from './dialogs';
+import { Dialog, QuantityDialog, RetrieveDialog } from './dialogs';
 import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, PAGE_SIZE, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
 import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
@@ -41,6 +41,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
   const [page, setPage] = useState(0);
   const [picked, setPicked] = useState<Product | null>(null);
   const [retrieving, setRetrieving] = useState(false);
+  const [toolsOpen,showTools]=useState(false);
   const [stockOpen,showStock]=useState(false);
   const [catalogue,manage]=useState(false);
   const [menuSettings,showMenuSettings]=useState(false);
@@ -196,12 +197,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
         <span className={shiftOpen ? 'xc-status ok' : 'xc-status bad'}>{shiftOpen ? t.shiftOpen : t.shiftClosed}</span>
         {isOnline && queued > 0 && <button type="button" onClick={() => void os.syncOfflineOutboxNow()}>{t.sync} ({queued})</button>}
         <span className="xc-grow" />
-        <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
-        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
-        {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>manage(true)}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
-        {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>showMenuSettings(true)}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
-        {os.stock&&<button type="button" disabled={busy} onClick={()=>showStock(true)}>{language==='ta'?'சரக்கு':'Stock'}</button>}
-        {os.savePrinter&&os.printer&&<button type="button" disabled={busy} onClick={()=>showPrinter(true)}>Printer Settings</button>}
+        <button type="button" disabled={busy} onClick={()=>showTools(true)}>{language==='ta'?'அமைப்புகள்':'Tools'}</button>
         {shiftOpen&&(os.recordRefund||os.printer)&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
@@ -287,6 +283,14 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
+      {toolsOpen&&<Dialog label="Register tools"><h2>{language==='ta'?'அமைப்புகள்':'Register tools'}</h2><div className="xc-actions">
+        <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
+        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);manage(true);}}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
+        {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);showMenuSettings(true);}}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
+        {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':'Stock'}</button>}
+        {os.savePrinter&&os.printer&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showPrinter(true);}}>Printer Settings</button>}
+<button type="button" onClick={()=>showTools(false)}>Close</button></div></Dialog>}
       {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)} openExpenses={user.role==='OWNER'?openExpenses:undefined}/>}
       {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
