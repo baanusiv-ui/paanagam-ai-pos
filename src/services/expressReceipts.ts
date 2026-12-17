@@ -6,16 +6,73 @@ const phone='1538899789298059',account='1153607770460877';
 const table='pos.checkout_candidate_documents';
 const scope="organization_id='paanagam' and outlet_id='branch_valayapatty'";
 
+
+type Route='META_CLOUD_API'|'COMPOSIO';
+type GraphResult={status:number;ok:boolean;data:any};
+type GraphCall=(path:string,body?:object)=>Promise<GraphResult>;
+type Preflight='READY'|'UNAPPROVED'|'WRONG_SENDER'|'UNAVAILABLE';
+type SendResult={state:'ACCEPTED'|'REJECTED'|'REVIEW';providerId?:string;authRejected?:boolean};
+
+function directCall(token:string,version:string,request:typeof fetch):GraphCall{
+ return async(path,body)=>{
+  const response=await request('https://graph.facebook.com/'+version+'/'+path,{
+   method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+   redirect:'error',signal:AbortSignal.timeout(8000),body:body?JSON.stringify(body):undefined});
+  return {status:response.status,ok:response.ok,data:await response.json()};
+ };
+}
+function fallbackCall(env:NodeJS.ProcessEnv,version:string,request:typeof fetch):GraphCall|null{
+ if(env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED!=='1')return null;
+ const key=env.POS_COMPOSIO_API_KEY?.trim(),accountId=env.POS_COMPOSIO_CONNECTED_ACCOUNT_ID?.trim(),userId=env.POS_COMPOSIO_USER_ID?.trim();
+ if(!key||!accountId||!userId||!/^ca_[A-Za-z0-9_-]+$/.test(accountId))return null;
+ return async(path,body)=>{
+  const response=await request('https://backend.composio.dev/api/v3.1/tools/execute/proxy',{
+   method:'POST',headers:{'x-api-key':key,'Content-Type':'application/json'},
+   redirect:'error',signal:AbortSignal.timeout(10000),
+   body:JSON.stringify({connected_account_id:accountId,user_id:userId,endpoint:'https://graph.facebook.com/'+version+'/'+path,method:body?'POST':'GET',body:body??null})});
+  const result=await response.json();
+  if(!response.ok||!Number.isInteger(result?.status)||result.status<100||result.status>599||!result.data||typeof result.data!=='object')throw Error('Composio proxy result unavailable');
+  return {status:result.status,ok:result.status>=200&&result.status<300,data:result.data};
+ };
+}
+function authRejected(r:GraphResult):boolean{
+ return !r.ok&&(r.status===400||r.status===401)&&r.data?.error?.code===190&&!r.data?.messages;
+}
+async function preflight(call:GraphCall):Promise<Preflight>{
+ try{
+  const approval=await call(account+'/message_templates?fields=id,name,language,category,status,components&name='+POS_TAMIL_RECEIPT_TEMPLATE);
+  if(!approval.ok)return authRejected(approval)||approval.status>=500?'UNAVAILABLE':'UNAPPROVED';
+  if(!Array.isArray(approval.data?.data)||!approval.data.data.some(isExactApprovedTamilTemplate))return 'UNAPPROVED';
+  const sender=await call(account+'/phone_numbers?fields=id,display_phone_number');
+  if(!sender.ok)return authRejected(sender)||sender.status>=500?'UNAVAILABLE':'WRONG_SENDER';
+  if(!Array.isArray(sender.data?.data)||!sender.data.data.some((p:any)=>p.id===phone&&p.display_phone_number?.replace(/\D/g,'')==='919488713616'))return 'WRONG_SENDER';
+  return 'READY';
+ }catch{return 'UNAVAILABLE';}
+}
+async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
+ try{
+  const r=await call(phone+'/messages',payload),mid=r.data?.messages?.[0]?.id;
+  // A returned WAMID is an acceptance, including messages held for quality.
+  if(r.ok&&typeof mid==='string'&&/^wamid\.[^\s]{1,506}$/.test(mid))return {state:'ACCEPTED',providerId:mid};
+  if(!r.ok&&r.status>=400&&r.status<500&&r.status!==408&&typeof r.data?.error?.code==='number'&&!r.data?.messages)
+   return {state:'REJECTED',authRejected:authRejected(r)};
+ }catch{/* A timeout, malformed response or proxy error cannot prove non-acceptance. */}
+ return {state:'REVIEW'};
+}
+
 // Claim commits before the external POST. Never replay a claim after a crash or uncertain response.
 export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,request=fetch){
  const token=env.POS_META_ACCESS_TOKEN,version=env.POS_META_GRAPH_VERSION;
- if(env.POS_META_RECEIPTS_ENABLED!=='1'||!token||!version||!/^v[1-9][0-9]\.0$/.test(version)
+ if(env.POS_META_RECEIPTS_ENABLED!=='1'||!version||!/^v[1-9][0-9]\.0$/.test(version)
   ||env.POS_META_PHONE_ID!==phone||env.POS_META_WABA_ID!==account)return 'DISABLED';
+ const fallback=fallbackCall(env,version,request);
+ const direct=token?.trim()?directCall(token,version,request):null;
+ if(!direct&&!fallback)return 'DISABLED';
  const db=await pool.connect();
  try{
-  const record=async(path:string,id:string,state:string,providerId?:string)=>{
+  const record=async(path:string,id:string,state:string,providerId?:string,transport?:Route)=>{
    await db.query("insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) values ('paanagam',$1,$2,$3,$4)",
-    [branch,root+path,id,{id,state,providerId,at:new Date().toISOString()}]);
+    [branch,root+path,id,{id,state,providerId,transport,at:new Date().toISOString()}]);
   };
   const pending=await db.query("select q.document_id from "+table+" q where "+scope+
    " and q.collection_path=$1 and q.body->>'status'='QUEUED' and q.body->>'channel'='POS_META' and q.body->>'saleId'=q.document_id"+
@@ -23,13 +80,14 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
    [root+'receiptOutbox',root+'receiptClaims']);
   const id=pending.rows[0]?.document_id;
   if(!id)return 'EMPTY';
-  const call=(path:string,body?:object)=>request('https://graph.facebook.com/'+version+'/'+path,{
-   method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
-   redirect:'error',signal:AbortSignal.timeout(8000),body:body?JSON.stringify(body):undefined});
-  const approval=await call(account+'/message_templates?fields=id,name,language,category,status,components&name='+POS_TAMIL_RECEIPT_TEMPLATE);
-  if(!approval.ok||!(await approval.json()).data?.some(isExactApprovedTamilTemplate))return 'UNAPPROVED';
-  const sender=await call(account+'/phone_numbers?fields=id,display_phone_number');
-  if(!sender.ok||!(await sender.json()).data?.some((p:any)=>p.id===phone&&p.display_phone_number?.replace(/\D/g,'')==='919488713616'))return 'WRONG_SENDER';
+  let call=direct,transport:Route='META_CLOUD_API';
+  let readiness:Preflight=direct?await preflight(direct):'UNAVAILABLE';
+  // The fallback may be selected before any send, but not for a wrong sender,
+  // unapproved template, provider policy rejection, or rate limit.
+  if(readiness==='UNAVAILABLE'&&fallback){
+   call=fallback;transport='COMPOSIO';readiness=await preflight(fallback);
+  }
+  if(readiness!=='READY'||!call)return readiness;
   try{await record('receiptClaims',id,'CLAIMED');}
   catch(e:any){if(e.code==='23505')return 'CLAIMED';throw e;}
   const rows=(await db.query("select collection_path,body from "+table+" where "+scope+" and document_id=$1 and collection_path in ($2,$3)",[id,root+'sales',root+'checkoutCommands'])).rows;
@@ -39,15 +97,15 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
   const recipient='+91'+digits.slice(-10);
   const fields=committedTamilReceiptFields(sale,read('checkoutCommands'),branch,id,recipient);
   if(!fields){await record('receiptResults',id,'SUPPRESSED');return 'SUPPRESSED';}
-  let state='REVIEW',providerId:string|undefined;
-  try{
-   const response=await call(phone+'/messages',{messaging_product:'whatsapp',to:recipient.slice(1),type:'template',
-    template:{name:POS_TAMIL_RECEIPT_TEMPLATE,language:{code:'ta'},components:[{type:'body',parameters:fields.map(text=>({type:'text',text}))}]}});
-   const data=await response.json(),mid=data.messages?.[0]?.id;
-   if(response.ok&&typeof mid==='string'&&/^wamid\.[^\s]{1,506}$/.test(mid)){state='ACCEPTED';providerId=mid;}
-   else if(response.status>=400&&response.status<500&&response.status!==408&&typeof data.error?.code==='number')state='REJECTED';
-  }catch{/* No automatic retry after an ambiguous POST. */}
-  await record('receiptResults',id,state,providerId);
-  return state;
+  const payload={messaging_product:'whatsapp',to:recipient.slice(1),type:'template',
+   template:{name:POS_TAMIL_RECEIPT_TEMPLATE,language:{code:'ta'},components:[{type:'body',parameters:fields.map(text=>({type:'text',text}))}]}};
+  let result=await sendReceipt(call,payload);
+  // Only Meta's explicit invalid-token rejection is eligible after a primary POST.
+  // Never try a second provider after an acceptance, hold, policy failure, or ambiguous outcome.
+  if(transport==='META_CLOUD_API'&&result.authRejected&&fallback&&await preflight(fallback)==='READY'){
+   transport='COMPOSIO';result=await sendReceipt(fallback,payload);
+  }
+  await record('receiptResults',id,result.state,result.providerId,transport);
+  return result.state;
  }finally{db.release();}
 }
