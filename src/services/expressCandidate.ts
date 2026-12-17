@@ -1,3 +1,4 @@
+import {printerSettings,changePrinter} from './outletPrinter';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
@@ -142,7 +143,18 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   }
   if(!user||user.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branchId||branch?.active!==true)throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
-  if(op==='menuDisplay')return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
+  const printerRef=nested('settings').doc('printer_pbx1');
+  if(op==='savePrinter'){
+   if(!activeOwner)throw Error('Active owner required');
+   const next=changePrinter(printerSettings((await tx.get(printerRef)).data()),input,access);
+   tx.set(printerRef,next);
+   return next;
+  }
+  if(op==='menuDisplay'){
+   const display=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
+   const raw=(await tx.get(printerRef)).data();
+   try{return {...display,printer:printerSettings(raw)};}catch{return display;}
+  }
   if(op==='saveMenuDisplay'){
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
@@ -182,7 +194,10 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const products=openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')));
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
    const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
-   return {sessionUser:actor,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   const rawPrinter=(await tx.get(printerRef)).data();
+   let printer;
+   try{printer=printerSettings(rawPrinter);}catch{/* Invalid preferences must not block billing. */}
+   return {sessionUser:actor,printer,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==command.shiftId)throw Error('Shift changed');

@@ -2,6 +2,7 @@ import {OpeningCatalogue} from './OpeningCatalogue';
 import {Receiving} from './Receiving';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import {displayedProducts} from '../../services/menuDisplay';
+import {PrinterSettings} from './PrinterSettings';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
@@ -43,6 +44,7 @@ export const ExpressCashier: React.FC = () => {
   const [stockOpen,showStock]=useState(false);
   const [catalogue,manage]=useState(false);
   const [menuSettings,showMenuSettings]=useState(false);
+  const [printerOpen,showPrinter]=useState(false);
   const [historyOpen,history]=useState(false);
   const [closing, setClosing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -194,7 +196,8 @@ export const ExpressCashier: React.FC = () => {
         {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>manage(true)}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
         {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>showMenuSettings(true)}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
         {os.stock&&<button type="button" disabled={busy} onClick={()=>showStock(true)}>{language==='ta'?'சரக்கு':'Stock'}</button>}
-        {shiftOpen&&os.recordRefund&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
+        {os.savePrinter&&os.printer&&<button type="button" disabled={busy} onClick={()=>showPrinter(true)}>Printer Settings</button>}
+        {shiftOpen&&(os.recordRefund||os.printer)&&<button type="button" disabled={busy} onClick={()=>history(true)}>{language==='ta'?'பில்கள்':'Bills'}</button>}
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
         <button type="button" aria-label={t.logout} title={t.logout} disabled={busy} onClick={() => { if (!inFlight.current) void os.logout(); }}><LogOut /></button>
       </header>
@@ -282,6 +285,7 @@ export const ExpressCashier: React.FC = () => {
       {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)}/>}
       {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
+      {printerOpen&&os.printer&&os.savePrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>showPrinter(false)}/>}
       {historyOpen&&<BillHistory close={()=>history(false)}/>}
       {closing && shiftOpen && !retrieving && (
         <CloseShiftDialog t={t} shift={activeShift!} heldCount={held.length} cartCount={lines.length} onClose={() => setClosing(false)} onRetrieve={() => setRetrieving(true)} />

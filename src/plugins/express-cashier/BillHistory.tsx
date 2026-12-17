@@ -1,17 +1,29 @@
 import React,{useState} from 'react';
 import type {Sale} from '../../types/domain';
 import {formatINR} from '../../utils/formatters';
+import {sendPrint} from './pbx1';
 import {Dialog} from './dialogs';
 import {useBusinessOS} from './candidateContext';
 
 export function BillHistory({close}:{close:()=>void}){
  const os=useBusinessOS();
+ const [printing,lockPrint]=useState(false);
+ const [status,say]=useState('');
  const [id,select]=useState('');
  const sale=os.sales.find(row=>row.id===id);
  const label=os.language==='ta'?'பில்கள்':'Bills';
  return <Dialog label={label} wide>
  <div className="xc-actions"><button onClick={close}>{os.language==='ta'?'மூடு':'Close'}</button></div>
  <h2>{label} · {os.sales.length}</h2>
+ {sale&&os.printer&&<><div className="xc-actions">
+ {(['primary','browser'] as const).map(mode=><button key={mode} type="button" disabled={printing||(mode==='primary'&&os.printer?.mode==='off')} onClick={async()=>{
+  if(!os.printer||printing)return;
+  lockPrint(true);
+  try{say(await sendPrint(mode==='browser'?{...os.printer,mode:'browser'}:os.printer,sale,true));}
+  catch{say('Check printer connection and paper before retrying.');}
+  finally{lockPrint(false);}
+ }}>{mode==='primary'?'Reprint':'Browser print'}</button>)}
+ </div><p role="status">{status}</p></>}
  {sale?<Refund key={sale.id} sale={sale} done={close}/>:os.sales.slice().sort((a,b)=>b.createdAt.localeCompare(a.createdAt)).map(s=>
  <div key={s.id} className="xc-actions"><button onClick={()=>select(s.id)}>{s.billNumber} · {formatINR(s.totalPaise)} · {s.paymentStatus}</button></div>)}
  </Dialog>;

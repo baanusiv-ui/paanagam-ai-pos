@@ -1,3 +1,5 @@
+import {sendPrint} from './pbx1';
+import type {Sale} from '../../types/domain';
 import {Receiving} from './Receiving';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import React,{useEffect,useRef,useState} from 'react';
@@ -38,6 +40,27 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const opening=useRef(false);
  const requestId=useRef<string|null>(null);
  const [openingBusy,setOpeningBusy]=useState(false);
+ const [printNotice,printStatus]=useState('');
+ useEffect(()=>{
+  if(!printNotice)return;
+  const timer=window.setTimeout(()=>printStatus(''),6000);
+  return ()=>clearTimeout(timer);
+ },[printNotice]);
+ const printed=useRef(new Set<string>());
+ function printConfirmed(receipt:{sale:Sale;deduplicated?:boolean}){
+  const p=state?.printer;
+  if(!p||!p.auto||p.mode==='off'||printed.current.has(receipt.sale.id))return;
+  if(receipt.deduplicated){printStatus('Payment confirmed. Check paper before reprinting from Bills.');return;}
+  printed.current.add(receipt.sale.id);
+  if(printed.current.size>300)printed.current.delete(printed.current.values().next().value!);
+  let previousBrowser=false;
+  try{previousBrowser=localStorage.getItem('pos_auto_print_80')==='1';}catch{/* Optional device preference. */}
+  const output=p.mode==='usb'&&!p.vendor&&previousBrowser
+   ?{...p,mode:'browser' as const}:p;
+  void sendPrint(output,receipt.sale).then(()=>{
+   if(output.mode==='android')printStatus('Check RawBT. If no paper printed, tap Reprint in Bills.');
+  }).catch(()=>printStatus('Payment confirmed. Check printer and paper. Use Bills to reprint.'));
+ }
  const [online,network]=useState(navigator.onLine);
  async function command(op:string,input?:unknown){
   const t=await token();
@@ -103,8 +126,12 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    if(document.hidden||busy)return;
    busy=true;
    try{
-    const menuDisplay=await command('menuDisplay');
-    if(!stopped)set(current=>current&&menuDisplay.version>(current.menuDisplay?.version??0)?{...current,menuDisplay}:current);
+    const {printer,...menuDisplay}=await command('menuDisplay');
+    if(!stopped)set(current=>{
+     if(!current)return current;
+     const next=menuDisplay.version>(current.menuDisplay?.version??0)?{...current,menuDisplay}:current;
+     return printer&&printer.version>(next.printer?.version??-1)?{...next,printer}:next;
+    });
    }catch{/* retain the last confirmed display during a network interruption */}
    finally{busy=false;}
   }
@@ -147,6 +174,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    if(!result.sale?.billNumber||result.sale.id!==order.txId||result.sale.taxPaise!==0)throw Error();
    if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===order.txId)localStorage.removeItem(cartKey);
    localStorage.removeItem(key);queue(false);
+   printConfirmed(result);
    showReceipt(result.sale.billNumber);
    await reload();
   }catch{allowReview(true);notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
@@ -184,7 +212,12 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   products:checkoutPricingProducts(state.products,state.revision),
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
-  receiptPrinterConfig:{autoPrintOnSale:localStorage.getItem('pos_auto_print_80')==='1',connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
+  savePrinter:state.sessionUser.role==='OWNER'?async input=>{
+   const printer=await command('savePrinter',input);
+   set(prev=>prev?{...prev,printer}:prev);
+   return printer;
+  }:undefined,
+  receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
   saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds)=>{
    try{
     const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds});
@@ -217,6 +250,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    try{receipt=await command('checkout',order);}
    catch(e){if(cashOnly)queue(true);throw e;}
    if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   printConfirmed(receipt);
    if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
    if(cashOnly)localStorage.removeItem(key);
    await reload();
@@ -226,6 +260,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
  {state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
+ {printNotice&&<button className="xc-print-notice" role="status" onClick={()=>printStatus('')}>{printNotice} ×</button>}
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
  </RegisterContext.Provider>;
 }

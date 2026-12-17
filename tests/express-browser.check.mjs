@@ -49,6 +49,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
   if(role!=='OWNER')await assert.rejects(cashierCommand(posPool,member,{op:'openingReadiness'}),/Operation not permitted/);
   if(aal==='aal2')await assert.rejects(cashierCommand(posPool,{...member,aal:'aal1'},{op:'state'}),/Verified outlet membership/);
  }
+ await seed(root+'/settings','printer_pbx1',{model:'PBX1',width:80,mode:'usb',auto:true,version:1,vendor:1234,product:5678});
+ await assert.rejects(cashierCommand(posPool,{...access,userId:'cashier',role:'CASHIER',aal:'aal1'},{op:'savePrinter',input:{}}),/Operation not permitted/);
  const ready=await cashierCommand(posPool,access,{op:'openingReadiness'});
  assert.deepEqual(ready,{checks:{ownerMirror:true,outlet:true,gstEvidence:true,inventoryBaselinePresent:true,sellableProducts:1,approvedLinkedRecipes:1},diagnosticOnly:true});
  const app=express();
@@ -122,7 +124,23 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  page.on('pageerror',e=>console.log(e.message.slice(0,110)));
  page.on('response',r=>{if(!r.ok())console.log('HTTP',r.status())});
  const click=s=>page.locator(s).click();
+ // Synthetic WebUSB transport records output, never touches a real printer.
+ await page.addInitScript(()=>{
+  window.paper=[];
+  const device={vendorId:1234,productId:5678,productName:'PBX1 fixture',
+   configurations:[{configurationValue:1,interfaces:[{interfaceNumber:1,alternates:[{interfaceClass:7,alternateSetting:0,endpoints:[{direction:'out',type:'bulk',endpointNumber:2}]}]}]}],
+   open:async()=>{},selectConfiguration:async()=>{},claimInterface:async()=>{},releaseInterface:async()=>{},
+   transferOut:async(_,bytes)=>{window.paper.push(new TextDecoder().decode(bytes));return {status:'ok',bytesWritten:bytes.length};}};
+  Object.defineProperty(navigator,'usb',{value:{getDevices:async()=>[device],requestDevice:async()=>device}});
+ });
+ gateTime=Date.parse(commercialOpeningAt)-60000;
  await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.getByRole('button',{name:'Printer Settings'}).click();
+ await page.getByRole('button',{name:'Test Print'}).click();
+ await page.waitForFunction(()=>window.paper.join('').includes('TEST PRINT - NO SALE'));
+ assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path like '%/sales'")).rows[0].n,'0');
+ gateTime=Date.parse(commercialOpeningAt);
+ await page.reload();
  await page.getByRole('button',{name:'Manage',exact:true}).click();
  const settings=page.getByRole('dialog',{name:'Owner catalogue'});
  await settings.getByRole('button',{name:'Opening',exact:true}).click();
@@ -155,6 +173,7 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.locator('.xc-tile').waitFor();
  const sale=(await q("select body from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].body;
  assert.equal(sale.taxPaise,0);assert.equal(sale.totalPaise,1000);
+ await page.waitForFunction(()=>window.paper.join('').includes('TOTAL INR'));
  console.log('browser confirmed sale');
  await page.setViewportSize({width:844,height:390});
  await click('.xc-tile');await click('.xc-dialog button[type=submit]');
@@ -186,6 +205,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.getByText('Next order').click();
  await page.getByRole('button',{name:'Bills',exact:true}).click();
  await page.locator('.xc-dialog button').filter({hasText:'PAID'}).first().click();
+ const countBefore=await q("select count(*) as n from pos.checkout_candidate_documents where collection_path like '%/sales'");
+ await page.getByRole('button',{name:'Reprint',exact:true}).click();
+ await page.waitForFunction(()=>window.paper.join('').includes('*** REPRINT ***'));
+ assert.deepEqual((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path like '%/sales'")).rows,countBefore.rows);
  await page.locator('.xc-dialog input[type=number]').fill('1');
  await page.getByLabel('Reason').fill('Synthetic reversal');
  await page.getByLabel('Settlement reference').fill('fixture');

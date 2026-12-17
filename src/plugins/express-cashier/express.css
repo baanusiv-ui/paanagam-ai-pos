@@ -105,3 +105,8 @@
 .xc-opening{display:grid;gap:12px}
 .xc-opening label{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .xc-opening input:not([type=checkbox]),.xc-opening textarea{min-width:0;width:100%;padding:8px;color:#3e2617;background:#fff;border:1px solid #a78d72;border-radius:6px}
+
+.xc-header{overflow-x:auto}
+.xc-header button{flex-shrink:0}
+.xc-print-notice{position:fixed;top:55px;right:8px;max-width:52vw;z-index:95;background:#fff2cf;color:#402713;border-radius:8px;padding:10px}
+.xc-dialog select{font:inherit;max-width:100%;min-height:40px}
