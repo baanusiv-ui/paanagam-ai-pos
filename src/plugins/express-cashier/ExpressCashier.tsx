@@ -5,7 +5,7 @@ import {displayedProducts} from '../../services/menuDisplay';
 import {PrinterSettings} from './PrinterSettings';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, LogOut, Maximize, Smartphone } from 'lucide-react';
+import { ChevronLeft, ChevronRight, LogOut, Maximize } from 'lucide-react';
 import logo from '../../assets/images/paanagam_brand_logo_1795600408911.jpg';
 import type { CartLineInput } from '../../engines/posEngine';
 import { useBusinessOS } from './candidateContext';
@@ -23,7 +23,7 @@ import './express.css';
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
 
-export const ExpressCashier: React.FC = () => {
+export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses}) => {
   const os = useBusinessOS();
   const { sessionUser, language, products, activeShift, branches, heldBills, selectedBranchId, isOnline, offlineOutbox } = os;
   const t = COPY[language];
@@ -170,6 +170,11 @@ export const ExpressCashier: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> } | undefined;
+    void orientation?.lock?.('landscape')?.catch(() => {});
+  }, []);
+
   const toggleFullscreen = () => {
     const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> };
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -183,7 +188,7 @@ export const ExpressCashier: React.FC = () => {
 
   return (
     <div className="xc-root" lang={language}>
-      <div className="xc-rotate" role="alert"><Smartphone /><p>{t.rotate}</p></div>
+
       <header className="xc-header">
         <img src={logo} alt="Paanagam Café" />
         <b className="xc-name">{user.name}</b>
@@ -282,7 +287,7 @@ export const ExpressCashier: React.FC = () => {
           onConfirm={(line, qty) => { updateLines(setLineQty(lines, line, qty)); setPicked(null); }}
         />
       )}
-      {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)}/>}
+      {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)} openExpenses={user.role==='OWNER'?openExpenses:undefined}/>}
       {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
       {printerOpen&&os.printer&&os.savePrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>showPrinter(false)}/>}

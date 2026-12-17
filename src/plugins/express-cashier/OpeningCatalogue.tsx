@@ -7,7 +7,7 @@ import {Dialog} from './dialogs';
 
 type Summary={hasBaseline:boolean;freshOpening?:FreshOpeningSummary;preparedAvailable?:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
-export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}){
+export function OpeningCatalogue({command,close,openExpenses}:{command:Manage;close:()=>void;openExpenses?:()=>void}){
  const [data,set]=useState<Summary>();
  const [tab,choose]=useState('Products');
  const [busy,lock]=useState(false);
@@ -26,7 +26,7 @@ export function OpeningCatalogue({command,close}:{command:Manage;close:()=>void}
  }
  const book=data?.book;
  return <Dialog wide label="Owner catalogue">
-  <div className="xc-actions"><h2>Owner catalogue</h2><button disabled={busy} onClick={close}>Close</button></div>
+  <div className="xc-actions"><h2>Owner catalogue</h2>{openExpenses&&<button disabled={busy} onClick={openExpenses}>Investments &amp; Expenses</button>}<button disabled={busy} onClick={close}>Close</button></div>
   <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening','Device'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{message}</p>
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}

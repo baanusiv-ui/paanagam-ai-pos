@@ -70,7 +70,7 @@
 .xc-error{color:#8f2414;font-weight:700;margin:2px 0}.xc-note{color:#6b5445;margin:2px 0}.xc-banner{padding:0 10px}
 .xc-toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:12px;z-index:30;pointer-events:none}
 .xc-success{top:50%;bottom:auto;transform:translate(-50%,-50%);background:var(--green);display:flex;flex-direction:column;align-items:center;gap:2px;font-size:1.3em;min-width:min(360px,90vw);text-align:center}
-.xc-rotate{display:none}
+
 /* Short landscape phones: picture beside the text so names and prices stay readable. */
 @media (max-height:540px){
   .xc-root{font-size:13px}
@@ -87,10 +87,7 @@
   .xc-dialog:not(.xc-wide){width:min(520px,96vw)}
 }
 @media (max-width:820px){.xc-header .xc-status,.xc-name{font-size:.75em}.xc-name{max-width:11ch}}
-@media (orientation:portrait){
-  .xc-rotate{display:flex;position:fixed;inset:0;z-index:100;background:var(--walnut);color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;font-size:20px}
-  .xc-rotate svg{width:72px;height:72px;transform:rotate(90deg)}
-}
+
 
 .xc-menu-display-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px;max-height:50dvh;overflow:auto;margin:8px 0}
 .xc-menu-display-list label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px;border:1px solid #a78d72;border-radius:8px}
