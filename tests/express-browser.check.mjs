@@ -7,7 +7,7 @@ import {chromium} from '../supabase-runtime/node_modules/playwright-core/index.m
 import express from 'express';
 import {build} from 'esbuild';
 import {mountCashier} from '../supabase-runtime/cashier.mjs';
-import {commercialOpeningAt} from '../src/services/zeroOpening.ts';
+import {operationalOpeningAt as commercialOpeningAt} from '../src/services/zeroOpening.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {reconcileInventoryBaseline,finishedInventoryDigest} from '../src/services/posInventoryBaseline';
 import {createPosExchangeTick} from '../src/services/pos-exchange-tick';
