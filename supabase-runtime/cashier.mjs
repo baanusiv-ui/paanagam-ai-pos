@@ -1,6 +1,6 @@
 import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
-import {assertCommercialOpening,commercialOpeningAt} from '../src/services/zeroOpening.ts';
+import {assertCommercialOpening,operationalOpeningAt as commercialOpeningAt} from '../src/services/zeroOpening.ts';
 // Never return raw SQL errors, user identifiers or request contents.
 function registerFailure(error){
  if(error?.message==='First shift must open at zero')return 'FIRST_SHIFT_ZERO';
