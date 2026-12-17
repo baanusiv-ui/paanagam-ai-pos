@@ -17,12 +17,14 @@ function download() {
 export function InventoryImport({
   run,
   refresh,
+  previewOnly = false,
 }: {
+  previewOnly?: boolean;
   run: (v?: unknown) => Promise<any>;
   refresh: () => unknown;
 }) {
   const [data, set] = useState<any>(),
-    [tab, pick] = useState(''),
+    [tab, pick] = useState(previewOnly ? 'Excel Import' : ''),
     [draft, edit] = useState(empty),
     [preview, show] = useState<any>();
   const [error, warn] = useState(''),
@@ -154,7 +156,7 @@ export function InventoryImport({
   return (
     <section>
       <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
-        <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
+        {!previewOnly && <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
           {[
             'Ingredients',
             'Suppliers',
@@ -174,7 +176,7 @@ export function InventoryImport({
               {t}
             </button>
           ))}
-        </div>
+        </div>}
         {data && (
           <>
             <datalist id="inventoryNames">
@@ -315,9 +317,9 @@ export function InventoryImport({
                         ))}
                       </section>
                     ))}
-                    <button onClick={() => submit(preview.token)}>
+                    {!previewOnly && <button onClick={() => submit(preview.token)}>
                       Confirm and post {currency(preview.totalPaise)}
-                    </button>
+                    </button>}
                   </article>
                 )}
               </>

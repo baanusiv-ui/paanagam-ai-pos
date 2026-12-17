@@ -46,6 +46,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
   assert.equal(state.sessionUser.uid,userId);
   assert.equal(state.products.length,role==='INVENTORY_MANAGER'?0:1);
   await assert.rejects(cashierCommand(posPool,{...member,outletId:'foreign'},{op:'state'}),/Verified outlet membership/);
+  if(role!=='OWNER')await assert.rejects(cashierCommand(posPool,member,{op:'inventoryImport'}),/Operation not permitted/);
+  else await assert.rejects(cashierCommand(posPool,{...member,aal:'aal1'},{op:'inventoryImport'}),/Verified outlet membership/);
   if(role!=='OWNER')await assert.rejects(cashierCommand(posPool,member,{op:'openingReadiness'}),/Operation not permitted/);
   if(aal==='aal2')await assert.rejects(cashierCommand(posPool,{...member,aal:'aal1'},{op:'state'}),/Verified outlet membership/);
  }
@@ -133,6 +135,25 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
    transferOut:async(_,bytes)=>{window.paper.push(new TextDecoder().decode(bytes));return {status:'ok',bytesWritten:bytes.length};}};
   Object.defineProperty(navigator,'usb',{value:{getDevices:async()=>[device],requestDevice:async()=>device}});
  });
+ // Simulate a blocked register. Owner diagnostics and inventory still use real scoped PostgreSQL reads.
+ const api='**/api/candidate/cashier';
+ const previewRequests=[];
+ await page.route(api,route=>{
+  const body=route.request().postDataJSON();
+  previewRequests.push(body);
+  if(body.op==='state')return route.fulfill({status:409,json:{ok:false,code:'REGISTER_SHIFT',canCheckOpening:true}});
+  return route.continue();
+ });
+ await page.goto('http://127.0.0.1:'+server.address().port);
+ await page.getByRole('button',{name:'Excel Import',exact:true}).click();
+ await page.getByLabel('Upload Excel workbook').waitFor();
+ assert.equal(await page.getByText(/Confirm and post/).count(),0);
+ assert.equal(await page.locator('.xc-pay-btn').count(),0);
+ await page.getByRole('button',{name:'Close preview'}).click();
+ await page.getByText(/existing shift requires manager review/i).waitFor();
+ assert.ok(previewRequests.some(r=>r.op==='inventoryImport'));
+ assert.ok(previewRequests.every(r=>['state','openingReadiness','inventoryImport'].includes(r.op)&&!r.input));
+ await page.unroute(api);
  gateTime=Date.parse(commercialOpeningAt)-60000;
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.getByRole('button',{name:'Tools',exact:true}).click();
