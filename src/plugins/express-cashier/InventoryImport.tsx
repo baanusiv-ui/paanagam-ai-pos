@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import { inventoryDraftStore } from './inventoryDraft';
+import React, { useEffect, useRef, useState } from 'react';
 import { headers, parseInventory, template } from '../../engines/inventoryWorkbook';
 
 const empty = () => ({ ingredients: [] as string[][], purchases: [] as string[][] });
@@ -30,15 +31,51 @@ export function InventoryImport({
   const [error, warn] = useState(''),
     [busy, lock] = useState(false),
     [message, tell] = useState('');
-  async function load() {
+  const store = useRef<Awaited<ReturnType<typeof inventoryDraftStore>> | undefined>(undefined);
+  const [recovery, report] = useState('');
+  const saving = useRef(false);
+  const revision = useRef(0);
+  async function load(restore = false) {
     const d = await run();
     if (d.error) throw Error(d.error);
-    set(d);
+    const {draftKey, ...inventory} = d;
+    if (restore) {
+      try {
+        const cache = await inventoryDraftStore(draftKey);
+        const saved = await cache.read();
+        store.current = cache;
+        if (saved) {
+          edit(saved);
+          pick('Excel Import');
+          report('Draft restored on this browser. Validate again before posting.');
+        }
+      } catch {
+        report('Draft recovery unavailable. Changes will not survive a refresh.');
+      }
+    }
+    set(inventory);
   }
   useEffect(() => {
-    load().catch(() => warn('Could not load owner inventory.'));
+    void load(true).catch(() => warn('Could not load owner inventory.'));
+    const protect = (e: BeforeUnloadEvent) => {
+      if (saving.current) { e.preventDefault(); e.returnValue = true; }
+    };
+    window.addEventListener('beforeunload', protect);
+    return () => window.removeEventListener('beforeunload', protect);
   }, []);
   function change(d: ReturnType<typeof empty>) {
+    const cache = store.current;
+    if (cache) {
+      const id = ++revision.current;
+      saving.current = true;
+      report('Saving draft…');
+      void cache.save(d).then(saved => {
+        if (saved && id === revision.current)
+          report(d.ingredients.length || d.purchases.length ? 'Draft saved on this browser' : 'Draft cleared');
+      }).catch(() => {
+        if (id === revision.current) report('Draft not saved. Check other tabs and browser storage before refreshing.');
+      }).finally(() => { if (id === revision.current) saving.current = false; });
+    }
     edit(d);
     show(undefined);
     warn('');
@@ -190,6 +227,7 @@ export function InventoryImport({
               ))}
             </datalist>
             <h3>{tab}</h3>
+            {recovery && <p role="status">{recovery}</p>}
             {tab === 'Ingredients' &&
               data.master.map((m: any) => (
                 <p key={m.id}>
@@ -246,12 +284,14 @@ export function InventoryImport({
                     const f = e.target.files?.[0];
                     if (!f) return;
                     e.target.value = '';
-                    change(empty());
                     lock(true);
                     try {
                       if (!/\.xlsx$/i.test(f.name) || f.size > 1048576)
                         throw Error('Select an XLSX up to 1 MB');
-                      change(parseInventory(new Uint8Array(await f.arrayBuffer())));
+                      const parsed = parseInventory(new Uint8Array(await f.arrayBuffer()));
+                      if ((draft.ingredients.length || draft.purchases.length) &&
+                        !window.confirm('Replace the saved draft and its edits with this workbook?')) return;
+                      change(parsed);
                     } catch (e) {
                       warn(e instanceof Error ? e.message : 'Invalid file');
                     } finally {

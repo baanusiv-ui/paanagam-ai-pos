@@ -18,6 +18,7 @@ const branchId='branch_valayapatty',now=new Date().toISOString(),root='posInvent
 const access={ok:true,organizationId:'paanagam',outletId:branchId,userId:'owner',role:'OWNER',aal:'aal2'};
 const posPool={connect:async()=>{const c=await pool.connect();await c.query('set role paanagam_pos_runtime');return {query:(q,a)=>c.query(q,a),release:()=>c.release(true)}}};
 process.env.PAANAGAM_SUPABASE_CANDIDATE=process.env.POS_EXPRESS_CANDIDATE=process.env.POS_PBOS_EXCHANGE_REHEARSAL='1';
+process.env.POS_OWNER_BROKER_KEY_HEX=randomUUID().replaceAll('-','').repeat(2);
 let server,browser;
 try{
  const q=(sql,args)=>pool.query(sql,args);
@@ -149,6 +150,21 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.getByLabel('Upload Excel workbook').waitFor();
  assert.equal(await page.getByText(/Confirm and post/).count(),0);
  assert.equal(await page.locator('.xc-pay-btn').count(),0);
+ // The blocked owner can save a browser draft, never an approval or a shift change.
+ await page.getByRole('button',{name:'+ Purchase line',exact:true}).click();
+ const purchase=page.getByRole('group',{name:'Purchase · 2',exact:true});
+ await purchase.getByLabel('supplier',{exact:true}).fill('Synthetic vendor');
+ await purchase.getByLabel('payment method').selectOption('CREDIT');
+ await purchase.getByLabel('expiry date').fill('2027-01-12');
+ await page.getByText('Draft saved on this browser',{exact:true}).waitFor();
+ await page.reload();
+ await page.getByRole('button',{name:'Excel Import',exact:true}).click();
+ await page.getByText(/Draft restored on this browser/).waitFor();
+ assert.equal(await purchase.getByLabel('payment method').inputValue(),'CREDIT');
+ assert.equal(await purchase.getByLabel('expiry date').inputValue(),'2027-01-12');
+ assert.equal(await purchase.getByLabel('supplier',{exact:true}).inputValue(),'Synthetic vendor');
+ await page.getByRole('button',{name:'Clear draft',exact:true}).click();
+ await page.getByText('Draft cleared',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Close preview'}).click();
  await page.getByText(/existing shift requires manager review/i).waitFor();
  assert.ok(previewRequests.some(r=>r.op==='inventoryImport'));
