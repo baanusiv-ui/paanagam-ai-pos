@@ -2,6 +2,9 @@
 
 > Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
 
+## 2026-12-17 — Register recovery
+Cashiers can recheck the server opening schedule on resume or by tapping Check again. Failed reads block starting until a fresh state succeeds. Opening requests time out and reconcile against the active shift before retry. The form explains offline, schedule and amount restrictions, including ₹0. No change to launch time, permissions or database schema.
+
 ## 2026-12-17 — Shift opening
 The register shows the server opening schedule in IST and keeps Start Shift disabled until the commercial gate clears. The first approved zero opening requires zero in both fields. A request UUID identifies one shift across retries. The existing serializable transaction and unique outlet index protect concurrent starts. Closing a shift does not make its request reusable.
 

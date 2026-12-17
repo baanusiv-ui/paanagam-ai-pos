@@ -92,6 +92,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  // Disposable PostgreSQL only. Race two AAL1 attempts at the exact launch boundary.
  const cashier={...access,role:'CASHIER',aal:'aal1',userId:'cashier'};
  const openShift=(requestId,cash=0,petty=0)=>fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op:'open',input:{cash,petty,requestId}})});
+ session={...cashier,organizationId:'foreign'};
+ assert.equal((await openShift(randomUUID())).status,403);
+ session={...cashier,userId:'missing'};
+ assert.equal((await (await openShift(randomUUID())).json()).code,'REGISTER_MEMBERSHIP');
  session={...cashier,outletId:'foreign'};
  assert.equal((await openShift(randomUUID())).status,403);
  session={...cashier,role:'INVENTORY_MANAGER',userId:'inventory_manager'};
@@ -117,8 +121,58 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  }});
  assert.equal((await (await openShift(requestId)).json()).code,'SHIFT_STALE');
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path='shifts' and body->>'status'='OPEN'")).rows[0].n,'0');
- session=access;
  browser=await chromium.launch({channel:'chrome'});
+ // Exercise the real cashier UI against the disposable outlet. No payment submission.
+ const staff=await browser.newPage({viewport:{width:1280,height:760}});
+ staff.setDefaultTimeout(15000);
+ gateTime=Date.parse(commercialOpeningAt)-60000;
+ let failRead=false;
+ const starts=[];
+ await staff.route('**/api/candidate/cashier',route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op==='state'&&failRead){
+   failRead=false;
+   return route.fulfill({status:503,json:{ok:false}});
+  }
+  if(op==='open'){
+   starts.push(input.requestId);
+   if(starts.length===1)return route.fulfill({status:503,json:{ok:false}});
+  }
+  return route.continue();
+ });
+ await staff.goto('http://127.0.0.1:'+server.address().port);
+ const form=staff.locator('.xc-openshift');
+ const start=form.locator('button[type=submit]');
+ const cash=form.locator('input').first();
+ await cash.fill('0');
+ assert.equal(await start.isDisabled(),true);
+ assert.match(await form.innerText(),/Commercial shifts start/);
+ gateTime=Date.parse(commercialOpeningAt);
+ failRead=true;
+ await form.getByText('Check again').click();
+ await form.getByText(/Register status unknown/).waitFor();
+ assert.equal(await start.isDisabled(),true);
+ await staff.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await form.locator('button[type=submit]:enabled').waitFor();
+ await cash.fill('-1');
+ assert.equal(await start.isDisabled(),true);
+ await cash.fill('0');
+ await start.click();
+ await staff.getByText(/No active shift found/).waitFor();
+ await start.click();
+ await staff.locator('.xc-tile').waitFor();
+ assert.deepEqual(starts,[starts[0],starts[0]]);
+ assert.equal((await (await stateRequest()).json()).result.activeShift.id,starts[0]);
+ assert.equal(await staff.getByRole('button',{name:'Close shift',exact:true}).isEnabled(),true);
+ await staff.locator('.xc-tile').click();
+ await staff.locator('.xc-dialog button[type=submit]').click();
+ await staff.locator('.xc-footer .xc-pay-btn').click();
+ await staff.locator('.xc-pay-btn').waitFor();
+ await staff.close();
+ await cashierCommand(posPool,cashier,{op:'close',shiftId:starts[0],input:{
+  billCount:0,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}
+ }});
+ session=access;
  const page=await browser.newPage({viewport:{width:1280,height:760}});
  page.setDefaultTimeout(15000);
  page.on('pageerror',e=>console.log(e.message.slice(0,110)));

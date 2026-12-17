@@ -164,7 +164,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   const shifts=await all(db.collection('shifts'));
-  if(op==='open'&&shifts.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
+  if((op==='open'||op==='state')&&(shifts.some(s=>s.status==='REOPENED')||shifts.filter(s=>s.status==='OPEN').length>1))throw Error('Shift requires review');
   const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
   if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
   const now=new Date().toISOString();

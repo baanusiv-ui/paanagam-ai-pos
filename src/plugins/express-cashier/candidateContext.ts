@@ -9,6 +9,7 @@ export type RegisterState={
  printer?:PrinterSettings;
  sessionUser:{uid:string;branchId:string;role:'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER';name:string};
  commercialOpeningAt?:string;openingDelayMs?:number;firstShiftZero?:boolean;openingBusy?:boolean;
+ checking?:boolean;readFailed?:boolean;recheck?:()=>void;
  menuDisplay?:MenuDisplay;
  products:Product[];sales:Sale[];heldBills:HeldBill[];activeShift?:Shift;
  branches:{id:string;pettyCashFloatPaise:number}[];revision:string;
