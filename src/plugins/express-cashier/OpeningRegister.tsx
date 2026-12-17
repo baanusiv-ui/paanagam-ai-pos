@@ -8,6 +8,18 @@ import {checkoutQuoteFingerprint} from '../../engines/checkoutQuote';
 import {checkoutPricingProducts} from '../../engines/checkoutGstPolicy';
 import type {Language} from '../../types/domain';
 
+const registerMessages:Record<string,string>={
+ REGISTER_ACCESS:'Register access denied. Sign in again or ask the owner to verify your role and outlet.',
+ REGISTER_MEMBERSHIP:'Your staff record or outlet is inactive or does not match. Contact the owner.',
+ REGISTER_SHIFT:'An open shift belongs to another cashier or outlet. Contact the manager.',
+ REGISTER_POLICY:'Opening or GST evidence needs owner review.',
+ REGISTER_STOCK:'Stock reconciliation needs owner review.',
+ REGISTER_PERMISSION:'The register service lacks database permissions. Contact the owner.',
+ REGISTER_LOAD:'Register data could not be loaded. Retry or contact the owner.',
+};
+class RegisterFailure extends Error{
+ constructor(message:string,readonly canCheckOpening=false){super(message);}
+}
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
 export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
@@ -22,11 +34,17 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const [online,network]=useState(navigator.onLine);
  async function command(op:string,input?:unknown){
   const t=await token();
-  if(!t)throw Error('Session required');
+  if(!t)throw new RegisterFailure('Session expired. Sign in again.');
   const r=await fetch('/api/candidate/cashier',{method:'POST',cache:'no-store',credentials:'omit',
    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
    body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
   if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
+  if(!r.ok&&op==='state'){
+   const failure=await r.json().catch(()=>null);
+   const code=typeof failure?.code==='string'&&Object.hasOwn(registerMessages,failure.code)?failure.code:null;
+   const message=code?registerMessages[code]:r.status===403?'Session expired or access denied. Sign in again.':'Register service unavailable. Retry shortly.';
+   throw new RegisterFailure(message+' (HTTP '+r.status+')',failure?.canCheckOpening===true);
+  }
   if(!r.ok)throw Error('Register request rejected');
   const body=await r.json();
   if(!body.ok)throw Error('No acknowledgement');
@@ -40,8 +58,10 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    setOpeningChecks(undefined);
    notify('');
   }
-  catch{
-   notify('Register unavailable. Check connection, outlet setup and GST policy.');
+  catch(reason){
+   setOpeningChecks(undefined);
+   notify(reason instanceof RegisterFailure?reason.message:'Register connection failed. Check the network and retry.');
+   if(!(reason instanceof RegisterFailure&&reason.canCheckOpening))return;
    try{
     const result=await command('openingReadiness');
     if(result?.diagnosticOnly===true)setOpeningChecks(result.checks);

@@ -1,3 +1,4 @@
+import {allowsRegisterSession} from './posSqlCheckoutStore';
 import {createHmac,randomUUID} from 'node:crypto';
 import {createPurchaseDraft,transitionPurchase,validateSupplier} from '../engines/procurementEngine';
 import type {PurchaseOrder,Supplier,UserRole} from '../types/domain';
@@ -6,7 +7,7 @@ const branchId='branch_valayapatty';
 type Access={ok:boolean;role:UserRole;userId:string;aal:string;organizationId:string;outletId:string};
 type Query=(sql:string,args:string[])=>Promise<{rows:{collection_path:string;document_id:string;body:any}[]}>;
 export function canPurchase(a:Access,op:string){
- return a.ok===true&&a.aal==='aal2'&&a.organizationId==='paanagam'&&a.outletId===branchId&&
+ return a.ok===true&&allowsRegisterSession(a.role,a.aal)&&a.organizationId==='paanagam'&&a.outletId===branchId&&
   (['OWNER','BRANCH_MANAGER'].includes(a.role)||a.role==='INVENTORY_MANAGER'&&op==='submit')&&
   ['supplier','submit','approve','order','cancel'].includes(op);
 }
