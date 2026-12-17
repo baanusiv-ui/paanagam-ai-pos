@@ -13,6 +13,10 @@ import type { Sale, Shift } from '../types/domain';
 const money=(v:number)=>Number.isSafeInteger(v)&&v>=0&&v<=100000000;
 const branchId='branch_valayapatty';
 type StoreArgs=Parameters<typeof createOpeningStore>;
+export function validateShiftAmounts(firstShiftZero:boolean,cash:number,petty:number){
+ if(firstShiftZero&&(cash!==0||petty!==0))throw Error('First shift must open at zero');
+ if(!money(cash)||!money(petty))throw Error('Invalid opening');
+}
 const registerOps=['state','menuDisplay','open','close','checkout','hold','retrieve','discard','reconcile'];
 export function permitsCommand(role:string,op:string){
  if(role==='OWNER')return true;
@@ -148,6 +152,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   const shifts=await all(db.collection('shifts'));
+  if(op==='open'&&shifts.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
   const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
   if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
   const now=new Date().toISOString();
@@ -157,10 +162,17 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    assertInventoryBaseline(baseline,branchId,await all(db.collection('ingredients')),await all(nested('lots')));
    assertFinishedInventoryDigest(baseline,await all(nested('finishedGoods')));
   }
+  const firstShiftZero=Boolean(baseline?.opening)&&!shifts.length;
   if(op==='open'){
-   if(baseline?.opening&&!shifts.length&&(input?.cash!==0||input?.petty!==0))throw Error('First shift must open at zero');
-   if(active||!money(input.cash)||!money(input.petty))throw Error('Invalid opening');
-   const id=randomUUID();
+   validateShiftAmounts(firstShiftZero,input?.cash,input?.petty);
+   // Replaying the same request must never create a new shift, including after close.
+   const id=input.requestId===undefined?randomUUID():input.requestId;
+   if(typeof id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))throw Error('Invalid opening request');
+   if(active){
+    if(active.id===id&&active.openingCashPaise===input.cash&&active.openingPettyCashPaise===input.petty)return {id};
+    throw Error('Shift already open');
+   }
+   if(shifts.some(s=>s.id===id))throw Error('Shift request expired');
    tx.create(db.collection('shifts').doc(id),{id,branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'express',status:'OPEN',openedAt:now,openingCashPaise:input.cash,openingPettyCashPaise:input.petty});
    return {id};
   }
@@ -170,7 +182,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const products=openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')));
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
    const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
-   return {sessionUser:actor,products,menuDisplay,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   return {sessionUser:actor,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==command.shiftId)throw Error('Shift changed');

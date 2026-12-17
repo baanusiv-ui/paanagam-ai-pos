@@ -1,6 +1,6 @@
 import {Receiving} from './Receiving';
 import {OpeningCatalogue} from './OpeningCatalogue';
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {RegisterContext,type RegisterState} from './candidateContext';
 import {ExpressCashier} from './ExpressCashier';
 import {toSavedLines,unitPrice} from './logic';
@@ -9,9 +9,13 @@ import {checkoutPricingProducts} from '../../engines/checkoutGstPolicy';
 import type {Language} from '../../types/domain';
 
 const registerMessages:Record<string,string>={
+ FIRST_SHIFT_ZERO:'For the first shift enter ₹0 for both opening cash and petty cash. If cash is present, contact the owner.',
+ INVALID_OPENING:'Enter valid opening cash and petty cash amounts between ₹0 and ₹10,00,000.',
+ SHIFT_EXISTS:'A shift is already open. Reload to check the active shift.',
+ SHIFT_STALE:'This opening request has expired. Reload the register.',
  REGISTER_ACCESS:'Register access denied. Sign in again or ask the owner to verify your role and outlet.',
  REGISTER_MEMBERSHIP:'Your staff record or outlet is inactive or does not match. Contact the owner.',
- REGISTER_SHIFT:'An open shift belongs to another cashier or outlet. Contact the manager.',
+ REGISTER_SHIFT:'An existing shift requires manager review. Contact the manager.',
  REGISTER_POLICY:'Opening or GST evidence needs owner review.',
  REGISTER_STOCK:'Stock reconciliation needs owner review.',
  REGISTER_PERMISSION:'The register service lacks database permissions. Contact the owner.',
@@ -31,6 +35,9 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  const [review,allowReview]=useState(false);
  const [pending,queue]=useState(false);
  const [confirmed,showReceipt]=useState('');
+ const opening=useRef(false);
+ const requestId=useRef<string|null>(null);
+ const [openingBusy,setOpeningBusy]=useState(false);
  const [online,network]=useState(navigator.onLine);
  async function command(op:string,input?:unknown){
   const t=await token();
@@ -39,8 +46,12 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
    body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
   if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
-  if(!r.ok&&op==='state'){
+  if(!r.ok&&(op==='state'||op==='open')){
+
    const failure=await r.json().catch(()=>null);
+   if(failure?.code==='OPENING_SCHEDULED'&&Number.isFinite(Date.parse(failure.commercialOpeningAt))){
+    throw new RegisterFailure('Commercial shifts start '+new Date(failure.commercialOpeningAt).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.');
+   }
    const code=typeof failure?.code==='string'&&Object.hasOwn(registerMessages,failure.code)?failure.code:null;
    const message=code?registerMessages[code]:r.status===403?'Session expired or access denied. Sign in again.':'Register service unavailable. Retry shortly.';
    throw new RegisterFailure(message+' (HTTP '+r.status+')',failure?.canCheckOpening===true);
@@ -54,9 +65,11 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   try{
    const next:RegisterState=await command('state');
    set(next);
+   if(next.activeShift)requestId.current=null;
    queue(Boolean(localStorage.getItem(pendingKey(next))));
    setOpeningChecks(undefined);
    notify('');
+   return next;
   }
   catch(reason){
    setOpeningChecks(undefined);
@@ -68,6 +81,11 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
    }catch{setOpeningChecks(undefined);}
   }
  }
+ useEffect(()=>{
+  if(!state?.openingDelayMs||!online)return;
+  const timer=window.setTimeout(()=>void reload(),Math.min(state.openingDelayMs+500,2147483647));
+  return ()=>window.clearTimeout(timer);
+ },[state?.openingDelayMs,online]);
  useEffect(()=>{
   void reload();
   const update=()=>network(navigator.onLine);
@@ -139,6 +157,24 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
  {review&&<button disabled={!online} onClick={release}>Check for an existing bill and return unpaid order to cart</button>}
  <p role="alert">{error}</p></main>;
  if(confirmed)return <main className="auth"><h1>Bill confirmed</h1><p>{confirmed}</p><button onClick={()=>showReceipt('')}>Next order</button></main>;
+ async function startShift(cash:number,petty:number){
+  if(opening.current||!online||state?.commercialOpeningAt)return;
+  opening.current=true;
+  setOpeningBusy(true);
+  try{
+   requestId.current??=crypto.randomUUID();
+   await command('open',{cash,petty,requestId:requestId.current});
+   await reload();
+  }catch(reason){
+   if(reason instanceof RegisterFailure){notify(reason.message);return;}
+   // The response may have been lost after commit. Read state before offering a retry.
+   const latest=await reload();
+   if(latest&&!latest.activeShift)notify('No active shift found. Check the amounts and retry Start Shift.');
+  }finally{
+   opening.current=false;
+   setOpeningBusy(false);
+  }
+ }
  async function post(op:string,input:unknown){
   try{await command(op,input);await reload();return true;}
   catch{notify('Action not confirmed. Reload before retrying.');return false;}
@@ -160,7 +196,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   purchase:input=>command('purchase',input),
   stock:state.sessionUser.role==='CASHIER'?undefined:()=>command('stock'),receive:input=>post('receive',input),
   recordRefund:['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
-  openNewShift:(cash,petty)=>void post('open',{cash,petty}),
+  openingBusy,openNewShift:startShift,
   submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
   holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
   resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),

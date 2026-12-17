@@ -2,6 +2,9 @@
 
 > Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
 
+## 2026-12-17 — Shift opening
+The register shows the server opening schedule in IST and keeps Start Shift disabled until the commercial gate clears. The first approved zero opening requires zero in both fields. A request UUID identifies one shift across retries. The existing serializable transaction and unique outlet index protect concurrent starts. Closing a shift does not make its request reusable.
+
 ## 2026-12-17 — Express register access
 The scoped SQL store accepts verified cashier and inventory sessions at AAL1 or AAL2. Owner and branch manager still require AAL2. Inventory staff can submit purchase drafts at AAL1. Approval remains restricted. Register state failures now return safe diagnostic codes. Only verified AAL2 owners can request opening checks.
 
