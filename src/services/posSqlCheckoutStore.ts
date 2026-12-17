@@ -22,10 +22,15 @@ function encode(data:object){
 export function createPosSqlCheckoutStore(pool:Pool,scope:CheckoutScope){
  return scopedStore(pool,scope,assertLocal,false);
 }
+// Only verified register roles may enter the scoped store. Unknown assurance levels fail closed.
+export function allowsRegisterSession(role:string,aal:string){
+ if(role==='CASHIER'||role==='INVENTORY_MANAGER')return aal==='aal1'||aal==='aal2';
+ return (role==='OWNER'||role==='BRANCH_MANAGER')&&aal==='aal2';
+}
 export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string}){
  function check(){
   if(process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_EXPRESS_CANDIDATE!=='1'||
-   !['OWNER','CASHIER','BRANCH_MANAGER','INVENTORY_MANAGER'].includes(scope.role)||scope.aal!=='aal2'||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')
+   !allowsRegisterSession(scope.role,scope.aal)||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')
    throw Error('Verified outlet membership required');
  }
  return scopedStore(pool,scope,check,true);

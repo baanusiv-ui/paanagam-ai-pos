@@ -37,6 +37,18 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await seed('branches',branchId,{active:true});await seed('users','owner',{active:true,role:'OWNER',uid:'owner',branchId});
  await seed(root+'/settings','gst',{mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'test',validThrough:'2099-01-01',revision:'test'});
  for(const [path,row] of [['products',product],['bomRecipes',recipe],['ingredients',ingredient],[root+'/lots',lot]])await seed(path,row.id,row);
+ // Verified access fixtures exercise the real scoped PostgreSQL store before any shift exists.
+ for(const [role,aal] of [['CASHIER','aal1'],['INVENTORY_MANAGER','aal1'],['BRANCH_MANAGER','aal2'],['OWNER','aal2']]){
+  const userId=role==='OWNER'?'owner':role.toLowerCase();
+  const member={...access,userId,role,aal};
+  if(role!=='OWNER')await seed('users',userId,{uid:userId,active:true,role,branchId});
+  const state=await cashierCommand(posPool,member,{op:'state'});
+  assert.equal(state.sessionUser.uid,userId);
+  assert.equal(state.products.length,role==='INVENTORY_MANAGER'?0:1);
+  await assert.rejects(cashierCommand(posPool,{...member,outletId:'foreign'},{op:'state'}),/Verified outlet membership/);
+  if(role!=='OWNER')await assert.rejects(cashierCommand(posPool,member,{op:'openingReadiness'}),/Operation not permitted/);
+  if(aal==='aal2')await assert.rejects(cashierCommand(posPool,{...member,aal:'aal1'},{op:'state'}),/Verified outlet membership/);
+ }
  const ready=await cashierCommand(posPool,access,{op:'openingReadiness'});
  assert.deepEqual(ready,{checks:{ownerMirror:true,outlet:true,gstEvidence:true,inventoryBaselinePresent:true,sellableProducts:1,approvedLinkedRecipes:1},diagnosticOnly:true});
  const app=express();
@@ -44,12 +56,27 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const config={POS_META_APP_SECRET:secret,POS_META_VERIFY_TOKEN:verify,POS_META_WABA_ID:'1153607770460877',POS_META_PHONE_ID:'1538899789298059',POS_PUBLIC_MENU_ENABLED:'1'};
  mountPublicIntegrations(app,posPool,express,config);
  let gateTime=Date.parse(commercialOpeningAt)-1;
- mountCashier(app,{authorize:async()=>access,pool:posPool},express,()=>gateTime);
+ let session=access;
+ mountCashier(app,{authorize:async()=>session,pool:posPool},express,()=>gateTime);
  const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';createRoot(document.getElementById('app')).render(<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
  app.get('/',(req,res)=>res.send('<div id="app"></div><link rel="stylesheet" href="/test.css"><script src="/test.js"></script>'));
  for(const f of result.outputFiles){const ext=f.path.split('.').pop();app.get('/test.'+ext,(_,res)=>res.type(ext).send(f.text));}
  server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  const cashierUrl='http://127.0.0.1:'+server.address().port+'/api/candidate/cashier';
+ const stateRequest=()=>fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op:'state'})});
+ session={...access,role:'CASHIER',aal:'aal1',userId:'cashier'};
+ const loaded=await stateRequest();
+ assert.equal(loaded.status,200);
+ assert.equal((await loaded.json()).result.sessionUser.role,'CASHIER');
+ session={...session,userId:'missing'};
+ const missing=await stateRequest();
+ assert.equal(missing.status,409);
+ assert.deepEqual(await missing.json(),{ok:false,code:'REGISTER_MEMBERSHIP',canCheckOpening:false});
+ session={...access,outletId:'foreign'};
+ const foreign=await stateRequest();
+ assert.equal(foreign.status,403);
+ assert.deepEqual(await foreign.json(),{ok:false,code:'REGISTER_ACCESS',canCheckOpening:false});
+ session=access;
  for(const op of ['open','hold','checkout']){
   const blocked=await fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op,input:{cash:0,petty:0}})});
   assert.equal(blocked.status,409);

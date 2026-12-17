@@ -13,6 +13,10 @@ it('keeps purchases scoped to verified purchasing roles and blocks self approval
  expect(query).not.toHaveBeenCalled();
  const inventory={...owner,role:'INVENTORY_MANAGER' as const};
  expect(canPurchase(inventory,'submit')).toBe(true);
+ expect(canPurchase({...inventory,aal:'aal1'},'submit')).toBe(true);
+ expect(canPurchase({...inventory,aal:'unknown'},'submit')).toBe(false);
+ expect(canPurchase({...inventory,aal:'aal1'},'approve')).toBe(false);
+ expect(canPurchase({...owner,role:'BRANCH_MANAGER',aal:'aal1'},'approve')).toBe(false);
  for(const op of ['approve','order','supplier','cancel'])expect(canPurchase(inventory,op)).toBe(false);
  expect(canPurchase({...owner,role:'BRANCH_MANAGER'},'approve')).toBe(true);
  expect(()=>transitionPurchase({branchId,createdByUid:owner.userId,status:'SUBMITTED'} as PurchaseOrder,
