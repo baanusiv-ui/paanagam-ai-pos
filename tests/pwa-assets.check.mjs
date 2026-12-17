@@ -48,5 +48,13 @@ test('cashier entry links its manifest and registers the service worker',()=>{
 test('installation work leaves the landscape 6x4 menu grid and its controls untouched',()=>{
  const css=read('src/plugins/express-cashier/express.css').toString();
  assert.match(css,/\.xc-grid\{[^}]*grid-template-columns:repeat\(6,minmax\(0,1fr\)\);grid-template-rows:repeat\(4,minmax\(0,1fr\)\)/);
- assert.match(css,/@media \(orientation:portrait\)/);
+ assert.doesNotMatch(css,/\.xc-rotate/);
+ const cashier=read('src/plugins/express-cashier/ExpressCashier.tsx').toString();
+ assert.doesNotMatch(cashier,/xc-rotate/);
+ assert.match(cashier,/useEffect\(\(\) => \{[\s\S]*?orientation\?\.lock\?\.\('landscape'\)/);
+ const owner=read('src/plugins/finance/OwnerHome.tsx').toString();
+ assert.doesNotMatch(owner,/position:\s*'fixed'/);
+ assert.match(owner,/openExpenses=/);
+ assert.match(cashier,/openExpenses=\{user\.role==='OWNER'\?openExpenses:undefined\}/);
+ assert.equal(JSON.parse(read('public/expenses-manifest.webmanifest').toString()).orientation,'portrait');
 });
