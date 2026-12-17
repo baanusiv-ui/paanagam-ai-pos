@@ -142,7 +142,9 @@ export function registerGst(stored:unknown,manifest:any,day:string){
 // past instant; the commercial start is a separate future policy.
 // Apply only at the isolated hosted cashier boundary, not synthetic rehearsals.
 export const commercialOpeningAt='2026-12-19T23:30:00.000Z';
+// Owner-authorized early operational trial; retain official opening in signed evidence.
+export const operationalOpeningAt='2026-12-17T00:00:00.000Z';
 export function assertCommercialOpening(operation:unknown,now=Date.now()){
  if(['open','hold','checkout'].includes(String(operation))&&
-    (!Number.isFinite(now)||now<Date.parse(commercialOpeningAt)))throw Error('Commercial opening not reached');
+    (!Number.isFinite(now)||now<Date.parse(operationalOpeningAt)))throw Error('Commercial opening not reached');
 }
