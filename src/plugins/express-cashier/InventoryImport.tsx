@@ -1,0 +1,321 @@
+import React, { useEffect, useState } from 'react';
+import { headers, parseInventory, template } from '../../engines/inventoryWorkbook';
+
+const empty = () => ({ ingredients: [] as string[][], purchases: [] as string[][] });
+const currency = (p: number) => '₹' + (p / 100).toFixed(2);
+function download() {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(
+    new Blob([new Uint8Array(template())], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }),
+  );
+  a.download = 'Paanagam_POS_Import.xlsx';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+export function InventoryImport({
+  run,
+  refresh,
+}: {
+  run: (v?: unknown) => Promise<any>;
+  refresh: () => unknown;
+}) {
+  const [data, set] = useState<any>(),
+    [tab, pick] = useState(''),
+    [draft, edit] = useState(empty),
+    [preview, show] = useState<any>();
+  const [error, warn] = useState(''),
+    [busy, lock] = useState(false),
+    [message, tell] = useState('');
+  async function load() {
+    const d = await run();
+    if (d.error) throw Error(d.error);
+    set(d);
+  }
+  useEffect(() => {
+    load().catch(() => warn('Could not load owner inventory.'));
+  }, []);
+  function change(d: ReturnType<typeof empty>) {
+    edit(d);
+    show(undefined);
+    warn('');
+    tell('');
+  }
+  async function submit(confirm?: string) {
+    lock(true);
+    warn('');
+    try {
+      const result = await run({ draft, confirm });
+      if (result.error) {
+        warn(result.error);
+        show(undefined);
+        return;
+      }
+      if (result.posted) {
+        change(empty());
+        tell('Posted · ' + result.posted.slice(0, 12));
+        await load();
+        await refresh();
+      } else show(result);
+    } catch {
+      warn('Check Import History and refresh inventory before retrying.');
+    } finally {
+      lock(false);
+    }
+  }
+  const review = draft.ingredients.filter((r) => r[3] === 'REVIEW');
+  function editor(key: 'ingredients' | 'purchases') {
+    const purchase = key === 'purchases',
+      rows = draft[key];
+    function update(list: string[][]) {
+      change({ ...draft, [key]: list });
+    }
+    return (
+      <>
+        {rows.map((row, i) =>
+          !purchase && row[3] === 'REVIEW' ? null : (
+            <fieldset key={i} style={{ minWidth: 0, marginBlock: 12 }}>
+              <legend>
+                {purchase ? 'Purchase' : 'Ingredient'} · {i + 2}
+              </legend>
+              <div
+                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}
+              >
+                {headers[purchase ? 1 : 0].map((field, j) => {
+                  if (!purchase && j >= 4) return null;
+                  const options =
+                    field === 'payment_method'
+                      ? ['CASH', 'UPI', 'BANK', 'CREDIT']
+                      : field === 'status'
+                        ? ['NEW', 'EXISTING']
+                        : undefined;
+                  function write(value: string) {
+                    const next = rows.map((r) => [...r]);
+                    next[i][j] = value;
+                    if (purchase && j === 10)
+                      for (const r of next) if (r[0] === row[0] && r[2] === row[2]) r[j] = value;
+                    if (purchase && (j === 6 || j === 8)) next[i][9] = '';
+                    update(next);
+                  }
+                  return (
+                    <label key={field}>
+                      {field.replaceAll('_', ' ')}
+                      {options ? (
+                        <select value={row[j]} onChange={(e) => write(e.target.value)}>
+                          <option value="">Choose…</option>
+                          {options.map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          style={{ width: '100%' }}
+                          type={field.endsWith('date') ? 'date' : 'text'}
+                          value={row[j]}
+                          onChange={(e) => write(e.target.value)}
+                          list={
+                            field === 'name'
+                              ? 'inventoryNames'
+                              : field === 'supplier'
+                                ? 'vendorNames'
+                                : undefined
+                          }
+                        />
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+              <button onClick={() => update(rows.filter((_, k) => i !== k))}>Remove row</button>
+            </fieldset>
+          ),
+        )}
+        <button
+          onClick={() =>
+            update([
+              ...rows,
+              purchase
+                ? headers[1].map((_, j) => ([0, 1, 2, 3, 10].includes(j) ? rows.at(-1)?.[j] || '' : ''))
+                : ['', '', '', 'NEW', '', ''],
+            ])
+          }
+        >
+          + {purchase ? 'Purchase line' : 'Ingredient'}
+        </button>
+      </>
+    );
+  }
+  return (
+    <section>
+      <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
+        <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
+          {[
+            'Ingredients',
+            'Suppliers',
+            'Direct Purchase',
+            'FIFO Stock',
+            'Excel Import',
+            'Import History',
+          ].map((t) => (
+            <button
+              aria-pressed={tab === t}
+              key={t}
+              onClick={() => {
+                pick(t);
+                show(undefined);
+              }}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        {data && (
+          <>
+            <datalist id="inventoryNames">
+              {data.master.map((m: any) => (
+                <option key={m.id}>{m.name}</option>
+              ))}
+            </datalist>
+            <datalist id="vendorNames">
+              {data.vendors.map((m: any) => (
+                <option key={m.id}>{m.name}</option>
+              ))}
+            </datalist>
+            <h3>{tab}</h3>
+            {tab === 'Ingredients' &&
+              data.master.map((m: any) => (
+                <p key={m.id}>
+                  {m.name} · {m.storageUnit || m.unit} · {m.id}
+                  {m.perishable ? ' · expiry required' : ''}
+                </p>
+              ))}
+            {tab === 'Suppliers' && (
+              <>
+                <p>Add a supplier below or enter a new supplier on a direct purchase.</p>
+                {data.vendors.map((s: any) => (
+                  <p key={s.id}>
+                    {s.name} · {s.phone}
+                  </p>
+                ))}
+              </>
+            )}
+            {tab === 'FIFO Stock' &&
+              [...data.lots]
+                .sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt))
+                .map((l) => (
+                  <p key={l.id}>
+                    {l.receivedAt.slice(0, 10)} · {l.ingredientId} · {l.batchCode} · {l.remainingQty}{' '}
+                    remaining · {currency(l.remainingInvoiceValuePaise)} · {l.status} {l.expiryDate}
+                  </p>
+                ))}
+            {tab === 'Import History' &&
+              [...data.history]
+                .sort((a, b) => b.at.localeCompare(a.at))
+                .map((h) => (
+                  <details key={h.id}>
+                    <summary>
+                      {h.at} · {currency(h.totalPaise)} · {h.id.slice(0, 12)}
+                    </summary>
+                    <p>Owner {h.uid}</p>
+                    {h.added.map((a: any) => (
+                      <p key={a.id}>{a.name}</p>
+                    ))}
+                    {h.invoices.map((r: any) => (
+                      <p key={r.invoiceNumber}>
+                        {r.supplier} · {r.invoiceNumber} · {r.payment} · {currency(r.totalPaise)}
+                      </p>
+                    ))}
+                  </details>
+                ))}
+            {tab === 'Excel Import' && (
+              <>
+                <button onClick={download}>Download Excel template</button>
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  aria-label="Upload Excel workbook"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    e.target.value = '';
+                    change(empty());
+                    lock(true);
+                    try {
+                      if (!/\.xlsx$/i.test(f.name) || f.size > 1048576)
+                        throw Error('Select an XLSX up to 1 MB');
+                      change(parseInventory(new Uint8Array(await f.arrayBuffer())));
+                    } catch (e) {
+                      warn(e instanceof Error ? e.message : 'Invalid file');
+                    } finally {
+                      lock(false);
+                    }
+                  }}
+                />
+              </>
+            )}
+            {['Excel Import', 'Direct Purchase', 'Ingredients'].includes(tab) && (
+              <>
+                <p>
+                  One shared draft. Use g, kg, ml, L or nos. Enter actual purchase rates only. No GST. CASH
+                  uses the sales drawer. BANK and UPI use the business bank account. CREDIT posts to payables.
+                </p>
+                {!!review.length && (
+                  <details>
+                    <summary>
+                      {review.length} excluded for review · edit units and status in Excel to include
+                    </summary>
+                    {review.map((r, i) => (
+                      <span key={i}>{r[1]} · </span>
+                    ))}
+                  </details>
+                )}
+                {editor('ingredients')}
+                {editor('purchases')}
+                <div className="xc-actions">
+                  <button onClick={() => change(empty())}>Clear draft</button>
+                  <button onClick={() => submit()}>Validate and preview</button>
+                </div>
+                {preview && (
+                  <article>
+                    <h3>Owner review · {currency(preview.totalPaise)}</h3>
+                    <p>{preview.review.length} excluded · GST ₹0</p>
+                    {preview.added.map((m: any) => (
+                      <p key={m.id}>
+                        Create {m.name} ({m.storageUnit}) without opening stock
+                      </p>
+                    ))}
+                    {preview.suppliers.map((s: any) => (
+                      <p key={s.id}>
+                        New supplier · {s.name} {s.phone}
+                      </p>
+                    ))}
+                    {preview.invoices.map((r: any, i: number) => (
+                      <section key={i}>
+                        <strong>
+                          {r.supplier} · {r.invoiceNumber} · {r.invoiceDate} · {r.payment} ·{' '}
+                          {currency(r.totalPaise)}
+                        </strong>
+                        {r.lines.map((l: any) => (
+                          <p key={l.ingredientId}>
+                            {l.name} · {l.quantity} {l.purchaseUnit} × ₹{l.rate} = {currency(l.netPaise)} ·{' '}
+                            {l.qty} {l.storage} {l.expiryDate}
+                          </p>
+                        ))}
+                      </section>
+                    ))}
+                    <button onClick={() => submit(preview.token)}>
+                      Confirm and post {currency(preview.totalPaise)}
+                    </button>
+                  </article>
+                )}
+              </>
+            )}
+          </>
+        )}
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert">{error}</p>}
+      </fieldset>
+    </section>
+  );
+}

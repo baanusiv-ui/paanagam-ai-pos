@@ -1,5 +1,6 @@
 import {printerSettings,changePrinter} from './outletPrinter';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
+import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +34,10 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
+ if(op==='inventoryImport'&&access.aal==='aal2'&&access.role==='OWNER'){
+  try{return await inventoryImport(db,actor,input)}
+  catch(e){if(e instanceof ImportError)return {error:e.message};throw e}
+ }
  if(op==='stock')return receiveStock(db,actor);
  if(op==='receive'&&input)return receiveStock(db,actor,input);
  if(op==='reconcile')return pos.reconcileCheckout(actor,input);

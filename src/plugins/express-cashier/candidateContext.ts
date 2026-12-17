@@ -24,6 +24,7 @@ type Context=Omit<RegisterState,'sessionUser'> & {
  resolveRecipeImage:(o:Parameters<Legacy['resolveRecipeImage']>[0])=>{url:string};
  saveMenuDisplay?:(expectedVersion:number,hiddenProductIds:string[],orderedProductIds:string[])=>Promise<boolean>;
  manageCatalogue?:import('./OpeningCatalogue').Manage;
+ inventoryImport?:(input?:unknown)=>Promise<any>;
  purchase?:(input:unknown)=>Promise<unknown>;
  stock?:()=>Promise<import('./Receiving').Stock>;
  receive?:(input:unknown)=>Promise<boolean>;

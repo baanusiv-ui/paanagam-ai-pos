@@ -288,7 +288,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
         <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
         {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);manage(true);}}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
         {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);showMenuSettings(true);}}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
-        {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':'Stock'}</button>}
+        {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':os.inventoryImport?'Inventory':'Stock'}</button>}
         {os.savePrinter&&os.printer&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showPrinter(true);}}>Printer Settings</button>}
 <button type="button" onClick={()=>showTools(false)}>Close</button></div></Dialog>}
       {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)} openExpenses={user.role==='OWNER'?openExpenses:undefined}/>}
