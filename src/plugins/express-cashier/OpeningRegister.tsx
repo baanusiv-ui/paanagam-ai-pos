@@ -28,7 +28,7 @@ class RegisterFailure extends Error{
 }
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
-export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;logout:()=>void}){
+export function OpeningRegister({token,logout,openExpenses}:{token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
  const [setup,configure]=useState(false);
  const [state,set]=useState<RegisterState>();
  const [language,setLanguage]=useState<Language>('en');
@@ -259,7 +259,7 @@ export function OpeningRegister({token,logout}:{token:()=>Promise<string|null>;l
   // The outbox entry is committed with the sale. Never send from the browser.
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
- {state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
+ {state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
  {printNotice&&<button className="xc-print-notice" role="status" onClick={()=>printStatus('')}>{printNotice} ×</button>}
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
  </RegisterContext.Provider>;
