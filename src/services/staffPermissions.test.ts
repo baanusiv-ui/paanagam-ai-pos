@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {permitsCommand} from './expressCandidate';
+import {permitsCommand,validateShiftAmounts} from './expressCandidate';
 import {staffAuthorization} from '../../supabase-runtime/staff.mjs';
 
 it('keeps commercial, receiving, refund and owner permissions separate',()=>{
@@ -34,4 +34,15 @@ it('denies staff changes, cross-outlet access, stale sessions, owner substitutio
  expect((await auth(req,undefined)).ok).toBe(true);
  role='BRANCH_MANAGER';claims.aal='aal1';
  expect((await auth(req,undefined)).ok).toBe(false);
+});
+
+it('accepts exact zero and protects the signed first-shift baseline',()=>{
+ expect(()=>validateShiftAmounts(true,0,0)).not.toThrow();
+ for(const [cash,petty] of [[1,0],[0,1],[-1,0],[0,NaN]])expect(()=>validateShiftAmounts(true,cash,petty)).toThrow();
+ expect(()=>validateShiftAmounts(false,100,200)).not.toThrow();
+ expect(()=>validateShiftAmounts(false,0,0.5)).toThrow();
+ for(const op of ['open','hold','retrieve','discard','checkout','reconcile','close']){
+  expect(permitsCommand('CASHIER',op)).toBe(true);
+  expect(permitsCommand('INVENTORY_MANAGER',op)).toBe(false);
+ }
 });

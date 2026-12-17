@@ -10,6 +10,8 @@ import type { Copy } from './text';
 const paise = (rupees: string) => Math.max(0, Math.round((Number(rupees) || 0) * 100));
 
 export const OpenShiftPanel: React.FC<{ t: Copy; pettyFloatPaise: number; onOpen: (cash: number, petty: number) => void }> = ({ t, pettyFloatPaise, onOpen }) => {
+  const {commercialOpeningAt,firstShiftZero,openingBusy,isOnline}=useBusinessOS();
+  const disabled=Boolean(commercialOpeningAt||openingBusy||!isOnline);
   const [cash, setCash] = useState('');
   const [petty, setPetty] = useState(String(Math.round(pettyFloatPaise / 100)));
   const [error, setError] = useState('');
@@ -18,15 +20,18 @@ export const OpenShiftPanel: React.FC<{ t: Copy; pettyFloatPaise: number; onOpen
       className="xc-openshift"
       onSubmit={(e) => {
         e.preventDefault();
+        if(disabled)return;
         if (![cash,petty].every(value=>/^\d{1,7}(\.\d{1,2})?$/.test(value.trim()))) return setError(t.openError);
         onOpen(paise(cash), paise(petty));
       }}
     >
       <h2>{t.openShift}</h2>
+      {commercialOpeningAt&&<p role="status">Commercial shifts start {new Date(commercialOpeningAt).toLocaleString('en-IN',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Kolkata'})} IST.</p>}
+      {firstShiftZero&&<p>First shift requires ₹0 opening cash and ₹0 petty cash. Contact the owner if the amounts differ.</p>}
       <label>{t.openingCash}<input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} /></label>
       <label>{t.pettyFloat}<input inputMode="decimal" value={petty} onChange={(e) => setPetty(e.target.value)} /></label>
       {error && <p className="xc-error" role="alert">{error}</p>}
-      <button type="submit" className="xc-btn xc-primary">{t.start}</button>
+      <button type="submit" disabled={disabled} className="xc-btn xc-primary">{openingBusy?"Checking shift…":t.start}</button>
     </form>
   );
 };

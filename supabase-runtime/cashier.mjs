@@ -1,8 +1,14 @@
 import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
-import {assertCommercialOpening} from '../src/services/zeroOpening.ts';
+import {assertCommercialOpening,commercialOpeningAt} from '../src/services/zeroOpening.ts';
 // Never return raw SQL errors, user identifiers or request contents.
 function registerFailure(error){
+ if(error?.message==='First shift must open at zero')return 'FIRST_SHIFT_ZERO';
+ if(error?.message==='Invalid opening')return 'INVALID_OPENING';
+ if(error?.message==='Shift already open'||error?.code==='23505')return 'SHIFT_EXISTS';
+ if(error?.message==='Shift request expired'||error?.message==='Invalid opening request')return 'SHIFT_STALE';
+ if(error?.message==='Shift requires review')return 'REGISTER_SHIFT';
+ if(error?.message==='Operation not permitted')return 'REGISTER_ACCESS';
  if(error?.message==='Verified outlet membership required'||error?.message==='Invalid verified checkout scope.')return 'REGISTER_ACCESS';
  if(error?.message==='Inactive outlet membership')return 'REGISTER_MEMBERSHIP';
  if(error?.message==='Foreign shift')return 'REGISTER_SHIFT';
@@ -27,21 +33,34 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    if(!a.ok)return res.status(a.status).json({ok:false});
    access=a;
    if(req.body?.op==='purchase')return res.json({ok:true,result:await purchase(runtime.query,a,req.body.input)});
-   assertCommercialOpening(req.body?.op,clock());
+   const now=clock();
+   assertCommercialOpening(req.body?.op,now);
    for(let retry=0;;retry++){
-    try{return res.json({ok:true,result:await cashierCommand(runtime.pool,a,req.body)});}
+    try{
+     const result=await cashierCommand(runtime.pool,a,req.body);
+     if(req.body?.op==='state'&&now<Date.parse(commercialOpeningAt)){
+      return res.json({ok:true,result:{...result,commercialOpeningAt,openingDelayMs:Date.parse(commercialOpeningAt)-now}});
+     }
+     return res.json({ok:true,result});
+    }
     catch(e){
-     if(retry<2&&['40001','40P01'].includes(e.code))continue;
+     // A competing insert can hit the outlet's unique open-shift index.
+     // Re-read after rollback so a matching retry receives its original acknowledgement.
+     if(retry<2&&(['40001','40P01'].includes(e.code)||(req.body?.op==='open'&&e.code==='23505')))continue;
      throw e;
     }
    }
   }catch(error){
-   if(!access||req.body?.op!=='state')return res.status(409).json({ok:false});
+   if(!access)return res.status(409).json({ok:false});
+   if(error?.message==='Commercial opening not reached'){
+    return res.status(409).json({ok:false,code:'OPENING_SCHEDULED',commercialOpeningAt});
+   }
+   if(!['state','open'].includes(req.body?.op))return res.status(409).json({ok:false});
    const code=registerFailure(error);
    const status=code==='REGISTER_ACCESS'?403:409;
-   console.warn('Register state rejected',code,status);
+   console.warn('Register request rejected',req.body.op,code,status);
    return res.status(status).json({ok:false,code,
-    canCheckOpening:status!==403&&access.role==='OWNER'&&access.aal==='aal2'});
+    canCheckOpening:req.body.op==='state'&&status!==403&&access.role==='OWNER'&&access.aal==='aal2'});
   }
  });
 }

@@ -67,7 +67,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  session={...access,role:'CASHIER',aal:'aal1',userId:'cashier'};
  const loaded=await stateRequest();
  assert.equal(loaded.status,200);
- assert.equal((await loaded.json()).result.sessionUser.role,'CASHIER');
+ const beforeOpening=(await loaded.json()).result;
+ assert.equal(beforeOpening.sessionUser.role,'CASHIER');
+ assert.equal(beforeOpening.commercialOpeningAt,commercialOpeningAt);
+ assert.equal(beforeOpening.openingDelayMs,1);
  session={...session,userId:'missing'};
  const missing=await stateRequest();
  assert.equal(missing.status,409);
@@ -80,9 +83,39 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  for(const op of ['open','hold','checkout']){
   const blocked=await fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op,input:{cash:0,petty:0}})});
   assert.equal(blocked.status,409);
+  assert.deepEqual(await blocked.json(),{ok:false,code:'OPENING_SCHEDULED',commercialOpeningAt});
  }
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path='shifts'")).rows[0].n,'0');
  gateTime=Date.parse(commercialOpeningAt);
+ // Disposable PostgreSQL only. Race two AAL1 attempts at the exact launch boundary.
+ const cashier={...access,role:'CASHIER',aal:'aal1',userId:'cashier'};
+ const openShift=(requestId,cash=0,petty=0)=>fetch(cashierUrl,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({op:'open',input:{cash,petty,requestId}})});
+ session={...cashier,outletId:'foreign'};
+ assert.equal((await openShift(randomUUID())).status,403);
+ session={...cashier,role:'INVENTORY_MANAGER',userId:'inventory_manager'};
+ assert.equal((await openShift(randomUUID())).status,403);
+ session=cashier;
+ const invalid=await openShift(randomUUID(),-1);
+ assert.equal((await invalid.json()).code,'INVALID_OPENING');
+ const requestId=randomUUID();
+ const attempts=await Promise.all([openShift(requestId),openShift(requestId)]);
+ for(const response of attempts){
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).result.id,requestId);
+ }
+ assert.equal((await openShift(randomUUID())).status,409);
+ assert.equal((await openShift(requestId,100)).status,409);
+ const rows=(await q("select body from pos.checkout_candidate_documents where collection_path='shifts'")).rows;
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].body.openingCashPaise,0);
+ assert.equal(rows[0].body.openingPettyCashPaise,0);
+ assert.equal(rows[0].body.cashierUid,cashier.userId);
+ await cashierCommand(posPool,cashier,{op:'close',shiftId:requestId,input:{
+  billCount:0,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}
+ }});
+ assert.equal((await (await openShift(requestId)).json()).code,'SHIFT_STALE');
+ assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path='shifts' and body->>'status'='OPEN'")).rows[0].n,'0');
+ session=access;
  browser=await chromium.launch({channel:'chrome'});
  const page=await browser.newPage({viewport:{width:1280,height:760}});
  page.setDefaultTimeout(15000);

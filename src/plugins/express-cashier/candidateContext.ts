@@ -6,6 +6,7 @@ import type {CartLineInput} from '../../engines/posEngine';
 import type {Product,Sale,Shift,HeldBill,Language,PaymentSplit,ReceiptPrinterConfig,DenominationCount,OrderType} from '../../types/domain';
 export type RegisterState={
  sessionUser:{uid:string;branchId:string;role:'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER';name:string};
+ commercialOpeningAt?:string;openingDelayMs?:number;firstShiftZero?:boolean;openingBusy?:boolean;
  menuDisplay?:MenuDisplay;
  products:Product[];sales:Sale[];heldBills:HeldBill[];activeShift?:Shift;
  branches:{id:string;pettyCashFloatPaise:number}[];revision:string;
