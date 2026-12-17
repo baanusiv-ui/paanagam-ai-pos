@@ -85,9 +85,10 @@ function CandidateAuth({client}:{client:Client}){
  <form onSubmit={savePassword}><label>New password (at least 12 characters)<input type="password" minLength={12} maxLength={72} autoComplete="new-password" required value={newPassword} onChange={e=>change(e.target.value)}/></label>
  <button disabled={busy}>Save password</button></form><p role="status">{message}</p></main>;
  if(access?.ok&&access.role==='OWNER'&&access.aal==='aal2')return <OwnerHome token={token} logout={signout} expressEnabled={access.expressEnabled===true}/>;
+ if(access?.ok&&access.expressEnabled&&access.role==='BRANCH_MANAGER'&&access.aal==='aal2')return <OwnerHome manager token={token} logout={signout} expressEnabled/>;
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
- <h1>Paanagam POS</h1><p className="notice">Isolated Supabase candidate. No live billing or business data changes.</p>
+ <h1>Paanagam POS</h1><p className="notice">Valayapatty · Controlled trials. Confirmed entries change real outlet records. Use only verified amounts.</p>
  {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
  <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
 

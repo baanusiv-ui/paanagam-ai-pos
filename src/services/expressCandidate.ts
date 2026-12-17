@@ -3,7 +3,7 @@ import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from '
 import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createOpeningStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
@@ -23,7 +23,7 @@ const registerOps=['state','menuDisplay','open','close','checkout','hold','retri
 export function permitsCommand(role:string,op:string){
  if(role==='OWNER')return true;
  if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
- if(role==='BRANCH_MANAGER')return [...registerOps,'stock','receive','recordRefund'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
 export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any){
@@ -148,6 +148,12 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   }
   if(!user||user.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branchId||branch?.active!==true)throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
+  if(op==='movements'){
+   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
+   return (await all(nested('movements'))).filter(m=>m.branchId===branchId)
+    .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,50)
+    .map(m=>({date:m.createdAt,ingredient:m.ingredientId,kind:m.movementType,quantity:m.qtyDeltaBase}));
+  }
   const printerRef=nested('settings').doc('printer_pbx1');
   if(op==='savePrinter'){
    if(!activeOwner)throw Error('Active owner required');
@@ -169,9 +175,45 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   const shifts=await all(db.collection('shifts'));
-  if(op==='open'&&shifts.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
-  const active:Shift|undefined=shifts.find(s=>s.status==='OPEN');
-  if(active&&(active.cashierUid!==actor.uid||active.branchId!==branchId))throw Error('Foreign shift');
+  const live=shifts.filter(s=>s.status==='OPEN'||s.status==='REOPENED');
+  const active:Shift|undefined=live.find(s=>s.status==='OPEN');
+  const review=op==='reviewClose';
+  if(op==='workspace'||review){
+   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
+   const sales:Sale[]=await all(nested('sales'));
+   const unresolved=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt);
+   const counts=await all(nested('blindShiftCounts'));
+   const current=sales.filter(s=>s.shiftId===active?.id);
+   const issue=live.length>1?'Multiple active records. Reconcile the outlet ledger before proceeding.'
+    :live.some(s=>s.branchId!==branchId||s.status!=='OPEN'||s.deviceId!=='express')?'Register scope or reopened shift requires manual review.'
+    :active&&counts.some(c=>c.id===active.id)?'A blind count already exists. Do not submit a second count.'
+    :active&&unresolved.length?'Resolve held orders on the original register first.'
+    :current.some(s=>s.offlinePendingSync||s.branchId!==branchId||s.cashierUid!==active?.cashierUid)?'Resolve unmatched bills before closing.':'';
+   const version=createHash('sha256').update(JSON.stringify([actor.uid,live,current,unresolved,counts.map(c=>c.id)])).digest('hex');
+   if(review){
+    if(!active||issue||!money(active.openingCashPaise)||!money(active.openingPettyCashPaise)||active.cashierUid===actor.uid||active.id!==input?.id||version!==input.version||
+       input.confirmed!==true||typeof input.remarks!=='string'||input.remarks.trim().length<5||input.remarks.length>500)
+      throw Error('Shift requires review');
+    const original=(await tx.get(db.collection('users').doc(active.cashierUid))).data();
+    if(original?.role!=='CASHIER'||original.branchId!==branchId||original.uid!==active.cashierUid)throw Error('Shift requires review');
+   }else{
+    const total=sales.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
+     revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
+     cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
+    }),{revenue:0,cost:0});
+    const raw=(await tx.get(printerRef)).data();
+    let printer;
+    try{printer=printerSettings(raw);}catch{/* Keep management available. */}
+    const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
+    return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
+     overview:{...total,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
+      active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
+      history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
+       .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};
+   }
+  }
+  if(live.length>1||live.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
+  if(active&&((!review&&active.cashierUid!==actor.uid)||active.branchId!==branchId))throw Error('Foreign shift');
   const now=new Date().toISOString();
   const policy=op==='open'||op==='state'?await gst(istDateKey(now)):undefined;
   if(op==='open'||op==='state'){
@@ -205,7 +247,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return {sessionUser:actor,printer,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
-  if(!active||active.id!==command.shiftId)throw Error('Shift changed');
+  if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');
   if(op==='hold'){
    if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Invalid cart');
    const id=randomUUID();
@@ -218,7 +260,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    tx.set(nested('heldBills').doc(bill.id),{...bill,resolvedAt:now,resolution:op});
    return {id:bill.id};
   }
-  if(op==='close'){
+  if(op==='close'||review){
    if(held.length||!money(input.countedPettyCashPaise)||!['500','200','100','50','20','10','coinsPaise'].every(k=>money(input.denominations[k])))throw Error('Invalid count');
    const sales:Sale[]=(await all(nested('sales'))).filter(s=>s.shiftId===active.id);
    if(sales.length!==input.billCount||sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)!==input.refundCount)throw Error('Sales changed');
@@ -226,8 +268,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const partial=sales.reduce((n,s)=>n+(s.paymentStatus==='REFUNDED'?0:s.sharedRefundSummary?.tenders.CASH??0),0);
    closedShift.expectedSalesCashPaise!-=partial;
    closedShift.cashVariancePaise!+=partial;
-   tx.create(nested('blindShiftCounts').doc(active.id),{actorUid:actor.uid,submittedAt:now,denominations:input.denominations});
-   tx.set(db.collection('shifts').doc(active.id),{...closedShift,closingRemarks:String(input.remarks??'').slice(0,500)});
+   tx.create(nested('blindShiftCounts').doc(active.id),{actorUid:actor.uid,submittedAt:now,denominations:input.denominations,countedPettyCashPaise:input.countedPettyCashPaise,...(review?{review:true,reason:input.remarks,role:actor.role,version:input.version}:{})});
+   tx.set(db.collection('shifts').doc(active.id),{...closedShift,...(review?{reviewedByUid:actor.uid,reviewedAt:now}:{}),closingRemarks:String(input.remarks??'').slice(0,500)});
    return {id:active.id};
   }
   throw Error('Unknown cashier operation');

@@ -6,9 +6,11 @@ import type {CartLineInput} from '../../engines/posEngine';
 import type {Product,Sale,Shift,HeldBill,Language,PaymentSplit,ReceiptPrinterConfig,DenominationCount,OrderType} from '../../types/domain';
 import type {PrinterSettings} from '../../services/outletPrinter';
 export type RegisterState={
+ overview?:import('./Operations').Overview;
  printer?:PrinterSettings;
  sessionUser:{uid:string;branchId:string;role:'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER';name:string};
  commercialOpeningAt?:string;openingDelayMs?:number;firstShiftZero?:boolean;openingBusy?:boolean;
+ checking?:boolean;readFailed?:boolean;recheck?:()=>void;
  menuDisplay?:MenuDisplay;
  products:Product[];sales:Sale[];heldBills:HeldBill[];activeShift?:Shift;
  branches:{id:string;pettyCashFloatPaise:number}[];revision:string;

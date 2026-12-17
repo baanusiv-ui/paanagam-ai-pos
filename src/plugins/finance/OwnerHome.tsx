@@ -1,32 +1,16 @@
 import React, { useState } from 'react';
 import { OpeningRegister } from '../express-cashier/OpeningRegister';
-import { OutletStaff } from '../express-cashier/OutletStaff';
 import { OwnerFinance } from './OwnerFinance';
 
 // Owner setup is independent of commercial shift opening.
-export function OwnerHome({ token, logout, expressEnabled }: { token: () => Promise<string | null>; logout: () => void; expressEnabled: boolean }) {
-  const [view, setView] = useState<'finance' | 'register' | 'staff'>(expressEnabled ? 'register' : 'finance');
-  async function staffCommand(op: string, input?: unknown) {
-    if (op !== 'staff') throw Error('Unsupported staff command');
-    const t = await token();
-    if (!t) throw Error('Session required');
-    const response = await fetch('/api/candidate/cashier', {
-      method: 'POST', cache: 'no-store', credentials: 'omit',
-      headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ op, input })
-    });
-    if (!response.ok) throw Error('Staff request rejected');
-    const body = await response.json();
-    if (!body.ok || !Object.hasOwn(body, 'result')) throw Error('No acknowledgement');
-    return body.result;
-  }
-  if (view === 'register' && expressEnabled) return <OpeningRegister token={token} logout={logout} openExpenses={()=>setView('finance')} />;
-  return <>
-    <nav aria-label="Owner navigation" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: 12 }}>
-      {view !== 'finance' && <button type="button" onClick={() => setView('finance')}>Investments &amp; Expenses</button>}
-      {expressEnabled && <><button type="button" onClick={() => setView('staff')} aria-pressed={view === 'staff'}>Staff Management</button></>}
-    </nav>
-    {view === 'staff' && expressEnabled ? <main className="auth"><h1>Staff Management</h1><OutletStaff command={staffCommand}/><button type="button" onClick={logout}>Sign out</button></main> :
-      <OwnerFinance token={token} logout={logout} openRegister={expressEnabled ? () => setView('register') : undefined} />}
+export function OwnerHome({ token, logout, expressEnabled, manager=false }: { manager?:boolean; token: () => Promise<string | null>; logout: () => void; expressEnabled: boolean }) {
+  const [view, setView] = useState<'finance' | 'register' | 'dashboard'>(expressEnabled ? 'dashboard' : 'finance');
+  const home=()=>setView('dashboard');
+  if(view==='finance'&&!manager)return <>
+    {expressEnabled&&<button onClick={home}>Back to dashboard</button>}
+    <OwnerFinance token={token} logout={logout} openRegister={expressEnabled?home:undefined}/>
   </>;
+  return <OpeningRegister key={view} token={token} logout={logout} workspace={view==='dashboard'}
+    register={()=>setView('register')} back={view==='register'?home:undefined}
+    openExpenses={manager?undefined:()=>setView('finance')}/>;
 }
