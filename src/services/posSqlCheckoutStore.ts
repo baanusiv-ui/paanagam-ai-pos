@@ -8,9 +8,9 @@ type Doc={kind:'doc';collectionPath:string;id:string;collection:(name:string)=>C
 type Collection={kind:'collection';path:string;max:number;doc:(id:string)=>Doc;limit:(n:number)=>Collection};
 type DocSnap={id:string;exists:boolean;data:()=>any};
 type QuerySnap={docs:DocSnap[];size:number;empty:boolean};
-type Tx={openingScope():Promise<unknown>;hasOpeningActivity():Promise<boolean>;get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
+type Tx={importMasters:(uid:string,deadline:number,payload:string,proof:string)=>void;openingScope():Promise<unknown>;hasOpeningActivity():Promise<boolean>;get(ref:Doc):Promise<DocSnap>;get(ref:Collection):Promise<QuerySnap>;getAll(...refs:Doc[]):Promise<DocSnap[]>;set(ref:Doc,data:object):void;create(ref:Doc,data:object):void};
 const roots=new Set(['users','branches','posInventory','ingredients','bomRecipes','products','shifts','productionBatches','posProcurement']);
-const nested=new Set(['checkoutCommands','purchaseReceipts','receiptOutbox','heldBills','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
+const nested=new Set(['checkoutCommands','purchaseReceipts','imports','receiptOutbox','heldBills','sales','blindShiftCounts','lots','finishedGoods','journals','movements','adjustmentReviews','settings','productionCommands','packingCommands','packingRecords','refundCommands','refundRecords','firstShiftLifecycle','nextShiftLifecycle']);
 const safe=(v:unknown,max=128):v is string=>typeof v==='string'&&v.length<=max&&/^[A-Za-z0-9_-]+$/.test(v);
 function assertLocal(){if(process.env.NODE_ENV!=='test'||process.env.POS_SQL_CHECKOUT_REHEARSAL!=='1')throw Error('SQL checkout is restricted to isolated synthetic tests.');}
 function encode(data:object){
@@ -79,7 +79,10 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
     const result=await c.query("select document_id from pos.checkout_candidate_documents where organization_id=$1 and outlet_id=$2 and collection_path not in ('users','branches','ingredients','bomRecipes','products','posProcurement','posInventory/'||$2||'/settings') limit 1",scopeArgs);
     return result.rows.length!==0;
    };
-   const tx:Tx={openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
+   const tx:Tx={importMasters(uid,deadline,payload,proof){
+    if(!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
+    pending.push({sql:"select pos.inventory_import_v1($1,$2,$3,decode($4,'hex'))",args:[uid,deadline,payload,proof]});
+   },openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
    const value=await fn(tx);for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}

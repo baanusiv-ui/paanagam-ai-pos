@@ -1,3 +1,4 @@
+import {InventoryImport} from './InventoryImport';
 import {Purchasing} from './Purchasing';
 import React,{useEffect,useState} from 'react';
 import type {PurchaseOrder} from '../../types/domain';
@@ -42,6 +43,7 @@ export function Receiving({close}:{close:()=>void}){
  <div className="xc-actions"><button disabled={busy} onClick={close}>{ta?'மூடு':'Close'}</button></div>
  <h2>{title}</h2>
  {error&&<p role="alert">{error}</p>}
+ {os.inventoryImport&&<InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(load)}/>}
  {data&&<>
  <p>{ta?'செயலில் உள்ள தொகுதிகள்':'Active lot balances, before expiry and sale eligibility checks'}</p>
  {data.stock.map(s=><p key={s.id}>{s.name} · {s.quantity} {s.unit}</p>)}

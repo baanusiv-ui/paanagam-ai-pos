@@ -37,7 +37,7 @@ export function readWorkbookParts(bytes:Uint8Array):Map<string,string>{
  if(bytes.length<22||bytes.length>1024*1024||bytes[0]!==80||bytes[1]!==75)throw Error('Use an XLSX file under 1 MB.');
  const out=new Map<string,string>(),seen=new Set<string>();
  let expanded=0,entries=0,finished=0;
- const needed=new Set(['[Content_Types].xml','_rels/.rels','xl/workbook.xml','xl/_rels/workbook.xml.rels',SHEET,'xl/sharedStrings.xml']);
+ const needed=new Set(['[Content_Types].xml','_rels/.rels','xl/workbook.xml','xl/_rels/workbook.xml.rels',SHEET,'xl/worksheets/sheet2.xml','xl/worksheets/sheet3.xml','xl/sharedStrings.xml']);
  const unzip=new Unzip(file=>{
   const name=file.name;
   if(++entries>64||seen.has(name)||name.startsWith('/')||name.includes('\\')||name.split('/').includes('..')||/vbaProject|externalLinks|embeddings|macrosheets|\.bin$/i.test(name))throw Error('Unsupported or unsafe XLSX archive.');

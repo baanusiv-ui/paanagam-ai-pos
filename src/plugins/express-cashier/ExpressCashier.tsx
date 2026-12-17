@@ -291,7 +291,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void}> = ({openExpenses
         {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':'Stock'}</button>}
         {os.savePrinter&&os.printer&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showPrinter(true);}}>Printer Settings</button>}
 <button type="button" onClick={()=>showTools(false)}>Close</button></div></Dialog>}
-      {catalogue&&os.manageCatalogue&&<OpeningCatalogue command={os.manageCatalogue} close={()=>manage(false)} openExpenses={user.role==='OWNER'?openExpenses:undefined}/>}
+      {catalogue&&os.manageCatalogue&&<OpeningCatalogue openInventory={os.inventoryImport?()=>{manage(false);showStock(true)}:undefined} command={os.manageCatalogue} close={()=>manage(false)} openExpenses={user.role==='OWNER'?openExpenses:undefined}/>}
       {menuSettings&&os.menuDisplay&&os.saveMenuDisplay&&<MenuDisplaySettings products={products} display={os.menuDisplay} language={language} save={os.saveMenuDisplay} close={()=>showMenuSettings(false)}/>}
       {stockOpen&&<Receiving close={()=>showStock(false)}/>}
       {printerOpen&&os.printer&&os.savePrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>showPrinter(false)}/>}

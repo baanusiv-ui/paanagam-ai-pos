@@ -1,0 +1,69 @@
+import { it, expect } from 'vitest';
+import { planImport } from '../services/inventoryImport';
+import { consumeIngredientFIFO } from '../engines/fifoEngine';
+import { parseInventory, template } from '../engines/inventoryWorkbook';
+import { readWorkbookParts } from '../engines/recipeXlsx';
+import { permitsCommand } from '../services/expressCandidate';
+const now = '2026-12-17T10:00:00Z';
+const ingredient = ['ing_coffee_powder', 'Coffee Powder', 'g', 'NEW', '', ''];
+const line = [
+  'INV-1',
+  '2026-12-17',
+  'Test',
+  '',
+  'ing_coffee_powder',
+  'Coffee Powder',
+  '5',
+  'kg',
+  '800',
+  '4000',
+  'CREDIT',
+  '',
+];
+const plan = (purchases = [line], ingredients = [ingredient], prior: any[] = []) =>
+  planImport({ ingredients, purchases }, [], [], prior, 'b', 'u', now);
+it('creates an uncosted master with no stock and ignores SOP notes', () => {
+  const p = plan([], [[...ingredient.slice(0, 5), 'SOP ₹100']]);
+  expect(p.receipts).toEqual([]);
+  expect(p.added[0].costStatus).toBe('UNCOSTED');
+});
+it('reconciles credit, conserved FIFO value, zero GST and duplicate invoice', () => {
+  const [r] = plan().receipts;
+  expect(r.taxPaise).toBe(0);
+  expect(r.journal.totalDebitPaise).toBe(400000);
+  expect(r.journal.totalCreditPaise).toBe(400000);
+  expect(r.journal.lines[1].accountCode).toBe('2200');
+  expect(r.batches[0].remainingQty).toBe(5000);
+  const used = consumeIngredientFIFO(r.batches, 'b', ingredient[0], 100, 'test', false, now);
+  expect(used.totalCostPaise).toBe(8000);
+  expect(used.updatedBatches[0].remainingInvoiceValuePaise).toBe(392000);
+  expect(() => plan([line], [ingredient], [r])).toThrow(/already received/);
+});
+it('keeps BOM identities and requires real expiry and payment data', () => {
+  const master = [{ id: 'milk', name: 'Milk', storageUnit: 'ml', perishable: true }];
+  const milk = ['REF', '2026-12-17', 'Supplier', '', 'milk', 'MILK', '2', 'L', '65', '130', 'BANK', ''];
+  const run = () => planImport({ ingredients: [], purchases: [milk] }, master, [], [], 'b', 'u', now);
+  expect(run).toThrow(/expiry/);
+  milk[11] = '2026-12-20';
+  expect(run().receipts[0].batches[0]).toMatchObject({ ingredientId: 'milk', remainingQty: 2000 });
+  expect(master[0].id).toBe('milk');
+  milk[10] = '';
+  expect(run).toThrow(/payment/);
+});
+it('rejects unsafe files, mismatches, duplicates and unauthorized roles', () => {
+  expect(() => parseInventory(new Uint8Array(5))).toThrow();
+  expect(readWorkbookParts(template()).get('xl/workbook.xml')).toContain('Purchases');
+  expect(() => plan([line, line])).toThrow(/duplicate/);
+  expect(() => plan([], [ingredient, ['', 'coffee-powder', 'g', 'NEW', '', '']])).toThrow(/duplicate/);
+  for (const [i, v] of [
+    [7, 'packet'],
+    [9, '1'],
+    [6, '-1'],
+  ] as const) {
+    const bad = [...line];
+    bad[i] = v;
+    expect(() => plan([bad])).toThrow();
+  }
+  for (const role of ['CASHIER', 'INVENTORY_MANAGER', 'BRANCH_MANAGER'])
+    expect(permitsCommand(role, 'inventoryImport')).toBe(false);
+});
