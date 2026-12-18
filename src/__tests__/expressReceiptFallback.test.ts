@@ -1,0 +1,80 @@
+import {describe,expect,it} from 'vitest';
+import {dispatchNextReceipt} from '../services/expressReceipts';
+import {POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_HEADER,POS_TAMIL_RECEIPT_BODY} from '../services/posTamilReceiptTemplate';
+
+const phone='1538899789298059',waba='1153607770460877',branch='branch_valayapatty',root='posInventory/'+branch+'/',id='test-receipt-1';
+const approved={id:POS_TAMIL_RECEIPT_TEMPLATE_ID,name:POS_TAMIL_RECEIPT_TEMPLATE,language:'ta',category:'UTILITY',status:'APPROVED',components:[{type:'HEADER',format:'TEXT',text:POS_TAMIL_RECEIPT_HEADER},{type:'BODY',text:POS_TAMIL_RECEIPT_BODY}]};
+const sender={id:phone,display_phone_number:'+91 94887 13616'};
+const createdAt='2026-12-17T12:00:00Z';
+const sale={id,txId:id,branchId:branch,createdAt,cashierUid:'cashier',receiptConsent:{purpose:'POS_RECEIPT',capturedAt:createdAt,capturedByUid:'cashier'},customerPhone:'+919876543210',billNumber:'DEMO-001',totalPaise:3500,paymentMethod:'CASH',paymentStatus:'PAID'};
+const env:NodeJS.ProcessEnv={POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'test-direct',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:phone,POS_META_WABA_ID:waba,POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'1',POS_COMPOSIO_API_KEY:'test-fallback',POS_COMPOSIO_CONNECTED_ACCOUNT_ID:'ca_test',POS_COMPOSIO_USER_ID:'test-pos'};
+type Scenario='accepted'|'held'|'timeout'|'auth'|'policy'|'wrong-sender'|'unapproved'|'preflight-down';
+function fixture(scenario:Scenario,overrides:NodeJS.ProcessEnv={}){
+ const requests:string[]=[],records:any[]=[];
+ const pool={connect:async()=>({query:async(sql:string,args?:unknown[])=>{
+  if(sql.startsWith('select q.document_id'))return {rows:[{document_id:id}]};
+  if(sql.startsWith('select collection_path,body'))return {rows:[{collection_path:root+'sales',body:sale},{collection_path:root+'checkoutCommands',body:{saleId:id,actorUid:'cashier'}}]};
+  if(sql.startsWith('insert into')){records.push(args?.[3]);return {rows:[]};}
+  throw Error('Unexpected query');
+ },release(){}})};
+ const request:typeof fetch=async(input,init)=>{
+  const proxy=String(input).startsWith('https://backend.composio.dev/');
+  const wrapped=proxy?JSON.parse(String(init?.body)):null;
+  const endpoint=proxy?wrapped.endpoint:String(input);
+  const method=proxy?wrapped.method:init?.method;
+  requests.push((proxy?'COMPOSIO':'META')+':'+method+':'+endpoint.split('?')[0].split('/').pop());
+  let status=200,data:any;
+  if(endpoint.includes('/message_templates')){
+   if(!proxy&&scenario==='preflight-down')throw Error('GET unavailable');
+   data={data:[!proxy&&scenario==='unapproved'?{...approved,status:'PAUSED'}:approved]};
+  }else if(endpoint.includes('/phone_numbers')){
+   data={data:[!proxy&&scenario==='wrong-sender'?{...sender,id:'other'}:sender]};
+  }else{
+   if(!proxy&&scenario==='timeout')throw Error('POST uncertain');
+   if(!proxy&&(scenario==='auth'||scenario==='policy')){status=400;data={error:{code:scenario==='auth'?190:131049}};}
+   else data={messages:[{id:'wamid.test',message_status:scenario==='held'?'held_for_quality_assessment':'accepted'}]};
+  }
+  return new Response(JSON.stringify(proxy?{status,data}:data),{status:proxy?200:status});
+ };
+ return {requests,records,run:()=>dispatchNextReceipt(pool,{...env,...overrides},request)};
+}
+describe('Supabase receipt direct-first routing',()=>{
+ it.each(['accepted','held'] as const)('never falls back after %s',async scenario=>{
+  const f=fixture(scenario);
+  expect(await f.run()).toBe('ACCEPTED');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages']);
+  expect(f.records[1]).toMatchObject({state:'ACCEPTED',providerId:'wamid.test',transport:'META_CLOUD_API'});
+ });
+ it('never resends after an uncertain POST',async()=>{
+  const f=fixture('timeout');
+  expect(await f.run()).toBe('REVIEW');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages']);
+ });
+ it('allows fallback after explicit invalid-token rejection',async()=>{
+  const f=fixture('auth');
+  expect(await f.run()).toBe('ACCEPTED');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages','COMPOSIO:POST:messages']);
+  expect(f.records[1]).toMatchObject({transport:'COMPOSIO',state:'ACCEPTED'});
+ });
+ it('allows fallback before a POST when direct preflight is unavailable',async()=>{
+  const f=fixture('preflight-down');
+  expect(await f.run()).toBe('ACCEPTED');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['COMPOSIO:POST:messages']);
+ });
+ it('does not bypass policy rejection',async()=>{
+  const f=fixture('policy');
+  expect(await f.run()).toBe('REJECTED');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages']);
+ });
+ it.each([['unapproved','UNAPPROVED'],['wrong-sender','WRONG_SENDER']] as const)('fails closed on %s',async(scenario,expected)=>{
+  const f=fixture(scenario);
+  expect(await f.run()).toBe(expected);
+  expect(f.requests.some(x=>x.startsWith('COMPOSIO')||x.includes(':POST:'))).toBe(false);
+  expect(f.records).toEqual([]);
+ });
+ it('leaves fallback disabled unless explicitly enabled',async()=>{
+  const f=fixture('auth',{POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:undefined});
+  expect(await f.run()).toBe('REJECTED');
+  expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages']);
+ });
+});
