@@ -20,6 +20,14 @@ describe('POS item economics projection (candidate only)',()=>{
   expect(()=>projectGrossItemEconomics([],'2026-02-30')).toThrow();
   expect(projectGrossItemEconomics([sale('a',true,1)],'2026-12-19')).toEqual([]);
  });
+ it('supports implicit ingredient lines from SOP sync but not semi-finished or packaging lines',()=>{
+  const master={id:'milk',active:true,costStatus:'VERIFIED_GRN'};
+  const recipe={id:'r',productId:'tea',targetType:'FINISHED_PRODUCT',approved:true,yieldPortions:1,ingredients:[{ingredientId:'milk',roleInRecipe:'PRIMARY'}]};
+  expect(projectBomReadiness([recipe],[master])[0].unverifiedIngredientCount).toBe(0);
+  for(const line of [{ingredientId:'milk',lineType:'SEMI_FINISHED'},{ingredientId:'milk',lineType:'PACKAGING'},{ingredientId:'milk',semiFinishedRecipeId:'base'}]){
+   expect(projectBomReadiness([{...recipe,ingredients:[line]}],[master])[0].unverifiedIngredientCount).toBe(1);
+  }
+ });
  it('exposes only approved BOM readiness and never infers monetary costs from the ingredient master',()=>{
   const recipe={id:'r',productId:'tea',targetType:'FINISHED_PRODUCT',approved:true,yieldPortions:1,ingredients:[{ingredientId:'milk',lineType:'INGREDIENT'},{ingredientId:'water',lineType:'INGREDIENT'}]};
   const r=projectBomReadiness([recipe,{...recipe,id:'draft',approved:false}],[{id:'milk',active:true,costStatus:'VERIFIED_GRN'},{id:'water',active:true,costStatus:'UNCOSTED'}]);
