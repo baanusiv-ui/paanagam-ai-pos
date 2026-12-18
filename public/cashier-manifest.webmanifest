@@ -5,7 +5,7 @@
   "description": "Paanagam cashier register: billing, shifts and receipts.",
   "start_url": "/supabase-candidate.html",
   "scope": "/supabase-candidate.html",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#faf7f2",
   "theme_color": "#8c3b20",
