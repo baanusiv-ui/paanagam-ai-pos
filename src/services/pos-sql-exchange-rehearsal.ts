@@ -10,6 +10,7 @@ import {compareRawStockMovements} from './intelligenceExportStockMovement';
 import {compareFinishedStock} from './intelligenceExportFinishedCoverage';
 import {assessAllocationOrder} from './intelligenceExportAllocationOrder';
 import {publishNextPosCandidateSnapshot} from './pos-pbos-exchange';
+import {projectGrossItemEconomics,projectBomReadiness} from './pos-economics-projection';
 import {projectCandidateHours} from './pos-candidate-hours';
 import {istDateKey} from '../utils/navigation';
 type Row=Record<string,unknown>;
@@ -46,7 +47,11 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
   const allocation=assessAllocationOrder({rawLots,finishedLots,rawMovements:parts.raw,finishedMovements:parts.finished});
   if(parts.unclassifiedCount||raw.hasDiscrepancies||raw.chronologyRequiresEvidence||finished.hasDiscrepancies||allocation.hasPotentialMismatches||allocation.raw.ambiguousGroupCount||allocation.finished.ambiguousGroupCount)throw Error('SQL export source reconciliation is incomplete');
   const snapshot={status:'candidate_snapshot_reconciled',authoritative:false,productionExportAllowed:false,outletId:'valayapatty-namakkal',day,currency:'INR',monetaryUnit:'integer_paise',timezone:'Asia/Kolkata',sales:{totals:s.totals,productDemand:grossProductDemand(sales,day),productDemandBasis:'gross_posted_units_before_refunds'},inventory:{coverage:i.coverage,snapshotKind:i.snapshotKind,historicalBalanceVerified:false,rows:i.rows,dailyMovements:dailyMovementTotals({day,ingredients,rawLots,finishedLots,movements})},blockers};
-  const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds));
+  // Off by default; enable only after the shared exchange extension is applied and verified.
+  const economics=process.env.POS_PBOS_ECONOMICS_REHEARSAL==='1'
+   ? {items:projectGrossItemEconomics(sales,day),bomReadiness:projectBomReadiness(await list<Parameters<typeof projectBomReadiness>[0][number]>('bomRecipes',1000),ingredients)}
+   : null;
+  const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics);
   await c.query('COMMIT');return result;
  }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
 }
