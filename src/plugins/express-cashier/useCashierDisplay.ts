@@ -41,7 +41,7 @@ export function useCashierDisplay(cashier: boolean) {
     const resume = () => { if (!document.hidden) armed = cashier; };
     const gesture = (event: Event) => {
       if (!armed || manualExit.current || document.hidden || !event.isTrusted ||
-          (event.target instanceof Element && event.target.closest('[data-fullscreen-toggle],input,textarea,select'))) return;
+          (event.target instanceof Element && event.target.closest('[data-fullscreen-toggle],[role="dialog"],input,textarea,select,a'))) return;
       if (event instanceof KeyboardEvent && !['Enter', ' '].includes(event.key)) return;
       if (pending.current || (navigator.userActivation && !navigator.userActivation.isActive)) return;
       armed = false;

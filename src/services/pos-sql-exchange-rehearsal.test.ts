@@ -120,8 +120,14 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect(await run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[product.id]})).toMatchObject({version:1,hiddenProductIds:[product.id]});
   await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:[]})).rejects.toThrow();
   expect((await run('state')).products).toHaveLength(1);
-  expect(await run('saveMenuDisplay',{expectedVersion:1,hiddenProductIds:[],orderedProductIds:[product.id]})).toMatchObject({version:2,hiddenProductIds:[]});
+  expect(await run('saveMenuDisplay',{expectedVersion:1,hiddenProductIds:[],orderedProductIds:[product.id],rows:2,columns:3,categories:{[product.id]:"Special"}})).toMatchObject({version:2,hiddenProductIds:[]});
   expect(await run('menuDisplay')).toMatchObject({version:2,orderedProductIds:[product.id]});
+  expect((await run('billingMenu')).display).toMatchObject({version:2,rows:2,columns:3,categories:{[product.id]:'Special'}});
+  expect((await run('state')).menuDisplay.rows).toBe(2);
+  for(const bad of [{outletId:'other'},{organizationId:'other'},{aal:'aal1'},{role:'BRANCH_MANAGER'}])
+   await expect(cashierCommand(posPool,{...owner,...bad},{op:'billingMenu'})).rejects.toThrow();
+  const audits=await pool.query("select body->>'action' as action from pos.checkout_candidate_documents where organization_id='paanagam' and outlet_id=$1 and collection_path=$2 and document_id like 'display_menu_audit_%'",[branchId,'posInventory/'+branchId+'/settings']);
+  expect(audits.rows).toEqual(Array(2).fill({action:'BILLING_MENU_UPDATED'}));
   const shiftId=(await run('open',{cash:0,petty:0})).id;
   const hold=await run('hold',{orderType:'DINE_IN',lines:input.lines},{shiftId});
   await run('retrieve',hold,{shiftId});

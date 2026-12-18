@@ -11,11 +11,13 @@ import './src/supabase-candidate.css';
 import {RegisterContext} from './src/plugins/express-cashier/candidateContext';
 import {ExpressCashier} from './src/plugins/express-cashier/ExpressCashier';
 const root=createRoot(document.getElementById('root'));
-const products=Array.from({length:24},(_,i)=>({id:String(i),name:i%2?'Traditional Filter Coffee Large':'Fresh Lime Soda',tamilName:'பாரம்பரிய பில்டர் காபி',category:'Drinks',available:true,pricePaise:100,modifiers:[]}));
-window.mount=(role,language='en')=>root.render(<RegisterContext.Provider value={{
- sessionUser:{role,uid:'test',branchId:'a',name:'Test'},selectedBranchId:'a',activeShift:{branchId:'a',status:'OPEN'},
- language,products,branches:[],heldBills:[],offlineOutbox:[],isOnline:true,resolveRecipeImage:()=>({url:''})
-}}><ExpressCashier/></RegisterContext.Provider>);
+const products=Array.from({length:48},(_,i)=>({id:String(i),name:i%2?'Traditional Filter Coffee Large':'Fresh Lime Soda',tamilName:'பாரம்பரிய பில்டர் காபி',category:'Drinks',available:true,pricePaise:100,modifiers:[]}));
+window.mount=(role,language='en',menuDisplay={version:0,hiddenProductIds:[]})=>root.render(<RegisterContext.Provider value={{
+ sessionUser:{role,uid:role,branchId:'a',name:'Test'},selectedBranchId:'a',activeShift:{branchId:'a',status:'OPEN'},
+ language,products,menuDisplay,saveMenuDisplay:async(version,hiddenProductIds,orderedProductIds,layout)=>{
+   window.savedMenu={version:version+1,hiddenProductIds,orderedProductIds,...layout};return true;
+ },branches:[],heldBills:[],offlineOutbox:[],isOnline:true,resolveRecipeImage:()=>({url:''})
+}}><ExpressCashier key={role}/></RegisterContext.Provider>);
 window.requests=0;
 Object.defineProperty(document,'fullscreenEnabled',{value:true});
 document.documentElement.requestFullscreen=async()=>{window.requests++;throw new Error('Browser denial')};
@@ -41,6 +43,13 @@ try {
  const count=await page.evaluate(()=>window.requests);
  assert.ok(count>=1);
  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
+ await page.evaluate(()=>{
+  const d=document.createElement('div');d.setAttribute('role','dialog');
+  d.innerHTML='<button id="detect" style="position:fixed;top:0;z-index:99999">Detect</button>';document.body.appendChild(d);
+ });
+ await page.locator('#detect').tap();
+ assert.equal(await page.evaluate(()=>window.requests),count);
+ await page.evaluate(()=>document.querySelector('#detect').parentElement.remove());
  await page.locator('.xc-tabs button').first().tap();
  assert.equal(await page.evaluate(()=>window.requests),count+1);
  for(const lang of ['en','ta']){
@@ -67,12 +76,50 @@ try {
  assert.equal(await page.locator('.xc-grid').isVisible(),false);
  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),saved);
  await page.setViewportSize({width:844,height:390});
- await page.evaluate(()=>window.mount('OWNER'));
+ await page.evaluate(()=>window.mount('OWNER'));await page.waitForSelector('.xc-register[lang=en]');
  await page.waitForSelector('.xc-register[lang=en]');
  const before=await page.evaluate(()=>window.requests);
  await page.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  await page.locator('.xc-tabs button').first().tap();
  assert.equal(await page.evaluate(()=>window.requests),before);
+ await page.getByRole('button',{name:'Tools',exact:true}).tap();
+ await page.getByRole('button',{name:'Menu Display',exact:true}).tap();
+ await page.getByLabel('Rows',{exact:true}).selectOption('2');
+ await page.getByLabel('Columns',{exact:true}).selectOption('3');
+ assert.equal(await page.locator('.xc-menu-preview span').count(),6);
+ const rows=page.locator('.xc-display-row');
+ await rows.nth(0).dragTo(rows.nth(1));
+ await rows.nth(0).locator('input:not([type=checkbox])').fill('Special');
+ await rows.nth(1).getByRole('checkbox').uncheck();
+ await page.getByRole('button',{name:'Save display'}).tap();
+ await page.waitForFunction(()=>Boolean(window.savedMenu));
+ const layout=await page.evaluate(()=>window.savedMenu);
+ assert.deepEqual(layout.orderedProductIds.slice(0,2),['1','0']);
+ assert.deepEqual(layout.hiddenProductIds,['0']);
+ assert.equal(layout.categories['1'],'Special');
+ await page.evaluate(()=>window.mount('CASHIER','en',window.savedMenu));
+ await page.waitForFunction(()=>document.querySelectorAll('.xc-tile').length===6);
+ await page.getByRole('button',{name:'next page'}).tap();
+ await page.getByRole('button',{name:'Special',exact:true}).tap();
+ assert.equal(await page.locator('.xc-tile').count(),1);
+ assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),saved);
+ await page.evaluate(()=>window.mount('OWNER'));await page.waitForSelector('.xc-register[lang=en]');
+ await page.getByRole('button',{name:'Tools',exact:true}).tap();
+ await page.getByRole('button',{name:'Menu Display',exact:true}).tap();
+ await page.getByLabel('Rows',{exact:true}).selectOption('6');
+ await page.getByLabel('Columns',{exact:true}).selectOption('8');
+ assert.equal(await page.locator('.xc-menu-preview span').count(),48);
+ await page.getByRole('button',{name:'Restore Default'}).tap();
+ assert.equal(await page.locator('.xc-menu-preview span').count(),24);
+ await page.getByRole('button',{name:'Cancel',exact:true}).tap();
+ assert.deepEqual(await page.evaluate(()=>window.savedMenu),layout);
+ await page.evaluate(()=>window.mount('CASHIER','ta',{version:2,rows:6,columns:8,hiddenProductIds:[]}));
+ await page.waitForFunction(()=>document.querySelectorAll('.xc-tile').length===48);
+ await page.locator('.xc-tile').last().scrollIntoViewIfNeeded();
+ assert.equal(await page.evaluate(()=>[...document.querySelectorAll('.xc-footer button')].every(b=>b.getBoundingClientRect().bottom<=innerHeight)),true);
+ await page.evaluate(()=>window.mount('OWNER'));
+ await page.waitForSelector('.xc-register[lang=en]');
+ const afterMenu=await page.evaluate(()=>window.requests);
  // Simulate verified role resolution while the login tap still has activation.
  await page.evaluate(()=>{
    document.documentElement.requestFullscreen=async()=>{window.requests++;Object.defineProperty(document,"fullscreenElement",{configurable:true,value:document.documentElement})};
@@ -81,7 +128,7 @@ try {
  });
  await page.locator("#verify").tap();
  await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
- assert.equal(await page.evaluate(()=>window.requests),before+1);
+ assert.equal(await page.evaluate(()=>window.requests),afterMenu+1);
  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),saved);
  console.log('Cashier landscape, resume, cart and owner isolation passed');
 } finally {await browser.close()}

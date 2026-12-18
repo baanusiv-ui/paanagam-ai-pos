@@ -161,6 +161,11 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    tx.set(printerRef,next);
    return next;
   }
+  if(op==='billingMenu'){
+   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   return {display:readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data()),
+    products:openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')))};
+  }
   if(op==='menuDisplay'){
    const display=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
    const raw=(await tx.get(printerRef)).data();
@@ -171,6 +176,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
    const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,new Date().toISOString());
+   tx.create(nested('settings').doc('display_menu_audit_'+next.version),{
+    action:'BILLING_MENU_UPDATED',actor:actor.uid,role:actor.role,at:next.updatedAt,previous,next
+   });
    tx.set(ref,next);
    return next;
   }

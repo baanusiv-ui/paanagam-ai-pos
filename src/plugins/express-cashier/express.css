@@ -136,3 +136,9 @@
  .xc-register .xc-footer button{min-width:0;font-size:12px;white-space:normal;overflow-wrap:anywhere}
  .xc-register .xc-total{font-size:14px}
 }
+.xc-menu-preview{aspect-ratio:16/9;max-height:44dvh;min-height:175px;max-width:100%;overflow:auto}
+.xc-menu-preview span{white-space:normal;overflow-wrap:anywhere;text-align:center;overflow:auto}
+.xc-menu-display-list{grid-template-columns:1fr}
+.xc-display-row{flex-wrap:wrap;cursor:grab}
+.xc-display-row label{flex:1 1 160px}
+.xc-root .xc-display-row input:not([type=checkbox]){flex:1 1 120px;min-width:0;max-width:14em}

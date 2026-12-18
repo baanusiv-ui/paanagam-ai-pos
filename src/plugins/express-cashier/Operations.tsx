@@ -1,3 +1,6 @@
+import {MenuDisplaySettings} from './MenuDisplaySettings';
+import type {MenuDisplay} from '../../services/menuDisplay';
+import type {Product} from '../../types/domain';
 import React,{useEffect,useState} from 'react';
 import {useBusinessOS} from './candidateContext';
 import {OpeningCatalogue,type Manage} from './OpeningCatalogue';
@@ -92,6 +95,9 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  },[data,owner]);
  const active=data.active;
  const blocked=Boolean(data.issue||active&&!active.own);
+ const [menu,setMenu]=useState<{display:MenuDisplay;products:Product[]}>();
+ const [loadingMenu,loadMenu]=useState(false);
+ const [menuError,menuFailed]=useState(false);
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases','Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  return <div className="xc-root ops">
@@ -124,7 +130,13 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {tab==='Inventory'&&<><button onClick={()=>receive(true)}>Stock receiving and Excel import</button>
  {stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>}</>}
  {(tab==='Purchases'||receiving)&&<Receiving close={back}/>}
- {tab==='Settings'&&<><p>Valayapatty · Owner MFA verified</p><p>WhatsApp receipt worker · {data.receiptWorker?'Enabled':'Off'}. Delivery requires consent and provider confirmation.</p>
+ {owner&&tab==='Settings'&&<><h3>Admin · POS Settings</h3>
+ <button disabled={loadingMenu||!os.saveMenuDisplay} onClick={async()=>{
+  loadMenu(true);menuFailed(false);
+  try{setMenu(await command('billingMenu'))}catch{menuFailed(true)}finally{loadMenu(false)}
+ }}>{loadingMenu?'Loading menu…':'Billing Menu Configuration'}</button>
+ {menuError&&<p role="alert">Could not load the outlet menu. Check connectivity and retry.</p>}
+ {menu&&os.saveMenuDisplay&&<MenuDisplaySettings {...menu} language={os.language} save={os.saveMenuDisplay} close={()=>setMenu(undefined)}/>}<p>Valayapatty · Owner MFA verified</p><p>WhatsApp receipt worker · {data.receiptWorker?'Enabled':'Off'}. Delivery requires consent and provider confirmation.</p>
  <p>PBOS exchange · {data.exchangeWorker?'Enabled':'Off'}. Check reconciliation separately.</p>
  <p>Printer · {os.printer?os.printer.model+' / '+os.printer.width+' mm / '+os.printer.mode:'Unavailable'}. Use Test Print to confirm the connection.</p>
  {os.printer&&os.savePrinter?<><button onClick={()=>printer(true)}>Printer Settings</button>{showPrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>printer(false)}/>}</>:<p>Printer configuration unavailable.</p>}</>}

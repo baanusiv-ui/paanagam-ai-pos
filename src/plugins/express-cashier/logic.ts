@@ -13,10 +13,10 @@ export const MAX_QTY = 10000; // Same ceiling as validateCanonicalCart.
 
 export const isSellable = (p: Product) => p.available && p.productType !== 'RESALE';
 
-export function paginate<T>(items: T[], page: number) {
-  const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+export function paginate<T>(items: T[], page: number, size = PAGE_SIZE) {
+  const pages = Math.max(1, Math.ceil(items.length / size));
   const current = Math.min(Math.max(0, page), pages - 1);
-  return { pages, current, slots: items.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE) };
+  return { pages, current, slots: items.slice(current * size, (current + 1) * size) };
 }
 
 export function lineKey(line: CartLineInput): string {
