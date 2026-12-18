@@ -36,18 +36,11 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    if(req.body?.op==='purchase')return res.json({ok:true,result:await purchase(runtime.query,a,req.body.input)});
    const now=clock();
    assertCommercialOpening(req.body?.op,now);
+   let result;
    for(let retry=0;;retry++){
     try{
-     const result=await cashierCommand(runtime.pool,a,req.body);
-     // cashierCommand resolves only after commit. Notification failure never rolls back or retries the sale/catalogue transaction.
-     if(req.body?.op==='editCatalogue'){
-      const websiteSync=await notifyWebsiteMenuUpdated();
-      return res.json({ok:true,result:{...result,websiteSync}});
-     }
-     if(req.body?.op==='state'&&now<Date.parse(commercialOpeningAt)){
-      return res.json({ok:true,result:{...result,commercialOpeningAt,openingDelayMs:Date.parse(commercialOpeningAt)-now}});
-     }
-     return res.json({ok:true,result});
+     result=await cashierCommand(runtime.pool,a,req.body);
+     break;
     }
     catch(e){
      // A competing insert can hit the outlet's unique open-shift index.
@@ -56,6 +49,17 @@ export function mountCashier(app,runtime,express,clock=Date.now){
      throw e;
     }
    }
+   // The transaction has committed and released its SQL client. Keep the outbound call
+   // outside the transaction retry loop so it can never replay a committed command.
+   if(req.body?.op==='editCatalogue'){
+    let websiteSync='unavailable';
+    try{websiteSync=await notifyWebsiteMenuUpdated();}catch{/* Preserve the committed acknowledgement. */}
+    return res.json({ok:true,result:{...result,websiteSync}});
+   }
+   if(req.body?.op==='state'&&now<Date.parse(commercialOpeningAt)){
+    return res.json({ok:true,result:{...result,commercialOpeningAt,openingDelayMs:Date.parse(commercialOpeningAt)-now}});
+   }
+   return res.json({ok:true,result});
   }catch(error){
    if(!access)return res.status(409).json({ok:false});
    if(error?.message==='Commercial opening not reached'){
