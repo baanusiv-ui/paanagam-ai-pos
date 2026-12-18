@@ -5,6 +5,12 @@ const scope="organization_id='paanagam' and outlet_id='branch_valayapatty'";
 const path='/api/webhooks/whatsapp';
 
 export function mountPublicIntegrations(app,pool,express,env=process.env){
+ if(env.POS_PUBLIC_MENU_ENABLED==='1')app.get('/api/v1/web-handshake',(req,res)=>{
+  const origin=req.get('origin');
+  if(origin&&!['https://96degree.co.in','https://www.96degree.co.in','https://pos.96degree.co.in'].includes(origin))return res.sendStatus(403);
+  if(origin)res.vary('Origin').set('Access-Control-Allow-Origin',origin);
+  res.set('Cache-Control','no-store').json({status:'ok',service:'paanagam-ai-pos',webDomain:'96degree.co.in',posDomain:'pos.96degree.co.in',outletId:'valayapatty-namakkal',currency:'INR',timezone:'Asia/Kolkata',timestamp:new Date().toISOString()});
+ });
  if(env.POS_PUBLIC_MENU_ENABLED==='1')app.get('/api/v1/public-menu',async(req,res)=>{
   const origin=req.get('origin');
   if(origin&&!['https://96degree.co.in','https://www.96degree.co.in','https://pos.96degree.co.in'].includes(origin))return res.sendStatus(403);
