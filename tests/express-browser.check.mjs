@@ -1,3 +1,4 @@
+import "./cashier-display.check.mjs";
 import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
 // Runs only after migration replay in the loopback-only disposable CI service.

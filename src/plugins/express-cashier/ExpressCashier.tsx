@@ -1,7 +1,7 @@
 import {OpeningCatalogue} from './OpeningCatalogue';
 import {Receiving} from './Receiving';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
-import {displayedProducts} from '../../services/menuDisplay';
+import {billingCategory,displayedProducts} from '../../services/menuDisplay';
 import {PrinterSettings} from './PrinterSettings';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,14 +14,54 @@ import { formatINR } from '../../utils/formatters';
 import { effectiveBranch, visibleHeldBills } from '../../utils/navigation';
 import { printThermalReceipt } from '../../utils/printReceipt';
 import { Dialog, QuantityDialog, RetrieveDialog } from './dialogs';
-import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, PAGE_SIZE, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
+import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, paginate, restoreLines, setLineQty, setOrderType, toSavedLines } from './logic';
 import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
 import { COPY } from './text';
+import {useCashierDisplay} from './useCashierDisplay';
 import './express.css';
 
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
+
+// Android font metrics vary. Reflow only names that exceed the space above the
+// price. Keep the full label in the DOM and never scale the touch target.
+function TileName({name}: {name: string}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  React.useLayoutEffect(() => {
+    const label = ref.current!;
+    const tile = label.parentElement!;
+    const meta = label.nextElementSibling!;
+    const fit = () => {
+      if (!tile.clientHeight) return;
+      const css = getComputedStyle(tile);
+      const available = tile.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)
+        - parseFloat(css.rowGap) - meta.getBoundingClientRect().height;
+      label.style.removeProperty('font-size');
+      label.style.removeProperty('width');
+      label.style.removeProperty('transform');
+      if (available <= 0) return;
+      const height = () => label.getBoundingClientRect().height;
+      if (height() <= available) return;
+      const size = parseFloat(getComputedStyle(label).fontSize);
+      for (let px = Math.floor(size); px >= 10 && height() > available; px--) {
+        label.style.fontSize = px + 'px';
+      }
+      // On very short screens, fit one more word on a line before reducing height.
+      for (const scale of [0.94, 0.88, 0.8]) {
+        if (height() <= available) break;
+        label.style.width = (100 / scale) + '%';
+        label.style.transform = 'scaleX(' + scale + ')';
+      }
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(tile);
+    observer.observe(meta);
+    return () => observer.disconnect();
+  }, [name]);
+  return <span ref={ref} className="xc-tname">{name}</span>;
+}
 
 export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> = ({openExpenses,back}) => {
   const os = useBusinessOS();
@@ -98,10 +138,12 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   }, [receipt]);
 
   const displayProducts=useMemo(()=>displayedProducts(products,os.menuDisplay),[products,os.menuDisplay]);
-  const categories=useMemo(()=>['ALL',...Array.from(new Set(displayProducts.map(p=>p.category)))],[displayProducts]);
+  const categories=useMemo(()=>['ALL',...Array.from(new Set(displayProducts.map(p=>billingCategory(p,os.menuDisplay))))],[displayProducts,os.menuDisplay]);
   useEffect(()=>{if(!categories.includes(category)){setCategory('ALL');setPage(0);}},[categories,category]);
-  const filtered=useMemo(()=>displayProducts.filter(p=>category==='ALL'||p.category===category),[displayProducts,category]);
-  const { pages, current, slots } = paginate(filtered, page);
+  const filtered=useMemo(()=>displayProducts.filter(p=>category==='ALL'||billingCategory(p,os.menuDisplay)===category),[displayProducts,category,os.menuDisplay]);
+  const {rows=4,columns=6}=os.menuDisplay??{};
+  const capacity=rows*columns;
+  const { pages, current, slots } = paginate(filtered, page, capacity);
   const summary = cartSummary(lines);
   const nameOf = (p: Product) => (language === 'ta' && p.tamilName ? p.tamilName : p.name);
   const imageOf = (p: Product) =>
@@ -171,20 +213,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
     }
   };
 
-  useEffect(() => {
-    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> } | undefined;
-    void orientation?.lock?.('landscape')?.catch(() => {});
-  }, []);
-
-  const toggleFullscreen = () => {
-    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> };
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else {
-      void document.documentElement.requestFullscreen?.()
-        .then(() => orientation.lock?.('landscape'))
-        .catch(() => {});
-    }
-  };
+  const toggleFullscreen = useCashierDisplay(user.role === 'CASHIER');
   const queued = offlineOutbox.filter((e) => e.status === 'QUEUED').length;
 
   return (
@@ -225,6 +254,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
           {error && <p className="xc-error xc-banner" role="alert">{error}</p>}
           <main
             className="xc-grid"
+            style={{gridTemplateColumns:'repeat('+columns+',minmax(0,1fr))',overflowY:'auto',gridTemplateRows:'repeat('+rows+',minmax('+(rows>4||columns>6?'76px':'0')+',1fr))'}}
             onTouchStart={(e) => { swipeStart.current = e.touches[0].clientX; }}
             onTouchEnd={(e) => {
               if (swipeStart.current === null) return;
@@ -233,16 +263,15 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
               if (Math.abs(dx) > 60) setPage(Math.min(pages - 1, Math.max(0, current + (dx < 0 ? 1 : -1))));
             }}
           >
-            {Array.from({ length: PAGE_SIZE }, (_, i) => {
+            {Array.from({ length: capacity }, (_, i) => {
               const p = slots[i];
               if (!p) return <div key={`empty-${i}`} className="xc-slot" aria-hidden="true">{!displayProducts.length && i === 0 ? t.noProducts : ''}</div>;
               const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
               return (
                 <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
-                  <img src={imageOf(p)} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                  <span className="xc-tname">{nameOf(p)}</span>
-                  <span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
-                  {qty > 0 && <span className="xc-badge">{qty}</span>}
+                  <TileName name={nameOf(p)} />
+                  <span className="xc-tile-meta"><span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
+                  {qty > 0 && <span className="xc-badge">{qty}</span>}</span>
                 </button>
               );
             })}
@@ -287,7 +316,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
       )}
       {toolsOpen&&<Dialog label="Register tools"><h2>{language==='ta'?'அமைப்புகள்':'Register tools'}</h2><div className="xc-actions">
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
-        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} data-fullscreen-toggle onClick={toggleFullscreen}><Maximize /></button>
         {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);manage(true);}}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
         {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);showMenuSettings(true);}}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
         {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':'Stock'}</button>}

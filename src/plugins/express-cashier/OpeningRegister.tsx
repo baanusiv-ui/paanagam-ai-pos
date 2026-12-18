@@ -1,3 +1,4 @@
+import {outletMenuCache} from '../../services/menuDisplay';
 import {Operations} from './Operations';
 import {sendPrint} from './pbx1';
 import type {Sale} from '../../types/domain';
@@ -71,8 +72,17 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const [checking,check]=useState(false);
  const [readFailed,failRead]=useState(false);
  const [online,network]=useState(navigator.onLine);
+ useEffect(()=>{
+  if(workspace||!state||state.sessionUser.role==="INVENTORY_MANAGER")return;
+  const {branchId,uid}=state.sessionUser;
+  if(state.menuDisplay)outletMenuCache(branchId,uid,state.menuDisplay);
+  else if(!online){
+   const cached=outletMenuCache(branchId,uid);
+   if(cached)set(current=>current===state?{...current,menuDisplay:cached}:current);
+  }
+ },[state,online,workspace]);
  async function command(op:string,input?:unknown){
-  if(!['workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(!['billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
@@ -285,9 +295,9 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    return printer;
   }:undefined,
   receiptPrinterConfig:{autoPrintOnSale:false,connectionType:'BROWSER_PRINT',printerName:'',networkIp:'',paperWidthMm:80,headerEnglish:'Paanagam',headerTamil:'',gstin:'',footerNote:'',kickCashDrawer:false,gatewayConnected:false},
-  saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds)=>{
+  saveMenuDisplay:async(expectedVersion,hiddenProductIds,orderedProductIds,layout)=>{
    try{
-    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds});
+    const menuDisplay=await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds,...layout});
     set(current=>current&&current.sessionUser.uid===state.sessionUser.uid&&current.sessionUser.branchId===branch?{...current,menuDisplay}:current);
     return true;
    }catch{return false;}
