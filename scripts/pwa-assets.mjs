@@ -16,6 +16,9 @@ export function pwaAssetsPlugin(root = process.cwd()) {
   return {
     name: 'candidate-pwa-assets',
     generateBundle() {
+      // Older installations still check /sw.js for updates. Replace the cached
+      // navigation fallback without deleting storage or reloading an active till.
+      this.emitFile({type: 'asset', fileName: 'sw.js', source: readFileSync(resolve(root, 'public', 'pwa-sw.js'))});
       for (const file of pwaAssets) {
         this.emitFile({type: 'asset', fileName: file, source: readFileSync(resolve(root, 'public', file))});
       }

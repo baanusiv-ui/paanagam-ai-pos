@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {pwaAssets,pwaManifests} from '../scripts/pwa-assets.mjs';
+import {pwaAssets,pwaManifests,pwaAssetsPlugin} from '../scripts/pwa-assets.mjs';
 const root=new URL('../',import.meta.url);
 const read=p=>readFileSync(new URL(p,root));
 const dims=buf=>{assert.equal(buf.subarray(1,4).toString(),'PNG');return [buf.readUInt32BE(16),buf.readUInt32BE(20)];};
@@ -57,4 +57,15 @@ test('installation work leaves the landscape 6x4 menu grid and its controls unto
  assert.match(owner,/openExpenses=/);
  assert.match(cashier,/openExpenses=\{user\.role==='OWNER'\?openExpenses:undefined\}/);
  assert.equal(JSON.parse(read('public/expenses-manifest.webmanifest').toString()).orientation,'portrait');
+});
+
+test('legacy root worker upgrades to the same non-caching worker as the scoped PWAs',()=>{
+ const assets=new Map();
+ pwaAssetsPlugin().generateBundle.call({emitFile:asset=>assets.set(asset.fileName,asset.source)});
+ const worker=assets.get('sw.js');
+ assert.ok(worker);
+ assert.deepEqual(worker,assets.get('pwa-sw.js'));
+ assert.match(worker.toString(),/self\.skipWaiting\(\)/);
+ assert.match(worker.toString(),/self\.clients\.claim\(\)/);
+ assert.doesNotMatch(worker.toString(),/respondWith|caches\.|indexedDB|\.navigate\(|importScripts/);
 });
