@@ -42,6 +42,20 @@ describe('SQL checkout to exchange rehearsal',()=>{
   expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:1,state:'already_published'});
   expect(t.query.mock.calls.filter(([sql])=>sql.startsWith('insert into pos_pbos_exchange'))).toHaveLength(1);
  });
+ it('publishes optional economics only after explicit activation and replays exactly',async()=>{
+  const t=setup();
+  t.data.bomRecipes=[{...recipe,targetType:'FINISHED_PRODUCT',ingredients:recipe.ingredients.map(x=>({...x,lineType:'INGREDIENT'}))} as any];
+  vi.stubEnv('POS_PBOS_ECONOMICS_REHEARSAL','0');
+  expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:1,state:'published'});
+  expect(t.getStored()).toHaveLength(17);
+  vi.stubEnv('POS_PBOS_ECONOMICS_REHEARSAL','1');
+  expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:2,state:'published'});
+  const payload=JSON.parse(String(t.getStored()![17]));
+  expect(payload.items[0]).toMatchObject({productId:'p',grossUnitsSold:2,postedLineTotalPaise:1890});
+  expect(payload.bomReadiness).toEqual([{productId:'p',approvedRecipeCount:1,unverifiedIngredientCount:1,recipeYieldPortions:1}]);
+  expect(JSON.stringify(payload)).not.toMatch(/synthetic-private-phone|synthetic-staff|synthetic-supplier|synthetic-sale/);
+  expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:2,state:'already_published'});
+ });
  it('refuses inconsistent ledger and rolls back without publishing',async()=>{
   const t=setup();t.data[root+'/journals']=[];await expect(runPosSqlExchangeRehearsal(t.pool,day)).rejects.toThrow();
   expect(t.getStored()).toBeNull();expect(t.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
