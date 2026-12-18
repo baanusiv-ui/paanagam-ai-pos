@@ -18,6 +18,7 @@ import { canRetrieveExpressBill, cartSummary, effectiveOrderType, isSellable, PA
 import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
 import { COPY } from './text';
+import {useCashierDisplay} from './useCashierDisplay';
 import './express.css';
 
 const newTxId = () => `tx_${crypto.randomUUID()}`;
@@ -171,20 +172,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
     }
   };
 
-  useEffect(() => {
-    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> } | undefined;
-    void orientation?.lock?.('landscape')?.catch(() => {});
-  }, []);
-
-  const toggleFullscreen = () => {
-    const orientation = window.screen.orientation as { lock?: (o: string) => Promise<void> };
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else {
-      void document.documentElement.requestFullscreen?.()
-        .then(() => orientation.lock?.('landscape'))
-        .catch(() => {});
-    }
-  };
+  const toggleFullscreen = useCashierDisplay(user.role === 'CASHIER');
   const queued = offlineOutbox.filter((e) => e.status === 'QUEUED').length;
 
   return (
@@ -239,10 +227,9 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
               const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
               return (
                 <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
-                  <img src={imageOf(p)} alt="" loading="lazy" referrerPolicy="no-referrer" />
                   <span className="xc-tname">{nameOf(p)}</span>
-                  <span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
-                  {qty > 0 && <span className="xc-badge">{qty}</span>}
+                  <span className="xc-tile-meta"><span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
+                  {qty > 0 && <span className="xc-badge">{qty}</span>}</span>
                 </button>
               );
             })}
@@ -287,7 +274,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
       )}
       {toolsOpen&&<Dialog label="Register tools"><h2>{language==='ta'?'அமைப்புகள்':'Register tools'}</h2><div className="xc-actions">
         <button type="button" onClick={() => os.setLanguage(language === 'en' ? 'ta' : 'en')}>{language === 'en' ? 'தமிழ்' : 'English'}</button>
-        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} onClick={toggleFullscreen}><Maximize /></button>
+        <button type="button" aria-label={t.fullscreen} title={t.fullscreen} data-fullscreen-toggle onClick={toggleFullscreen}><Maximize /></button>
         {user.role==='OWNER'&&os.manageCatalogue&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);manage(true);}}>{language==='ta'?'நிர்வாகம்':'Manage'}</button>}
         {user.role==='OWNER'&&os.saveMenuDisplay&&os.menuDisplay&&<button type="button" disabled={busy||!isOnline||lines.length>0} onClick={()=>{showTools(false);showMenuSettings(true);}}>{language==='ta'?'மெனு காட்சி':'Menu Display'}</button>}
         {os.stock&&<button type="button" disabled={busy} onClick={()=>{showTools(false);showStock(true);}}>{language==='ta'?'சரக்கு':'Stock'}</button>}

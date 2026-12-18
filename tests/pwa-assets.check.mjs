@@ -10,7 +10,7 @@ for(const name of pwaManifests){
   assert.ok(pwaAssets.includes(name),'manifest is emitted by the candidate build');
   const m=JSON.parse(read('public/'+name).toString());
   for(const k of ['id','name','short_name','start_url','scope','display','background_color','theme_color'])assert.ok(m[k],k);
-  assert.equal(m.display,'standalone');
+  assert.equal(m.display,name==='cashier-manifest.webmanifest'?'fullscreen':'standalone');
   assert.ok(m.start_url.startsWith(m.scope),'start_url inside scope');
   const find=(size,purpose)=>m.icons.find(i=>i.sizes===size&&i.purpose===purpose);
   assert.ok(find('192x192','any')&&find('512x512','any'),'192 and 512 any icons');
@@ -51,7 +51,10 @@ test('installation work leaves the landscape 6x4 menu grid and its controls unto
  assert.doesNotMatch(css,/\.xc-rotate/);
  const cashier=read('src/plugins/express-cashier/ExpressCashier.tsx').toString();
  assert.doesNotMatch(cashier,/xc-rotate/);
- assert.match(cashier,/useEffect\(\(\) => \{[\s\S]*?orientation\?\.lock\?\.\('landscape'\)/);
+ assert.ok(cashier.includes("useCashierDisplay(user.role === 'CASHIER')"));
+ const display=read('src/plugins/express-cashier/useCashierDisplay.ts').toString();
+ assert.ok(display.includes("orientation?.lock?.('landscape')"));
+ assert.match(display,/if \(cashier\) \{\s*void lockLandscape\(\)/);
  const owner=read('src/plugins/finance/OwnerHome.tsx').toString();
  assert.doesNotMatch(owner,/position:\s*'fixed'/);
  assert.match(owner,/openExpenses=/);

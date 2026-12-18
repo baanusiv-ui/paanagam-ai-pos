@@ -58,7 +58,7 @@ export const QuantityDialog: React.FC<{
         }}
       >
         <div className="xc-qhead">
-          <img src={image} alt="" />
+          {image?.trim() && <img key={image} src={image} alt="" referrerPolicy="no-referrer" onError={e => { e.currentTarget.hidden = true; }} />}
           <div>
             <h2>{name}</h2>
             <p>{t.unitPrice}: <b>{formatINR(unitPrice(line))}</b></p>
