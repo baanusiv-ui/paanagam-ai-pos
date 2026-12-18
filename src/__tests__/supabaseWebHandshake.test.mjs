@@ -38,6 +38,8 @@ describe('Supabase POS website handshake', () => {
     expect(varied).toBe('Origin');
     expect(headers['Access-Control-Allow-Origin']).toBe('https://96degree.co.in');
     expect(payload.status).toBe('ok');
+    handler({ get: () => 'https://www.96degree.co.in' }, response);
+    expect(headers['Access-Control-Allow-Origin']).toBe('https://www.96degree.co.in');
     payload = undefined;
     delete headers['Access-Control-Allow-Origin'];
     handler({ get: () => 'https://unapproved.example' }, response);
