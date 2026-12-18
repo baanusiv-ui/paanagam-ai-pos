@@ -20,7 +20,7 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
  async function save(input:unknown){
   if(busy)return;
   lock(true);
-  try{await command('editCatalogue',input);await load();report('Saved. Reopen the register to refresh other terminals.');}
+  try{const result=await command('editCatalogue',input);await load();report(result?.websiteSync==='refreshed'?'Saved. Website menu refresh acknowledged. Reopen the register to refresh other terminals.':'Saved. Website refresh not confirmed; public menu will retry on its normal refresh. Reopen the register to refresh other terminals.');}
   catch{report('Change rejected. Verify the file, price and revision, then reopen.');}
   finally{lock(false);}
  }
