@@ -1,3 +1,4 @@
+import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
 import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {assertCommercialOpening,operationalOpeningAt as commercialOpeningAt} from '../src/services/zeroOpening.ts';
@@ -38,6 +39,11 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    for(let retry=0;;retry++){
     try{
      const result=await cashierCommand(runtime.pool,a,req.body);
+     // cashierCommand resolves only after commit. Notification failure never rolls back or retries the sale/catalogue transaction.
+     if(req.body?.op==='editCatalogue'){
+      const websiteSync=await notifyWebsiteMenuUpdated();
+      return res.json({ok:true,result:{...result,websiteSync}});
+     }
      if(req.body?.op==='state'&&now<Date.parse(commercialOpeningAt)){
       return res.json({ok:true,result:{...result,commercialOpeningAt,openingDelayMs:Date.parse(commercialOpeningAt)-now}});
      }
