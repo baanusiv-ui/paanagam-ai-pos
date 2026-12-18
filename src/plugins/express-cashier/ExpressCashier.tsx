@@ -24,6 +24,45 @@ import './express.css';
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
 
+// Android font metrics vary. Reflow only names that exceed the space above the
+// price. Keep the full label in the DOM and never scale the touch target.
+function TileName({name}: {name: string}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  React.useLayoutEffect(() => {
+    const label = ref.current!;
+    const tile = label.parentElement!;
+    const meta = label.nextElementSibling!;
+    const fit = () => {
+      if (!tile.clientHeight) return;
+      const css = getComputedStyle(tile);
+      const available = tile.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom)
+        - parseFloat(css.rowGap) - meta.getBoundingClientRect().height;
+      label.style.removeProperty('font-size');
+      label.style.removeProperty('width');
+      label.style.removeProperty('transform');
+      if (available <= 0) return;
+      const height = () => label.getBoundingClientRect().height;
+      if (height() <= available) return;
+      const size = parseFloat(getComputedStyle(label).fontSize);
+      for (let px = Math.floor(size); px >= 10 && height() > available; px--) {
+        label.style.fontSize = px + 'px';
+      }
+      // On very short screens, fit one more word on a line before reducing height.
+      for (const scale of [0.94, 0.88, 0.8]) {
+        if (height() <= available) break;
+        label.style.width = (100 / scale) + '%';
+        label.style.transform = 'scaleX(' + scale + ')';
+      }
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(tile);
+    observer.observe(meta);
+    return () => observer.disconnect();
+  }, [name]);
+  return <span ref={ref} className="xc-tname">{name}</span>;
+}
+
 export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> = ({openExpenses,back}) => {
   const os = useBusinessOS();
   const { sessionUser, language, products, activeShift, branches, heldBills, selectedBranchId, isOnline, offlineOutbox } = os;
@@ -227,7 +266,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
               const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
               return (
                 <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
-                  <span className="xc-tname">{nameOf(p)}</span>
+                  <TileName name={nameOf(p)} />
                   <span className="xc-tile-meta"><span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
                   {qty > 0 && <span className="xc-badge">{qty}</span>}</span>
                 </button>
