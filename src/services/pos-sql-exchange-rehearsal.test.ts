@@ -97,10 +97,26 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
    await expect(pbos.query('select * from pos.checkout_candidate_documents')).rejects.toMatchObject({code:'42501'});
    await expect(pbos.query('delete from pos_pbos_exchange.candidate_snapshots')).rejects.toMatchObject({code:'42501'});
   }finally{pbos.release(true);}
+  // Rehearse the additive proposal against the real PostgreSQL fixture only.
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/module-02b-economics-proposal.sql',import.meta.url),'utf8'));
+  await seed('bomRecipes',recipe.id,{...recipe,targetType:'FINISHED_PRODUCT',ingredients:recipe.ingredients.map(x=>({...x,lineType:'INGREDIENT'}))});
+  vi.stubEnv('POS_PBOS_ECONOMICS_REHEARSAL','1');
+  expect(await runPosSqlExchangeRehearsal(posPool,day)).toMatchObject({revision:2,state:'published'});
+  expect(await runPosSqlExchangeRehearsal(posPool,day)).toMatchObject({revision:2,state:'already_published'});
+  const economicsReader=await pool.connect();
+  try{
+   await economicsReader.query('set role paanagam_pbos_runtime');
+   const result=await economicsReader.query('select revision,economics from pos_pbos_exchange.candidate_snapshots order by revision');
+   expect(result.rows[0]).toEqual({revision:1,economics:null});
+   expect(result.rows[1].economics.items[0]).toMatchObject({productId:'p',grossUnitsSold:2,postedLineTotalPaise:1890});
+   expect(result.rows[1].economics.bomReadiness).toEqual([{productId:'p',approvedRecipeCount:1,unverifiedIngredientCount:1,recipeYieldPortions:1}]);
+   await expect(economicsReader.query('update pos_pbos_exchange.candidate_snapshots set economics=null')).rejects.toMatchObject({code:'42501'});
+  }finally{economicsReader.release(true);}
+  vi.stubEnv('POS_PBOS_ECONOMICS_REHEARSAL','0');
   await pool.query('delete from pos.checkout_candidate_documents where collection_path=$1',[root+'/journals']);
   await expect(runPosSqlExchangeRehearsal(posPool,day)).rejects.toThrow();
   const saved=await pool.query('select count(*)::integer as count from pos_pbos_exchange.candidate_snapshots');
-  expect(saved.rows[0].count).toBe(1);
+  expect(saved.rows[0].count).toBe(2);
   // Start a separate synthetic register in the disposable CI database.
   await pool.query('truncate pos.checkout_candidate_documents');
   vi.stubEnv('POS_EXPRESS_CANDIDATE','1');
