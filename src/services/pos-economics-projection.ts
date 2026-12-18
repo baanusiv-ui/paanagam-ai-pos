@@ -52,7 +52,7 @@ export function projectBomReadiness(recipes:RecipeInput[],ingredients:Ingredient
   for(const line of lines){
    if(!line||typeof line!=='object')throw Error('Invalid recipe line');
    const i=safeId(line.ingredientId)?masters.get(line.ingredientId):undefined;
-   if(!i||i.active!==true||i.costStatus!=='VERIFIED_GRN'||line.lineType!=='INGREDIENT')r.unverifiedIngredientCount++;
+   if(!i||i.active!==true||i.costStatus!=='VERIFIED_GRN'||(line.lineType!==undefined&&line.lineType!=='INGREDIENT')||line.semiFinishedRecipeId!=null)r.unverifiedIngredientCount++;
   }
   r.recipeYieldPortions=r.approvedRecipeCount===1&&typeof recipe.yieldPortions==='number'&&Number.isSafeInteger(recipe.yieldPortions)&&recipe.yieldPortions>0?recipe.yieldPortions:null;
   byProduct.set(recipe.productId,r);
