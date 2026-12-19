@@ -6,4 +6,3 @@ export async function printReceipt(t,printer,text,width,spool){
  try{await spool(printer,text,width);finish('spooled');return 'Sent to Windows. Check paper.'}
  catch{finish('check paper');throw Error('Check paper before reprinting from Bills.')}
 }
-

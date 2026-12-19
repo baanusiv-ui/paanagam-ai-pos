@@ -135,6 +135,7 @@ jobs:
       - run: npm ci --prefix supabase-runtime --ignore-scripts
       - run: npm ci --prefix desktop --ignore-scripts
       - run: node desktop/build.mjs
+      - run: npx --no-install vitest run src/__tests__/numpadEngine.test.ts
       - name: SQLite and failure recovery
         run: |
           node --import tsx --test desktop/ledger.check.mjs | Tee-Object -FilePath tests.txt
@@ -154,7 +155,7 @@ jobs:
           path: desktop/release
       - name: Assemble and hash
         run: |
-          Copy-Item desktop/INSTALL.md,tests.txt desktop/release
+          Copy-Item desktop/INSTALL.md,tests.txt,docs/NUMPAD_QUICK_REFERENCE.md desktop/release
           Set-Location desktop/release
           foreach ($file in 'Paanagam-POS-Setup-x64.exe','Paanagam-POS-Portable-x64.exe') {
             $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
@@ -162,12 +163,13 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Paanagam-POS-Windows-x64-acceptance
+          name: Paanagam-POS-v0.2.3-Windows-x64-acceptance
           if-no-files-found: error
           path: |
             desktop/release/Paanagam-POS-Setup-x64.exe
             desktop/release/Paanagam-POS-Portable-x64.exe
             desktop/release/SHA256SUMS.txt
             desktop/release/INSTALL.md
+            desktop/release/NUMPAD_QUICK_REFERENCE.md
             desktop/release/tests.txt
             desktop/release/reconciliation.txt

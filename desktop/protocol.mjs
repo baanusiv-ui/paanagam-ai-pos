@@ -10,8 +10,8 @@ export const digest=value=>createHash('sha256').update(JSON.stringify(value,(_,v
 export function scope(a){
  check(a?.ok===true&&a.organizationId===org&&a.outletId===outlet&&a.userId&&allowsRegisterSession(a.role,a.aal),'Access expired');
 }
-export const reads=new Set(['state','billingMenu','stock','movements','reconcile','workspace','menuDisplay']);
-const writes=new Set(['open','close','hold','retrieve','discard','checkout','recordRefund','receive','saveMenuDisplay','finance']);
+export const reads=new Set(['state','billingMenu','stock','movements','reconcile','workspace','menuDisplay','catalogue']);
+const writes=new Set(['open','close','hold','retrieve','discard','checkout','recordRefund','receive','saveMenuDisplay','savePrinter','editCatalogue','finance']);
 export async function execute(client,a,event,upiVerifier){
  scope(a);
  const {command,at,eventId}=event;
@@ -20,14 +20,15 @@ export async function execute(client,a,event,upiVerifier){
  check(reads.has(op)||writes.has(op),'Online management required');
  assertCommercialOpening(op,Date.parse(at));
  if(op==='open')check(uuid(input.requestId));
+ if(op==='editCatalogue')check(a.role==='OWNER'&&a.aal==='aal2'&&!input?.importPrepared);
  if(op==='finance'){
   check(a.role==='OWNER'&&a.aal==='aal2'&&!input.attachment&&!input.confirmDuplicate);
   return parseEntryInput(input,istToday(Date.parse(at)));
  }
  if(op==='checkout'){
-  check(input.payments?.length===1,'Use cash or verified UPI');
-  const p=input.payments[0];
-  if(p.method!=='CASH')check(p.method==='UPI'&&await upiVerifier?.(input),'UPI requires an online verified transaction');
+  const payments=input.payments;
+  check(Array.isArray(payments)&&payments.length>=1&&payments.length<=2&&payments.every(p=>['CASH','UPI'].includes(p.method))&&new Set(payments.map(p=>p.method)).size===payments.length,'Use cash or verified UPI');
+  if(payments.some(p=>p.method==='UPI'))check(await upiVerifier?.(input),'UPI requires an online verified transaction');
  }
  // POS repository transactions are nested in one outer transaction per event.
  const changes=[];
@@ -48,4 +49,3 @@ export async function execute(client,a,event,upiVerifier){
  return {result,changes};
 }
 export const changeHash=changes=>digest([...changes].sort(([p,i],[q,j])=>(p+'/'+i).localeCompare(q+'/'+j,'en')));
-

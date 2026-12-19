@@ -129,7 +129,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
-   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,new Date().toISOString(),recipes);
+   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
   }

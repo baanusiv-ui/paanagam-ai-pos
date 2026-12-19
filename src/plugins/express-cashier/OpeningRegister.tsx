@@ -100,6 +100,10 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   if(terminal){
    const reply=await terminal.command({op,input,shiftId:state?.activeShift?.id});
    if(!reply.ok)throw new RegisterFailure(reply.message);
+   if(op==='state'&&reply.result.printer&&reply.result.printer.mode!=='off'){
+    const device=await terminal.status();
+    reply.result.printer={...reply.result.printer,width:device.width};
+   }
    return reply.result;
   }
   const t=await token();

@@ -11,3 +11,10 @@ body{margin:0;background:#fbf6ea;color:#352416;font-family:Segoe UI,sans-serif}
 .xc-root{top:36px;height:calc(100dvh - 36px)}
 .auth{margin:64px auto;max-width:600px}
 
+
+@media (orientation:portrait){
+ #app>*{display:none!important}
+ body:before{content:"Billing paused · Rotate the Windows display to landscape";position:fixed;inset:0;display:grid;place-items:center;background:#143b2c;color:white;font-size:24px;padding:3rem}
+}
+.xc-root output.xc-banner{padding:5px;background:#ffcf45;color:#302413;font-weight:700}
+.entry form{max-height:88vh;overflow:auto}

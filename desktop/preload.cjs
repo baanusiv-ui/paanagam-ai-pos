@@ -5,8 +5,7 @@ async function action(op,x){
  return reply.result;
 }
 contextBridge.exposeInMainWorld('paanagamTerminal',{
- command:x=>invoke('command',x),status:()=>action('status'),login:x=>action('login',x),lock:()=>action('lock'),
+ switchMode:pin=>action('switch',{pin}),command:x=>invoke('command',x),status:()=>action('status'),login:x=>action('login',x),lock:()=>action('lock'),
  printers:()=>action('printers'),settings:x=>action('settings',x),backup:()=>action('backup'),
  print:(text,width)=>action('print',{text,width})
 });
-

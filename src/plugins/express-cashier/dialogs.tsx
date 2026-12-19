@@ -118,18 +118,34 @@ export const RetrieveDialog: React.FC<{
 }> = ({ bills, products, language, t, cartBusy, onRetrieve, onDiscard, onClose }) => {
   const [open, setOpen] = useState('');
   const [confirming, setConfirming] = useState('');
+  const [selection,select]=useState('');
+  React.useEffect(()=>{
+    if(!(window as any).paanagamTerminal)return;
+    function key(e:KeyboardEvent){
+      if(e.repeat||confirming||document.querySelector('.tools'))return;
+      const digit=/^Numpad[0-9]$/.test(e.code)?e.code.slice(-1):e.key;
+      if(/^\d$/.test(digit)){e.preventDefault();select((selection+digit).slice(-3))}
+      if(e.key==='Escape')onClose();
+      if(e.key==='Enter'&&selection){
+        e.preventDefault();
+        const bill=bills[Number(selection)-1];
+        if(bill&&!cartBusy)onRetrieve(bill);
+      }
+    }
+    window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);
+  });
   return (
     <Dialog label={t.heldOrders} wide>
-      <h2>{t.heldOrders}</h2>
+      <h2>{t.heldOrders} {selection}</h2>
       {cartBusy && <p className="xc-note">{t.cartBusy}</p>}
       <ul className="xc-held">
         {!bills.length && <li>{t.noHeld}</li>}
-        {bills.map((bill) => {
+        {bills.map((bill,index) => {
           const s = heldSummary(bill, products);
           return (
             <li key={bill.id}>
               <div className="xc-heldrow">
-                <b>{holdRef(bill.id)}</b>
+                <b>{(window as any).paanagamTerminal?String(index+1)+' · ':''}{holdRef(bill.id)}</b>
                 <span>{new Date(bill.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                 <span>{s.count} {t.items}</span>
                 <b>{formatINR(s.amountPaise)}</b>

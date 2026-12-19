@@ -10,4 +10,3 @@ for(const renderer of [false,true]){
  define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}',DESKTOP_ACCEPTANCE_ORIGIN:JSON.stringify(endpoint)}});
  if(Object.keys(output.metafile.inputs).some(n=>/node_modules\/(?:@firebase|firebase)/.test(n)))throw Error('Forbidden desktop dependency');
 }
-

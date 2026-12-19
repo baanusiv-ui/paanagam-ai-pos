@@ -8,7 +8,8 @@ const migrations=[
  create table finance(id text primary key,kind text,entry text) strict;
  create table payments(sale text,method text,paise integer,reference text unique,primary key(sale,method)) strict;`,
  `create table print_log(id integer primary key,at text,receipt text,printer text,outcome text) strict;
- create table acknowledgements(id text primary key,proof text not null) strict;`
+ create table acknowledgements(id text primary key,proof text not null) strict;`,
+ `create table keypad(product text primary key,code text unique not null) strict;`
 ];
 export function terminal(file){
  const db=new DatabaseSync(file);
@@ -55,6 +56,24 @@ export function terminal(file){
     db.prepare('insert into finance values(?,?,?)').run(value.idempotencyKey,value.entryType,JSON.stringify(value));
     event.hash=digest(value);
    }else{
+    if(command.op==='state'){
+     const products=value.result.products;
+     const byId=new Map(db.prepare('select product,code from keypad').all().map(r=>[r.product,r.code]));
+     const used=new Set(byId.values());
+     const save=(p,code)=>{
+      db.prepare('insert into keypad values(?,?)').run(p.id,code);used.add(code);byId.set(p.id,code);
+     };
+     const active=[...products].sort((a,b)=>a.id.localeCompare(b.id,'en'));
+     for(const p of active){
+      const code=[p.sku,p.id].find(v=>/^[0-8][0-9]$/.test(v));
+      if(code&&!byId.has(p.id)&&!used.has(code))save(p,code);
+     }
+     const free=Array.from({length:90},(_,i)=>String((i+1)%90).padStart(2,'0')).filter(c=>!used.has(c));
+     for(const p of active){
+      if(!byId.has(p.id)&&free.length)save(p,free.shift());
+      p.terminalCode=byId.get(p.id);
+     }
+    }
     if(!value.changes.length)return value.result;
     event.hash=changeHash(value.changes);
    }
@@ -62,13 +81,33 @@ export function terminal(file){
    return command.op==='finance'?value:value.result;
   }));
  }
+ // A partial catalogue must never become visible between pages.
+ async function pull(send){
+  let cursor=get('cursor')||'0';
+  const changes=[];
+  for(let page=0;page<100;page++){
+   const reply=await send({op:'pull',device:get('device'),cursor});
+   check(Array.isArray(reply.rows)&&/^\d+$/.test(reply.cursor)&&BigInt(reply.cursor)>=BigInt(cursor));
+   check(!reply.more||reply.cursor!==cursor);
+   changes.push(...reply.rows);cursor=reply.cursor;
+   if(!reply.more)return transaction(()=>{
+    check(!head());
+    for(const {path,id,body,removed} of changes){
+     if(removed)db.prepare('delete from documents where path=? and id=?').run(path,id);
+     else put(path,id,body,true);
+    }
+    set('cursor',cursor);return 'pulled';
+   });
+  }
+  throw Error('Review pull capacity');
+ }
  async function sync(send,now=Date.now()){
   return serial(async()=>{
    const row=head();
    if(row&&(row.status==='conflict'||row.due>now))return row.status;
-   const cursor=get('cursor')||'0';
-   const request=row?{op:'push',event:JSON.parse(row.event)}:{op:'pull',device:get('device'),cursor};
    try{
+    if(!row)return await pull(send);
+    const request={op:'push',event:JSON.parse(row.event)};
     const reply=await send(request);
     return await transaction(()=>{
      if(row){
@@ -78,10 +117,7 @@ export function terminal(file){
       db.prepare('delete from outbox where id=?').run(row.id);
       return 'acknowledged';
      }
-     check(Array.isArray(reply.rows)&&/^\d+$/.test(reply.cursor)&&BigInt(reply.cursor)>=BigInt(cursor));
-     for(const {path,id,body} of reply.rows)put(path,id,body,true);
-     set('cursor',reply.cursor);
-     return 'pulled';
+     throw Error("Missing queued event");
     });
    }catch{
     if(row)db.prepare('update outbox set tries=tries+1,due=? where id=?').run(now+Math.min(300000,1000*2**Math.min(10,row.tries))+Math.floor(Math.random()*500),row.id);
@@ -90,6 +126,5 @@ export function terminal(file){
   });
  }
  function backup(dest){return serial(()=>{db.prepare('VACUUM INTO ?').run(dest);return dest})}
- return {db,run,serial,sync,backup,transaction,head,get,set,put,close:()=>db.close()};
+ return {db,run,serial,pull,sync,backup,transaction,head,get,set,put,close:()=>db.close()};
 }
-

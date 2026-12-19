@@ -40,6 +40,10 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
    access=a;
+   // An explicitly approved single-writer cutover leaves web reports and administration intact.
+   if(process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1'&&
+      ['open','close','reviewClose','hold','discard','retrieve','checkout','recordRefund','refund','fullRefund','receive','produce','pack'].includes(req.body?.op))
+    return res.status(409).json({ok:false,code:'DESKTOP_AUTHORITY'});
    if(req.body?.op==='purchase')return res.json({ok:true,result:await purchase(runtime.query,a,req.body.input)});
    const now=clock();
    assertCommercialOpening(req.body?.op,now);

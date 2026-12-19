@@ -1,29 +1,67 @@
 import {_electron} from '../supabase-runtime/node_modules/playwright-core/index.mjs';
-import {resolve} from 'node:path';
+import {resolve,join} from 'node:path';
 import {mkdtempSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import assert from 'node:assert/strict';
-const userData=mkdtempSync(join(tmpdir(),'desktop-smoke-'));
-const app=await _electron.launch({executablePath:resolve('desktop/release/win-unpacked/Paanagam POS.exe'),args:['--user-data-dir='+userData],timeout:30000});
-try{
- const w=await app.firstWindow();
- w.setDefaultTimeout(18000);
+import {DatabaseSync} from 'node:sqlite';
+const userData=mkdtempSync(join(tmpdir(),'pos-e2e-'));
+const executablePath=resolve('desktop/release/win-unpacked/Paanagam POS.exe');
+let app,w;
+async function press(keys){
+ for(const k of keys)await w.keyboard.press('Numpad'+({'!':'Enter','+':'Add','-':'Subtract','*':'Multiply'}[k]??k));
+}
+async function launch(first){
+ app=await _electron.launch({executablePath,args:['--user-data-dir='+userData],timeout:45000});
+ w=await app.firstWindow();w.setDefaultTimeout(12000);
  w.on('pageerror',e=>console.error(e.message));
- await w.getByText('Open training register').click();
- await w.locator('.xc-openshift').waitFor();
+ assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isFullScreen()),true);
  assert.equal(await w.evaluate(()=>typeof window.require),'undefined');
- assert.equal(await w.evaluate(()=>window.paanagamTerminal.status().then(x=>x.isolated)),false);
- // Verify numeric keypad events via Playwright keyboard API without mouse interaction
- await w.keyboard.press('Numpad9');
- await w.keyboard.press('Numpad7');
- await w.keyboard.press('Escape');
- const termStatus=await w.evaluate(()=>window.paanagamTerminal.status());
- assert.equal(termStatus.isolated,false);
+ await w.context().setOffline(true);
+ await w.locator('[name=pin]').waitFor();
+ await press('10593746!');
+ if(first){await w.locator('[name=confirm]:focus').waitFor();await press('10593746!')}
+}
+const status=()=>w.evaluate(()=>window.paanagamTerminal.status());
+try{
+ await launch(true);
+ await w.locator('.xc-openshift input:focus').waitFor();
+ await press('0!');
+ await w.locator('.xc-tile').first().waitFor();
+ assert.equal((await status()).label,'TRAINING');
+ await press('01');
+ await w.locator('.xc-badge').getByText('1',{exact:true}).or(w.locator('.xc-badge')).first().waitFor();
+ await press('+');
+ await w.locator('.xc-badge').filter({hasText:'2'}).waitFor();
+ await press('91');
+ await w.locator('.xc-tender').waitFor();
+ await press('20!!');
+ await w.locator('.xc-tile').first().waitFor();
+ assert.equal((await status()).sales,1);
+ assert.equal((await status()).pending,2);
+ console.log('Offline keypad-only PIN, shift, product, quantity, cash and repeated Enter committed exactly once.');
+ const running=await app.evaluate(({app})=>({pid:process.pid,profile:app.getPath('userData')}));
+ assert.equal(resolve(running.profile),resolve(userData));
+ const stopped=new Promise(resolve=>app.once('close',resolve));
+ process.kill(running.pid,'SIGKILL');await stopped;app=null;w=null;
+ await launch(false);
+ await w.locator('.xc-tile').first().waitFor();
+ assert.equal((await status()).sales,1);
+ assert.equal((await status()).pending,2);
+ await press('96');
+ await w.getByText('Check printer and paper before retrying.').waitFor();
+ assert.equal((await status()).sales,1);
+ console.log('Abrupt exit and offline restart preserved one bill. Numeric reprint without printer failed safely.');
  await w.getByRole('button',{name:'Terminal',exact:true}).click();
  await w.getByText('Terminal settings').waitFor();
  await w.getByRole('button',{name:'Lock',exact:true}).click();
- await w.getByText('Open training register').waitFor();
- console.log('Packaged Electron opened isolated Express Cashier, terminal settings and session lock.');
-}finally{await app.close()}
-
+ await w.locator('[name=pin]').waitFor();
+ await app.close();app=null;
+ const db=new DatabaseSync(join(userData,'training.sqlite'),{readOnly:true});
+ assert.equal(db.prepare('select sum(paise) total from payments').get().total,2000);
+ assert.equal(db.prepare("select json_extract(body,'$.remainingQty') qty from documents where id='lot'").get().qty,80);
+ assert.equal(db.prepare("pragma integrity_check").get().integrity_check,'ok');db.close();
+ console.log('Reconciled ₹20, 20 ml FIFO consumption and two durable commands. No physical printer or live UPI claimed.');
+}catch(e){
+ if(w&&!w.isClosed())console.error((await w.locator('body').innerText()).slice(0,550));
+ throw e;
+}finally{await app?.close()}
