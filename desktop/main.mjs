@@ -66,7 +66,7 @@ async function handle(op,x){
  if(op==='status')return {isolated,label,configured:!!t.get('ownerPin'),width:Number(t.get('width')||80),start:app.getLoginItemSettings().openAtLogin,now:clock(),signedIn:!!actor,
   sales:actor?t.db.prepare("select count(*) n from payments where method='CASH'").get().n:undefined,
   lastPrint:actor?t.db.prepare("select outcome from print_log order by id desc limit 1").get()?.outcome:undefined,
-  device:t.get('device'),pending:t.db.prepare('select count(*) n from outbox').get().n,status,printer:t.get('printer'),until:actor?.until,role:actor?.role};
+  cursor:t.get('cursor'),device:t.get('device'),pending:t.db.prepare('select count(*) n from outbox').get().n,status,printer:t.get('printer'),until:actor?.until,role:actor?.role};
  if(op==='switch'){
   if(!connected)ownerPin(x.pin);
   app.relaunch({args:[...process.argv.slice(1).filter(arg=>arg!=='--linked-terminal'),...(!connected?['--linked-terminal']:[])]});
@@ -86,12 +86,12 @@ async function handle(op,x){
    if(x.enroll){check(next.enrolled===true);token=pairing=undefined;return 'enrolled'}
    check(next.ok&&next.issued<=Date.now()+60000&&next.until>Date.now());
    check(!t.get('bound')||t.get('bound')===next.userId,'Use the enrolled account');
+   if(!t.head())check(await t.pull(send)==='pulled');
    await t.serial(async()=>{
-    if(!t.head())await t.pull(send);
     grants.issue(next,x.pin,pairing);t.set('bound',next.userId);
    });
    actor=next;status='Authenticated';
-  }else{const saved=grants.unlock(x.pin);actor=saved.grant;pairing=saved.pairing;status='Offline session'}
+  }else{const saved=grants.unlock(x.pin);check(saved.grant.mode===mode&&saved.grant.device===t.get('device'));actor=saved.grant;pairing=saved.pairing;status='Offline session'}
   return true;
  }
  if(op==='lock'){actor=token=pairing=undefined;return true}
@@ -126,7 +126,7 @@ async function handle(op,x){
 async function start(){
  const file=join(app.getPath('userData'),(mode==='acceptance'?'isolated':mode)+'.sqlite');
  status=connected?'Locked':'Local only';
- t=terminal(file);grants=offline(t,safeStorage);
+ t=terminal(file,mode);grants=offline(t,safeStorage);
  if(!isolated){
   if(!t.get('trainingOffset'))t.set('trainingOffset',Math.max(0,trainingEpoch-Date.now()));
   await sample(t);

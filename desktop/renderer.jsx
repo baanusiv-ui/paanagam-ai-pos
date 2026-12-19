@@ -22,10 +22,13 @@ window.addEventListener('keydown',event=>{
 },true);
 function App(){
  const [info,update]=useState(),[active,set]=useState(false),[tools,open]=useState(false),[notice,say]=useState(''),[printers,list]=useState([]);
+ const cursor=React.useRef();
  const [busy,lock]=useState(false);
  async function leave(){await api.lock();set(false);open(false);say('')}
  useEffect(()=>{
-  const refresh=async()=>{const state=await api.status();update(state);if(!state.signedIn)set(false);else if(state.until<=state.now)await leave()};
+  const refresh=async()=>{const state=await api.status();
+   if(cursor.current&&state.cursor!==cursor.current&&state.signedIn)window.dispatchEvent(new Event('pos-catalogue'));
+   cursor.current=state.cursor;update(state);if(!state.signedIn)set(false);else if(state.until<=state.now)await leave()};
   refresh();const id=setInterval(refresh,2000);return ()=>clearInterval(id);
  },[]);
  if(!info)return null;

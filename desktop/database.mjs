@@ -11,7 +11,7 @@ const migrations=[
  create table acknowledgements(id text primary key,proof text not null) strict;`,
  `create table keypad(product text primary key,code text unique not null) strict;`
 ];
-export function terminal(file){
+export function terminal(file,mode){
  const db=new DatabaseSync(file);
  db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON');
  const version=db.prepare('pragma user_version').get().user_version;
@@ -20,6 +20,14 @@ export function terminal(file){
  check(db.prepare('pragma quick_check').get().quick_check==='ok');
  const get=k=>db.prepare('select v from meta where k=?').get(k)?.v;
  const set=(k,v)=>db.prepare('insert into meta values(?,?) on conflict(k) do update set v=excluded.v').run(k,String(v));
+ if(mode){
+  check(['training','acceptance','commercial'].includes(mode));
+  const existing=get('mode');
+  // Pre-v0.2.3 profiles could only be training or isolated test profiles.
+  const previous=existing??(get('sample')?'training':get('device')?'acceptance':mode);
+  if(previous!==mode){db.close();throw Error('Database mode mismatch')}
+  if(!existing)set('mode',mode);
+ }
  if(!get('device'))set('device',randomUUID());
  const put=(p,id,b,replace=false)=>{
   db.prepare('insert into documents values(?,?,?)'+(replace?' on conflict(path,id) do update set body=excluded.body':'')).run(p,id,JSON.stringify(b));
@@ -83,47 +91,49 @@ export function terminal(file){
  }
  // A partial catalogue must never become visible between pages.
  async function pull(send){
-  let cursor=get('cursor')||'0';
+  const base=await serial(()=>get('cursor')||'0');
+  let cursor=base;
   const changes=[];
   for(let page=0;page<100;page++){
    const reply=await send({op:'pull',device:get('device'),cursor});
    check(Array.isArray(reply.rows)&&/^\d+$/.test(reply.cursor)&&BigInt(reply.cursor)>=BigInt(cursor));
    check(!reply.more||reply.cursor!==cursor);
    changes.push(...reply.rows);cursor=reply.cursor;
-   if(!reply.more)return transaction(()=>{
-    check(!head());
+   if(!reply.more)return serial(()=>transaction(()=>{
+    // A cash sale committed while the request was in flight takes priority.
+    if(head()||(get('cursor')||'0')!==base)return 'deferred';
     for(const {path,id,body,removed} of changes){
      if(removed)db.prepare('delete from documents where path=? and id=?').run(path,id);
      else put(path,id,body,true);
     }
     set('cursor',cursor);return 'pulled';
-   });
+   }));
   }
   throw Error('Review pull capacity');
  }
+ let syncing=false;
  async function sync(send,now=Date.now()){
-  return serial(async()=>{
-   const row=head();
-   if(row&&(row.status==='conflict'||row.due>now))return row.status;
-   try{
-    if(!row)return await pull(send);
-    const request={op:'push',event:JSON.parse(row.event)};
-    const reply=await send(request);
-    return await transaction(()=>{
-     if(row){
-      if(reply.conflict){db.prepare("update outbox set status='conflict' where id=?").run(row.id);return 'conflict'}
-      check(reply.id===row.id&&reply.proof===digest(request.event));
-      db.prepare('insert into acknowledgements values(?,?)').run(row.id,reply.proof);
-      db.prepare('delete from outbox where id=?').run(row.id);
-      return 'acknowledged';
-     }
-     throw Error("Missing queued event");
-    });
-   }catch{
-    if(row)db.prepare('update outbox set tries=tries+1,due=? where id=?').run(now+Math.min(300000,1000*2**Math.min(10,row.tries))+Math.floor(Math.random()*500),row.id);
-    return 'offline';
-   }
-  });
+  if(syncing)return 'busy';
+  syncing=true;
+  let row;
+  try{
+   row=await serial(head);
+   if(!row)return await pull(send);
+   if(row.status==='conflict'||row.due>now)return row.status;
+   const event=JSON.parse(row.event);
+   const reply=await send({op:'push',event});
+   return await serial(()=>transaction(()=>{
+    check(head()?.id===row.id);
+    if(reply.conflict){db.prepare("update outbox set status='conflict' where id=?").run(row.id);return 'conflict'}
+    check(reply.id===row.id&&reply.proof===digest(event));
+    db.prepare('insert into acknowledgements values(?,?)').run(row.id,reply.proof);
+    db.prepare('delete from outbox where id=?').run(row.id);
+    return 'acknowledged';
+   }));
+  }catch{
+   if(row)await serial(()=>db.prepare('update outbox set tries=tries+1,due=? where id=?').run(now+Math.min(300000,1000*2**Math.min(10,row.tries))+Math.floor(Math.random()*500),row.id));
+   return 'offline';
+  }finally{syncing=false}
  }
  function backup(dest){return serial(()=>{db.prepare('VACUUM INTO ?').run(dest);return dest})}
  return {db,run,serial,pull,sync,backup,transaction,head,get,set,put,close:()=>db.close()};

@@ -97,3 +97,39 @@ test('owner expense and investment retain distinct UUIDs and exact paise',async(
  }
  assert.equal(t.db.prepare('select count(*) n from finance').get().n,2);t.close();
 });
+test('mode identity survives backups and rejects mixed profiles',async()=>{
+ const f=path(),t=terminal(f,'training');
+ await sample(t);
+ const b=path();await t.backup(b);t.close();
+ assert.throws(()=>terminal(b,'commercial'),/mismatch/);
+ assert.throws(()=>terminal(f,'acceptance'),/mismatch/);
+ terminal(b,'training').close();
+});
+test('in-flight cloud pull never stalls or overwrites local register writes',{timeout:8000},async()=>{
+ const t=terminal(path());await sample(t);
+ let resume,started;
+ const ready=new Promise(resolve=>{started=resolve});
+ const waiting=t.sync(()=>new Promise(resolve=>{resume=resolve;started()}));
+ await ready;
+ await t.run(a,open,now);
+ const bill=await order(t);await t.run(a,bill,now);
+ resume({rows:[{path:root+'/lots',id:'lot',body:{remainingQty:500}}],cursor:'5'});
+ assert.equal(await waiting,'deferred');assert.equal(lot(t),90);
+ assert.equal(t.get('cursor'),undefined);t.close();
+});
+test('partial catalogue is not exposed and keypad codes survive price and display changes',async()=>{
+ const t=terminal(path());await sample(t);
+ let page=0;
+ assert.equal(await t.sync(async()=>{
+  if(page++)throw Error('Connection lost');
+  return {rows:[{path:'products',id:'p',body:{pricePaise:4000}}],cursor:'3',more:true};
+ }),'offline');
+ const state=await t.run(a,{op:'state'},now);
+ assert.equal(state.products[0].pricePaise,1000);
+ assert.equal(state.products[0].terminalCode,'01');
+ const p=JSON.parse(t.db.prepare("select body from documents where path='products'").get().body);
+ assert.equal(await t.sync(async()=>({rows:[{path:'products',id:'p',body:{...p,sku:'new',pricePaise:2000}}],cursor:'4'})),'pulled');
+ const next=await t.run(a,{op:'state'},now);
+ assert.equal(next.products[0].pricePaise,2000);
+ assert.equal(next.products[0].terminalCode,'01');t.close();
+});

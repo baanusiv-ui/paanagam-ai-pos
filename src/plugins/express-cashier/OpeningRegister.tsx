@@ -187,9 +187,11 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  },[state,online,openingBusy,pending,readFailed,checking,workspace]);
  useEffect(()=>{
   void reload();
+  const refreshed=()=>{if(!opening.current&&!reading.current)void reload()};
+  if((window as any).paanagamTerminal)window.addEventListener('pos-catalogue',refreshed);
   const update=()=>{reconnect.current=(Boolean((window as any).paanagamTerminal)||navigator.onLine);network((Boolean((window as any).paanagamTerminal)||navigator.onLine));};
   window.addEventListener('online',update);window.addEventListener('offline',update);
-  return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+  return ()=>{window.removeEventListener('pos-catalogue',refreshed);window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
  useEffect(()=>{
   if(workspace||!state||!online)return;
