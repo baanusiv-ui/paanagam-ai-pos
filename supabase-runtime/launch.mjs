@@ -1,3 +1,4 @@
+import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
 import {createCandidateRuntime} from './server.mjs';
@@ -21,6 +22,7 @@ mountFinance(app,runtime,express);
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express);
+ mountDesktop(app,runtime,express);
  const {mountPublicIntegrations}=await import('./public-integrations.mjs');
  mountPublicIntegrations(app,runtime.pool,express);
  if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(!process.env.POS_META_APP_SECRET||!process.env.POS_META_VERIFY_TOKEN))throw Error('POS delivery verification required');

@@ -26,11 +26,11 @@ export function permitsCommand(role:string,op:string){
  if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any){
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any,terminal?:{at:string;eventId:string}){
  const db=createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
- const pos=new PosSqlCheckoutRehearsal(db);
+ const pos=new PosSqlCheckoutRehearsal(db,terminal?.at);
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
@@ -39,7 +39,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   catch(e){if(e instanceof ImportError)return {error:e.message};throw e}
  }
  if(op==='stock')return receiveStock(db,actor);
- if(op==='receive'&&input)return receiveStock(db,actor,input);
+ if(op==='receive'&&input)return receiveStock(db,actor,input,terminal?.at);
  if(op==='reconcile')return pos.reconcileCheckout(actor,input);
  if(op==='checkout'){
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
@@ -129,7 +129,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
-   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,new Date().toISOString(),recipes);
+   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
   }
@@ -175,7 +175,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
-   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,new Date().toISOString());
+   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,terminal?.at??new Date().toISOString());
    tx.create(nested('settings').doc('display_menu_audit_'+next.version),{
     action:'BILLING_MENU_UPDATED',actor:actor.uid,role:actor.role,at:next.updatedAt,previous,next
    });
@@ -222,14 +222,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   }
   if(live.length>1||live.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
   if(active&&((!review&&active.cashierUid!==actor.uid)||active.branchId!==branchId))throw Error('Foreign shift');
-  const now=new Date().toISOString();
+  const now=terminal?.at??new Date().toISOString();
   const policy=op==='open'||op==='state'?await gst(istDateKey(now)):undefined;
   if(op==='open'||op==='state'){
    if(!policy)throw Error('GST evidence unavailable');
    assertInventoryBaseline(baseline,branchId,await all(db.collection('ingredients')),await all(nested('lots')));
    assertFinishedInventoryDigest(baseline,await all(nested('finishedGoods')));
   }
-  const firstShiftZero=Boolean(baseline?.opening)&&!shifts.length;
+  const firstShiftZero=Boolean(baseline?.opening||terminal&&baseline?.verifiedOpening)&&!shifts.length;
   if(op==='open'){
    validateShiftAmounts(firstShiftZero,input?.cash,input?.petty);
    // Replaying the same request must never create a new shift, including after close.
@@ -258,7 +258,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');
   if(op==='hold'){
    if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Invalid cart');
-   const id=randomUUID();
+   const id=terminal?.eventId??randomUUID();
    tx.create(nested('heldBills').doc(id),{id,branchId,label:'Express',tableNumber:'',createdByUid:actor.uid,createdAt:now,discountPercent:0,orderType:input.orderType,lines:input.lines});
    return {id};
   }
@@ -277,7 +277,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    closedShift.expectedSalesCashPaise!-=partial;
    closedShift.cashVariancePaise!+=partial;
    tx.create(nested('blindShiftCounts').doc(active.id),{actorUid:actor.uid,submittedAt:now,denominations:input.denominations,countedPettyCashPaise:input.countedPettyCashPaise,...(review?{review:true,reason:input.remarks,role:actor.role,version:input.version}:{})});
-   tx.set(db.collection('shifts').doc(active.id),{...closedShift,...(review?{reviewedByUid:actor.uid,reviewedAt:now}:{}),closingRemarks:String(input.remarks??'').slice(0,500)});
+   tx.set(db.collection('shifts').doc(active.id),{...closedShift,...(terminal?{closedAt:now}:{}),...(review?{reviewedByUid:actor.uid,reviewedAt:now}:{}),closingRemarks:String(input.remarks??'').slice(0,500)});
    return {id:active.id};
   }
   throw Error('Unknown cashier operation');

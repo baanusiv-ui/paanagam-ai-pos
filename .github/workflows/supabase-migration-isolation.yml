@@ -1,7 +1,7 @@
 name: Supabase migration isolation checks
 on:
   push:
-    branches: [main, migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation, launch/pos-production-backend]
   pull_request:
     branches: [main, migration/supabase-foundation]
 permissions:
@@ -32,6 +32,10 @@ jobs:
       - name: Test existing checkout engine through SQL rehearsal
         run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts src/services/outletPurchasing.test.ts src/services/staffPermissions.test.ts src/services/zeroOpening.test.ts src/services/openingBook.test.ts src/services/ownerFinance.test.ts
 
+      - name: Launch controls and isolated integration contracts
+        run: |
+          node --import tsx --test tests/checkout-diagnostics.check.mjs desktop/ledger.check.mjs
+          npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
       - name: Official SDK runtime checks
@@ -106,3 +110,9 @@ jobs:
           NODE_ENV: test
           POS_EXCHANGE_PG_TEST: '1'
         run: node --import tsx tests/express-browser.check.mjs
+
+      - name: Rehearse proposed ledger migration and terminal lifecycle on disposable PostgreSQL
+        env:
+          NODE_ENV: test
+          POS_EXCHANGE_PG_TEST: '1'
+        run: node --import tsx desktop/cloud.check.mjs
