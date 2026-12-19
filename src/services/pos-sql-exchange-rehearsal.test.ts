@@ -25,7 +25,11 @@ function setup(){
  let stored:unknown[]|null=null;
  const query=vi.fn(async(sql:string,args:unknown[]=[]):Promise<{rows:Record<string,unknown>[]} >=>{
   if(/^(BEGIN|COMMIT|ROLLBACK|select pg_advisory)/.test(sql))return {rows:[]};
-  if(sql.startsWith('select body'))return {rows:[{body:manifest}]};
+  if(sql.startsWith('select body')){
+   if(args[2]==='posInventory'&&args[3]===branchId)return {rows:[{body:manifest}]};
+   if(args[2]===root+'/settings')return {rows:(data[root+'/settings']??[]).filter(r=>r.id===args[3]).map(body=>({body}))};
+   throw Error('Unknown document');
+  }
   if(sql.startsWith('select document_id')){const rows=data[String(args[2])];if(!rows)throw Error('Unknown source');return {rows:rows.map(r=>({document_id:r.id,body:r}))};}
   if(sql.startsWith('select revision')&&sql.includes('order by revision'))return {rows:stored?[{revision:stored[3]}]:[]};
   if(sql.startsWith('select revision'))return {rows:JSON.stringify(stored)===JSON.stringify(args)?[{revision:args[3]}]:[]};

@@ -1,3 +1,4 @@
+import {checkTrial} from './trial-reconciliation.check.mjs';
 import "./cashier-display.check.mjs";
 import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -448,4 +449,16 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(events.rows[0].body.saleId,'receiptTest');
  assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
  console.log('Website menu and signed delivery tracking confirmed');
+ await checkTrial({seed,q,root,branchId,access,manager,command:(a,c)=>cashierCommand(posPool,a,c)});
+ session=access;
+ const auditPage=await browser.newPage({viewport:{width:1024,height:720}});
+ auditPage.setDefaultTimeout(12000);
+ await auditPage.route('**/api/candidate/finance',route=>route.fulfill({json:{ok:true,result:{rows:[]}}}));
+ await auditPage.goto(base+'/?owner');
+ await auditPage.getByRole('navigation',{name:'Outlet modules'}).getByRole('button',{name:'Reports'}).click();
+ await auditPage.getByText('Load trial evidence').click();
+ await auditPage.getByText(/Approved by owner at/).waitFor();
+ await auditPage.getByText(/Commercial totals · ₹80 trial excluded/).waitFor();
+ assert.equal(await auditPage.getByRole('button',{name:/Approve trial exclusion/}).count(),0);
+ await auditPage.close();
 }finally{await browser?.close();server?.close();await pool.end()}

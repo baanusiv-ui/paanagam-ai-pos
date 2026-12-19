@@ -83,7 +83,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }
  },[state,online,workspace]);
  async function command(op:string,input?:unknown){
-  if(!['checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(!['trialPreview','trialReview','trialApprove','checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
