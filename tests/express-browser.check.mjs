@@ -450,6 +450,12 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
  console.log('Website menu and signed delivery tracking confirmed');
  await checkTrial({seed,q,root,branchId,access,manager,command:(a,c)=>cashierCommand(posPool,a,c)});
+ const guard=await posPool.connect();
+ try{
+  const locked=await guard.query("update pos.checkout_candidate_documents set body='{}' where collection_path=$1 and document_id like 'trial_20261218_%' returning document_id",[root+'/settings']);
+  assert.equal(locked.rows.length,0);
+  await assert.rejects(guard.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,'trial_20261218_extra','{}')",[branchId,root+'/settings']),{code:'42501'});
+ }finally{guard.release(true);}
  session=access;
  const auditPage=await browser.newPage({viewport:{width:1024,height:720}});
  auditPage.setDefaultTimeout(12000);
