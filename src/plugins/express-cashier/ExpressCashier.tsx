@@ -19,7 +19,24 @@ import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
 import { COPY } from './text';
 import {useCashierDisplay} from './useCashierDisplay';
+import { createNumpadState, handleNumpadKey } from './numpadEngine';
 import './express.css';
+
+function playNumpadBeep(ok: boolean): void {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = ok ? 880 : 220;
+    osc.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + (ok ? 0.06 : 0.14));
+  } catch {
+    // Ignore audio errors in headless environments
+  }
+}
 
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
