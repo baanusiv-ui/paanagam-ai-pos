@@ -17,6 +17,19 @@ create table pos.desktop_ack(organization_id text,outlet_id text,device uuid,id 
  unique(organization_id,outlet_id,paytm_tx),unique(organization_id,outlet_id,bank_ref),
  unique(organization_id,outlet_id,order_id),
  primary key(organization_id,outlet_id,device,id), unique(organization_id,outlet_id,id));
+create table pos.desktop_orders(
+ organization_id text,outlet_id text,order_id uuid,device uuid not null,staff text not null,
+ amount bigint not null check(amount>0),cart text not null,created_at timestamptz not null default now(),
+ state text not null default 'RESERVED' check(state in ('RESERVED','PENDING','FAILED','VERIFIED','PAID')),
+ primary key(organization_id,outlet_id,order_id),
+ unique(organization_id,outlet_id,order_id,device,amount));
+alter table pos.desktop_orders enable row level security;
+create policy desktop_orders_scope on pos.desktop_orders to paanagam_pos_runtime
+ using(organization_id='paanagam' and outlet_id='branch_valayapatty');
+revoke all on pos.desktop_orders from public,paanagam_pos_runtime;
+grant select,insert(organization_id,outlet_id,order_id,device,staff,amount,cart),update(state) on pos.desktop_orders to paanagam_pos_runtime;
+alter table pos.desktop_ack add foreign key(organization_id,outlet_id,order_id,device,upi_paise)
+ references pos.desktop_orders(organization_id,outlet_id,order_id,device,amount);
 create table pos.desktop_verified_upi(organization_id text,outlet_id text,tx text,amount bigint not null check(amount>0),reference text not null,
  primary key(organization_id,outlet_id,tx),unique(organization_id,outlet_id,reference));
 create table pos.desktop_revision(organization_id text,outlet_id text,collection_path text,document_id text,
@@ -90,11 +103,11 @@ alter table pos.desktop_history enable row level security;
 create policy desktop_history_scope on pos.desktop_history to paanagam_pos_runtime
  using(organization_id='paanagam' and outlet_id='branch_valayapatty');
 -- Revoke default privileges, including any inherited project-wide API defaults.
-revoke all on pos.desktop_ack,pos.desktop_verified_upi,pos.desktop_history,pos.desktop_delivery,pos.desktop_terminal,pos.desktop_revision from public;
+revoke all on pos.desktop_orders,pos.desktop_ack,pos.desktop_verified_upi,pos.desktop_history,pos.desktop_delivery,pos.desktop_terminal,pos.desktop_revision from public;
 do $$ declare r text; begin
  foreach r in array array['anon','authenticated','service_role','paanagam_pbos_runtime'] loop
   if exists(select 1 from pg_roles where rolname=r) then
-   execute format('revoke all on pos.desktop_ack,pos.desktop_verified_upi,pos.desktop_history,pos.desktop_delivery,pos.desktop_terminal,pos.desktop_revision from %I',r);
+   execute format('revoke all on pos.desktop_orders,pos.desktop_ack,pos.desktop_verified_upi,pos.desktop_history,pos.desktop_delivery,pos.desktop_terminal,pos.desktop_revision from %I',r);
   end if;
  end loop;
 end $$;

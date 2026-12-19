@@ -39,7 +39,7 @@ if test "$1" = before; then
  echo 'All original POS rows unchanged after restored migration'
 else
  test "$(sql "$dest" 'select count(*) from pos.desktop_ack')" = 4
- test "$(sql "$dest" "select count(*) from pg_tables where schemaname='pos' and tablename like 'desktop_%' and rowsecurity")" = 6
+ test "$(sql "$dest" "select count(*) from pg_tables where schemaname='pos' and tablename like 'desktop_%' and rowsecurity")" = 7
  psql -X -v ON_ERROR_STOP=1 -q -d "$dest" <<'SQL'
 begin;
 set local role paanagam_pos_runtime;

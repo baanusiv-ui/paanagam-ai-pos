@@ -1,5 +1,5 @@
-import {paytmStatus} from './paytm.mjs';
-const lookup=Symbol('Paytm lookup required');
+import {initiatePaytm,paytmStatus} from './paytm.mjs';
+import {lookup,order} from './paytm-orders.mjs';
 import {authority} from './desktop-authority.mjs';
 import {registerGst} from '../src/services/zeroOpening.ts';
 import {istDateKey} from '../src/utils/navigation.ts';
@@ -55,14 +55,7 @@ async function processRequest(c,a,req,key,now,mode,receipt){
   const r=await c.query('select 1 from pos.desktop_verified_upi where organization_id=$1 and outlet_id=$2 and tx=$3 and amount=$4 and reference=$5',[org,outlet,input.txId,p.amountPaise,p.reference]);
   return r.rows.length===1;
  };
- if(req.op==='verify'&&mode==='commercial'){
-  const p=req.input?.payments?.find(p=>p.method==='UPI');
-  if(!uuid(req.input?.txId)||!p?.reference)return {verified:false};
-  const used=await c.query('select 1 from pos.desktop_ack where organization_id=$1 and outlet_id=$2 and (order_id=$3 or bank_ref=$4 or paytm_tx=$5) limit 1',[org,outlet,req.input.txId,p.reference,receipt?.txn]);
-  if(used.rowCount)return {verified:false};
-  if(receipt===undefined)return lookup;
- }
- if(req.op==='verify')return {verified:await verified(req.input)};
+ if(['paytmOrder','verify'].includes(req.op))return order(c,key,a,req.input,req.op,now,receipt);
  check(req.op==='push');
  const e=req.event;
  check(uuid(e.eventId)&&e.actor===a.userId&&e.role===a.role&&!reads.has(e.command.op));
@@ -70,7 +63,15 @@ async function processRequest(c,a,req,key,now,mode,receipt){
  const prior=(await c.query('select proof from pos.desktop_ack where organization_id=$1 and outlet_id=$2 and device=$3 and id=$4',[...key,id])).rows[0];
  if(prior){check(prior.proof===proof);return {id,proof}}
  check(Date.parse(e.at)<=now&&now-Date.parse(e.at)<=7*86400000);
- if(mode==='commercial'&&receipt===undefined&&e.command.op==='checkout'&&e.command.input.payments.some(p=>p.method==='UPI'))return lookup;
+ if(e.command.op==='checkout'){
+  const input=e.command.input;
+  if(input.payments.some(p=>p.method==='UPI')){
+   const status=await order(c,key,a,input,'push',now,receipt);
+   if(status===lookup)return lookup;
+   if(status.state==='PENDING')throw Object.assign(Error('Pending'),{code:'PENDING'});
+   check(status.verified);
+  }else check(!(await c.query('select 1 from pos.desktop_orders where organization_id=$1 and outlet_id=$2 and order_id::text=$3',[org,outlet,input.txId])).rowCount);
+ }
  const value=await execute(c,a,e,verified);
  if(e.command.op==='finance'){
   check(digest(value)===e.hash);
@@ -105,13 +106,15 @@ export function mountDesktop(app,runtime,express){
    if(!req.get('X-Terminal')||req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
    if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&['enroll','replace'].includes(op)&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
+   if(op==='paytmOrder'&&(mode!=='commercial'||process.env.POS_PAYTM_ENV!=='production'||process.env.POS_PAYTM_ORDERS_ENABLED!=='1'||process.env.POS_PAYTM_STATUS_ENABLED!=='1'))return res.sendStatus(403);
    const result=await exchange(c,a,req.body,device,Date.now(),mode,enabled);
    if(result!==lookup)return res.json(result);
    // Release the lock and connection during Paytm I/O. Repeat lease, ACK
    // and identity checks before committing any ledger changes.
    c.release();c=null;
    let receipt;
-   try{receipt=await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input)}
+   if(mode!=='commercial')return res.sendStatus(403);
+   try{receipt=op==='paytmOrder'?await initiatePaytm(req.body.input):await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input)}
    catch{return res.sendStatus(503)}
    const fresh=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!fresh.ok||a.userId!==fresh.userId||a.role!==fresh.role)return res.sendStatus(403);
