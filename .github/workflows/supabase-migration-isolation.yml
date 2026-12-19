@@ -36,6 +36,7 @@ jobs:
         run: node --test tests/pos-user-management-router.check.mjs
       - name: Official SDK runtime checks
         run: node --test tests/supabase-runtime.check.mjs
+      - run: node --import tsx --test tests/checkout-diagnostics.check.mjs
       - name: Build independent Supabase authentication candidate
         run: npx --no-install vite build --config vite.supabase-candidate.config.ts
       - name: Verify candidate excludes server-only runtime configuration
