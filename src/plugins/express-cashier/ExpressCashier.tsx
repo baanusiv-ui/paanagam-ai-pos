@@ -181,19 +181,19 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         const prod = filtered[idx] ?? displayProducts[idx];
         if (!prod) { playNumpadBeep(false); setError(`Invalid code ${action.code}`); return; }
         const cur = lines.find((l) => l.product.id === prod.id)?.qty ?? 0;
-        updateLines(setLineQty(lines, prod, cur + 1, effectiveOrderType(lines)));
+        updateLines(setLineQty(lines, prod, cur + 1));
         playNumpadBeep(true);
       } else if (action.type === 'ADD_ITEM' && lines.length) {
         const last = lines[lines.length - 1];
-        updateLines(setLineQty(lines, last.product, last.qty + 1, last.orderType));
+        updateLines(setLineQty(lines, last.product, last.qty + 1));
         playNumpadBeep(true);
       } else if (action.type === 'REMOVE_ITEM' && lines.length) {
         const last = lines[lines.length - 1];
-        updateLines(setLineQty(lines, last.product, Math.max(0, last.qty - 1), last.orderType));
+        updateLines(setLineQty(lines, last.product, Math.max(0, last.qty - 1)));
         playNumpadBeep(true);
       } else if (action.type === 'SET_QTY' && lines.length) {
         const last = lines[lines.length - 1];
-        updateLines(setLineQty(lines, last.product, action.qty, last.orderType));
+        updateLines(setLineQty(lines, last.product, action.qty));
         playNumpadBeep(true);
       } else if (action.type === 'HOLD') {
         void hold();
@@ -205,7 +205,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         if (lines.length) setScreen('pay');
         playNumpadBeep(lines.length > 0);
       } else if (action.type === 'REPRINT') {
-        if (receipt) void printThermalReceipt(receipt.sale, { branchName: 'Paanagam', language });
+        if (receipt) void printThermalReceipt(receipt.sale, 'Paanagam', language);
         playNumpadBeep(Boolean(receipt));
       } else if (action.type === 'CONFIRM_CANCEL') {
         updateLines([]);
