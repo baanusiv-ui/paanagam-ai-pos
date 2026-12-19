@@ -45,6 +45,11 @@ export async function order(c,key,a,input,op,now,reply){
   return {verified:false,state:'REVIEW'};
  const used=await c.query('select 1 from pos.desktop_ack where organization_id=$1 and outlet_id=$2 and (order_id=$3 or bank_ref=$4 or paytm_tx=$5) limit 1',[...ids,reply.reference,reply.txn]);
  if(used.rowCount)return {verified:false,state:'DUPLICATE'};
- await update(op==='push'?'PAID':'VERIFIED');
+ if(state==='VERIFIED'&&(reply.txn!==row.provider_tx||reply.reference!==row.bank_reference))
+  return {verified:false,state:'REVIEW'};
+ const claimed=await c.query('select 1 from pos.desktop_orders where organization_id=$1 and outlet_id=$2 and order_id<>$3 and (bank_reference=$4 or provider_tx=$5)',[...ids,reply.reference,reply.txn]);
+ if(claimed.rowCount)return {verified:false,state:'DUPLICATE'};
+ await c.query('update pos.desktop_orders set state=$4,provider_tx=$5,bank_reference=$6 where organization_id=$1 and outlet_id=$2 and order_id=$3',
+  [...ids,op==='push'?'PAID':'VERIFIED',reply.txn,reply.reference]);
  return {verified:true,state:'VERIFIED',reference:reply.reference};
 }

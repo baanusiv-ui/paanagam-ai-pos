@@ -21,13 +21,17 @@ create table pos.desktop_orders(
  organization_id text,outlet_id text,order_id uuid,device uuid not null,staff text not null,
  amount bigint not null check(amount>0),cart text not null,created_at timestamptz not null default now(),
  state text not null default 'RESERVED' check(state in ('RESERVED','PENDING','FAILED','VERIFIED','PAID')),
+ provider_tx text, bank_reference text,
+ check((state in ('VERIFIED','PAID') and provider_tx is not null and bank_reference is not null)
+    or (state not in ('VERIFIED','PAID') and provider_tx is null and bank_reference is null)),
+ unique(organization_id,outlet_id,provider_tx),unique(organization_id,outlet_id,bank_reference),
  primary key(organization_id,outlet_id,order_id),
  unique(organization_id,outlet_id,order_id,device,amount));
 alter table pos.desktop_orders enable row level security;
 create policy desktop_orders_scope on pos.desktop_orders to paanagam_pos_runtime
  using(organization_id='paanagam' and outlet_id='branch_valayapatty');
 revoke all on pos.desktop_orders from public,paanagam_pos_runtime;
-grant select,insert(organization_id,outlet_id,order_id,device,staff,amount,cart),update(state) on pos.desktop_orders to paanagam_pos_runtime;
+grant select,insert(organization_id,outlet_id,order_id,device,staff,amount,cart),update(state,provider_tx,bank_reference) on pos.desktop_orders to paanagam_pos_runtime;
 alter table pos.desktop_ack add foreign key(organization_id,outlet_id,order_id,device,upi_paise)
  references pos.desktop_orders(organization_id,outlet_id,order_id,device,amount);
 create table pos.desktop_verified_upi(organization_id text,outlet_id text,tx text,amount bigint not null check(amount>0),reference text not null,

@@ -131,9 +131,18 @@ try{
  assert.equal(await verify({...upi,txId:randomUUID()}),false);
  const paid=await t.run(a,{op:'checkout',input:upi},clock,verify);
  assert.equal(paid.sale.taxPaise,0);
+ const pushUpi={op:'push',event:JSON.parse(t.head().event)};
+ await assert.rejects(pay(pushUpi,{...settlement,txn:'987654'}));
+ const ackUpi=await send(pushUpi);
+ assert.deepEqual(await send(pushUpi),ackUpi);
+ await assert.rejects(send({...pushUpi,event:{...pushUpi.event,eventId:randomUUID()}}));
  assert.equal(await t.sync(send),'acknowledged');
  assert.equal(await verify(upi),false);
  assert.equal((await send(reserve)).state,'PAID');
+ const duplicate={...upi,txId:randomUUID()};
+ await send({...reserve,input:duplicate});
+ assert.equal((await pay({...probe,input:duplicate},{...settlement,orderId:duplicate.txId})).state,'DUPLICATE');
+ console.log('Paytm rehearsal: stale amount, changed cart, pending, failed, changed provider transaction, replay and duplicate bank proof checked.');
  assert.equal((await c.query('select order_id from pos.desktop_ack where paytm_tx is not null')).rows[0].order_id,upi.txId);
  assert.equal((await docs('sales')).length,2);
  assert.equal((await docs('lots'))[0].body.remainingQty,80);
