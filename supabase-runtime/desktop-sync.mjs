@@ -21,6 +21,7 @@ export async function exchange(c,a,req,device,now=Date.now(),mode='acceptance',e
  const key=[org,outlet,device];
  await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
  try{
+  await c.query("set local lock_timeout='3s'; set local statement_timeout='10s'");
   await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',['desktop:'+outlet]);
   const lifecycle=await authority(c,a,req,device,mode,now,enabled);
   const result=lifecycle??await processRequest(c,a,req,key,now);
@@ -86,7 +87,7 @@ export function mountDesktop(app,runtime,express){
    const {op}=req.body;
    if(req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
-   if(['enroll','replace','revoke','status'].includes(op)&&(a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
+   if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
    return res.json(await exchange(c,a,req.body,device,Date.now(),mode,enabled));
   }catch(e){
    if(e.denied)return res.sendStatus(403);

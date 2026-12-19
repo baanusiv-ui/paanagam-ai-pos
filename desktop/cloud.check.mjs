@@ -59,6 +59,7 @@ try{
  input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,state.products,state.revision);
  await t.run(a,{op:'checkout',input},clock);
  const first={op:'push',event:JSON.parse(t.head().event)};
+ await assert.rejects(exchange(c,a,first,device,clock+9*3600000),/Renew terminal grant/);
  const ack=await send(first);
  assert.deepEqual(await send(first),ack);
  await assert.rejects(send({...first,event:{...first.event,hash:'conflicting'}}));

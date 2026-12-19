@@ -56,7 +56,8 @@ export async function authority(c,a,req,device,mode,now,enabled){
  const at=op==='push'?Date.parse(req.event?.at):now;
  check(Number.isFinite(at)&&at<=now);
  const grant=await c.query(`select 1 from pos.desktop_history where organization_id=$1 and outlet_id=$2 and device=$3
-  and staff=$4 and action='lease' and at<=$5 and expires>$5 limit 1`,[...keys,device,a.userId,new Date(at)]);
+  and staff=$4 and action='lease' and at<=$5 and expires>$5
+  and exists(select 1 from pos.desktop_history where organization_id=$1 and outlet_id=$2 and device=$3 and staff=$4 and action='lease' and at<=$6 and expires>$6) limit 1`,[...keys,device,a.userId,new Date(at),new Date(now)]);
  if(!grant.rows.length)throw Object.assign(Error('Renew terminal grant'),{denied:true});
  return null;
 }

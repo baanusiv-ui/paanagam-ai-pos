@@ -6,12 +6,12 @@ set local statement_timeout='60s';
 select pg_advisory_xact_lock(hashtextextended('desktop:branch_valayapatty',0));
 do $$ begin
  if to_regclass('pos.checkout_candidate_documents') is null or
-    not exists(select 1 from pg_roles where rolname='paanagam_pos_runtime' and not rolbypassrls and not rolsuper)
+    not exists(select 1 from pg_roles where rolname='paanagam_pos_runtime' and not rolbypassrls and not rolsuper and not rolcreaterole and not rolcreatedb and not rolreplication)
  then raise exception 'Missing reviewed POS dependencies'; end if;
 end $$;
 lock table pos.checkout_candidate_documents in share row exclusive mode;
 create table pos.desktop_ack(organization_id text,outlet_id text,device uuid,id uuid,proof text not null check(proof ~ '^[a-f0-9]{64}$'), acknowledged_at timestamptz not null default now(),
- primary key(organization_id,outlet_id,device,id));
+ primary key(organization_id,outlet_id,device,id), unique(organization_id,outlet_id,id));
 create table pos.desktop_verified_upi(organization_id text,outlet_id text,tx text,amount bigint not null check(amount>0),reference text not null,
  primary key(organization_id,outlet_id,tx),unique(organization_id,outlet_id,reference));
 create table pos.desktop_revision(organization_id text,outlet_id text,collection_path text,document_id text,
@@ -27,7 +27,7 @@ begin
   end if;
   return old;
  end if;
- if tg_op='UPDATE' and (old.organization_id,old.outlet_id,old.collection_path,old.document_id) is distinct from (new.organization_id,new.outlet_id,new.collection_path,new.document_id) then raise exception 'Document identity is immutable'; end if;
+ if tg_op='UPDATE' and ((old.organization_id='paanagam' and old.outlet_id='branch_valayapatty') or (new.organization_id='paanagam' and new.outlet_id='branch_valayapatty')) and (old.organization_id,old.outlet_id,old.collection_path,old.document_id) is distinct from (new.organization_id,new.outlet_id,new.collection_path,new.document_id) then raise exception 'Document identity is immutable'; end if;
  if new.organization_id='paanagam' and new.outlet_id='branch_valayapatty' then
   perform pg_advisory_xact_lock(hashtextextended('desktop:branch_valayapatty',0));
   insert into pos.desktop_revision(organization_id,outlet_id,collection_path,document_id)
@@ -61,8 +61,9 @@ revoke all on pos.desktop_terminal from paanagam_pos_runtime;
 grant select,insert(organization_id,outlet_id,device,mode,approved_by) on pos.desktop_terminal to paanagam_pos_runtime;
 create table pos.desktop_delivery(
  organization_id text,outlet_id text,event uuid,kind text check(kind in ('menu','analytics')),
- due timestamptz default now(),attempts integer default 0,completed timestamptz,
+ due timestamptz not null default now(),attempts integer not null default 0 check(attempts>=0),completed timestamptz,
  primary key(organization_id,outlet_id,event,kind),
+ foreign key(organization_id,outlet_id,event) references pos.desktop_ack(organization_id,outlet_id,id),
  foreign key(organization_id,outlet_id) references pos.desktop_terminal(organization_id,outlet_id));
 alter table pos.desktop_delivery enable row level security;
 create policy desktop_delivery_scope on pos.desktop_delivery to paanagam_pos_runtime
@@ -73,7 +74,10 @@ create table pos.desktop_history(
  organization_id text not null,outlet_id text not null,device uuid not null,
  action text not null check(action in ('enroll','revoke','replace','lease')),
  staff text not null, at timestamptz not null default clock_timestamp(), expires timestamptz,
- evidence text, previous uuid, event_id uuid primary key);
+ evidence text, previous uuid, event_id uuid primary key,
+ check(case when action='lease' then expires is not null and expires>at and expires<=at+interval '8 hours' else expires is null end),
+ check(action not in ('replace','revoke') or nullif(btrim(evidence),'') is not null),
+ check(action<>'replace' or (previous is not null and previous<>device)));
 create unique index desktop_once on pos.desktop_history(device) where action in ('enroll','replace');
 create index desktop_grants on pos.desktop_history(device,staff,expires) where action='lease';
 create index desktop_pending on pos.desktop_delivery(due) where completed is null;
@@ -92,4 +96,12 @@ end $$;
 revoke all on pos.desktop_history from paanagam_pos_runtime;
 grant select,insert on pos.desktop_history to paanagam_pos_runtime;
 grant update(device,approved_by,approved_at,revoked_at,lease_until) on pos.desktop_terminal to paanagam_pos_runtime;
+do $ begin
+ if (select count(*) from pos.desktop_revision)<>(select count(*) from pos.checkout_candidate_documents
+ where organization_id='paanagam' and outlet_id='branch_valayapatty')
+ or has_table_privilege('paanagam_pos_runtime','pos.desktop_verified_upi','INSERT')
+ or has_table_privilege('paanagam_pos_runtime','pos.desktop_ack','DELETE')
+ or has_table_privilege('paanagam_pos_runtime','pos.desktop_history','UPDATE')
+ then raise exception 'Unexpected desktop backfill or inherited privileges'; end if;
+end $;
 commit;
