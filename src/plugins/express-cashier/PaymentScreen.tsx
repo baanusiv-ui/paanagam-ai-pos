@@ -25,6 +25,8 @@ export const PaymentScreen: React.FC<{
   const [method, setMethod] = useState<PayMethod>('CASH');
   const [received, setReceived] = useState('');
   const [splitCash, setSplitCash] = useState('');
+  const desktop=Boolean((window as any).paanagamTerminal);
+  const [reference,setReference]=useState('');
   const [phone, setPhone] = useState('');
   const [consent, setConsent] = useState(false);
   const { count, totalPaise } = cartSummary(lines);
@@ -95,6 +97,7 @@ export const PaymentScreen: React.FC<{
               {tender.error === 'SPLIT' && <p className="xc-note">{t.splitError}</p>}
             </>
           )}
+          {desktop&&method==='UPI'&&<label>Verified bank reference<input value={reference} maxLength={80} onChange={e=>setReference(e.target.value)}/></label>}
           {(method === 'UPI' || method === 'SPLIT') && <p className="xc-note">{t.confirmUpi}</p>}
           <label>{t.phone}<input inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
           <label className="xc-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
@@ -108,7 +111,7 @@ export const PaymentScreen: React.FC<{
         <button type="button" className="xc-outline" disabled={busy} onClick={onBack}>{t.editOrder}</button>
         <button type="button" className="xc-outline" disabled={busy} onClick={onHold}>{t.hold}</button>
         <button type="button" className="xc-outline" disabled={busy} onClick={onRetrieve}>{t.retrieve} ({heldCount})</button>
-        <button type="button" className="xc-pay-btn" disabled={busy || !!tender.error} onClick={() => onPay({ splits: tender.splits, phone: willSend ? phoneCheck.e164 : null, changePaise: tender.changePaise })}>
+        <button type="button" className="xc-pay-btn" disabled={busy || !!tender.error} onClick={() => onPay({ splits: desktop&&method==='UPI'?tender.splits.map(p=>({...p,reference:reference.trim()})):tender.splits, phone: willSend ? phoneCheck.e164 : null, changePaise: tender.changePaise })}>
           {busy ? t.processing : t.complete}
         </button>
       </footer>

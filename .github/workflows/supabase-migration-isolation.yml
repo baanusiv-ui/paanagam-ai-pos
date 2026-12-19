@@ -1,7 +1,7 @@
 name: Supabase migration isolation checks
 on:
   push:
-    branches: [main, migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos]
   pull_request:
     branches: [main, migration/supabase-foundation]
 permissions:
@@ -107,3 +107,67 @@ jobs:
           NODE_ENV: test
           POS_EXCHANGE_PG_TEST: '1'
         run: node --import tsx tests/express-browser.check.mjs
+      - name: Disposable desktop ledger replay
+        env:
+          NODE_ENV: test
+          POS_EXCHANGE_PG_TEST: '1'
+        shell: bash
+        run: |
+          set -eo pipefail
+          node --import tsx desktop/cloud.check.mjs | tee reconciliation.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-reconciliation
+          path: reconciliation.txt
+  windows-desktop:
+    if: github.ref == 'refs/heads/feature/windows-local-first-pos' || github.head_ref == 'feature/windows-local-first-pos'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    needs: [candidate, postgres-exchange]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - run: npm ci --prefix desktop --ignore-scripts
+      - run: node desktop/build.mjs
+      - name: SQLite and failure recovery
+        run: |
+          node --import tsx --test desktop/ledger.check.mjs | Tee-Object -FilePath tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package acceptance-only Windows x64 binaries
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
+      - name: Launch packaged Electron
+        run: |
+          node desktop/smoke.mjs | Tee-Object -FilePath tests.txt -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-reconciliation
+          path: desktop/release
+      - name: Assemble and hash
+        run: |
+          Copy-Item desktop/INSTALL.md,tests.txt desktop/release
+          Set-Location desktop/release
+          foreach ($file in 'Paanagam-POS-Setup-x64.exe','Paanagam-POS-Portable-x64.exe') {
+            $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            "$hash  $file" | Add-Content SHA256SUMS.txt -Encoding ascii
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paanagam-POS-Windows-x64-acceptance
+          if-no-files-found: error
+          path: |
+            desktop/release/Paanagam-POS-Setup-x64.exe
+            desktop/release/Paanagam-POS-Portable-x64.exe
+            desktop/release/SHA256SUMS.txt
+            desktop/release/INSTALL.md
+            desktop/release/tests.txt
+            desktop/release/reconciliation.txt

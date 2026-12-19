@@ -9,3 +9,6 @@ coverage/
 
 /dist-supabase-candidate/
 /.paanagam-whatsapp-outbox.json
+
+/desktop/release/
+/desktop/reports/

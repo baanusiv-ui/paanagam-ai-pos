@@ -1,0 +1,13 @@
+body{margin:0;background:#fbf6ea;color:#352416;font-family:Segoe UI,sans-serif}
+.entry{min-height:100vh;display:grid;place-items:center;background:linear-gradient(130deg,#103c32,#235b43)}
+.entry form,.tools{padding:32px;background:#fffaf1;max-width:480px;border-radius:16px;box-shadow:0 12px 35px #10261244}
+.entry small{color:#196348;font-weight:bold;letter-spacing:.12em}
+.entry p,.tools p{line-height:1.55}
+.tools{position:fixed;z-index:20000;inset:44px 10px 10px auto;overflow:auto;width:380px}
+:is(.tools,.entry) :is(input:not([type=checkbox]),select){display:block;width:100%;box-sizing:border-box;padding:10px;margin:5px 0 12px;border:1px solid #c9b393;border-radius:6px}
+:is(.tools,.entry,.deskbar) button{cursor:pointer;background:#165337;color:white;padding:10px 15px;margin:4px;border:0;border-radius:7px;font-weight:bold}
+.deskbar{position:fixed;inset:0 0 auto;display:flex;justify-content:flex-end;align-items:center;gap:10px;background:#442d1c;color:#ffdf88;height:36px;z-index:19000;font-size:13px}
+.deskbar button{padding:5px 12px}
+.xc-root{top:36px;height:calc(100dvh - 36px)}
+.auth{margin:64px auto;max-width:600px}
+

@@ -25,7 +25,7 @@ type SqlTx=Parameters<Parameters<SqlStore['runTransaction']>[0]>[0];
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export class PosSqlCheckoutRehearsal{
- constructor(private db:SqlStore){}
+ constructor(private db:SqlStore,private readonly terminalTime?:string){}
  private async auth(tx:SqlTx,a:CheckoutActor){
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
@@ -53,7 +53,7 @@ export class PosSqlCheckoutRehearsal{
  async checkout(a:CheckoutActor,input:CheckoutInput){
   this.db.assertActor(a);
   if(!id(input.txId)||!id(input.shiftId))throw Error('Invalid transaction ID.');
-  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  const hash=digest(input),now=this.terminalTime??new Date().toISOString(),day=istDateKey(now);
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('checkoutCommands').doc(input.txId),ack=await tx.get(ackRef);
@@ -114,7 +114,7 @@ export class PosSqlCheckoutRehearsal{
  async produce(a:CheckoutActor,key:string,input:SharedProductionInput){
   this.db.assertActor(a);
   if(!id(key)||!id(input.recipeId)||!canExecuteProduction(a.role))throw Error('Invalid production command.');
-  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  const hash=digest(input),now=this.terminalTime??new Date().toISOString(),day=istDateKey(now);
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('productionCommands').doc(key),ack=await tx.get(ackRef);
@@ -140,7 +140,7 @@ export class PosSqlCheckoutRehearsal{
  async pack(a:CheckoutActor,key:string,input:PackingPlanInput){
   this.db.assertActor(a);
   if(!id(key)||!canExecuteProduction(a.role)||!id(input.batchId)||typeof input.notes!=='string'||input.notes.length>500||!Array.isArray(input.materials)||!input.materials.length||input.materials.length>100)throw Error('Invalid packing command.');
-  const hash=digest(input),now=new Date().toISOString(),day=istDateKey(now);
+  const hash=digest(input),now=this.terminalTime??new Date().toISOString(),day=istDateKey(now);
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('packingCommands').doc(key),ack=await tx.get(ackRef);
@@ -182,7 +182,7 @@ export class PosSqlCheckoutRehearsal{
  private async recordSettledRefund(a:CheckoutActor,saleId:string,key:string,input:PartialRefundInput,requireFull:boolean){
   this.db.assertActor(a);
   if(!id(saleId)||!id(key)||!input||Buffer.byteLength(JSON.stringify(input),'utf8')>32000)throw Error('Invalid refund command.');
-  const hash=digest(requireFull?['FULL_SETTLED',saleId,input]:[saleId,input]),now=new Date().toISOString();
+  const hash=digest(requireFull?['FULL_SETTLED',saleId,input]:[saleId,input]),now=this.terminalTime??new Date().toISOString();
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);
@@ -209,7 +209,7 @@ export class PosSqlCheckoutRehearsal{
  async refundPrepared(a:CheckoutActor,saleId:string,key:string,reason:string){
   this.db.assertActor(a);
   if(!id(saleId)||!id(key))throw Error('Invalid refund command.');
-  const now=new Date().toISOString(),hash=digest([saleId,reason]);
+  const now=this.terminalTime??new Date().toISOString(),hash=digest([saleId,reason]);
   return this.db.runTransaction(async tx=>{
    await this.auth(tx,a);
    const root=this.db.collection('posInventory').doc(a.branchId),ackRef=root.collection('refundCommands').doc(key),ack=await tx.get(ackRef);

@@ -72,7 +72,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const reconciling=useRef(false);
  const [checking,check]=useState(false);
  const [readFailed,failRead]=useState(false);
- const [online,network]=useState(navigator.onLine);
+ const [online,network]=useState((Boolean((window as any).paanagamTerminal)||navigator.onLine));
  useEffect(()=>{
   if(workspace||!state||state.sessionUser.role==="INVENTORY_MANAGER")return;
   const {branchId,uid}=state.sessionUser;
@@ -96,6 +96,12 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }finally{window.clearTimeout(timer);}
  }
  async function request(op:string,input?:unknown,signal?:AbortSignal){
+  const terminal=(window as any).paanagamTerminal;
+  if(terminal){
+   const reply=await terminal.command({op,input,shiftId:state?.activeShift?.id});
+   if(!reply.ok)throw new RegisterFailure(reply.message);
+   return reply.result;
+  }
   const t=await token();
   signal?.throwIfAborted();
   if(!t)throw new RegisterFailure('Session expired. Sign in again.');
@@ -177,7 +183,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  },[state,online,openingBusy,pending,readFailed,checking,workspace]);
  useEffect(()=>{
   void reload();
-  const update=()=>{reconnect.current=navigator.onLine;network(navigator.onLine);};
+  const update=()=>{reconnect.current=(Boolean((window as any).paanagamTerminal)||navigator.onLine);network((Boolean((window as any).paanagamTerminal)||navigator.onLine));};
   window.addEventListener('online',update);window.addEventListener('offline',update);
   return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
@@ -232,7 +238,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
  async function release(){
-  if(reconciling.current||!navigator.onLine)return;
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
   reconciling.current=true;
   try{
    const raw=localStorage.getItem(key);
@@ -243,7 +249,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }catch{notify('Could not verify the original order. Reconcile before proceeding.');}finally{reconciling.current=false;}
  }
  async function recover(){
-  if(reconciling.current||!navigator.onLine)return;
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
   reconciling.current=true;
   try{
    const order=JSON.parse(localStorage.getItem(key)||'null');

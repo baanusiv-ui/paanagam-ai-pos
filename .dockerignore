@@ -8,3 +8,7 @@ dist
 *.log
 .paanagam-intelligence-link.json
 coverage
+
+desktop/release
+desktop/node_modules
+desktop/dist
