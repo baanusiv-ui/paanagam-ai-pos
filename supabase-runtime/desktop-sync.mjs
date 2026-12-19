@@ -55,7 +55,13 @@ async function processRequest(c,a,req,key,now,mode,receipt){
   const r=await c.query('select 1 from pos.desktop_verified_upi where organization_id=$1 and outlet_id=$2 and tx=$3 and amount=$4 and reference=$5',[org,outlet,input.txId,p.amountPaise,p.reference]);
   return r.rows.length===1;
  };
- if(req.op==='verify'&&mode==='commercial'&&receipt===undefined)return lookup;
+ if(req.op==='verify'&&mode==='commercial'){
+  const p=req.input?.payments?.find(p=>p.method==='UPI');
+  if(!uuid(req.input?.txId)||!p?.reference)return {verified:false};
+  const used=await c.query('select 1 from pos.desktop_ack where organization_id=$1 and outlet_id=$2 and (order_id=$3 or bank_ref=$4 or paytm_tx=$5) limit 1',[org,outlet,req.input.txId,p.reference,receipt?.txn]);
+  if(used.rowCount)return {verified:false};
+  if(receipt===undefined)return lookup;
+ }
  if(req.op==='verify')return {verified:await verified(req.input)};
  check(req.op==='push');
  const e=req.event;
@@ -93,9 +99,12 @@ export function mountDesktop(app,runtime,express){
    if(!a.ok||!timingSafeEqual(Buffer.from(digest(req.get('X-Terminal')||'')),Buffer.from(pairing)))return res.sendStatus(403);
    scope(a);
    const {op}=req.body;
-   if(req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
+   // v0.2.3 omits the device only on read-only verification. The pairing
+   // digest pins the terminal and authority still requires its staff lease.
+   if(op==='verify'&&!Object.hasOwn(req.body,'device')&&!Object.hasOwn(req.body,'event'))req.body.device=device;
+   if(!req.get('X-Terminal')||req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
-   if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
+   if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&['enroll','replace'].includes(op)&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
    const result=await exchange(c,a,req.body,device,Date.now(),mode,enabled);
    if(result!==lookup)return res.json(result);
    // Release the lock and connection during Paytm I/O. Repeat lease, ACK

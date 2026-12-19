@@ -1,3 +1,4 @@
+import {dispatchNextReceipt} from '../src/services/expressReceipts.ts';
 import {createExchangeCiPool} from '../supabase-runtime/exchange-ci-pool.mjs';
 import express from 'express';
 import {deliverOne} from '../supabase-runtime/desktop-delivery.mjs';
@@ -42,6 +43,11 @@ try{
   assert.equal((await post('enroll','fixture',pairing,'commercial')).status,403);
   assert.equal((await post('enroll')).status,200);
   assert.equal((await (await post('session')).json()).device,device);
+  const verifyLegacy=async extra=>fetch('http://127.0.0.1:'+server.address().port+'/api/candidate/desktop',{
+   method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer fixture','X-Terminal':pairing},
+   body:JSON.stringify({op:'verify',input:{payments:[]},mode:'acceptance',...extra})});
+  assert.deepEqual(await (await verifyLegacy({})).json(),{verified:false});
+  assert.equal((await verifyLegacy({device:randomUUID()})).status,403);
   assert.equal((await post('pull','unknown')).status,403);
   assert.equal((await post('pull')).status,200);
  }finally{server.close()}
@@ -76,6 +82,16 @@ try{
  assert.equal((await docs('lots'))[0].body.remainingQty,90);
  assert.equal((await docs('sales'))[0].body.totalPaise,1000);
  assert.equal((await docs('receiptOutbox'))[0].body.status,'QUEUED');
+ // Keep the queued trial record intact and never call a provider.
+ await c.query('begin');
+ try{
+  await c.query("update pos.checkout_candidate_documents set body=jsonb_set(body,'{createdAt}',to_jsonb('2026-12-17T00:00:00Z'::text)) where collection_path=$1",[root+'/sales']);
+  let calls=0;
+  const result=await dispatchNextReceipt({connect:async()=>({query:c.query.bind(c),release(){}})},
+   {POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'},
+   async()=>{calls++;throw Error('Unexpected delivery')});
+  assert.equal(result,'EMPTY');assert.equal(calls,0);
+ }finally{await c.query('rollback')}
  assert.equal((await c.query('select count(*) n from pos.desktop_delivery')).rows[0].n,'1');
  let projectedDay;
  assert.equal(await deliverOne(c,{analytics:async day=>{projectedDay=day;return false}}),'pending');
