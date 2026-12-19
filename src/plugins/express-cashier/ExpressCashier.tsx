@@ -178,7 +178,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
       e.preventDefault();
       if (action.type === 'PRODUCT_CODE') {
         const idx = Number.parseInt(action.code, 10);
-        const prod = filtered[idx] ?? displayProducts[idx];
+        const prod = displayProducts.find((p) => p.sku === action.code || p.id === action.code) ?? displayProducts[idx];
         if (!prod) { playNumpadBeep(false); setError(`Invalid code ${action.code}`); return; }
         const cur = lines.find((l) => l.product.id === prod.id)?.qty ?? 0;
         updateLines(setLineQty(lines, { product: prod, qty: cur + 1, selectedModifiers: [] }, cur + 1));
@@ -201,11 +201,11 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
       } else if (action.type === 'RETRIEVE') {
         setRetrieving(true);
         playNumpadBeep(true);
-      } else if (action.type === 'PAYMENT') {
+      } else if (action.type === 'PAYMENT' || action.type === 'PAY_CASH' || action.type === 'PAY_UPI' || action.type === 'PAY_SPLIT') {
         if (lines.length) setScreen('pay');
         playNumpadBeep(lines.length > 0);
       } else if (action.type === 'REPRINT') {
-        if (receipt) window.print();
+        if (receipt) void printThermalReceipt(receipt.sale, 'Paanagam', { mode: 'ESC_POS' });
         playNumpadBeep(Boolean(receipt));
       } else if (action.type === 'CONFIRM_CANCEL') {
         updateLines([]);
