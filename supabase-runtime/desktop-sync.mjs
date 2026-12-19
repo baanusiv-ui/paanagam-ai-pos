@@ -16,6 +16,7 @@ function visible(row,a){
 }
 export async function exchange(c,a,req,device,now=Date.now(),mode='acceptance',enabled=true){
  scope(a);
+ if(mode==='commercial')check(a.userId!=='training');
  check(uuid(device)&&(req.event?.device??req.device)===device);
  const key=[org,outlet,device];
  await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
@@ -43,7 +44,7 @@ async function processRequest(c,a,req,key,now){
  }
  const verified=async input=>{
   const p=input.payments.find(p=>p.method==='UPI');
-  if(!p.reference||!Number.isSafeInteger(p.amountPaise))return false;
+  if(!p?.reference||!Number.isSafeInteger(p.amountPaise))return false;
   const r=await c.query('select 1 from pos.desktop_verified_upi where organization_id=$1 and outlet_id=$2 and tx=$3 and amount=$4 and reference=$5',[org,outlet,input.txId,p.amountPaise,p.reference]);
   return r.rows.length===1;
  };

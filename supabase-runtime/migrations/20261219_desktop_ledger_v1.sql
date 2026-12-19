@@ -47,6 +47,7 @@ alter table pos.desktop_revision enable row level security;
 create policy desktop_ack_scope on pos.desktop_ack for all to paanagam_pos_runtime using(organization_id='paanagam' and outlet_id='branch_valayapatty');
 create policy desktop_cursor_scope on pos.desktop_revision for select to paanagam_pos_runtime using(organization_id='paanagam' and outlet_id='branch_valayapatty');
 create policy desktop_upi_scope on pos.desktop_verified_upi for select to paanagam_pos_runtime using(organization_id='paanagam' and outlet_id='branch_valayapatty');
+revoke all on pos.desktop_revision,pos.desktop_verified_upi,pos.desktop_ack from paanagam_pos_runtime;
 grant select on pos.desktop_revision,pos.desktop_verified_upi to paanagam_pos_runtime;
 grant select,insert on pos.desktop_ack to paanagam_pos_runtime;
 create table pos.desktop_terminal(
@@ -56,6 +57,7 @@ create table pos.desktop_terminal(
 alter table pos.desktop_terminal enable row level security;
 create policy desktop_terminal_scope on pos.desktop_terminal to paanagam_pos_runtime
  using(organization_id='paanagam' and outlet_id='branch_valayapatty');
+revoke all on pos.desktop_terminal from paanagam_pos_runtime;
 grant select,insert(organization_id,outlet_id,device,mode,approved_by) on pos.desktop_terminal to paanagam_pos_runtime;
 create table pos.desktop_delivery(
  organization_id text,outlet_id text,event uuid,kind text check(kind in ('menu','analytics')),
@@ -65,6 +67,7 @@ create table pos.desktop_delivery(
 alter table pos.desktop_delivery enable row level security;
 create policy desktop_delivery_scope on pos.desktop_delivery to paanagam_pos_runtime
  using(organization_id='paanagam' and outlet_id='branch_valayapatty');
+revoke all on pos.desktop_delivery from paanagam_pos_runtime;
 grant select,insert(organization_id,outlet_id,event,kind),update(due,attempts,completed) on pos.desktop_delivery to paanagam_pos_runtime;
 create table pos.desktop_history(
  organization_id text not null,outlet_id text not null,device uuid not null,
@@ -86,6 +89,7 @@ do $$ declare r text; begin
   end if;
  end loop;
 end $$;
+revoke all on pos.desktop_history from paanagam_pos_runtime;
 grant select,insert on pos.desktop_history to paanagam_pos_runtime;
 grant update(device,approved_by,approved_at,revoked_at,lease_until) on pos.desktop_terminal to paanagam_pos_runtime;
 commit;

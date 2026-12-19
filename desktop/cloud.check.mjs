@@ -45,6 +45,8 @@ try{
   assert.equal((await post('pull','unknown')).status,403);
   assert.equal((await post('pull')).status,200);
  }finally{server.close()}
+ await assert.rejects(exchange(c,a,{op:'enroll',device},device,clock,'commercial',false));
+ await assert.rejects(exchange(c,a,{op:'pull',device,cursor:'0'},device,clock+9*3600000));
  const send=req=>exchange(c,a,req,device,clock);
  await send({op:'session',device});
  await assert.rejects(send({op:'pull',device:randomUUID(),cursor:'0'}));
