@@ -349,7 +349,27 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.getByText('Cash payment pending').waitFor();
  await page.context().setOffline(false);
  await page.reload();
+ let submissions=0,original;
+ const rejectCash=route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op!=='checkout')return route.fallback();
+  submissions++;
+  original=input;
+  return route.fulfill({status:409,json:{ok:false,code:'CHECKOUT_STOCK'}});
+ };
+ await page.route('**/api/candidate/cashier',rejectCash);
  await page.getByText('Reconcile original order').click();
+ await page.getByText(/Insufficient verified ingredient stock/).waitFor();
+ await page.context().setOffline(true);
+ await page.context().setOffline(false);
+ await page.reload();
+ await page.getByText('Cash payment pending').waitFor();
+ assert.equal(submissions,1);
+ assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].n,'1');
+ await page.unroute('**/api/candidate/cashier',rejectCash);
+ const replay=page.waitForRequest(r=>r.url().endsWith('/api/candidate/cashier')&&r.postDataJSON().op==='checkout');
+ await page.getByText('Reconcile original order').click();
+ assert.deepEqual((await replay).postDataJSON().input,original);
  await page.getByText('Bill confirmed').waitFor();
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].n,'2');
  console.log('mobile offline cash reconciled');

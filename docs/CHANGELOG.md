@@ -97,3 +97,6 @@ Candidate build now emits an explicit allow-list of PWA files (`scripts/pwa-asse
 
 ## 2026-12-17 — Cashier PWA Android installation
 `supabase-candidate.html` previously had no manifest, icons or service worker, so Android Chrome offered no install. Added `cashier-manifest.webmanifest` (id/start/scope `/supabase-candidate.html`, orientation `landscape`, 192/512/maskable icons), manifest and touch-icon links, and the shared no-cache service worker. The register UI, 6×4 landscape menu grid and cashier controls are unchanged (regression-tested). Stacked on the expenses PWA branch because both share the asset pipeline. Real-device Android install remains an operational check.
+## Opening readiness
+
+The register rechecks the server schedule after consecutive read failures and reconnects. Cash errors retain the original command and show a safe diagnostic. Check bill history before collecting again. Reconcile original order can submit the saved cash order. Only return it to the cart after the server verifies that it is unacknowledged. Never infer received stock from a recipe or purchase approval.

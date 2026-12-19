@@ -3,6 +3,13 @@ import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {assertCommercialOpening,operationalOpeningAt as commercialOpeningAt} from '../src/services/zeroOpening.ts';
 // Never return raw SQL errors, user identifiers or request contents.
+export function checkoutFailure(error){
+ const message=typeof error?.message==='string'?error.message:'';
+ return /^Insufficient (or unverified stock for |verified resale stock\.)/.test(message)?'CHECKOUT_STOCK':
+  message==='Open assigned cashier shift required.'||message==='Shift cash count submitted; new checkout is held for review.'?'CHECKOUT_SHIFT':
+  message==='Original checkout price snapshot changed; reconcile manually.'?'CHECKOUT_QUOTE':
+  message==='Invalid tender'||message.startsWith('Exact positive cash/UPI/card tender totals required;')?'CHECKOUT_TENDER':'CHECKOUT_REVIEW';
+}
 function registerFailure(error){
  if(error?.message==='First shift must open at zero')return 'FIRST_SHIFT_ZERO';
  if(error?.message==='Invalid opening')return 'INVALID_OPENING';
@@ -66,11 +73,7 @@ export function mountCashier(app,runtime,express,clock=Date.now){
     return res.status(409).json({ok:false,code:'OPENING_SCHEDULED',commercialOpeningAt});
    }
    if(req.body?.op==='checkout'){
-    const message=typeof error?.message==='string'?error.message:'';
-    const code=/^Insufficient (or unverified stock for |verified resale stock\.)/.test(message)?'CHECKOUT_STOCK':
-     message==='Open assigned cashier shift required.'||message==='Shift cash count submitted; new checkout is held for review.'?'CHECKOUT_SHIFT':
-     message==='Original checkout price snapshot changed; reconcile manually.'?'CHECKOUT_QUOTE':
-     message==='Invalid tender'||message.startsWith('Exact positive cash/UPI/card tender totals required;')?'CHECKOUT_TENDER':'CHECKOUT_REVIEW';
+    const code=checkoutFailure(error);
     console.warn('Checkout rejected',code);
     return res.status(409).json({ok:false,code});
    }
