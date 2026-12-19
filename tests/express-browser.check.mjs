@@ -130,12 +130,12 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const staff=await browser.newPage({viewport:{width:1280,height:760}});
  staff.setDefaultTimeout(15000);
  gateTime=Date.parse(commercialOpeningAt)-60000;
- let failRead=false;
+ let failRead=0;
  const starts=[];
  await staff.route('**/api/candidate/cashier',route=>{
   const {op,input}=route.request().postDataJSON();
   if(op==='state'&&failRead){
-   failRead=false;
+   failRead--;
    return route.fulfill({status:503,json:{ok:false}});
   }
   if(op==='open'){
@@ -152,10 +152,11 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(await start.isDisabled(),true);
  assert.match(await form.innerText(),/Commercial shifts start/);
  gateTime=Date.parse(commercialOpeningAt);
- failRead=true;
+ failRead=2;
  await form.getByText('Check again').click();
  await form.getByText(/Register status unknown/).waitFor();
  assert.equal(await start.isDisabled(),true);
+ // Fail the wake check too. Only the next timer should recover.
  await staff.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  await form.locator('button[type=submit]:enabled').waitFor();
  await cash.fill('-1');
