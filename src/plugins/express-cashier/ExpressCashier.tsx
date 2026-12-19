@@ -205,7 +205,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         if (lines.length) setScreen('pay');
         playNumpadBeep(lines.length > 0);
       } else if (action.type === 'REPRINT') {
-        if (receipt) void printThermalReceipt(receipt.sale, { branchName: 'Paanagam', language });
+        if (receipt) void printThermalReceipt(receipt.sale, { branchName: 'Paanagam', language }, language);
         playNumpadBeep(Boolean(receipt));
       } else if (action.type === 'CONFIRM_CANCEL') {
         updateLines([]);
