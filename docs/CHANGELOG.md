@@ -2,6 +2,11 @@
 
 > Documentation baseline, 2026-12-09. Inspected main at `365f0b70d5b5a4b7a93c79714576aa355d83fffd`. Descriptions are repository observations and target rules, not production certification. Unverified implementation details remain open.
 
+## 2026-12-18 — Outlet dashboard and manager review
+Owners and branch managers enter an AAL2 outlet workspace separate from the register. A foreign cashier shift remains assigned and cannot be used by the reviewer. Resume on the assigned cashier device first. Before an exceptional manager close, stop billing, sync all devices, resolve held bills, verify physical counts and enter a reason. The server checks the reviewed snapshot in a serializable transaction and records the reviewer separately on the shift and blind count. Conflicts require a fresh read. No account changes or migrations.
+
+Inventory count comparison is a preview only. Reports use recorded sales less refunds and cost of goods. Owner funds are separate from drawer cash. Checkout errors use safe categories. The owner-approved early operational window is unchanged.
+
 ## 2026-12-17 — Register recovery
 Cashiers can recheck the server opening schedule on resume or by tapping Check again. Failed reads block starting until a fresh state succeeds. Opening requests time out and reconcile against the active shift before retry. The form explains offline, schedule and amount restrictions, including ₹0. No change to launch time, permissions or database schema.
 

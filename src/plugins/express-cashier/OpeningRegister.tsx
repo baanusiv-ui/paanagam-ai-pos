@@ -82,6 +82,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }
  },[state,online,workspace]);
  async function command(op:string,input?:unknown){
+  if(!['billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
@@ -134,6 +135,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   reading.current=true;
   check(true);
   try{
+   const next:RegisterState=await command(workspace?'workspace':'state');
    nextCheck.current=performance.now()+(next.openingDelayMs??10000)+500;
    failRead(false);
    set(next);
@@ -159,6 +161,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  }
  // Only refresh the server decision. Never start a shift from a timer or wake event.
  useEffect(()=>{
+  if(workspace||!state||state.activeShift||!online||openingBusy||pending||state.sessionUser.role==='INVENTORY_MANAGER')return;
   const refresh=()=>{if(!opening.current&&!document.hidden)void reload();};
   if(reconnect.current){reconnect.current=false;refresh();}
   const delay=readFailed?10000:state.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;

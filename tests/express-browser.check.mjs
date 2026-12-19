@@ -172,6 +172,75 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await staff.locator('.xc-dialog button[type=submit]').click();
  await staff.locator('.xc-footer .xc-pay-btn').click();
  await staff.locator('.xc-pay-btn').waitFor();
+ await staff.setViewportSize({width:390,height:844});
+ await staff.getByText('Turn your device to landscape for billing.').waitFor();
+ assert.equal(await staff.locator('.xc-pay-btn').isVisible(),false);
+ await staff.setViewportSize({width:844,height:390});
+ await staff.locator('.xc-pay-btn').waitFor();
+ await staff.close();
+ session=access;
+ // The operator still owns the register. A different sign-in cannot take it over.
+ assert.equal((await (await stateRequest()).json()).code,'REGISTER_SHIFT');
+ const workspace={op:'workspace'};
+ const snapshot=(await cashierCommand(posPool,access,workspace)).overview;
+ assert.equal(snapshot.active.own,false);
+ const manager={...access,role:'BRANCH_MANAGER',userId:'branch_manager'};
+ assert.equal((await cashierCommand(posPool,manager,workspace)).overview.active.id,starts[0]);
+ for(const denied of [cashier,{...manager,aal:'aal1'},{...access,outletId:'foreign'},{...access,organizationId:'foreign'}]){
+  await assert.rejects(cashierCommand(posPool,denied,workspace));
+  await assert.rejects(cashierCommand(posPool,denied,{op:'reviewClose'}));
+ }
+ const review={op:'reviewClose',input:{id:starts[0],version:snapshot.version,remarks:'Fixture device unavailable',confirmed:true,
+  billCount:0,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:0,coinsPaise:0}}};
+ for(const changes of [{id:requestId},{version:'stale'},{confirmed:false},{remarks:''},{billCount:1},{denominations:{}}])
+  await assert.rejects(cashierCommand(posPool,access,{...review,input:{...review.input,...changes}}));
+ const consolePage=await browser.newPage({viewport:{width:915,height:412}});
+ consolePage.setDefaultTimeout(12000);
+ await consolePage.route('**/api/candidate/cashier',route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op==='staff'&&input?.op==='list')return route.fulfill({json:{ok:true,result:[]}});
+  return route.continue();
+ });
+ await consolePage.route('**/api/candidate/finance',route=>route.fulfill({json:{ok:true,result:{rows:[]}}}));
+ await consolePage.goto('http://127.0.0.1:'+server.address().port+'/?owner');
+ const nav=consolePage.getByRole('navigation',{name:'Outlet modules'});
+ await nav.waitFor();
+ assert.equal(await nav.getByRole('button').count(),10);
+ for(const [name,dialog] of [['Catalogue','Owner catalogue'],['Purchases','Stock']]){
+  await nav.getByRole('button',{name,exact:true}).click();
+  const modal=consolePage.getByRole('dialog',{name:dialog,exact:true});
+  await modal.waitFor();
+  if(name==='Catalogue')await modal.getByRole('button',{name:'Recipes',exact:true}).click();
+  else {
+   await modal.getByRole('button',{name:'Excel Import',exact:true}).click();
+   await modal.getByLabel('Upload Excel workbook').waitFor();
+  }
+  await modal.getByRole('button',{name:'Close',exact:true}).first().click();
+  await modal.waitFor({state:'hidden'});
+ }
+ for(const name of ['Staff','Cashier','Inventory','Reports','Settings','Finance','Dashboard','Shifts']){
+  await nav.getByRole('button',{name,exact:true}).click();
+  await consolePage.getByRole('heading',{name,exact:true}).first().waitFor();
+  if(name==='Inventory'){
+   await consolePage.getByPlaceholder('Physical quantity').first().fill('99');
+   await consolePage.getByText('Variance -1 ml').waitFor();
+  }
+ }
+ assert.equal(await consolePage.getByText('Resume register').count(),0);
+ await consolePage.locator('summary').click();
+ const countForm=consolePage.locator('details form');
+ for(const k of ['500','200','100','50','20','10','coins','petty'])await countForm.locator('[name="'+k+'"]').fill('0');
+ await countForm.locator('[name="reason"]').fill(review.input.remarks);
+ await countForm.locator('[name="confirmed"]').check();
+ await countForm.getByRole('button').click();
+ await consolePage.getByText('No open shift',{exact:true}).waitFor();
+ await consolePage.getByText(/Manager review · Blind count recorded/).waitFor();
+ await consolePage.close();
+ await assert.rejects(cashierCommand(posPool,access,review));
+ const preserved=(await q("select body from pos.checkout_candidate_documents where collection_path='shifts' and document_id=$1",[starts[0]])).rows[0].body;
+ assert.equal(preserved.cashierUid,cashier.userId);
+ assert.equal(preserved.reviewedByUid,access.userId);
+ assert.equal(preserved.status,'CLOSED');
  const page=await browser.newPage({viewport:{width:1280,height:760}});
  page.setDefaultTimeout(15000);
  page.on('pageerror',e=>console.log(e.message.slice(0,110)));
