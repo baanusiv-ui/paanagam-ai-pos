@@ -47,7 +47,9 @@ try{
  }finally{server.close()}
  await assert.rejects(exchange(c,a,{op:'enroll',device},device,clock,'commercial',false));
  await assert.rejects(exchange(c,a,{op:'pull',device,cursor:'0'},device,clock+9*3600000));
- const send=req=>exchange(c,a,req,device,clock);
+ let settlement;
+ const send=req=>exchange(c,a,req,device,clock,'acceptance',true,
+  req.op==='verify'||req.event?.command?.input?.payments?.some(p=>p.method==='UPI')?settlement:undefined);
  await send({op:'session',device});
  await assert.rejects(send({op:'pull',device:randomUUID(),cursor:'0'}));
  assert.equal(await t.sync(send),'pulled');
@@ -85,19 +87,19 @@ try{
  assert.equal((await t.run(a,{op:'state'},clock)).products[0].pricePaise,1200);
  assert.equal(t.db.prepare("select json_extract(body,'$.purchaseOrders[0].status') val from documents where path='posProcurement'").get().val,'APPROVED');
  assert.equal((await docs('sales')).length,1);
- const upi={...input,txId:randomUUID(),payments:[{method:'UPI',amountPaise:1000,reference:'fixture-bank-01'}]};
+ const upi={...input,txId:randomUUID(),payments:[{method:'UPI',amountPaise:1000,reference:'123456789012'}]};
  delete upi.receiptContact;
  const state2=await t.run(a,{op:'state'},clock);
  upi.payments[0].amountPaise=1200;
  upi.expectedQuoteFingerprint=checkoutQuoteFingerprint(upi,state2.products,state2.revision);
  const verify=async input=>(await send({op:'verify',input,device})).verified;
  assert.equal(await verify(upi),false);
- await c.query('reset role');
- await c.query('insert into pos.desktop_verified_upi(organization_id,outlet_id,tx,amount,reference) values($1,$2,$3,$4,$5)',[org,outlet,upi.txId,1200,'fixture-bank-01']);
- await c.query('set role paanagam_pos_runtime');
+ settlement={txn:'1234567',orderId:upi.txId,amount:1200,reference:'123456789012'};
+ assert.equal(await verify({...upi,txId:randomUUID()}),false);
  const paid=await t.run(a,{op:'checkout',input:upi},clock,verify);
  assert.equal(paid.sale.taxPaise,0);
  assert.equal(await t.sync(send),'acknowledged');
+ assert.equal((await c.query('select order_id from pos.desktop_ack where paytm_tx is not null')).rows[0].order_id,upi.txId);
  assert.equal((await docs('sales')).length,2);
  assert.equal((await docs('lots'))[0].body.remainingQty,80);
  await t.run(a,{op:'close',shiftId,input:{billCount:2,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:1,coinsPaise:0}}},clock);

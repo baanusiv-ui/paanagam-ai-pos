@@ -1,3 +1,5 @@
+import {paytmStatus} from './paytm.mjs';
+const lookup=Symbol('Paytm lookup required');
 import {authority} from './desktop-authority.mjs';
 import {registerGst} from '../src/services/zeroOpening.ts';
 import {istDateKey} from '../src/utils/navigation.ts';
@@ -14,7 +16,7 @@ function visible(row,a){
  if(row.path===root+'/settings')return ['opening_catalog','display_menu','gst','printer_pbx1'].includes(row.id);
  return true;
 }
-export async function exchange(c,a,req,device,now=Date.now(),mode='acceptance',enabled=true){
+export async function exchange(c,a,req,device,now=Date.now(),mode='acceptance',enabled=true,receipt=undefined){
  scope(a);
  if(mode==='commercial')check(a.userId!=='training');
  check(uuid(device)&&(req.event?.device??req.device)===device);
@@ -24,11 +26,11 @@ export async function exchange(c,a,req,device,now=Date.now(),mode='acceptance',e
   await c.query("set local lock_timeout='3s'; set local statement_timeout='10s'");
   await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',['desktop:'+outlet]);
   const lifecycle=await authority(c,a,req,device,mode,now,enabled);
-  const result=lifecycle??await processRequest(c,a,req,key,now);
+  const result=lifecycle??await processRequest(c,a,req,key,now,mode,receipt);
   await c.query('COMMIT');return result;
  }catch(e){await c.query('ROLLBACK');throw e}
 }
-async function processRequest(c,a,req,key,now){
+async function processRequest(c,a,req,key,now,mode,receipt){
  if(req.op==='pull'){
   check(/^\d{1,18}$/.test(req.cursor));
   const changes=(await c.query(`select r.collection_path as path,r.document_id as id,d.body,r.removed,r.revision::text as cursor
@@ -44,11 +46,16 @@ async function processRequest(c,a,req,key,now){
   return {cursor:changes.at(-1)?.cursor??req.cursor,more:changes.length===250,rows:changes.filter(r=>visible(r,a))};
  }
  const verified=async input=>{
+  if(mode==='commercial'||receipt!==undefined){
+   const payment=input.payments.find(p=>p.method==='UPI');
+   return !!receipt&&receipt.orderId===input.txId&&receipt.reference===payment?.reference&&receipt.amount===payment.amountPaise;
+  }
   const p=input.payments.find(p=>p.method==='UPI');
   if(!p?.reference||!Number.isSafeInteger(p.amountPaise))return false;
   const r=await c.query('select 1 from pos.desktop_verified_upi where organization_id=$1 and outlet_id=$2 and tx=$3 and amount=$4 and reference=$5',[org,outlet,input.txId,p.amountPaise,p.reference]);
   return r.rows.length===1;
  };
+ if(req.op==='verify'&&mode==='commercial'&&receipt===undefined)return lookup;
  if(req.op==='verify')return {verified:await verified(req.input)};
  check(req.op==='push');
  const e=req.event;
@@ -57,12 +64,13 @@ async function processRequest(c,a,req,key,now){
  const prior=(await c.query('select proof from pos.desktop_ack where organization_id=$1 and outlet_id=$2 and device=$3 and id=$4',[...key,id])).rows[0];
  if(prior){check(prior.proof===proof);return {id,proof}}
  check(Date.parse(e.at)<=now&&now-Date.parse(e.at)<=7*86400000);
+ if(mode==='commercial'&&receipt===undefined&&e.command.op==='checkout'&&e.command.input.payments.some(p=>p.method==='UPI'))return lookup;
  const value=await execute(c,a,e,verified);
  if(e.command.op==='finance'){
   check(digest(value)===e.hash);
   await financeCommand(c.query.bind(c),a,'create',e.command.input);
  }else check(value.changes.length&&changeHash(value.changes)===e.hash,'Ledger changed');
- await c.query('insert into pos.desktop_ack(organization_id,outlet_id,device,id,proof) values($1,$2,$3,$4,$5)',[...key,id,proof]);
+ await c.query('insert into pos.desktop_ack(organization_id,outlet_id,device,id,proof,paytm_tx,bank_ref,upi_paise,order_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...key,id,proof,receipt?.txn,receipt?.reference,receipt?.amount,receipt?.orderId]);
  const kinds=e.command.op==='editCatalogue'?['menu','analytics']:
   ['checkout','recordRefund','receive','close'].includes(e.command.op)?['analytics']:[];
  for(const kind of kinds)await c.query('insert into pos.desktop_delivery(organization_id,outlet_id,event,kind) values($1,$2,$3,$4)',[org,outlet,id,kind]);
@@ -88,7 +96,18 @@ export function mountDesktop(app,runtime,express){
    if(req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
    if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
-   return res.json(await exchange(c,a,req.body,device,Date.now(),mode,enabled));
+   const result=await exchange(c,a,req.body,device,Date.now(),mode,enabled);
+   if(result!==lookup)return res.json(result);
+   // Release the lock and connection during Paytm I/O. Repeat lease, ACK
+   // and identity checks before committing any ledger changes.
+   c.release();c=null;
+   let receipt;
+   try{receipt=await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input)}
+   catch{return res.sendStatus(503)}
+   const fresh=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
+   if(!fresh.ok||a.userId!==fresh.userId||a.role!==fresh.role)return res.sendStatus(403);
+   c=await runtime.pool.connect();
+   return res.json(await exchange(c,fresh,req.body,device,Date.now(),mode,enabled,receipt));
   }catch(e){
    if(e.denied)return res.sendStatus(403);
    if(e.code&&e.code!=='23505')return res.sendStatus(503);

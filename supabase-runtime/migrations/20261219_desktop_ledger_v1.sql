@@ -11,6 +11,11 @@ do $$ begin
 end $$;
 lock table pos.checkout_candidate_documents in share row exclusive mode;
 create table pos.desktop_ack(organization_id text,outlet_id text,device uuid,id uuid,proof text not null check(proof ~ '^[a-f0-9]{64}$'), acknowledged_at timestamptz not null default now(),
+ paytm_tx text, bank_ref text, upi_paise bigint, order_id uuid,
+ check(num_nonnulls(paytm_tx,bank_ref,upi_paise,order_id)=0 or
+ (num_nonnulls(paytm_tx,bank_ref,upi_paise,order_id)=4 and upi_paise>0)),
+ unique(organization_id,outlet_id,paytm_tx),unique(organization_id,outlet_id,bank_ref),
+ unique(organization_id,outlet_id,order_id),
  primary key(organization_id,outlet_id,device,id), unique(organization_id,outlet_id,id));
 create table pos.desktop_verified_upi(organization_id text,outlet_id text,tx text,amount bigint not null check(amount>0),reference text not null,
  primary key(organization_id,outlet_id,tx),unique(organization_id,outlet_id,reference));
@@ -96,12 +101,12 @@ end $$;
 revoke all on pos.desktop_history from paanagam_pos_runtime;
 grant select,insert on pos.desktop_history to paanagam_pos_runtime;
 grant update(device,approved_by,approved_at,revoked_at,lease_until) on pos.desktop_terminal to paanagam_pos_runtime;
-do $ begin
+do $$ begin
  if (select count(*) from pos.desktop_revision)<>(select count(*) from pos.checkout_candidate_documents
  where organization_id='paanagam' and outlet_id='branch_valayapatty')
  or has_table_privilege('paanagam_pos_runtime','pos.desktop_verified_upi','INSERT')
  or has_table_privilege('paanagam_pos_runtime','pos.desktop_ack','DELETE')
  or has_table_privilege('paanagam_pos_runtime','pos.desktop_history','UPDATE')
  then raise exception 'Unexpected desktop backfill or inherited privileges'; end if;
-end $;
+end $$;
 commit;
