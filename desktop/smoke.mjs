@@ -14,12 +14,12 @@ try{
  await w.locator('.xc-openshift').waitFor();
  assert.equal(await w.evaluate(()=>typeof window.require),'undefined');
  assert.equal(await w.evaluate(()=>window.paanagamTerminal.status().then(x=>x.isolated)),false);
- // Verify numeric keypad events are handled without mouse interaction
- await w.evaluate(()=>{
-  for(const [key,code] of [['9','Numpad9'],['7','Numpad7'],['Escape','Escape']]){
-   window.dispatchEvent(new KeyboardEvent('keydown',{key,code,bubbles:true}));
-  }
- });
+ // Verify numeric keypad events via Playwright keyboard API without mouse interaction
+ await w.keyboard.press('Numpad9');
+ await w.keyboard.press('Numpad7');
+ await w.keyboard.press('Escape');
+ const termStatus=await w.evaluate(()=>window.paanagamTerminal.status());
+ assert.equal(termStatus.isolated,false);
  await w.getByRole('button',{name:'Terminal',exact:true}).click();
  await w.getByText('Terminal settings').waitFor();
  await w.getByRole('button',{name:'Lock',exact:true}).click();
