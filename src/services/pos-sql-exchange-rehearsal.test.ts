@@ -16,7 +16,7 @@ const lot:PurchaseBatch={id:'lot',branchId,ingredientId:'i',supplierId:'syntheti
 const actor={uid:'synthetic-staff',role:'CASHIER' as const,branchId,name:'Cashier'};
 const shift:Shift={id:'sh',branchId,cashierUid:actor.uid,cashierName:'Cashier',deviceId:'dev',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:now};
 const input:CheckoutInput={txId:'synthetic-sale',shiftId:'sh',orderType:'DINE_IN',lines:[{productId:'p',qty:2,modifierIds:[]}],discountPercent:10,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:890}]};
-afterEach(()=>vi.unstubAllEnvs());
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs()});
 function setup(){
  vi.stubEnv('PAANAGAM_SUPABASE_CANDIDATE','1');vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','1');
  const p=planSharedCheckout({input,actor,shift,products:[product],recipes:[recipe],ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'PNG-1',day,now});
@@ -117,6 +117,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await expect(runPosSqlExchangeRehearsal(posPool,day)).rejects.toThrow();
   const saved=await pool.query('select count(*)::integer as count from pos_pbos_exchange.candidate_snapshots');
   expect(saved.rows[0].count).toBe(2);
+  // Receipt dispatch is eligible only after the commercial cutoff.
+  vi.setSystemTime(new Date('2026-12-22T03:00:00Z'));
   // Start a separate synthetic register in the disposable CI database.
   await pool.query('truncate pos.checkout_candidate_documents');
   vi.stubEnv('POS_EXPRESS_CANDIDATE','1');

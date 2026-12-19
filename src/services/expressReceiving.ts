@@ -10,7 +10,7 @@ type Actor={uid:string;branchId:string;role:'OWNER'|'BRANCH_MANAGER'|'INVENTORY_
 type Receipt=PurchaseReceiptPlan & {requestDigest:string;sequence:number};
 type Procurement={revision?:number;suppliers:Supplier[];purchaseOrders:PurchaseOrder[]};
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poId:string;receipt:ReceiptInput}){
+export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poId:string;receipt:ReceiptInput},terminalTime?:string){
  db.assertActor(actor);
  if(!db.opening)throw Error('Candidate required');
  const branch=actor.branchId;
@@ -51,7 +51,7 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
   }
   const po=orders.find(o=>o.id===poId);
   if(!po||!source||prior.length>=1000)throw Error('Approved order unavailable');
-  const now=new Date().toISOString();
+  const now=terminalTime??new Date().toISOString();
   const plan=planPurchaseReceipt({id:key,actor,po,input:receipt,ingredients,suppliers:source.suppliers,prior,now,day:istDateKey(now)});
   // Only persistence identifiers change. All monetary values come from the receipt engine.
   const ids=new Map(plan.batches.map(b=>[b.id,'lot_'+digest(b.id)]));
