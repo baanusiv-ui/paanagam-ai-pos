@@ -181,7 +181,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         const prod = filtered[idx] ?? displayProducts[idx];
         if (!prod) { playNumpadBeep(false); setError(`Invalid code ${action.code}`); return; }
         const cur = lines.find((l) => l.product.id === prod.id)?.qty ?? 0;
-        updateLines(setLineQty(lines, { product: prod, qty: cur + 1, selectedModifiers: [], orderType: effectiveOrderType(lines) }, cur + 1));
+        updateLines(setLineQty(lines, { product: prod, qty: cur + 1, selectedModifiers: [] }, cur + 1));
         playNumpadBeep(true);
       } else if (action.type === 'ADD_ITEM' && lines.length) {
         const last = lines[lines.length - 1];
@@ -205,7 +205,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         if (lines.length) setScreen('pay');
         playNumpadBeep(lines.length > 0);
       } else if (action.type === 'REPRINT') {
-        if (receipt) void printThermalReceipt(receipt.sale, 'Paanagam', os.printerConfig);
+        if (receipt) window.print();
         playNumpadBeep(Boolean(receipt));
       } else if (action.type === 'CONFIRM_CANCEL') {
         updateLines([]);
