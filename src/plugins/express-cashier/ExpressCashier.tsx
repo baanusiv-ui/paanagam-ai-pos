@@ -166,6 +166,63 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   const imageOf = (p: Product) =>
     p.imageUrl || os.resolveRecipeImage({ productId: p.id, recipeId: p.recipeId, sku: p.sku, category: p.category, title: p.name }).url;
 
+  const numpadStateRef = useRef(createNumpadState());
+  useEffect(() => {
+    if (!shiftOpen || busy) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const { state, action } = handleNumpadKey(numpadStateRef.current, e.key, e.code, Date.now());
+      numpadStateRef.current = state;
+      if (action.type === 'NONE') return;
+      e.preventDefault();
+      if (action.type === 'PRODUCT_CODE') {
+        const idx = Number.parseInt(action.code, 10);
+        const prod = filtered[idx] ?? displayProducts[idx];
+        if (!prod) { playNumpadBeep(false); setError(`Invalid code ${action.code}`); return; }
+        const cur = lines.find((l) => l.product.id === prod.id)?.qty ?? 0;
+        updateLines(setLineQty(lines, prod, cur + 1, effectiveOrderType(lines)));
+        playNumpadBeep(true);
+      } else if (action.type === 'ADD_ITEM' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last.product, last.qty + 1, last.orderType));
+        playNumpadBeep(true);
+      } else if (action.type === 'REMOVE_ITEM' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last.product, Math.max(0, last.qty - 1), last.orderType));
+        playNumpadBeep(true);
+      } else if (action.type === 'SET_QTY' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last.product, action.qty, last.orderType));
+        playNumpadBeep(true);
+      } else if (action.type === 'HOLD') {
+        void hold();
+        playNumpadBeep(lines.length > 0);
+      } else if (action.type === 'RETRIEVE') {
+        setRetrieving(true);
+        playNumpadBeep(true);
+      } else if (action.type === 'PAYMENT') {
+        if (lines.length) setScreen('pay');
+        playNumpadBeep(lines.length > 0);
+      } else if (action.type === 'REPRINT') {
+        if (receipt) void printThermalReceipt(receipt.sale, { branchName: 'Paanagam', language });
+        playNumpadBeep(Boolean(receipt));
+      } else if (action.type === 'CONFIRM_CANCEL') {
+        updateLines([]);
+        setScreen('menu');
+        playNumpadBeep(true);
+      } else if (action.type === 'CONFIRM_CLOSE_SHIFT') {
+        setClosing(true);
+        playNumpadBeep(true);
+      } else if (action.type === 'INVALID_CODE') {
+        setError(`Invalid code ${action.code}`);
+        playNumpadBeep(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shiftOpen, busy, filtered, displayProducts, lines, receipt, language]);
+
   const hold = async () => {
     if (inFlight.current || !lines.length) return;
     inFlight.current = true;
