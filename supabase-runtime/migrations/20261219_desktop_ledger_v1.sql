@@ -65,7 +65,7 @@ create policy desktop_terminal_scope on pos.desktop_terminal to paanagam_pos_run
 revoke all on pos.desktop_terminal from paanagam_pos_runtime;
 grant select,insert(organization_id,outlet_id,device,mode,approved_by) on pos.desktop_terminal to paanagam_pos_runtime;
 create table pos.desktop_delivery(
- organization_id text,outlet_id text,event uuid,kind text check(kind in ('menu','analytics')),
+ organization_id text,outlet_id text,event uuid,business_day date not null,kind text check(kind in ('menu','analytics')),
  due timestamptz not null default now(),attempts integer not null default 0 check(attempts>=0),completed timestamptz,
  primary key(organization_id,outlet_id,event,kind),
  foreign key(organization_id,outlet_id,event) references pos.desktop_ack(organization_id,outlet_id,id),
@@ -74,7 +74,7 @@ alter table pos.desktop_delivery enable row level security;
 create policy desktop_delivery_scope on pos.desktop_delivery to paanagam_pos_runtime
  using(organization_id='paanagam' and outlet_id='branch_valayapatty');
 revoke all on pos.desktop_delivery from paanagam_pos_runtime;
-grant select,insert(organization_id,outlet_id,event,kind),update(due,attempts,completed) on pos.desktop_delivery to paanagam_pos_runtime;
+grant select,insert(organization_id,outlet_id,event,kind,business_day),update(due,attempts,completed) on pos.desktop_delivery to paanagam_pos_runtime;
 create table pos.desktop_history(
  organization_id text not null,outlet_id text not null,device uuid not null,
  action text not null check(action in ('enroll','revoke','replace','lease')),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomBytes,randomUUID} from 'node:crypto';
 import PaytmChecksum from 'paytmchecksum';
-import {paytmStatus} from '../supabase-runtime/paytm.mjs';
+import {paytmStatus} from './paytm.mjs';
 
 test('Paytm signed merchant order requires exact UPI settlement and no refund',async()=>{
  const key=randomBytes(8).toString('hex'),mid='fixture',orderId=randomUUID();

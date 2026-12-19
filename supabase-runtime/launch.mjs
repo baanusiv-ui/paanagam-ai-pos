@@ -26,7 +26,7 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountPublicIntegrations}=await import('./public-integrations.mjs');
  mountPublicIntegrations(app,runtime.pool,express);
  if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(!process.env.POS_META_APP_SECRET||!process.env.POS_META_VERIFY_TOKEN))throw Error('POS delivery verification required');
- if(process.env.POS_META_RECEIPTS_ENABLED==='1'){
+ if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(process.env.POS_WEB_COMMERCIAL_APPROVED==='1'||(process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1'))){
   const {dispatchNextReceipt}=await import('../src/services/expressReceipts.ts');
   const poll=async()=>{
    try{await dispatchNextReceipt(runtime.pool,process.env);}

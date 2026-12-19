@@ -34,7 +34,7 @@ jobs:
 
       - name: Launch controls and isolated integration contracts
         run: |
-          node --import tsx --test tests/checkout-diagnostics.check.mjs tests/paytm.check.mjs desktop/ledger.check.mjs
+          node --import tsx --test tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs
           npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs

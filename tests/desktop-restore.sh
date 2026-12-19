@@ -53,8 +53,8 @@ begin
   raise exception 'cross-PC replay accepted';
  exception when unique_violation then null; end;
  begin
-  insert into pos.desktop_delivery(organization_id,outlet_id,event,kind)
-  values(a.organization_id,a.outlet_id,gen_random_uuid(),'menu');
+  insert into pos.desktop_delivery(organization_id,outlet_id,event,kind,business_day)
+  values(a.organization_id,a.outlet_id,gen_random_uuid(),'menu',current_date);
   raise exception 'orphan job accepted';
  exception when foreign_key_violation then null; end;
  begin

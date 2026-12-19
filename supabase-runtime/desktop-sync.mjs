@@ -73,7 +73,7 @@ async function processRequest(c,a,req,key,now,mode,receipt){
  await c.query('insert into pos.desktop_ack(organization_id,outlet_id,device,id,proof,paytm_tx,bank_ref,upi_paise,order_id) values($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...key,id,proof,receipt?.txn,receipt?.reference,receipt?.amount,receipt?.orderId]);
  const kinds=e.command.op==='editCatalogue'?['menu','analytics']:
   ['checkout','recordRefund','receive','close'].includes(e.command.op)?['analytics']:[];
- for(const kind of kinds)await c.query('insert into pos.desktop_delivery(organization_id,outlet_id,event,kind) values($1,$2,$3,$4)',[org,outlet,id,kind]);
+ for(const kind of kinds)await c.query('insert into pos.desktop_delivery(organization_id,outlet_id,event,kind,business_day) values($1,$2,$3,$4,$5)',[org,outlet,id,kind,istDateKey(e.at)]);
  return {id,proof};
 }
 export function mountDesktop(app,runtime,express){

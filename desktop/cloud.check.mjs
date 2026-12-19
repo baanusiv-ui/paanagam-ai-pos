@@ -77,7 +77,9 @@ try{
  assert.equal((await docs('sales'))[0].body.totalPaise,1000);
  assert.equal((await docs('receiptOutbox'))[0].body.status,'QUEUED');
  assert.equal((await c.query('select count(*) n from pos.desktop_delivery')).rows[0].n,'1');
- assert.equal(await deliverOne(c,{analytics:async()=>false}),'pending');
+ let projectedDay;
+ assert.equal(await deliverOne(c,{analytics:async day=>{projectedDay=day;return false}}),'pending');
+ assert.equal(projectedDay,'2026-12-22');
  assert.equal(await deliverOne(c,{}),'empty');
  await c.query('reset role');
  await c.query("update pos.checkout_candidate_documents set body=jsonb_set(body,'{pricePaise}','1200') where collection_path='products' and document_id='p'");
