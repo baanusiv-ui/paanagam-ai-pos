@@ -129,7 +129,7 @@ jobs:
         run: docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh after
 
   desktop-compatibility:
-    if: github.event_name == 'pull_request' && github.head_ref == 'launch/pos-production-backend'
+    if: github.event_name == 'pull_request' && (github.head_ref == 'launch/pos-production-backend' || github.head_ref == 'fix/pos-integrated-launch-readiness')
     runs-on: windows-latest
     timeout-minutes: 25
     defaults:
@@ -141,7 +141,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ff8f742d8f6f3f258d836490fc8b65ee704cb294
+          ref: ed5cf0467c7e4ece0bcaf4e368990319ea3558d9
           path: compat
           persist-credentials: false
       - name: Exercise pinned client with PR backend in disposable runner
