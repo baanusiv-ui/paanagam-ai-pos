@@ -36,7 +36,7 @@ async function boot(dir,linked){
 async function stop(){
  const child=app.process();
  console.log('Interrupting disposable Electron process');
- const exit=new Promise(resolve=>child.once('exit',resolve));
+ const exit=new Promise(resolve=>app.once('close',resolve));
  assert.ok(child.kill('SIGKILL'));
  await exit;
  app=null;
@@ -66,4 +66,3 @@ try{
  assert.ok(bundle.includes('https://pos.96degree.co.in')&&!bundle.includes('acceptance.invalid'));
  console.log('Installed outlet EXE: clean profiles, stable distinct terminal UUIDs, training PIN rejected, enrollment/session URL intercepted, unauthorized shift blocked, commercial ledger empty.');
 }finally{app?.process().kill()}
-
