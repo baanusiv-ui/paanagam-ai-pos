@@ -33,7 +33,14 @@ async function boot(dir,linked){
  assert.equal(status.pending,0);
  return status.device;
 }
-async function stop(){console.log("Closing installed app");await app.close();app=null}
+async function stop(){
+ const child=app.process();
+ console.log('Interrupting disposable Electron process');
+ const exit=new Promise(resolve=>child.once('exit',resolve));
+ assert.ok(child.kill('SIGKILL'));
+ await exit;
+ app=null;
+}
 try{
  const training=await boot(profile,false);
  assert.equal(await call('login',{pin,confirm:pin}),true);
@@ -53,8 +60,10 @@ try{
  const db=new DatabaseSync(join(profile,'commercial.sqlite'),{readOnly:true});
  for(const table of ['documents','outbox','payments','merchant_orders'])assert.equal(db.prepare('select count(*) n from '+table).get().n,0);
  assert.equal(db.prepare("select count(*) n from meta where k in ('sample','trainingOffset','ownerPin','grant')").get().n,0);
+ assert.equal(db.prepare('pragma integrity_check').get().integrity_check,'ok');
  db.close();
  const bundle=readFileSync('desktop/dist/main.cjs','utf8');
  assert.ok(bundle.includes('https://pos.96degree.co.in')&&!bundle.includes('acceptance.invalid'));
  console.log('Installed outlet EXE: clean profiles, stable distinct terminal UUIDs, training PIN rejected, enrollment/session URL intercepted, unauthorized shift blocked, commercial ledger empty.');
-}finally{await app?.close()}
+}finally{app?.process().kill()}
+
