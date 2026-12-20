@@ -1,6 +1,6 @@
 # Desktop v0.2.4 and website catalogue handoff
 
-Target desktop commit ff8f742d8f6f3f258d836490fc8b65ee704cb294. CI copies shared services into a disposable client checkout. No client UI changes or release uploads. The package alone cannot demonstrate linked-terminal acceptance. Keep training data isolated.
+Target desktop commit ed5cf0467c7e4ece0bcaf4e368990319ea3558d9 (PR #70). CI copies shared services into a disposable client checkout. No client UI changes or release uploads. The package alone cannot demonstrate linked-terminal acceptance. Keep training data isolated.
 
 ## Antigravity
 Use POST /api/candidate/desktop with bearer, X-Terminal and mode=commercial only from the clean paired terminal after approval. Enrollment is an owner AAL2 action. Request session then pull to completion. Preserve device and original event UUID, timestamp and proof on every retry. Stop on conflict. Never automatically create another bill. Stop trading at lease expiry. Use status and revoke before an owner-controlled replacement.
