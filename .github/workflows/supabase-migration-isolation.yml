@@ -157,6 +157,8 @@ jobs:
       - run: npm ci --prefix supabase-runtime --ignore-scripts
       - run: npm ci --prefix desktop --ignore-scripts
       - run: node desktop/build.mjs
+        env:
+          DESKTOP_ACCEPTANCE_ORIGIN: https://acceptance.invalid
       - run: npx --no-install vitest run src/__tests__/numpadEngine.test.ts
       - name: SQLite and failure recovery
         run: |
@@ -171,3 +173,21 @@ jobs:
         run: |
           node desktop/smoke.mjs | Tee-Object -FilePath tests.txt -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Signed Paytm packaged IPC and disposable PostgreSQL
+        env:
+          NODE_ENV: test
+        run: |
+          $bin = (Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName + '\bin'
+          $data = Join-Path $env:RUNNER_TEMP 'pos-fixture-db'
+          & "$bin\initdb.exe" -D $data -U postgres --auth=trust --encoding=UTF8 --locale=C
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin\pg_ctl.exe" -D $data -l "$env:RUNNER_TEMP\pos-fixture.log" -o "-h 127.0.0.1 -p 54329" -w start
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          try {
+            & "$bin\createdb.exe" -h 127.0.0.1 -p 54329 -U postgres pos_packaged_fixture
+            if ($LASTEXITCODE) { throw 'Fixture database creation failed' }
+            node --import tsx desktop/paytm-packaged.check.mjs
+            if ($LASTEXITCODE) { throw 'Packaged Paytm fixture failed' }
+          } finally {
+            & "$bin\pg_ctl.exe" -D $data -m fast -w stop
+          }
