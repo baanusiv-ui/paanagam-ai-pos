@@ -1,5 +1,7 @@
 // Disposable Windows runner only. Intercept the main-process HTTP transport
 // before attempting enrollment. No requests reach the configured host.
+import {execFileSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {_electron} from '../supabase-runtime/node_modules/playwright-core/index.mjs';
 import {mkdtempSync,readFileSync} from 'node:fs';
@@ -36,9 +38,13 @@ async function boot(dir,linked){
 async function stop(){
  const child=app.process();
  console.log('Interrupting disposable Electron process');
- const exit=new Promise(resolve=>app.once('close',resolve));
- assert.ok(child.kill('SIGKILL'));
+ const exit=new Promise(resolve=>child.once('exit',resolve));
+ assert.ok(child.pid>0 && child.exitCode===null);
+ execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,timeout:15000});
  await exit;
+ await delay(1800);
+ execFileSync('powershell.exe',['-NoProfile','-Command', 'if (Get-Process -Name "Paanagam POS Outlet" -ErrorAction SilentlyContinue | Where-Object Path -eq $env:TEST_EXE) {exit 1}'],{windowsHide:true,timeout:10000,env:{...process.env,TEST_EXE:exe}});
+ console.log('Exited',child.pid);
  app=null;
 }
 try{
