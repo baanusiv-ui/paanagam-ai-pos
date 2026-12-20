@@ -97,3 +97,15 @@ Candidate build now emits an explicit allow-list of PWA files (`scripts/pwa-asse
 
 ## 2026-12-17 — Cashier PWA Android installation
 `supabase-candidate.html` previously had no manifest, icons or service worker, so Android Chrome offered no install. Added `cashier-manifest.webmanifest` (id/start/scope `/supabase-candidate.html`, orientation `landscape`, 192/512/maskable icons), manifest and touch-icon links, and the shared no-cache service worker. The register UI, 6×4 landscape menu grid and cashier controls are unchanged (regression-tested). Stacked on the expenses PWA branch because both share the asset pipeline. Real-device Android install remains an operational check.
+## Opening readiness
+
+The register rechecks the server schedule after consecutive read failures and reconnects. Cash errors retain the original command and show a safe diagnostic. Check bill history before collecting again. Reconcile original order can submit the saved cash order. Only return it to the cart after the server verifies that it is unacknowledged. Never infer received stock from a recipe or purchase approval.
+
+## Trial review for 18 December 2026
+
+Reports → Load trial evidence reads the Valayapatty closed shift and its two Lemon Tea bills. Stop if cash, UPI, inventory, or drawer values were real or uncertain. Keep original evidence and resolve actual transfers separately. Never use a simulated refund.
+
+An active AAL2 branch manager independent of the shift cashier supplies references to the cash check, merchant statement and count explanation. Use opaque reference IDs only. A different active AAL2 owner must review these references, confirm all four conditions and approve the exact snapshot. A changed or rejected review must remain unresolved. Reload after a timeout and inspect status. There is no automated posting, approval or deletion.
+
+The two create-only outlet settings records link the evidence digest, bills, journals, shift, reviewers and server timestamps. Only final approval excludes ₹60 cash and ₹20 clearing from the outlet commercial view and future SQL candidate projections. The ₹340 count exception posts nothing. Original journals, drawer history, receipts, GST, finance, stock and opening balances stay untouched. Prior published snapshots and external ledgers are not rewritten. The raw ledger still shows ₹80. Reconcile that difference with the approval record. If a reference was wrong or later evidence contradicts it, escalate for separate audited review.
+Release prerequisite — the shared Supabase ledger must separately approve and install the insert-only policy proposed in tests/fixtures/exchange-pg/trial-review-policy.sql. Without it, submissions fail closed. The app does not migrate the database.
