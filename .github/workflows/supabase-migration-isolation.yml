@@ -1,10 +1,9 @@
 name: Supabase migration isolation checks
 on:
-  workflow_dispatch:
   push:
-    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
+    branches: [main, migration/supabase-foundation, launch/pos-production-backend, launch/pos-integrated-024, launch/pos-desktop-closure, feature/windows-local-first-pos]
   pull_request:
-    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
+    branches: [main, migration/supabase-foundation]
 permissions:
   contents: read
 jobs:
@@ -33,11 +32,14 @@ jobs:
       - name: Test existing checkout engine through SQL rehearsal
         run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts src/services/outletPurchasing.test.ts src/services/staffPermissions.test.ts src/services/zeroOpening.test.ts src/services/openingBook.test.ts src/services/ownerFinance.test.ts
 
+      - name: Launch controls and isolated integration contracts
+        run: |
+          node --import tsx --test tests/catalogue-images.check.mjs tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs
+          npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
       - name: Official SDK runtime checks
         run: node --test tests/supabase-runtime.check.mjs
-      - run: node --import tsx --test tests/checkout-diagnostics.check.mjs
       - name: Build independent Supabase authentication candidate
         run: npx --no-install vite build --config vite.supabase-candidate.config.ts
       - name: Verify candidate excludes server-only runtime configuration
@@ -108,20 +110,34 @@ jobs:
           NODE_ENV: test
           POS_EXCHANGE_PG_TEST: '1'
         run: node --import tsx tests/express-browser.check.mjs
-      - name: Disposable desktop ledger replay
+
+      - name: Verify pre-migration backup and restore on an empty database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp supabase-runtime/migrations/20261219_desktop_ledger_v1.sql "$PG_CONTAINER:/tmp/desktop.sql"
+          docker cp tests/desktop-restore.sh "$PG_CONTAINER:/tmp/restore.sh"
+          docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh before
+      - name: Rehearse proposed ledger migration and terminal lifecycle on disposable PostgreSQL
         env:
           NODE_ENV: test
           POS_EXCHANGE_PG_TEST: '1'
-        shell: bash
         run: |
           set -eo pipefail
           node --import tsx desktop/cloud.check.mjs | tee reconciliation.txt
+      - name: Recover populated ledger and test restored privileges
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh after
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-reconciliation
           path: reconciliation.txt
+          if-no-files-found: error
+
   windows-desktop:
-    if: github.ref == 'refs/heads/feature/windows-local-first-pos' || github.head_ref == 'feature/windows-local-first-pos' || github.ref == 'refs/heads/launch/pos-desktop-closure' || github.head_ref == 'launch/pos-desktop-closure'
+    if: github.ref == 'refs/heads/launch/pos-integrated-024' || github.head_ref == 'launch/pos-integrated-024'
     runs-on: windows-latest
     timeout-minutes: 25
     needs: [candidate, postgres-exchange]
@@ -129,6 +145,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Check integrated source
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          if ((Get-Content desktop/package.json -Raw | ConvertFrom-Json).version -ne '0.2.4') { throw 'Unexpected version' }
+          $env:GITHUB_SHA | Set-Content SOURCE_COMMIT.txt
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -136,6 +157,8 @@ jobs:
       - run: npm ci --prefix supabase-runtime --ignore-scripts
       - run: npm ci --prefix desktop --ignore-scripts
       - run: node desktop/build.mjs
+        env:
+          DESKTOP_ACCEPTANCE_ORIGIN: https://acceptance.invalid
       - run: npx --no-install vitest run src/__tests__/numpadEngine.test.ts
       - name: SQLite and failure recovery
         run: |
@@ -150,13 +173,31 @@ jobs:
         run: |
           node desktop/smoke.mjs | Tee-Object -FilePath tests.txt -Append
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Signed Paytm packaged IPC and disposable PostgreSQL
+        env:
+          NODE_ENV: test
+        run: |
+          $bin = (Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName + '\bin'
+          $data = Join-Path $env:RUNNER_TEMP 'pos-fixture-db'
+          & "$bin\initdb.exe" -D $data -U postgres --auth=trust --encoding=UTF8 --locale=C
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin\pg_ctl.exe" -D $data -l "$env:RUNNER_TEMP\pos-fixture.log" -o "-h 127.0.0.1 -p 54329" -w start
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          try {
+            & "$bin\createdb.exe" -h 127.0.0.1 -p 54329 -U postgres pos_packaged_fixture
+            if ($LASTEXITCODE) { throw 'Fixture database creation failed' }
+            node --import tsx desktop/paytm-packaged.check.mjs | Tee-Object -FilePath tests.txt -Append
+            if ($LASTEXITCODE) { throw 'Packaged Paytm fixture failed' }
+          } finally {
+            & "$bin\pg_ctl.exe" -D $data -m fast -w stop
+          }
       - uses: actions/download-artifact@v4
         with:
           name: desktop-reconciliation
           path: desktop/release
       - name: Assemble and hash
         run: |
-          Copy-Item desktop/INSTALL.md,tests.txt,docs/NUMPAD_QUICK_REFERENCE.md desktop/release
+          Copy-Item SOURCE_COMMIT.txt,desktop/INSTALL.md,tests.txt,docs/NUMPAD_QUICK_REFERENCE.md desktop/release
           Set-Location desktop/release
           foreach ($file in 'Paanagam-POS-Setup-x64.exe','Paanagam-POS-Portable-x64.exe') {
             $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
@@ -172,5 +213,6 @@ jobs:
             desktop/release/SHA256SUMS.txt
             desktop/release/INSTALL.md
             desktop/release/NUMPAD_QUICK_REFERENCE.md
+            desktop/release/SOURCE_COMMIT.txt
             desktop/release/tests.txt
             desktop/release/reconciliation.txt

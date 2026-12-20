@@ -1,3 +1,4 @@
+import {merchantOrders} from './merchant-orders.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {randomUUID} from 'node:crypto';
 import {check,scope,execute,reads,digest,changeHash,root,uuid} from './protocol.mjs';
@@ -9,7 +10,8 @@ const migrations=[
  create table payments(sale text,method text,paise integer,reference text unique,primary key(sale,method)) strict;`,
  `create table print_log(id integer primary key,at text,receipt text,printer text,outcome text) strict;
  create table acknowledgements(id text primary key,proof text not null) strict;`,
- `create table keypad(product text primary key,code text unique not null) strict;`
+ `create table keypad(product text primary key,code text unique not null) strict;`,
+ `create table merchant_orders(id text primary key,cart text not null,staff text not null,state text not null) strict;`
 ];
 export function terminal(file,mode){
  const db=new DatabaseSync(file);
@@ -50,12 +52,21 @@ export function terminal(file,mode){
   try{const result=await f();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}
  }
  const head=()=>db.prepare('select * from outbox order by seq limit 1').get();
- function run(a,command,now=Date.now(),verify){
+ const merchant=merchantOrders({db,get,serial,head});
+ async function run(a,command,now=Date.now(),verify){
+  if(['paytmOrder','paytmStatus'].includes(command.op))return merchant.request(a,command,now);
+  if(merchant.linked()&&command.op==='checkout'&&command.input.payments.some(p=>p.method==='UPI')){
+   const result=await merchant.request(a,{op:'paytmStatus',input:command.input},now);
+   check(result.verified&&result.reference===command.input.payments.find(p=>p.method==='UPI').reference,'UPI requires an online verified transaction');
+   verify=async()=>true;
+   now=Date.now();
+  }
   return serial(()=>transaction(async()=>{
    scope(a);
    check(now>=Number(get('last')||0)&&now>=a.issued&&now<a.until&&a.until-a.issued<=8*3600000,'Offline authorization expired');
    set('last',now);
    check(head()?.status!=='conflict'||reads.has(command.op),'Sync conflict. Stop and reconcile.');
+   if(command.op==='checkout')merchant.commit(a,command.input);
    const event={eventId:randomUUID(),at:new Date(now).toISOString(),actor:a.userId,role:a.role,device:get('device'),command};
    const value=await execute(client,a,event,verify);
    if(command.op==='finance'){
@@ -106,7 +117,7 @@ export function terminal(file,mode){
      if(removed)db.prepare('delete from documents where path=? and id=?').run(path,id);
      else put(path,id,body,true);
     }
-    set('cursor',cursor);return 'pulled';
+    set('cursor',cursor);merchant.bind(send);return 'pulled';
    }));
   }
   throw Error('Review pull capacity');

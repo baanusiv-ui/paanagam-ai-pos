@@ -83,14 +83,14 @@ export function assertFreshOpeningEvidence(scope:unknown,exclusion:unknown,store
   !['LEGACY_ACCESS_DISABLED','VERIFIED_LEGACY_WRITE_GUARD'].includes(e.method)||!freshRef(e.reference)||
   typeof e.verifiedAt!=='string'||!Number.isFinite(Date.parse(e.verifiedAt))||new Date(e.verifiedAt).toISOString()!==e.verifiedAt||Date.parse(e.verifiedAt)>Date.now())throw Error('Verified legacy-write exclusion required');
  const gst=resolveDormantGstPolicy(storedGst,day);
- if(!gst||gst.validThrough<'2026-12-20')throw Error('Valid unregistered GST evidence required through opening');
+ if(!gst||gst.validThrough<'2026-12-22')throw Error('Valid unregistered GST evidence required through opening');
  return {scopeReference:s.owner_approval_reference,legacyExclusion:{organizationId:e.organizationId,outletId:e.outletId,state:e.state,method:e.method,reference:e.reference,verifiedAt:e.verifiedAt},
   gst:{mode:gst.mode,registration:gst.registration,reviewReference:gst.reviewReference,validThrough:gst.validThrough,revision:gst.revision}};
 }
-function freshMessage(owner:string,digest:string,source:string,evidence:ReturnType<typeof assertFreshOpeningEvidence>){
+function freshMessage(owner:string,digest:string,source:string,evidence:ReturnType<typeof assertFreshOpeningEvidence>,start=commercialOpeningAt){
  if(!isApprovedOpeningDigest(source))throw Error('Unapproved opening source');
  return JSON.stringify({purpose:'pos-fresh-opening-mfa-v1',organization:'paanagam',outlet,owner,reviewer:soloVerifier,openingMode:'FRESH_START',approvalMode:freshMode,
-  commercialOpeningAt,source,digest,inventoryPaise:0,financialBalancePaise:0,legacyWritesFrozen:true,...evidence});
+  commercialOpeningAt:start,source,digest,inventoryPaise:0,financialBalancePaise:0,legacyWritesFrozen:true,...evidence});
 }
 export function ownerMfaFreshOpening(access:OwnerScope,ingredients:Ingredient[],scope:unknown,exclusion:unknown,storedGst:unknown,day:string,confirmed:boolean,approvalPayload?:string,source=approvedDigest){
  if(access.ok!==true||access.role!=='OWNER'||access.aal!=='aal2'||access.organizationId!=='paanagam'||access.outletId!==outlet||
@@ -116,9 +116,10 @@ export function registerGst(stored:unknown,manifest:any,day:string){
    manifest.legacyWritesFrozen!==true||typeof signed.payload!=='string'||typeof signed.mac!=='string'||!/^[a-f0-9]{64}$/.test(signed.mac)||
    !timingSafeEqual(Buffer.from(signed.mac,'hex'),Buffer.from(openingMac(signed.payload),'hex')))throw Error('Invalid fresh opening proof');
   const original=JSON.parse(signed.payload);
-  const evidence=assertFreshOpeningEvidence({opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:original.scopeReference},original.legacyExclusion,original.gst,stored===undefined?day:'2026-12-20');
+  const evidence=assertFreshOpeningEvidence({opening_mode:'FRESH_START',opening_state:'pending',historical_import_required:false,owner_approval_reference:original.scopeReference},original.legacyExclusion,original.gst,stored===undefined?day:'2026-12-22');
   if(original.owner!==manifest.preparedBy||original.source!==manifest.sourceRevision||!/^[a-f0-9]{64}$/.test(original.digest)||
-   signed.payload!==freshMessage(original.owner,original.digest,original.source,evidence))throw Error('Fresh opening evidence mismatch');
+   !['2026-12-19T23:30:00.000Z',commercialOpeningAt].includes(original.commercialOpeningAt)||
+   signed.payload!==freshMessage(original.owner,original.digest,original.source,evidence,original.commercialOpeningAt))throw Error('Fresh opening evidence mismatch');
   return stored===undefined?evidence.gst:resolveDormantGstPolicy(stored,day);
  }
  if(signed.approvalMode===soloMode){
@@ -141,7 +142,7 @@ export function registerGst(stored:unknown,manifest:any,day:string){
 // Outlet-specific launch schedule. The reconciliation cutoff remains a factual
 // past instant; the commercial start is a separate future policy.
 // Apply only at the isolated hosted cashier boundary, not synthetic rehearsals.
-export const commercialOpeningAt='2026-12-19T23:30:00.000Z';
+export const commercialOpeningAt='2026-12-21T23:30:00.000Z';
 // The 17 December trial is over. Use the same instant for hosted eligibility and trading.
 export const operationalOpeningAt=commercialOpeningAt;
 export function assertCommercialOpening(operation:unknown,now=Date.now()){

@@ -1,3 +1,4 @@
+import {checkTrial} from './trial-reconciliation.check.mjs';
 import "./cashier-display.check.mjs";
 import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -425,13 +426,13 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const menu=base+'/api/v1/public-menu';
  assert.equal((await fetch(menu,{headers:{Origin:'https://unrelated.invalid'}})).status,403);
  assert.deepEqual((await (await fetch(menu)).json()).menu,[]);
- await seed('products','visible',{...product,id:'visible',isPublic:true,supplierId:'private-fixture'});
+ await seed('products','visible',{...product,id:'visible',isPublic:true,imageUrl:'https://drive.google.com/private-fixture',stockQty:9,margin:14,cost:7,supplierId:'private-fixture'});
  const response=await fetch(menu,{headers:{Origin:'https://96degree.co.in'}});
  assert.equal(response.headers.get('access-control-allow-origin'),'https://96degree.co.in');
  const data=await response.json();
  assert.equal(data.menu.length,1);
  assert.equal(data.menu[0].id,'visible');
- assert.doesNotMatch(JSON.stringify(data),/supplierId|private-fixture|pricePaise|recipeId/);
+ assert.doesNotMatch(JSON.stringify(data),/supplierId|private-fixture|pricePaise|recipeId|stockQty|margin|cost/);
  const hook=base+'/api/webhooks/whatsapp';
  assert.equal(await (await fetch(hook+'?hub.mode=subscribe&hub.verify_token='+verify+'&hub.challenge=123')).text(),'123');
  await seed(root+'/receiptResults','receiptTest',{id:'receiptTest',state:'ACCEPTED',providerId:'wamid.synthetic'});
@@ -448,4 +449,11 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(events.rows[0].body.saleId,'receiptTest');
  assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
  console.log('Website menu and signed delivery tracking confirmed');
+ await checkTrial({seed,q,root,branchId,access,manager,command:(a,c)=>cashierCommand(posPool,a,c)});
+ const guard=await posPool.connect();
+ try{
+  const locked=await guard.query("update pos.checkout_candidate_documents set body='{}' where collection_path=$1 and document_id like 'trial_20261218_%' returning document_id",[root+'/settings']);
+  assert.equal(locked.rows.length,0);
+  await assert.rejects(guard.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,'trial_20261218_extra','{}')",[branchId,root+'/settings']),{code:'42501'});
+ }finally{guard.release(true);}
 }finally{await browser?.close();server?.close();await pool.end()}

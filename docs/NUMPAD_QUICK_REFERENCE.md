@@ -1,4 +1,4 @@
-# Paanagam POS v0.2.3 · Numeric keypad
+# Paanagam POS v0.2.4 · Numeric keypad
 
 **First check the mode bar. TRAINING uses synthetic stock. Never accept money there.** Use a landscape Windows screen. Turn Num Lock on. Physical numpad digits also work when Windows reports navigation keys.
 

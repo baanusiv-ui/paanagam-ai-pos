@@ -48,4 +48,10 @@ export async function execute(client,a,event,upiVerifier){
  }
  return {result,changes};
 }
-export const changeHash=changes=>digest([...changes].sort(([p,i],[q,j])=>(p+'/'+i).localeCompare(q+'/'+j,'en')));
+// The server validates the MAC. Do not serialize signed opening material or broker keys to clients.
+export function terminalBaseline(b){
+ if(!b?.opening)return b;
+ const {opening,openingMode,approvalMode,...rest}=b;
+ return {...rest,verifiedOpening:true};
+}
+export const changeHash=changes=>digest(changes.map(([path,id,body])=>[path,id,path==='posInventory'?terminalBaseline(body):body]).sort(([p,i],[q,j])=>(p+'/'+i).localeCompare(q+'/'+j,'en')));

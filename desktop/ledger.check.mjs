@@ -10,7 +10,7 @@ import {root,digest} from './protocol.mjs';
 import {demoActor,sample} from './sample.mjs';
 import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
 process.env.POS_EXPRESS_CANDIDATE=process.env.PAANAGAM_SUPABASE_CANDIDATE='1';
-const now=Date.parse('2026-12-20T00:00:00Z'),a=demoActor(now),shiftId=randomUUID();
+const now=Date.parse('2026-12-22T00:00:00Z'),a=demoActor(now),shiftId=randomUUID();
 const open={op:'open',input:{cash:0,petty:0,requestId:shiftId}};
 async function order(t,qty=1,method='CASH'){
  const state=await t.run(a,{op:'state'},now);
@@ -132,4 +132,37 @@ test('partial catalogue is not exposed and keypad codes survive price and displa
  const next=await t.run(a,{op:'state'},now);
  assert.equal(next.products[0].pricePaise,2000);
  assert.equal(next.products[0].terminalCode,'01');t.close();
+});
+
+test('split cash and UPI rejects pending status and records both tenders exactly once',async()=>{
+ const t=terminal(':memory:');
+ try{
+  await sample(t);await t.run(a,open,now);
+  const bill=await order(t);
+  bill.input.payments=[{method:'CASH',amountPaise:400},{method:'UPI',amountPaise:600,reference:'123456789012'}];
+  const state=await t.run(a,{op:'state'},now);
+  bill.input.expectedQuoteFingerprint=checkoutQuoteFingerprint(bill.input,state.products,state.revision);
+  await assert.rejects(t.run(a,bill,now,async()=>false),/verified/);
+  assert.equal(t.db.prepare('select count(*) n from payments').get().n,0);
+  const result=await t.run(a,bill,now,async input=>input.payments[1].amountPaise===600);
+  assert.equal(result.sale.taxPaise,0);
+  assert.equal(result.sale.totalPaise,1000);
+  assert.deepEqual(t.db.prepare('select method,paise from payments order by method').all().map(r=>[r.method,r.paise]),[['CASH',400],['UPI',600]]);
+ }finally{t.close()}
+});
+
+test('training offset cannot seed or advance linked databases',async()=>{
+ for(const mode of ['commercial','acceptance','training']){
+  const t=terminal(':memory:',mode);
+  try{
+   if(mode==='training'){
+    await sample(t);
+    assert.ok(Date.now()+Number(t.get('trainingOffset')||0)>=now);
+   }else{
+    await assert.rejects(sample(t),/Training profile/);
+    assert.ok(!t.get('sample')&&!t.get('trainingOffset'));
+    assert.equal(t.db.prepare('select count(*) n from documents').get().n,0);
+   }
+  }finally{t.close()}
+ }
 });

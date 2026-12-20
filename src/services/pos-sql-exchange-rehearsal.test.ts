@@ -16,7 +16,7 @@ const lot:PurchaseBatch={id:'lot',branchId,ingredientId:'i',supplierId:'syntheti
 const actor={uid:'synthetic-staff',role:'CASHIER' as const,branchId,name:'Cashier'};
 const shift:Shift={id:'sh',branchId,cashierUid:actor.uid,cashierName:'Cashier',deviceId:'dev',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:now};
 const input:CheckoutInput={txId:'synthetic-sale',shiftId:'sh',orderType:'DINE_IN',lines:[{productId:'p',qty:2,modifierIds:[]}],discountPercent:10,payments:[{method:'CASH',amountPaise:1000},{method:'UPI',amountPaise:890}]};
-afterEach(()=>vi.unstubAllEnvs());
+afterEach(()=>{vi.useRealTimers();vi.unstubAllEnvs()});
 function setup(){
  vi.stubEnv('PAANAGAM_SUPABASE_CANDIDATE','1');vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','1');
  const p=planSharedCheckout({input,actor,shift,products:[product],recipes:[recipe],ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'PNG-1',day,now});
@@ -25,7 +25,11 @@ function setup(){
  let stored:unknown[]|null=null;
  const query=vi.fn(async(sql:string,args:unknown[]=[]):Promise<{rows:Record<string,unknown>[]} >=>{
   if(/^(BEGIN|COMMIT|ROLLBACK|select pg_advisory)/.test(sql))return {rows:[]};
-  if(sql.startsWith('select body'))return {rows:[{body:manifest}]};
+  if(sql.startsWith('select body')){
+   if(args[2]==='posInventory'&&args[3]===branchId)return {rows:[{body:manifest}]};
+   if(args[2]===root+'/settings')return {rows:(data[root+'/settings']??[]).filter(r=>r.id===args[3]).map(body=>({body}))};
+   throw Error('Unknown document');
+  }
   if(sql.startsWith('select document_id')){const rows=data[String(args[2])];if(!rows)throw Error('Unknown source');return {rows:rows.map(r=>({document_id:r.id,body:r}))};}
   if(sql.startsWith('select revision')&&sql.includes('order by revision'))return {rows:stored?[{revision:stored[3]}]:[]};
   if(sql.startsWith('select revision'))return {rows:JSON.stringify(stored)===JSON.stringify(args)?[{revision:args[3]}]:[]};
@@ -75,6 +79,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../supabase-runtime/migrations/20261220_trial_review_v1.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/receipt-delivery.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/opening-catalog.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);
@@ -117,6 +122,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await expect(runPosSqlExchangeRehearsal(posPool,day)).rejects.toThrow();
   const saved=await pool.query('select count(*)::integer as count from pos_pbos_exchange.candidate_snapshots');
   expect(saved.rows[0].count).toBe(2);
+  // Receipt dispatch is eligible only after the commercial cutoff.
+  vi.setSystemTime(new Date('2026-12-22T03:00:00Z'));
   // Start a separate synthetic register in the disposable CI database.
   await pool.query('truncate pos.checkout_candidate_documents');
   vi.stubEnv('POS_EXPRESS_CANDIDATE','1');

@@ -1,4 +1,4 @@
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {createHmac,generateKeyPairSync,sign} from 'node:crypto';
 import {afterEach,expect,it,vi} from 'vitest';
 import {zeroOpening,registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,assertCommercialOpening,commercialOpeningAt,operationalOpeningAt} from './zeroOpening';
 import {assertInventoryBaseline} from './posInventoryBaseline';
@@ -55,7 +55,7 @@ it('allows only scoped AAL2 owner approval and preserves tamper-evident zero ope
 it('separates factual opening preparation from commercial trading time',()=>{
  const opening=Date.parse(operationalOpeningAt);
  expect(operationalOpeningAt).toBe(commercialOpeningAt);
- expect(commercialOpeningAt).toBe('2026-12-19T23:30:00.000Z');
+ expect(commercialOpeningAt).toBe('2026-12-21T23:30:00.000Z');
  for(const op of ['open','hold','checkout']){
   expect(()=>assertCommercialOpening(op,opening-1)).toThrow('Commercial opening not reached');
   expect(()=>assertCommercialOpening(op,NaN)).toThrow();
@@ -83,6 +83,11 @@ it('fresh outlet needs no migration cutoff, uses actual GST evidence and rejects
  expect(registerGst(gst,manifest,date)).toEqual(gst);
  expect(()=>registerGst(gst,{...manifest,opening:undefined},date)).toThrow();
  expect(()=>registerGst(gst,{...manifest,opening:{...manifest!.opening,mac:'0'.repeat(64)}},date)).toThrow();
+ const payload=preview.payload.replace(commercialOpeningAt,'2026-12-19T23:30:00.000Z');
+ const mac=createHmac('sha256',Buffer.alloc(32,7)).update('paanagam-pos-opening-proof-v1:').update(payload).digest('hex');
+ const historical={...manifest,opening:{...manifest!.opening,payload,mac}};
+ expect(registerGst(gst,historical,'2026-12-22')).toEqual(gst);
+ expect(()=>assertCommercialOpening('checkout',Date.parse('2026-12-21T23:29:59.999Z'))).toThrow();
  const renewed={...gst,revision:'renewed',validThrough:'2027-12-31'};
  expect(registerGst(renewed,manifest,'2027-01-01')).toEqual(renewed);
  for(const bad of [{opening_mode:'MIGRATION'},{opening_state:'active'},{historical_import_required:true}])

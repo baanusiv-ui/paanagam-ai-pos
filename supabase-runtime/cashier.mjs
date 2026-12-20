@@ -25,7 +25,7 @@ function registerFailure(error){
  if(error?.code==='42501')return 'REGISTER_PERMISSION';
  return 'REGISTER_LOAD';
 }
-export function mountCashier(app,runtime,express,clock=Date.now){
+export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
  if(process.env.POS_EXPRESS_CANDIDATE!=='1')return;
  app.post('/api/candidate/cashier',express.json({limit:'64kb'}),async(req,res)=>{
   let access;
@@ -40,6 +40,8 @@ export function mountCashier(app,runtime,express,clock=Date.now){
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
    access=a;
+   if(hosted&&['open','hold','checkout'].includes(req.body?.op)&&process.env.POS_WEB_COMMERCIAL_APPROVED!=='1')
+    return res.status(409).json({ok:false,code:'COMMERCIAL_HOLD'});
    // An explicitly approved single-writer cutover leaves web reports and administration intact.
    if(process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1'&&
       ['open','close','reviewClose','hold','discard','retrieve','checkout','recordRefund','refund','fullRefund','receive','produce','pack'].includes(req.body?.op))

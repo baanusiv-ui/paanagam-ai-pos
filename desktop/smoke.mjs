@@ -61,6 +61,26 @@ try{
  await w.locator('.xc-actions button:focus').waitFor();
  await press('!');
  await w.locator('[name=pin]').waitFor();
+ const native=()=>app.evaluate(({BrowserWindow})=>{
+  const win=BrowserWindow.getAllWindows()[0],bounds=win.getBounds();
+  return {minimized:win.isMinimized(),fullscreen:win.isFullScreen(),landscape:bounds.width>bounds.height};
+ });
+ async function waitNative(matches){
+  for(let attempt=0;attempt<80;attempt++){
+   if(matches(await native()))return;
+   await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.fail('Unexpected Windows state '+JSON.stringify(await native()));
+ }
+ await w.getByRole('button',{name:'Minimize',exact:true}).click();
+ await waitNative(s=>s.minimized);
+ await w.evaluate(()=>window.paanagamTerminal.restore());
+ await waitNative(s=>!s.minimized&&s.fullscreen&&s.landscape);
+ await w.getByRole('button',{name:'Restore',exact:true}).click();
+ w.once('dialog',dialog=>dialog.dismiss());
+ await w.getByRole('button',{name:'Exit',exact:true}).click();
+ await w.locator('[name=pin]').waitFor();
+ console.log('Minimize, restore to fullscreen landscape and cancelled safe exit verified.');
  await app.close();app=null;
  const db=new DatabaseSync(join(userData,'training.sqlite'),{readOnly:true});
  assert.equal(db.prepare("select json_extract(body,'$.status') status from documents where path='shifts'").get().status,'CLOSED');
