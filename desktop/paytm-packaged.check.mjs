@@ -4,17 +4,15 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {createServer} from 'node:http';
+import express from 'express';
 import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {_electron} from '../supabase-runtime/node_modules/playwright-core/index.mjs';
 import {createRequire} from 'node:module';
 import {terminal} from './database.mjs';
 import {demoActor,sample} from './sample.mjs';
-import {org,outlet,root} from './protocol.mjs';
-import {exchange} from '../supabase-runtime/desktop-sync.mjs';
-import {lookup} from '../supabase-runtime/paytm-orders.mjs';
-import {initiatePaytm,paytmStatus} from '../supabase-runtime/paytm.mjs';
+import {org,outlet,root,digest} from './protocol.mjs';
+import {mountDesktop} from '../supabase-runtime/desktop-sync.mjs';
 import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
 const requireRuntime=createRequire(new URL('../supabase-runtime/package.json',import.meta.url));
 const checksum=requireRuntime('paytmchecksum'),{Client}=requireRuntime('pg');
@@ -49,36 +47,26 @@ async function provider(url,options){
  return Response.json({head:{signature},body:reply});
 }
 const profile=mkdtempSync(join(tmpdir(),'pos-paytm-')),auth={token:randomUUID(),pairing:randomUUID(),pin:'81234567'};
-let device,app,w,tail=Promise.resolve();
-const actor=demoActor(epoch);
-async function serve(req,res){
- assert.equal(req.url,'/api/candidate/desktop');
- assert.equal(req.headers.authorization,'Bearer '+auth.token);
- assert.equal(req.headers['x-terminal'],auth.pairing);
- let data='';for await(const part of req)data+=part;
- const msg=JSON.parse(data);
- assert.equal(msg.mode,'acceptance');
- const run=proof=>exchange(db,actor,msg,device,clock(),'acceptance',true,proof);
- let result=await run();
- if(result===lookup){
-  const proof=msg.op==='paytmOrder'?await initiatePaytm(msg.input,env,provider):
-   await paytmStatus(msg.input??msg.event.command.input,env,provider);
-  result=await run(proof);
- }
- res.end(JSON.stringify(result));
+let device,app,w,server;
+async function listen(){
+ Object.assign(process.env,{POS_DESKTOP_ISOLATED_ACCEPTANCE:'1',POS_EXCHANGE_PG_TEST:'1',
+  POS_DESKTOP_ACCEPTANCE_DEVICE:device,POS_DESKTOP_PAIRING_DIGEST:digest(auth.pairing)});
+ const api=express();
+ const runtime={authorize:async({authorization})=>authorization==='Bearer '+auth.token?demoActor(clock()):{ok:false},
+  pool:{connect:async()=>({query:db.query.bind(db),release(){}})},paytmFixture:{env,request:provider,clock}};
+ mountDesktop(api,runtime,express);
+ await new Promise(resolve=>{server=api.listen(0,'127.0.0.1',resolve)});
 }
-const server=createServer((req,res)=>{
- tail=tail.then(()=>serve(req,res)).catch(e=>{
-  if(!tamper)console.error(e.message);
-  res.writeHead(409);res.end();
- });
-});
 const action=(op,input)=>w.evaluate(([op,input])=>window.paanagamTerminal[op](input),[op,input]);
 const command=async x=>{const r=await action('command',x);assert.ok(r.ok,r.message);return r.result};
 async function launch(first){
  app=await _electron.launch({executablePath:resolve('desktop/release/win-unpacked/Paanagam POS.exe'),
   args:['--linked-terminal','--user-data-dir='+profile,'--disable-background-networking'],timeout:45000});
  w=await app.firstWindow();
+ const status=await action('status');
+ assert.equal(status.label,'ISOLATED');
+ if(first){device=status.device;await listen()}
+ else assert.equal(status.device,device);
  await app.evaluate((_,{port,offset})=>{
   const original=Date.now;Date.now=()=>original()+offset;
   const local=globalThis.fetch;
@@ -87,10 +75,7 @@ async function launch(first){
    return local('http://127.0.0.1:'+port+'/api/candidate/desktop',options);
   };
  },{port:server.address().port,offset:epoch-start});
- const status=await action('status');
- assert.equal(status.label,'ISOLATED');
- if(first){device=status.device;assert.equal(await action('login',{...auth,enroll:true}),'enrolled')}
- else assert.equal(status.device,device);
+ if(first)assert.equal(await action('login',{...auth,enroll:true}),'enrolled');
  assert.equal(await action('login',auth),true);
 }
 async function drain(){
@@ -112,7 +97,7 @@ try{
  seed.close();
  await db.query(readFileSync('../supabase-runtime/migrations/20261219_desktop_ledger_v1.sql','utf8'));
  await db.query('set role paanagam_pos_runtime');
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+
  await launch(true);
  const shiftId=randomUUID();
  await command({op:'open',input:{requestId:shiftId,cash:0,petty:0}});await drain();
@@ -135,7 +120,9 @@ try{
  const attempted=structuredClone(upi);attempted.payments[0].reference='123456789012';
  assert.equal((await action('command',{op:'checkout',input:attempted})).ok,false);
  assert.equal((await action('status')).pending,0);
- await app.close();app=null;await launch(false);
+ await app.close();app=null;
+ assert.ok(!readFileSync(join(profile,'isolated.sqlite')).includes(Buffer.from('fixture-'+upi.txId)));
+ await launch(false);
  assert.equal((await command({op:'paytmOrder',input:upi})).duplicate,true);
  assert.equal(creations,2);
  results.set(upi.txId,{status:'TXN_SUCCESS'});
@@ -160,4 +147,4 @@ try{
  assert.equal((await docs('sales')).length,2);
  assert.equal((await docs('lots'))[0].body.remainingQty,80);
  console.log('Packaged v0.2.4 IPC: signed creation, failed, pending restart, tamper rejection, duplicate prevention, two ACKs, INR 16 UPI + INR 4 cash and 20 ml FIFO verified.');
-}finally{await app?.close();server.close();await tail;await db.end()}
+}finally{await app?.close();server?.close();await db.end()}

@@ -86,6 +86,10 @@ async function processRequest(c,a,req,key,now,mode,receipt){
 export function mountDesktop(app,runtime,express){
  const mode=process.env.POS_DESKTOP_ISOLATED_ACCEPTANCE==='1'?'acceptance':'commercial';
  if(mode==='acceptance'&&(process.env.NODE_ENV!=='test'||process.env.GITHUB_ACTIONS!=='true'||process.env.POS_EXCHANGE_PG_TEST!=='1'))return;
+ // Fixture dependencies can only be supplied by the isolated CI process.
+ const fixture=mode==='acceptance'?runtime.paytmFixture:undefined;
+ if(fixture)check(fixture.env.POS_PAYTM_ENV==='sandbox'&&typeof fixture.request==='function');
+ const now=fixture?.clock??Date.now;
  const device=mode==='acceptance'?process.env.POS_DESKTOP_ACCEPTANCE_DEVICE:process.env.POS_DESKTOP_DEVICE;
  const enabled=mode==='acceptance'||process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1';
  if(mode==='commercial'&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'&&!enabled)return;
@@ -106,20 +110,20 @@ export function mountDesktop(app,runtime,express){
    if(!req.get('X-Terminal')||req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
    if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&['enroll','replace'].includes(op)&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
-   if(op==='paytmOrder'&&(mode!=='commercial'||process.env.POS_PAYTM_ENV!=='production'||process.env.POS_PAYTM_ORDERS_ENABLED!=='1'||process.env.POS_PAYTM_STATUS_ENABLED!=='1'))return res.sendStatus(403);
-   const result=await exchange(c,a,req.body,device,Date.now(),mode,enabled);
+   if(op==='paytmOrder'&&!fixture&&(mode!=='commercial'||process.env.POS_PAYTM_ENV!=='production'||process.env.POS_PAYTM_ORDERS_ENABLED!=='1'||process.env.POS_PAYTM_STATUS_ENABLED!=='1'))return res.sendStatus(403);
+   const result=await exchange(c,a,req.body,device,now(),mode,enabled);
    if(result!==lookup)return res.json(result);
    // Release the lock and connection during Paytm I/O. Repeat lease, ACK
    // and identity checks before committing any ledger changes.
    c.release();c=null;
    let receipt;
-   if(mode!=='commercial')return res.sendStatus(403);
-   try{receipt=op==='paytmOrder'?await initiatePaytm(req.body.input):await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input)}
+   if(mode!=='commercial'&&!fixture)return res.sendStatus(403);
+   try{receipt=op==='paytmOrder'?await initiatePaytm(req.body.input,fixture?.env,fixture?.request):await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input,fixture?.env,fixture?.request)}
    catch{return res.sendStatus(503)}
    const fresh=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!fresh.ok||a.userId!==fresh.userId||a.role!==fresh.role)return res.sendStatus(403);
    c=await runtime.pool.connect();
-   return res.json(await exchange(c,fresh,req.body,device,Date.now(),mode,enabled,receipt));
+   return res.json(await exchange(c,fresh,req.body,device,now(),mode,enabled,receipt));
   }catch(e){
    if(e.denied)return res.sendStatus(403);
    if(e.code&&e.code!=='23505')return res.sendStatus(503);
