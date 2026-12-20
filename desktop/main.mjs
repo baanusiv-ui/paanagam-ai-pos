@@ -155,6 +155,7 @@ async function start(){
    return {ok:false,message:safe.includes(error.message)?error.message:x?.op==='checkout'?messages[checkoutFailure(error)]:'Action unavailable. Verify access and local records.'};
   }
  });
+ win.on('restore',()=>win.setFullScreen(true));
  await win.loadFile(page);setInterval(()=>void sync(),5000).unref();
 }
 if(!app.requestSingleInstanceLock())app.quit();
