@@ -133,3 +133,20 @@ test('partial catalogue is not exposed and keypad codes survive price and displa
  assert.equal(next.products[0].pricePaise,2000);
  assert.equal(next.products[0].terminalCode,'01');t.close();
 });
+
+test('split cash and UPI rejects pending status and records both tenders exactly once',async()=>{
+ const t=terminal(':memory:');
+ try{
+  await sample(t);await t.run(a,open,now);
+  const bill=await order(t);
+  bill.input.payments=[{method:'CASH',amountPaise:400},{method:'UPI',amountPaise:600,reference:'123456789012'}];
+  const state=await t.run(a,{op:'state'},now);
+  bill.input.expectedQuoteFingerprint=checkoutQuoteFingerprint(bill.input,state.products,state.revision);
+  await assert.rejects(t.run(a,bill,now,async()=>false),/verified/);
+  assert.equal(t.db.prepare('select count(*) n from payments').get().n,0);
+  const result=await t.run(a,bill,now,async input=>input.payments[1].amountPaise===600);
+  assert.equal(result.sale.taxPaise,0);
+  assert.equal(result.sale.totalPaise,1000);
+  assert.deepEqual(t.db.prepare('select method,paise from payments order by method').all().map(r=>[r.method,r.paise]),[['CASH',400],['UPI',600]]);
+ }finally{t.close()}
+});

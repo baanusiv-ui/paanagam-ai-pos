@@ -79,7 +79,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
-  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/trial-review-policy.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../supabase-runtime/migrations/20261220_trial_review_v1.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/receipt-delivery.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/opening-catalog.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);

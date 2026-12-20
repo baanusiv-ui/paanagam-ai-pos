@@ -141,7 +141,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: d2a435de0158411e2ac026c8b40664921e0a26c9
+          ref: ff8f742d8f6f3f258d836490fc8b65ee704cb294
           path: compat
           persist-credentials: false
       - name: Exercise pinned client with PR backend in disposable runner

@@ -1,4 +1,7 @@
--- Proposed shared-ledger policy. Apply only in disposable tests until separately approved.
+-- Separate owner-approved, append-only trial review policy. No financial posting.
+begin;
+set local lock_timeout='3s';
+set local statement_timeout='30s';
 -- Authenticated membership and AAL2 are verified server-side. No client grants.
 create policy trial_review_insert_v1 on pos.checkout_candidate_documents
 for insert to paanagam_pos_runtime
@@ -26,3 +29,4 @@ with check (
    and body-array['version','ledger','shiftId','cashier','links','reviewHash','owner','assurance','kind','revenueAdjustmentPaise','drawerExceptionPaise','drawerPostingPaise','at']::text[]='{}'::jsonb)
  )
 );
+commit;
