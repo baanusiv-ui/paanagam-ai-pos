@@ -28,6 +28,10 @@ try{
  await press('0!');
  await w.locator('.xc-tile').first().waitFor();
  assert.equal((await status()).label,'TRAINING');
+ assert.deepEqual(await w.locator('.xc-tile').first().evaluate(el=>{
+  const grid=el.parentElement;
+  return [grid.children.length,getComputedStyle(grid).gridTemplateRows.split(' ').length,getComputedStyle(grid).gridTemplateColumns.split(' ').length];
+ }),[24,4,6]);
  await press('01');
  await w.locator('.xc-badge').getByText('1',{exact:true}).or(w.locator('.xc-badge')).first().waitFor();
  await press('+');

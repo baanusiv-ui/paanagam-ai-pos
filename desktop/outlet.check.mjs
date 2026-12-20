@@ -1,3 +1,4 @@
+import assets from './catalogue-assets.json' with {type:'json'};
 // Disposable Windows runner only. Intercept the main-process HTTP transport
 // before attempting enrollment. No requests reach the configured host.
 import {execFileSync} from 'node:child_process';
@@ -49,6 +50,18 @@ async function stop(){
 }
 try{
  const training=await boot(profile,false);
+ assert.equal((await call('status')).width,80);
+ const icons=assets.filter(x=>x.icon).map(x=>x.icon);
+ assert.equal(icons.length,11);
+ await page.context().setOffline(true);
+ await page.evaluate(async names=>{
+  for(const name of names){
+   const img=new Image();img.src='icons/'+name;await img.decode();
+   if(!img.naturalWidth||!img.naturalHeight)throw Error('Empty icon');
+  }
+ },icons);
+ console.log('Installed offline PNG decode passed for all 11 assets.');
+ await page.context().setOffline(false);
  assert.equal(await call('login',{pin,confirm:pin}),true);
  await stop();
  const device=await boot(profile,true);

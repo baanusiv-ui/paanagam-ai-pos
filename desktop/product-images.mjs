@@ -1,8 +1,13 @@
-import catalog from './product-images.json' with {type:'json'};
-// Only release-reviewed SKU bindings belong here. Archive names never authorize publication.
-const approved=new Set();
-export function productImages(sku){
- const entry=catalog.find(x=>x.sku===sku);
- if(!entry||!approved.has(sku))return {icon:null,imageUrl:''};
- return {icon:'icons/'+entry.png,imageUrl:'https://96degree.co.in/images/menu/'+entry.jpg};
+import assets from './catalogue-assets.json' with {type:'json'};
+// The archive binds POS IDs explicitly. Never infer a match from a title or keypad.
+export function productImages(sku,productId){
+ const entry=assets.find(x=>x.status==='bound'&&x.productId===productId);
+ if(!entry || (sku && sku!==entry.sku && sku!==productId))return {icon:null,imageUrl:''};
+ return {icon:'icons/'+entry.icon,imageUrl:''};
+}
+export function withOfflineImages(state){
+ return {...state,products:state.products.map(p=>{
+  const {icon}=productImages(p.sku,p.id);
+  return icon?{...p,imageUrl:icon}:p;
+ })};
 }

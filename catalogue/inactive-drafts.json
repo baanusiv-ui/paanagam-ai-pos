@@ -1,0 +1,102 @@
+[
+  {
+    "sku": "BEV-007",
+    "name": "Black Tea",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "BEV-005-H",
+    "name": "Lemon Honey Tea",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "BEV-FC-01",
+    "name": "Filter Coffee",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "BEV-KFC-01",
+    "name": "Karuppatti Filter Coffee",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "SNK-BM-01",
+    "name": "Bun Muska",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "SNK-BBJ-01",
+    "name": "Bun Butter Jam",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "CHT-PP-01",
+    "name": "Pani Puri",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "CHT-MP-01",
+    "name": "Masala Puri",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "DES-FAL-01",
+    "name": "Falooda",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  },
+  {
+    "sku": "DES-JIG-01",
+    "name": "Jigarthanda",
+    "active": false,
+    "checkoutEnabled": false,
+    "isPublic": false,
+    "pricePaise": null,
+    "recipeId": null,
+    "keypad": null
+  }
+]

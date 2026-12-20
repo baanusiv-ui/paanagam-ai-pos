@@ -1,3 +1,4 @@
+import {withOfflineImages} from './product-images.mjs';
 import {app,BrowserWindow,ipcMain,safeStorage,dialog,session,screen} from 'electron';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -101,7 +102,8 @@ async function handle(op,x){
   if(x.op==='checkout'&&x.input?.payments?.some(p=>p.method==='UPI')){
    check(isolated&&token&&x.input.payments.find(p=>p.method==='UPI').reference,'UPI requires an online verified transaction');
   }
-  return t.run(actor,x,clock(),async input=>(await send({op:'verify',input})).verified===true);
+  const result=await t.run(actor,x,clock(),async input=>(await send({op:'verify',input})).verified===true);
+  return x.op==='state'?withOfflineImages(result):result;
  }
  if(op==='printers')return (await win.webContents.getPrintersAsync()).map(p=>p.name);
  if(op==='print'){

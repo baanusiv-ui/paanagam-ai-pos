@@ -1,0 +1,4 @@
+# Website image handoff
+Review only. No automatic publication. Match desktop/catalogue-assets.json by exact POS ID and confirmed SKU. Preserve public menu opt-in and availability checks. No prices, ingredient costs, margins or stock quantities. Never use Drive URLs. After owner clearance serve verified JPEGs under https://96degree.co.in/images/menu/ using the website field and verify jpgHash. Use the website deployment identity only. Confirm status 200 and JPEG MIME before activating any URL. Revert by removing public bindings.
+
+The beverage archive explicitly maps Milk Tea and Lemon Tea. Ginger is a review candidate requiring attribution and approval. Black Tea cannot be assumed to mean Sulaimani. Lemon Honey and Karuppatti lack dedicated assets. See desktop/IMAGE-CREDITS.txt. Drafts are planning records only. The three-digit mapping references must not replace assigned terminal codes.

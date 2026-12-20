@@ -289,3 +289,12 @@ jobs:
             desktop/release/SOURCE_COMMIT.txt
             desktop/release/outlet-tests.txt
             desktop/release/reconciliation.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-review-only
+          if-no-files-found: error
+          path: |
+            catalogue/
+            desktop/catalogue-assets.json
+            desktop/IMAGE-CREDITS.txt
+            SOURCE_COMMIT.txt
