@@ -1,0 +1,106 @@
+[
+  {
+    "sku": "BEV-001",
+    "name": "Milk Tea",
+    "keypad": "101",
+    "png": "milk_tea_pos.png",
+    "jpg": "milk_tea_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "BEV-007",
+    "name": "Black Tea",
+    "keypad": "102",
+    "png": "black_tea_pos.png",
+    "jpg": "black_tea_web.jpg",
+    "archive": "black-tea"
+  },
+  {
+    "sku": "BEV-005",
+    "name": "Lemon Tea",
+    "keypad": "103",
+    "png": "lemon_tea_pos.png",
+    "jpg": "lemon_tea_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "BEV-002",
+    "name": "Ginger Tea",
+    "keypad": "104",
+    "png": "ginger_tea_pos.png",
+    "jpg": "ginger_tea_web.jpg",
+    "archive": "ginger-tea"
+  },
+  {
+    "sku": "BEV-005-H",
+    "name": "Lemon Honey Tea",
+    "keypad": "105",
+    "png": "lemon_honey_tea_pos.png",
+    "jpg": "lemon_honey_tea_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "BEV-FC-01",
+    "name": "Filter Coffee",
+    "keypad": "201",
+    "png": "filter_coffee_pos.png",
+    "jpg": "filter_coffee_web.jpg",
+    "archive": "filter-coffee"
+  },
+  {
+    "sku": "BEV-KFC-01",
+    "name": "Karuppatti Filter Coffee",
+    "keypad": "202",
+    "png": "karuppatti_coffee_pos.png",
+    "jpg": "karuppatti_coffee_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "SNK-BM-01",
+    "name": "Bun Muska",
+    "keypad": "301",
+    "png": "bun_muska_pos.png",
+    "jpg": "bun_muska_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "SNK-BBJ-01",
+    "name": "Bun Butter Jam",
+    "keypad": "302",
+    "png": "bun_butter_jam_pos.png",
+    "jpg": "bun_butter_jam_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "CHT-PP-01",
+    "name": "Pani Puri",
+    "keypad": "401",
+    "png": "pani_puri_pos.png",
+    "jpg": "pani_puri_web.jpg",
+    "archive": null
+  },
+  {
+    "sku": "CHT-MP-01",
+    "name": "Masala Puri",
+    "keypad": "402",
+    "png": "masala_puri_pos.png",
+    "jpg": "masala_puri_web.jpg",
+    "archive": "masala-puri"
+  },
+  {
+    "sku": "DES-FAL-01",
+    "name": "Falooda",
+    "keypad": "501",
+    "png": "falooda_pos.png",
+    "jpg": "falooda_web.jpg",
+    "archive": "falooda"
+  },
+  {
+    "sku": "DES-JIG-01",
+    "name": "Jigarthanda",
+    "keypad": "502",
+    "png": "jigarthanda_pos.png",
+    "jpg": "jigarthanda_web.jpg",
+    "archive": null
+  }
+]

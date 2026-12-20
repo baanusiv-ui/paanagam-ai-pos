@@ -25,7 +25,11 @@ function setup(){
  let stored:unknown[]|null=null;
  const query=vi.fn(async(sql:string,args:unknown[]=[]):Promise<{rows:Record<string,unknown>[]} >=>{
   if(/^(BEGIN|COMMIT|ROLLBACK|select pg_advisory)/.test(sql))return {rows:[]};
-  if(sql.startsWith('select body'))return {rows:[{body:manifest}]};
+  if(sql.startsWith('select body')){
+   if(args[2]==='posInventory'&&args[3]===branchId)return {rows:[{body:manifest}]};
+   if(args[2]===root+'/settings')return {rows:(data[root+'/settings']??[]).filter(r=>r.id===args[3]).map(body=>({body}))};
+   throw Error('Unknown document');
+  }
   if(sql.startsWith('select document_id')){const rows=data[String(args[2])];if(!rows)throw Error('Unknown source');return {rows:rows.map(r=>({document_id:r.id,body:r}))};}
   if(sql.startsWith('select revision')&&sql.includes('order by revision'))return {rows:stored?[{revision:stored[3]}]:[]};
   if(sql.startsWith('select revision'))return {rows:JSON.stringify(stored)===JSON.stringify(args)?[{revision:args[3]}]:[]};
@@ -75,6 +79,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/trial-review-policy.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/receipt-delivery.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/opening-catalog.sql',import.meta.url),'utf8'));
   const seed=(path:string,id:string,body:object)=>pool.query('insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)',['paanagam',branchId,path,id,JSON.stringify(body)]);

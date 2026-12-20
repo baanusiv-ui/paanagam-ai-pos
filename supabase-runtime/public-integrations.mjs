@@ -1,3 +1,4 @@
+import {productImages} from '../desktop/product-images.mjs';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 const matches=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const table='pos.checkout_candidate_documents';
@@ -24,7 +25,7 @@ export function mountPublicIntegrations(app,pool,express,env=process.env){
    const menu=result.rows.map(({id,body:p},i)=>{
     const text=v=>typeof v==='string'?v:'';
     return {id,name:text(p.name),tamilName:text(p.tamilName)||text(p.name),hindiName:text(p.name),category:text(p.category),
-     description:text(p.description),imageUrl:text(p.imageUrl),available:true,availability:'in_stock',dietary:p.isVeg===true?'veg':'non_veg',
+     description:text(p.description),imageUrl:productImages(p.sku).imageUrl,available:true,availability:'in_stock',dietary:p.isVeg===true?'veg':'non_veg',
      displayOrder:i+1,isPublic:true,outletId};
    });
    res.set('Cache-Control','no-store').json({status:'ok',outletId,syncedAt:new Date().toISOString(),menu});

@@ -18,8 +18,14 @@ test "$(sql "$src" "select current_database() where inet_server_addr() is null")
 pg_dump -Fc -d "$src" -f ledger.dump
 sha256sum ledger.dump > ledger.sha256
 sha256sum -c ledger.sha256
+# Ephemeral synthetic key only. No production credentials or data.
+openssl req -x509 -newkey rsa:3072 -nodes -keyout drill.key -out drill.crt -days 1 -subj /CN=disposable-ci 2>/dev/null
+openssl cms -encrypt -binary -aes-256-cbc -outform DER -in ledger.dump -out ledger.cms drill.crt
+openssl cms -decrypt -binary -inform DER -in ledger.cms -recip drill.crt -inkey drill.key -out recovered.dump
+cmp ledger.dump recovered.dump
+echo "Encrypted archive round trip verified"
 createdb -T template0 "$dest"
-pg_restore --single-transaction --exit-on-error -d "$dest" ledger.dump
+pg_restore --single-transaction --exit-on-error -d "$dest" recovered.dump
 manifest() {
  sql "$1" "select quote_ident(schemaname)||'.'||quote_ident(tablename) from pg_tables where schemaname='pos' order by tablename" > tables
  while read -r tab; do

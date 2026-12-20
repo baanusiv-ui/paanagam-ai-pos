@@ -1,3 +1,4 @@
+import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {inventoryImport,ImportError} from './inventoryImport';
@@ -23,7 +24,7 @@ const registerOps=['state','menuDisplay','open','close','checkout','hold','retri
 export function permitsCommand(role:string,op:string){
  if(role==='OWNER')return true;
  if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
- if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','reviewClose','stock','receive','recordRefund'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
 export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any,terminal?:{at:string;eventId:string}){
@@ -183,6 +184,19 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   const shifts=await all(db.collection('shifts'));
+  const settings=nested('settings');
+  if(['trialPreview','trialReview','trialApprove'].includes(op)){
+   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role)||
+      book?.openingBalancePaise!==0||book?.openingInventoryPaise!==0||baseline?.state!=='RECONCILED_READ_ONLY')throw Error('Review unavailable');
+   const evidence=trialEvidence({shifts,sales:await all(nested('sales')),journals:await all(nested('journals')),
+    refunds:await all(nested('refundRecords')),counts:await all(nested('blindShiftCounts')),commands:await all(nested('checkoutCommands'))});
+   const prior=(await tx.get(settings.doc(reviewDocumentId))).data();
+   const approved=(await tx.get(settings.doc(approvalDocumentId))).data();
+   const action=trialAction(evidence,{...actor,aal:access.aal},op,input,prior,approved);
+   if(action.view)return action.view;
+   if(action.key&&action.record)tx.create(settings.doc(action.key),action.record);
+   return {recorded:true,duplicate:!!action.duplicate};
+  }
   const live=shifts.filter(s=>s.status==='OPEN'||s.status==='REOPENED');
   const active:Shift|undefined=live.find(s=>s.status==='OPEN');
   const review=op==='reviewClose';
@@ -205,7 +219,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     const original=(await tx.get(db.collection('users').doc(active.cashierUid))).data();
     if(original?.role!=='CASHIER'||original.branchId!==branchId||original.uid!==active.cashierUid)throw Error('Shift requires review');
    }else{
-    const total=sales.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
+    const approval=(await tx.get(settings.doc(approvalDocumentId))).data();
+    const commercial=approval?commercialRows(sales,await all(nested('journals')),await all(nested('refundRecords')),approval,(await tx.get(settings.doc(reviewDocumentId))).data()).sales:sales;
+    const total=commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
      revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
      cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
     }),{revenue:0,cost:0});
@@ -214,7 +230,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
-     overview:{...total,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
+     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
       active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
       history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
        .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};

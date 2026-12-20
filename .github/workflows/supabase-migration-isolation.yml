@@ -34,7 +34,7 @@ jobs:
 
       - name: Launch controls and isolated integration contracts
         run: |
-          node --import tsx --test tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs
+          node --import tsx --test tests/catalogue-images.check.mjs tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs
           npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
@@ -127,3 +127,47 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh after
+
+  desktop-compatibility:
+    if: github.event_name == 'pull_request' && github.head_ref == 'launch/pos-production-backend'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: compat
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d2a435de0158411e2ac026c8b40664921e0a26c9
+          path: compat
+          persist-credentials: false
+      - name: Exercise pinned client with PR backend in disposable runner
+        run: |
+          Copy-Item ../desktop/*.mjs,../desktop/product-images.json desktop -Force
+          Copy-Item ../src/services/*.ts src/services -Force
+          Copy-Item ../supabase-runtime/*.mjs supabase-runtime -Force
+          Copy-Item ../supabase-runtime/package*.json supabase-runtime -Force
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - run: npm ci --prefix desktop --ignore-scripts
+      - run: node desktop/build.mjs
+      - run: npx --no-install vitest run src/__tests__/numpadEngine.test.ts
+      - name: SQLite and failure recovery
+        run: |
+          node --import tsx --test desktop/ledger.check.mjs | Tee-Object -FilePath tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package acceptance-only Windows x64 binaries
+        working-directory: compat/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
+      - name: Launch packaged Electron
+        run: |
+          node desktop/smoke.mjs | Tee-Object -FilePath tests.txt -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
