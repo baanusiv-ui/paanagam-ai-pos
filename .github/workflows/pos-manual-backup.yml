@@ -1,0 +1,104 @@
+name: POS manual encrypted backup
+on:
+  push:
+    branches: [ops/pos-manual-backup]
+    paths: ['.github/workflows/pos-manual-backup.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pos-manual-backup
+  cancel-in-progress: false
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Read-only backup, isolated restore rehearsal and encryption
+        shell: bash
+        env:
+          POS_BACKUP_DATABASE_URL: ${{ secrets.POS_BACKUP_DATABASE_URL }}
+          POS_BACKUP_PASSPHRASE: ${{ secrets.POS_BACKUP_PASSPHRASE }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          work=$(mktemp -d)
+          out="$RUNNER_TEMP/pos-encrypted-backup"
+          mkdir -p "$out"
+          local_db=pos-backup-restore
+          trap 'docker rm -f "$local_db" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          if [[ -z "$POS_BACKUP_DATABASE_URL" || -z "$POS_BACKUP_PASSPHRASE" ]]; then
+            echo '::error::Both backup secrets must be configured.'; exit 1
+          fi
+          # Validate the target, force a session connection and verified TLS. Never echo the URI.
+          if ! PGDATABASE=$(python3 - <<'PY'
+          import os, sys
+          from urllib.parse import urlsplit, urlunsplit, unquote
+          ref = 'dmazzhiyljwxwthkzsuv'
+          try:
+              u = urlsplit(os.environ['POS_BACKUP_DATABASE_URL'])
+              host = u.hostname or ''
+              user = unquote(u.username or '')
+              pooler = host.endswith('.pooler.supabase.com') and user.endswith('.' + ref)
+              direct = host == 'db.' + ref + '.supabase.co'
+              if u.scheme not in ('postgresql', 'postgres') or u.port != 5432 or u.path != '/postgres' or not u.password or not (pooler or direct):
+                  raise ValueError()
+              print(urlunsplit((u.scheme, u.netloc, u.path, 'sslmode=verify-full&sslrootcert=system', '')))
+          except Exception:
+              sys.exit(1)
+          PY
+          ); then echo '::error::The backup URI is not the expected Supabase project/session endpoint.'; exit 1; fi
+          echo "::add-mask::$PGDATABASE"
+          export PGDATABASE PGOPTIONS='-c default_transaction_read_only=on' PGCONNECT_TIMEOUT=15
+          docker pull postgres:17 >/dev/null
+          pgsrc() { docker run --rm --network host -e PGDATABASE -e PGOPTIONS -e PGCONNECT_TIMEOUT postgres:17 psql -XAt -v ON_ERROR_STOP=1 "$@"; }
+          fail() {
+            if grep -qi 'password authentication failed' "$work/error"; then echo '::error::Database authentication failed.';
+            elif grep -qiE 'permission denied|row-level security|must be owner' "$work/error"; then echo '::error::Backup connection lacks required database permissions.';
+            elif grep -qiE 'certificate|SSL' "$work/error"; then echo '::error::Database TLS verification failed.';
+            else echo "::error::$1"; fi
+            exit 1
+          }
+          counts_sql="select (select count(*) from pos.checkout_candidate_documents)||','||(select count(*) from pos.finance_entries)"
+          before=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Production read-only preflight failed.'
+          [[ "$before" =~ ^[0-9]+,[0-9]+$ ]] || fail 'Unexpected production count response.'
+          echo 'Production connection and critical table reads verified.'
+          # The custom archive includes schema definitions, ACLs and data for the affected application schemas.
+          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGOPTIONS -e PGCONNECT_TIMEOUT -v "$work:/backup" postgres:17 pg_dump --format=custom --strict-names --schema=pos --schema=pos_pbos_exchange --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Logical backup failed.'
+          test -s "$work/pos.dump"
+          docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --list /backup/pos.dump >"$work/toc" 2>"$work/error" || fail 'Backup archive index validation failed.'
+          grep -q 'TABLE DATA pos checkout_candidate_documents ' "$work/toc"
+          grep -q 'TABLE DATA pos finance_entries ' "$work/toc"
+          docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --file=/dev/null /backup/pos.dump 2>"$work/error" || fail 'Archive stream validation failed.'
+          # Recreate only the two critical tables' column definitions, without live roles or triggers.
+          pgsrc -c "select format('CREATE TABLE pos.%I (%s);',c.relname,string_agg(format('%I %s',a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)),', ' order by a.attnum)) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace join pg_catalog.pg_attribute a on a.attrelid=c.oid where n.nspname='pos' and c.relname in ('checkout_candidate_documents','finance_entries') and a.attnum>0 and not a.attisdropped group by c.relname order by c.relname" >"$work/rehearsal.sql" 2>"$work/error" || fail 'Critical table definition export failed.'
+          test "$(grep -c '^CREATE TABLE pos\.' "$work/rehearsal.sql")" -eq 2
+          after=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Post-backup production read failed.'
+          [[ "$before" == "$after" ]] || fail 'Production counts changed during backup; repeat during a quiet period.'
+          docker run -d --network none --name "$local_db" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
+          for i in $(seq 1 40); do
+            if docker exec "$local_db" pg_isready -U postgres -h /var/run/postgresql >/dev/null 2>&1 && docker exec "$local_db" psql -U postgres -XAtc 'select 1' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec "$local_db" psql -U postgres -X -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA pos' >/dev/null 2>"$work/error" || fail 'Disposable restore database initialization failed.'
+          docker exec -i "$local_db" psql -U postgres -X -v ON_ERROR_STOP=1 <"$work/rehearsal.sql" >/dev/null 2>"$work/error" || fail 'Disposable table initialization failed.'
+          docker exec -i "$local_db" pg_restore --exit-on-error --data-only --no-owner --no-privileges --schema=pos --table=checkout_candidate_documents --table=finance_entries -U postgres -d postgres <"$work/pos.dump" > /dev/null 2>"$work/error" || fail 'Critical table restore rehearsal failed.'
+          restored=$(docker exec "$local_db" psql -U postgres -XAt -v ON_ERROR_STOP=1 -c "$counts_sql" 2>"$work/error") || fail 'Restored table count verification failed.'
+          [[ "$restored" == "$before" ]] || fail 'Restored counts do not match production.'
+          echo 'Critical POS and finance data restore counts match.'
+          unset PGDATABASE POS_BACKUP_DATABASE_URL
+          # Only encrypted payload and non-sensitive verification metadata are uploaded.
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --passphrase-fd 3 --output "$out/pos.dump.gpg" "$work/pos.dump" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Archive encryption failed.'
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --decrypt --passphrase-fd 3 --output "$work/roundtrip.dump" "$out/pos.dump.gpg" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Encrypted archive roundtrip failed.'
+          cmp -s "$work/pos.dump" "$work/roundtrip.dump" || fail 'Encrypted archive roundtrip mismatch.'
+          unset POS_BACKUP_PASSPHRASE
+          (cd "$out" && sha256sum pos.dump.gpg > SHA256SUMS && sha256sum -c SHA256SUMS)
+          printf 'UTC backup time: %s\nSchemas: pos, pos_pbos_exchange\nCritical source and restored row counts (POS documents, finance entries): %s\nArchive stream: verified\nAES-256 encrypted roundtrip: verified\nRehearsal: data-only restore of two critical tables in disposable PostgreSQL 17; not a full project restore.\nManaged auth, storage files, PBOS and other schemas excluded.\n' "$(date -u +%FT%TZ)" "$restored" >"$out/verification.txt"
+          echo 'Encrypted backup ready for private artifact upload.'
+      - name: Upload encrypted backup only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pos-encrypted-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/pos-encrypted-backup/
+          if-no-files-found: error
+          retention-days: 7
