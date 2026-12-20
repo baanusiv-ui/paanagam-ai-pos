@@ -49,13 +49,17 @@ jobs:
           PY
           ); then echo '::error::The backup URI is not the expected Supabase project/session endpoint.'; exit 1; fi
           echo "::add-mask::$PGDATABASE"
-          export PGDATABASE PGOPTIONS='-c default_transaction_read_only=on' PGCONNECT_TIMEOUT=15
+          export PGDATABASE PGCONNECT_TIMEOUT=15
           docker pull postgres:17 >/dev/null
-          pgsrc() { docker run --rm --network host -e PGDATABASE -e PGOPTIONS -e PGCONNECT_TIMEOUT postgres:17 psql -XAt -v ON_ERROR_STOP=1 "$@"; }
+          pgsrc() { docker run --rm --network host -e PGDATABASE -e PGCONNECT_TIMEOUT postgres:17 sh -c 'exec psql --dbname="$PGDATABASE" -qXAt -v ON_ERROR_STOP=1 -c "BEGIN READ ONLY" "$@" -c "ROLLBACK"' sh "$@"; }
           fail() {
-            if grep -qi 'password authentication failed' "$work/error"; then echo '::error::Database authentication failed.';
+            if grep -qiE 'password authentication failed|authentication failed|invalid password|tenant or user not found|role .* does not exist' "$work/error"; then echo '::error::Database authentication or pooler username failed.';
             elif grep -qiE 'permission denied|row-level security|must be owner' "$work/error"; then echo '::error::Backup connection lacks required database permissions.';
             elif grep -qiE 'certificate|SSL' "$work/error"; then echo '::error::Database TLS verification failed.';
+            elif grep -qiE 'could not translate host|name or service not known|network is unreachable|connection refused|timeout expired|connection timed out' "$work/error"; then echo '::error::Database endpoint or network connection failed.';
+            elif grep -qiE 'startup parameter|unsupported parameter|invalid connection option' "$work/error"; then echo '::error::Connection startup options rejected.';
+            elif grep -qiE 'Unix domain socket|local socket' "$work/error"; then echo '::error::Unexpected local socket connection.';
+            elif grep -qiE 'relation .* does not exist|schema .* does not exist' "$work/error"; then echo '::error::Expected POS tables or schemas are missing.';
             else echo "::error::$1"; fi
             exit 1
           }
@@ -64,7 +68,7 @@ jobs:
           [[ "$before" =~ ^[0-9]+,[0-9]+$ ]] || fail 'Unexpected production count response.'
           echo 'Production connection and critical table reads verified.'
           # The custom archive includes schema definitions, ACLs and data for the affected application schemas.
-          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGOPTIONS -e PGCONNECT_TIMEOUT -v "$work:/backup" postgres:17 pg_dump --format=custom --strict-names --schema=pos --schema=pos_pbos_exchange --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Logical backup failed.'
+          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGCONNECT_TIMEOUT -v "$work:/backup" postgres:17 sh -c 'exec pg_dump --dbname="$PGDATABASE" "$@"' sh --format=custom --strict-names --schema=pos --schema=pos_pbos_exchange --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Logical backup failed.'
           test -s "$work/pos.dump"
           docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --list /backup/pos.dump >"$work/toc" 2>"$work/error" || fail 'Backup archive index validation failed.'
           grep -q 'TABLE DATA pos checkout_candidate_documents ' "$work/toc"
