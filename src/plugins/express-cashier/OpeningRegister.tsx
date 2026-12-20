@@ -26,6 +26,8 @@ const registerMessages:Record<string,string>={
  REGISTER_STOCK:'Stock reconciliation needs owner review.',
  REGISTER_PERMISSION:'The register service lacks database permissions. Contact the owner.',
  REGISTER_LOAD:'Register data could not be loaded. Retry or contact the owner.',
+ COMMERCIAL_HOLD:'Commercial billing is not approved. Ask the owner to complete release checks.',
+ DESKTOP_AUTHORITY:'The approved desktop terminal owns billing. Use the assigned terminal.',
 };
 class RegisterFailure extends Error{
  constructor(message:string,readonly canCheckOpening=false){super(message);}
@@ -69,6 +71,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const nextCheck=useRef(0);
  const reconnect=useRef(false);
  const reading=useRef(false);
+ const reconciling=useRef(false);
  const [checking,check]=useState(false);
  const [readFailed,failRead]=useState(false);
  const [online,network]=useState(navigator.onLine);
@@ -82,7 +85,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }
  },[state,online,workspace]);
  async function command(op:string,input?:unknown){
-  if(!['billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(!['trialPreview','trialReview','trialApprove','checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
@@ -121,6 +124,8 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
     CHECKOUT_SHIFT:'Shift unavailable or cash count submitted. Check shift status.',
     CHECKOUT_QUOTE:'Price snapshot changed. Reconcile the original order before retrying.',
     CHECKOUT_TENDER:'Payment total or tender is invalid. Check the payment amounts.',
+    COMMERCIAL_HOLD:'Commercial billing is not approved. Do not collect payment again.',
+    DESKTOP_AUTHORITY:'The approved desktop terminal owns billing. Reconcile on the assigned terminal.',
     CHECKOUT_REVIEW:'Payment not confirmed. Check bill history before retrying.'
    };
    throw new RegisterFailure(typeof failure?.code==='string'&&Object.hasOwn(messages,failure.code)?messages[failure.code]:messages.CHECKOUT_REVIEW);
@@ -161,10 +166,10 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  }
  // Only refresh the server decision. Never start a shift from a timer or wake event.
  useEffect(()=>{
-  if(workspace||!state||state.activeShift||!online||openingBusy||pending||state.sessionUser.role==='INVENTORY_MANAGER')return;
+  if(workspace||checking||state?.activeShift||!online||openingBusy||pending||state?.sessionUser.role==='INVENTORY_MANAGER')return;
   const refresh=()=>{if(!opening.current&&!document.hidden)void reload();};
   if(reconnect.current){reconnect.current=false;refresh();}
-  const delay=readFailed?10000:state.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;
+  const delay=readFailed?10000:state?.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;
   const timer=delay===null?undefined:window.setTimeout(refresh,delay);
   window.addEventListener('pageshow',refresh);
   document.addEventListener('visibilitychange',refresh);
@@ -173,7 +178,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    window.removeEventListener('pageshow',refresh);
    document.removeEventListener('visibilitychange',refresh);
   };
- },[state,online,openingBusy,pending,readFailed]);
+ },[state,online,openingBusy,pending,readFailed,checking,workspace]);
  useEffect(()=>{
   void reload();
   const update=()=>{reconnect.current=navigator.onLine;network(navigator.onLine);};
@@ -231,26 +236,31 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
  async function release(){
+  if(reconciling.current||!navigator.onLine)return;
+  reconciling.current=true;
   try{
    const raw=localStorage.getItem(key);
    if(!raw)return;
    const result=await command('reconcile',JSON.parse(raw));
    if(result.status!=='UNACKNOWLEDGED'||raw!==localStorage.getItem(key))throw Error();
    localStorage.removeItem(key);queue(false);allowReview(false);await reload();
-  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}
+  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}finally{reconciling.current=false;}
  }
  async function recover(){
+  if(reconciling.current||!navigator.onLine)return;
+  reconciling.current=true;
   try{
    const order=JSON.parse(localStorage.getItem(key)||'null');
    if(!order||order.receiptContact||order.payments?.length!==1||order.payments[0].method!=='CASH')throw Error();
    const result=await command('checkout',order);
    if(!result.sale?.billNumber||result.sale.id!==order.txId||result.sale.taxPaise!==0)throw Error();
    if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===order.txId)localStorage.removeItem(cartKey);
-   localStorage.removeItem(key);queue(false);
+   if(localStorage.getItem(key)!==JSON.stringify(order))throw Error();
+   localStorage.removeItem(key);queue(false);allowReview(false);
    printConfirmed(result);
    showReceipt(result.sale.billNumber);
    await reload();
-  }catch{allowReview(true);notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
+  }catch(e){allowReview(true);notify(e instanceof RegisterFailure?e.message:'Payment not confirmed. Keep this device and reconcile the original order before charging again.');}finally{reconciling.current=false;}
  }
  if(pending)return <main className="auth"><h1>Cash payment pending</h1>
  <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
@@ -326,11 +336,18 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    }
    let receipt;
    try{receipt=await command('checkout',order);}
-   catch(e){if(cashOnly)queue(true);return {ok:false,error:e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.'};}
-   if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   catch(e){
+    const message=e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.';
+    if(cashOnly){notify(message);allowReview(true);queue(true);}
+    return {ok:false,error:message};
+   }
+   if(receipt?.sale?.id!==v.txId||receipt.sale.taxPaise!==0||!receipt.sale.billNumber){
+    if(cashOnly)queue(true);
+    return {ok:false,error:'Receipt mismatch. Check bill history before retrying.'};
+   }
    printConfirmed(receipt);
    if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
-   if(cashOnly)localStorage.removeItem(key);
+   if(cashOnly&&localStorage.getItem(key)===JSON.stringify(order))localStorage.removeItem(key);
    await reload();
    return {ok:true,sale:receipt.sale};
   },
