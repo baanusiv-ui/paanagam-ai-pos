@@ -239,24 +239,20 @@ it('explicit settled full refund and daily exchange share one reconciled ledger 
  expect(JSON.stringify(args)).not.toMatch(/synthetic-cash|synthetic-upi|synthetic-refund/);
 });
 
-it('charges mixed carts exactly, costs only FIFO and refunds billing-only without stock',async()=>{
+it('blocks billing-only lines in mixed carts and direct stale keypad attempts',async()=>{
  const lemon:Product={...product,id:'hot_lemon',name:'Lemon',recipeId:'',inventoryTracking:'BILLING_ONLY'};
  const gstPolicy={mode:'DORMANT' as const,registration:'UNREGISTERED' as const,reviewReference:'fixture',revision:'fixture',validThrough:'2099-01-01'};
  const order={...input,discountPercent:0,lines:[{productId:product.id,qty:1,modifierIds:[]},{productId:lemon.id,qty:1,modifierIds:[]}],payments:[{method:'CASH' as const,amountPaise:2000}]};
  const products=[product,lemon];
  const args={openingPolicy:true,input:{...order,expectedQuoteFingerprint:checkoutQuoteFingerprint(order,products,gstPolicy.revision)},actor,shift,products,recipes:[recipe],ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'PNG-1',day,now,gstPolicy};
- const plan=planSharedCheckout(args);
- expect(plan.sale.totalPaise).toBe(2000);
- expect(plan.sale.cogsPaise).toBe(20);
- expect(plan.movements).toHaveLength(1);
- expect(plan.batches[0].remainingQty).toBe(90);
- expect(()=>planSharedCheckout({...args,batches:[]})).toThrow();
+ expect(()=>planSharedCheckout(args)).toThrow('Approved recipe');
  expect(()=>planSharedCheckout({...args,openingPolicy:false})).toThrow();
- expect(()=>planSharedCheckout({...args,input:{...args.input,payments:[]}})).toThrow();
- const {planSharedPartialRefund}=await import('../engines/sharedPartialRefund');
- const refund=planSharedPartialRefund('refund',plan.sale,plan.journals,{uid:'owner',name:'Owner',role:'OWNER',branchId},{lines:[{index:1,qty:1}],settlements:[{method:'CASH',amountPaise:1000,reference:'fixture'}],reason:'fixture',disposition:'DISCARDED_NO_RESTOCK'},now);
- expect(refund.record.cogsPaise).toBe(0);
- expect(refund.journals.some(j=>j.id.startsWith('je_partial_wst'))).toBe(false);
+ expect(lot.remainingQty).toBe(100);
  const only={...order,lines:order.lines.slice(1),payments:[{method:'CASH' as const,amountPaise:1000}]};
- expect(planSharedCheckout({...args,recipes:[],ingredients:[],batches:[],input:{...only,expectedQuoteFingerprint:checkoutQuoteFingerprint(only,products,gstPolicy.revision)}}).movements).toEqual([]);
+ expect(()=>planSharedCheckout({...args,recipes:[],ingredients:[],batches:[],input:{...only,expectedQuoteFingerprint:checkoutQuoteFingerprint(only,products,gstPolicy.revision)}})).toThrow('Approved recipe');
+ const fifo={...only,lines:order.lines.slice(0,1)};
+ const valid={...args,input:{...fifo,expectedQuoteFingerprint:checkoutQuoteFingerprint(fifo,products,gstPolicy.revision)}};
+ expect(()=>planSharedCheckout({...valid,batches:[]})).toThrow();
+ expect(()=>planSharedCheckout({...valid,recipes:[{...recipe,approved:false}]})).toThrow();
+ expect(planSharedCheckout(valid).batches[0].remainingQty).toBe(90);
 });

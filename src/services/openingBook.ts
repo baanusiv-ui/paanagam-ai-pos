@@ -68,7 +68,7 @@ export function openingProducts(existing:Product[],book?:Book,recipes:Recipe[]=[
   if(products.some(p=>p.id===r.id||p.name.trim().toLowerCase()===r.name.toLowerCase()))throw Error('Catalogue collision');
   const price=r.pricePaise??0;
   const bom=eligibleBom(r,recipes);
-  const ready=r.tracking==='BILLING_ONLY'||Boolean(bom&&r.bom?.hash===bom.hash&&r.bom.id===bom.id);
+  const ready=r.tracking==='FIFO'&&Boolean(bom&&r.bom?.hash===bom.hash&&r.bom.id===bom.id);
   products.push({id:r.id,name:r.name,sku:r.id,barcode:'',category:r.category,tamilName:'',pricePaise:price,
    available:ready&&Number.isSafeInteger(price)&&price>0,recipeId:bom?.id??r.id,description:'',department:'BEVERAGE',taxInclusive:false,
    taxRatePercent:0,modifiers:[],allergens:[],isVeg:true,packagingCostPaise:0,inventoryTracking:r.tracking});
@@ -95,6 +95,6 @@ export function importPreparedOpeningBook(actor:Admin,current:Book|undefined,pre
    next=updateBook(actor,next,{id:e.id,expectedVersion:next.version,tracking:e.tracking,pricePaise:e.pricePaise,action:'link',hash:link.hash},existing,now,recipes);
   }else if(e.bomId!==undefined||e.bomHash!==undefined)throw Error('Billing-only mapping changed');
  }
- if(openingProducts(existing,next,recipes).filter(p=>next.recipes.some(r=>r.id===p.id)&&p.available).length!==10)throw Error('Prepared catalogue incomplete');
+ if(openingProducts(existing,next,recipes).filter(p=>next.recipes.some(r=>r.id===p.id&&r.tracking==='FIFO')&&p.available).length!==next.recipes.filter(r=>r.tracking==='FIFO').length)throw Error('Prepared catalogue incomplete');
  return next;
 }

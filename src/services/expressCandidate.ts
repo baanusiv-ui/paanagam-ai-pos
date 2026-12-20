@@ -142,7 +142,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const recipes=await all(db.collection('bomRecipes'));
    const products=openingProducts(await all(db.collection('products')),book,recipes);
    const sellable=products.filter(p=>p.available===true&&p.productType!=='RESALE');
-   const linked=sellable.filter(p=>p.inventoryTracking==='BILLING_ONLY'||recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
+   const linked=sellable.filter(p=>p.inventoryTracking!=='BILLING_ONLY'&&recipes.some(r=>r.id===p.recipeId&&r.productId===p.id&&r.approved===true));
    return {checks:{ownerMirror:ownerReady,outlet:branch?.active===true,gstEvidence:gstReady,
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
@@ -268,7 +268,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const rawPrinter=(await tx.get(printerRef)).data();
    let printer;
    try{printer=printerSettings(rawPrinter);}catch{/* Invalid preferences must not block billing. */}
-   return {sessionUser:actor,printer,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   return {sessionUser:actor,printer,products:products.filter(p=>p.inventoryTracking!=='BILLING_ONLY'),menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');

@@ -58,10 +58,8 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
  const items=original.items.map((item,i)=>{
   const product=lines[i].product;
   const adjusted={...item,taxPaise:adj?.lines[i].taxPaise??item.taxPaise,lineTotalPaise:adj?.lines[i].totalPaise??item.lineTotalPaise};
-  if(p.openingPolicy&&product.inventoryTracking==='BILLING_ONLY'){
-   if(!gstRevision||product.productType==='RESALE'||!Number.isSafeInteger(product.pricePaise)||product.pricePaise<=0||item.unitPricePaise<=0)throw Error('Invalid billing-only price or policy');
-   return {...adjusted,inventoryTracking:'BILLING_ONLY' as const,fifoCostPaise:0,costed:false};
-  }
+  // A cached menu or held bill must never authorize an uncosted sale.
+  if(product.inventoryTracking==='BILLING_ONLY'||product.available!==true)throw Error('Approved recipe and available product required');
   if(product.productType==='RESALE'){
    const ing=ingredients.find(x=>x.id===product.resaleIngredientId&&x.active!==false&&x.defaultClassification==='PURCHASED_FINISHED');
    const supplier=p.suppliers?.find(s=>s.id===product.resaleSupplierId&&s.active!==false);
@@ -74,7 +72,7 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
    movements.push(...a.allocations.map((l,j):StockMovement=>({id:input.txId+'-'+i+'-'+j,idempotencyKey:'RESALE:'+input.txId+':'+i+':'+j,branchId:actor.branchId,ingredientId:ing.id,batchId:l.batchId,movementType:'POS_CONSUME',qtyDeltaBase:-l.qtyUsed,unitCostPaise:l.unitCostPaise,totalCostPaise:l.totalCostPaise,referenceId:p.billNumber,actorUid:actor.uid,createdAt:now})));
    return {...adjusted,fifoCostPaise:a.totalCostPaise,costed:true};
   }
-  const matches=recipes.filter(r=>r.productId===product.id&&r.approved&&r.targetType!=='SEMI_FINISHED');
+  const matches=recipes.filter(r=>r.productId===product.id&&r.approved===true&&r.targetType!=='SEMI_FINISHED');
   if(matches.length!==1||!product.recipeId||matches[0].id!==product.recipeId)throw Error('One approved canonical recipe required for '+product.name);
   const recipe=matches[0];
   if(finishedLots.some(l=>l.productId===product.id)){
