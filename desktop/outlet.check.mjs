@@ -12,10 +12,13 @@ assert.equal(process.env.GITHUB_ACTIONS,'true');
 const fresh=()=>mkdtempSync(join(tmpdir(),'pos-outlet-'));
 const profile=fresh(),pin='83910562';
 let app,page;
+const watchdog=setTimeout(()=>{console.error('Outlet acceptance timed out');app?.process().kill();process.exit(1)},150000);
+watchdog.unref();
 const call=(method,input)=>page.evaluate(([method,input])=>window.paanagamTerminal[method](input),[method,input]);
 async function boot(dir,linked){
+ console.log('Starting installed app',linked?'linked':'training');
  app=await _electron.launch({executablePath:exe,args:['--user-data-dir='+dir,'--disable-background-networking',...(linked?['--linked-terminal']:[])],timeout:45000});
- page=await app.firstWindow();
+ page=await app.firstWindow({timeout:20000});console.log('Window opened');
  await app.evaluate(()=>{
   globalThis.intercepted=[];
   globalThis.fetch=async(url,options)=>{
@@ -30,7 +33,7 @@ async function boot(dir,linked){
  assert.equal(status.pending,0);
  return status.device;
 }
-async function stop(){await app.close();app=null}
+async function stop(){console.log("Closing installed app");await app.close();app=null}
 try{
  const training=await boot(profile,false);
  assert.equal(await call('login',{pin,confirm:pin}),true);

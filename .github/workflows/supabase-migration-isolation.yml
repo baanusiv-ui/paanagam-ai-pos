@@ -249,14 +249,19 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
       - name: Clean install and exercise packaged outlet with intercepted transport
+        timeout-minutes: 6
         run: |
           $target=Join-Path $env:RUNNER_TEMP 'PaanagamOutletCI'
           if (Test-Path $target) { throw 'Installation target must be new' }
-          $setup=Start-Process -FilePath (Resolve-Path desktop/release/Paanagam-POS-Outlet-Setup-x64.exe).Path -ArgumentList '/S',"/D=$target" -WindowStyle Hidden -Wait -PassThru
+          $setup=Start-Process -FilePath (Resolve-Path desktop/release/Paanagam-POS-Outlet-Setup-x64.exe).Path -ArgumentList '/S',"/D=$target" -WindowStyle Hidden -PassThru
+          Write-Host 'Waiting for silent NSIS setup'
+          if (!$setup.WaitForExit(120000)) { throw 'NSIS did not finish in two minutes' }
+          Write-Host "NSIS finished with $($setup.ExitCode)"
           if ($setup.ExitCode) { throw 'Installer failed' }
           $exe=Join-Path $target 'Paanagam POS Outlet.exe'
           if (!(Test-Path $exe)) { throw 'Installed executable missing' }
           if ((Get-FileHash "$target/resources/app.asar").Hash -ne (Get-FileHash desktop/release/win-unpacked/resources/app.asar).Hash) { throw 'Payload changed' }
+          Write-Host 'Installed ASAR verified'
           node desktop/outlet.check.mjs "$exe" | Tee-Object -FilePath outlet-tests.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/download-artifact@v4
