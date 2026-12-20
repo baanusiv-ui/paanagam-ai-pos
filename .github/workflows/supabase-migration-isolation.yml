@@ -1,9 +1,10 @@
 name: Supabase migration isolation checks
 on:
+  workflow_dispatch:
   push:
-    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos]
+    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
   pull_request:
-    branches: [main, migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
 permissions:
   contents: read
 jobs:
