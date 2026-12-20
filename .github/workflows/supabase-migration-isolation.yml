@@ -216,3 +216,71 @@ jobs:
             desktop/release/SOURCE_COMMIT.txt
             desktop/release/tests.txt
             desktop/release/reconciliation.txt
+
+  windows-outlet:
+    if: github.ref == 'refs/heads/launch/pos-integrated-024'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    needs: [candidate, postgres-exchange]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check integrated source
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout' }
+          if ((Get-Content desktop/package.json -Raw | ConvertFrom-Json).version -ne '0.2.4') { throw 'Unexpected version' }
+          $env:GITHUB_SHA | Set-Content SOURCE_COMMIT.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - run: npm ci --prefix desktop --ignore-scripts
+      - name: Build separately identified production-connected client
+        run: |
+          if ($env:DESKTOP_ACCEPTANCE_ORIGIN) { throw 'Acceptance override not permitted' }
+          node desktop/build.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node desktop/outlet-config.mjs
+      - name: Create unsigned outlet installer and portable x64 package
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
+      - name: Clean install and exercise packaged outlet with intercepted transport
+        run: |
+          $target=Join-Path $env:RUNNER_TEMP 'PaanagamOutletCI'
+          if (Test-Path $target) { throw 'Installation target must be new' }
+          $setup=Start-Process -FilePath (Resolve-Path desktop/release/Paanagam-POS-Outlet-Setup-x64.exe).Path -ArgumentList '/S',"/D=$target" -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode) { throw 'Installer failed' }
+          $exe=Join-Path $target 'Paanagam POS Outlet.exe'
+          if (!(Test-Path $exe)) { throw 'Installed executable missing' }
+          if ((Get-FileHash "$target/resources/app.asar").Hash -ne (Get-FileHash desktop/release/win-unpacked/resources/app.asar).Hash) { throw 'Payload changed' }
+          node desktop/outlet.check.mjs "$exe" | Tee-Object -FilePath outlet-tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-reconciliation
+          path: desktop/release
+      - name: Hash and stage outlet evidence
+        run: |
+          Copy-Item SOURCE_COMMIT.txt,outlet-tests.txt,docs/OUTLET_ACCEPTANCE.md,docs/NUMPAD_QUICK_REFERENCE.md desktop/release
+          Set-Location desktop/release
+          foreach ($file in 'Paanagam-POS-Outlet-Setup-x64.exe','Paanagam-POS-Outlet-Portable-x64.exe') {
+            $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            "$hash  $file" | Add-Content SHA256SUMS.txt -Encoding ascii
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paanagam-POS-v0.2.4-Windows-x64-outlet
+          if-no-files-found: error
+          path: |
+            desktop/release/Paanagam-POS-Outlet-Setup-x64.exe
+            desktop/release/Paanagam-POS-Outlet-Portable-x64.exe
+            desktop/release/SHA256SUMS.txt
+            desktop/release/OUTLET_ACCEPTANCE.md
+            desktop/release/NUMPAD_QUICK_REFERENCE.md
+            desktop/release/SOURCE_COMMIT.txt
+            desktop/release/outlet-tests.txt
+            desktop/release/reconciliation.txt

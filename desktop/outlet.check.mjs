@@ -1,0 +1,57 @@
+// Disposable Windows runner only. Intercept the main-process HTTP transport
+// before attempting enrollment. No requests reach the configured host.
+import assert from 'node:assert/strict';
+import {_electron} from '../supabase-runtime/node_modules/playwright-core/index.mjs';
+import {mkdtempSync,readFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {randomUUID} from 'node:crypto';
+const exe=process.argv[2];
+assert.equal(process.env.GITHUB_ACTIONS,'true');
+const fresh=()=>mkdtempSync(join(tmpdir(),'pos-outlet-'));
+const profile=fresh(),pin='83910562';
+let app,page;
+const call=(method,input)=>page.evaluate(([method,input])=>window.paanagamTerminal[method](input),[method,input]);
+async function boot(dir,linked){
+ app=await _electron.launch({executablePath:exe,args:['--user-data-dir='+dir,'--disable-background-networking',...(linked?['--linked-terminal']:[])],timeout:45000});
+ page=await app.firstWindow();
+ await app.evaluate(()=>{
+  globalThis.intercepted=[];
+  globalThis.fetch=async(url,options)=>{
+   const {op,mode,device}=JSON.parse(options.body);
+   globalThis.intercepted.push({url,op,mode,device});
+   return new Response(null,{status:403});
+  };
+ });
+ const status=await call('status');
+ assert.equal(status.label,linked?'COMMERCIAL':'TRAINING');
+ assert.equal(status.signedIn,false);
+ assert.equal(status.pending,0);
+ return status.device;
+}
+async function stop(){await app.close();app=null}
+try{
+ const training=await boot(profile,false);
+ assert.equal(await call('login',{pin,confirm:pin}),true);
+ await stop();
+ const device=await boot(profile,true);
+ assert.notEqual(device,training);
+ await assert.rejects(call('login',{pin}));
+ await assert.rejects(call('login',{enroll:true,pin,token:randomUUID(),pairing:randomUUID()}));
+ await assert.rejects(call('login',{pin,token:randomUUID(),pairing:randomUUID()}));
+ assert.deepEqual(await app.evaluate(()=>globalThis.intercepted),['enroll','session'].map(op=>({
+  op,mode:'commercial',device,url:'https://pos.96degree.co.in/api/candidate/desktop'
+ })));
+ assert.equal((await call('command',{op:'open',input:{cash:0,petty:0,requestId:randomUUID()}})).ok,false);
+ await stop();
+ assert.equal(await boot(profile,true),device);await stop();
+ assert.notEqual(await boot(fresh(),true),device);await stop();
+ const db=new DatabaseSync(join(profile,'commercial.sqlite'),{readOnly:true});
+ for(const table of ['documents','outbox','payments','merchant_orders'])assert.equal(db.prepare('select count(*) n from '+table).get().n,0);
+ assert.equal(db.prepare("select count(*) n from meta where k in ('sample','trainingOffset','ownerPin','grant')").get().n,0);
+ db.close();
+ const bundle=readFileSync('desktop/dist/main.cjs','utf8');
+ assert.ok(bundle.includes('https://pos.96degree.co.in')&&!bundle.includes('acceptance.invalid'));
+ console.log('Installed outlet EXE: clean profiles, stable distinct terminal UUIDs, training PIN rejected, enrollment/session URL intercepted, unauthorized shift blocked, commercial ledger empty.');
+}finally{await app?.close()}
