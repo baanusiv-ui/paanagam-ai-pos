@@ -150,3 +150,19 @@ test('split cash and UPI rejects pending status and records both tenders exactly
   assert.deepEqual(t.db.prepare('select method,paise from payments order by method').all().map(r=>[r.method,r.paise]),[['CASH',400],['UPI',600]]);
  }finally{t.close()}
 });
+
+test('training offset cannot seed or advance linked databases',async()=>{
+ for(const mode of ['commercial','acceptance','training']){
+  const t=terminal(':memory:',mode);
+  try{
+   if(mode==='training'){
+    await sample(t);
+    assert.ok(Date.now()+Number(t.get('trainingOffset')||0)>=now);
+   }else{
+    await assert.rejects(sample(t),/Training profile/);
+    assert.ok(!t.get('sample')&&!t.get('trainingOffset'));
+    assert.equal(t.db.prepare('select count(*) n from documents').get().n,0);
+   }
+  }finally{t.close()}
+ }
+});

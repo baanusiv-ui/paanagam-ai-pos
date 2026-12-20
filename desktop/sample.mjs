@@ -1,9 +1,17 @@
+import {commercialOpeningAt} from '../src/services/zeroOpening.ts';
 import {reconcileInventoryBaseline,finishedInventoryDigest} from '../src/services/posInventoryBaseline.ts';
 import {org,outlet as branchId,root} from './protocol.mjs';
 export function demoActor(now=Date.now()){
  return {ok:true,userId:'training',role:'OWNER',aal:'aal2',organizationId:org,outletId:branchId,issued:now,until:now+900000};
 }
 export async function sample(t){
+ const mode=t.get('mode');
+ if(mode&&mode!=='training')throw Error('Training profile required');
+ // Only the isolated training clock advances. Linked sessions always use real time.
+ if(mode==='training'){
+  const offset=Math.max(0,Date.parse(commercialOpeningAt)+1800000-Date.now());
+  if(Number(t.get('trainingOffset')||0)<offset)t.set('trainingOffset',offset);
+ }
  if(t.get('sample'))return;
  const now='2026-12-19T00:00:00.000Z';
  const ingredient={id:'i',name:'Milk',tamilName:'',unit:'ml',category:'dairy',perishable:false,reorderLevel:1,safetyStock:1};
