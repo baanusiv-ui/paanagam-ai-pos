@@ -2,6 +2,9 @@ import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
 import {createCandidateRuntime} from './server.mjs';
+import { applyInventoryReleaseHold, inventoryReleaseStatus } from './inventory-release.mjs';
+// Scope the hold to this hosted process. No persistent environment or database changes.
+if (process.env.RENDER === 'true') applyInventoryReleaseHold(process.env);
 const runtime=await createCandidateRuntime();
 const app=express();
 app.disable('x-powered-by');
@@ -10,6 +13,7 @@ app.use((_req,res,next)=>{
  next();
 });
 app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.publishable}));
+app.get('/api/candidate/release',(_req,res)=>res.json(inventoryReleaseStatus(process.env)));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
