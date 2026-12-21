@@ -1,5 +1,5 @@
 import {it,expect,vi,afterEach} from 'vitest';
-import {inventoryDraftStore} from '../plugins/express-cashier/inventoryDraft';
+import {inventoryDraftStore,inventoryStep} from '../plugins/express-cashier/inventoryDraft';
 
 afterEach(()=>{vi.unstubAllGlobals()});
 it('restores only the current owner draft, never approval evidence or stale edits', async()=>{
@@ -22,4 +22,13 @@ it('restores only the current owner draft, never approval evidence or stale edit
   await restored.save({ingredients:[],purchases:[]});
   expect(slots.size).toBe(0);
   await expect(cache.save(draft)).rejects.toThrow(/another tab/);
+});
+
+it('isolates the selected preview and retains the opposite draft after posting', () => {
+  const draft = { ingredients: [['coffee']], purchases: [['invoice']] };
+  const master = inventoryStep(draft, 'ingredients');
+  const purchases = inventoryStep(draft, 'purchases');
+  expect(master).toEqual({ ingredients: [['coffee']], purchases: [] });
+  expect(purchases).toEqual({ ingredients: [], purchases: [['invoice']] });
+  expect(draft).toEqual({ ingredients: [['coffee']], purchases: [['invoice']] });
 });

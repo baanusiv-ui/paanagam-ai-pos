@@ -208,14 +208,14 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const nav=consolePage.getByRole('navigation',{name:'Outlet modules'});
  await nav.waitFor();
  assert.equal(await nav.getByRole('button').count(),10);
- for(const [name,dialog] of [['Catalogue','Owner catalogue'],['Purchases','Stock']]){
+ for(const [name,dialog] of [['Catalogue','Owner catalogue'],['Purchases','Purchase orders']]){
   await nav.getByRole('button',{name,exact:true}).click();
   const modal=consolePage.getByRole('dialog',{name:dialog,exact:true});
   await modal.waitFor();
   if(name==='Catalogue')await modal.getByRole('button',{name:'Recipes',exact:true}).click();
   else {
-   await modal.getByRole('button',{name:'Excel Import',exact:true}).click();
-   await modal.getByLabel('Upload Excel workbook').waitFor();
+   await modal.getByRole('heading',{name:'Receive an approved purchase order'}).waitFor();
+   assert.equal(await modal.getByLabel('Upload Excel workbook').count(),0);
   }
   await modal.getByRole('button',{name:'Close',exact:true}).first().click();
   await modal.waitFor({state:'hidden'});
@@ -224,6 +224,13 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
   await nav.getByRole('button',{name,exact:true}).click();
   await consolePage.getByRole('heading',{name,exact:true}).first().waitFor();
   if(name==='Inventory'){
+   await consolePage.getByLabel('Upload Excel workbook').waitFor();
+   assert.equal(await consolePage.getByPlaceholder('Physical quantity').count(),0);
+   const tasks=consolePage.getByRole('navigation',{name:'Inventory tasks'});
+   await tasks.getByRole('button',{name:'Stock on hand'}).click();
+   await consolePage.getByRole('searchbox',{name:'Search ingredients'}).fill('milk');
+   await consolePage.getByRole('table',{name:'Stock on hand'}).getByText('Milk',{exact:true}).waitFor();
+   await tasks.getByRole('button',{name:'Physical count'}).click();
    await consolePage.getByPlaceholder('Physical quantity').first().fill('99');
    await consolePage.getByText('Variance -1 ml').waitFor();
   }
@@ -269,9 +276,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.getByRole('button',{name:'Excel Import',exact:true}).click();
  await page.getByLabel('Upload Excel workbook').waitFor();
- assert.equal(await page.getByText(/Confirm and post/).count(),0);
+ assert.equal(await page.getByText(/Confirm and (add ingredients|record purchases)/).count(),0);
  assert.equal(await page.locator('.xc-pay-btn').count(),0);
  // The blocked owner can save a browser draft, never an approval or a shift change.
+ await page.getByRole('button',{name:'2. Record purchases',exact:true}).click();
  await page.getByRole('button',{name:'+ Purchase line',exact:true}).click();
  const purchase=page.getByRole('group',{name:'Purchase · 2',exact:true});
  await purchase.getByLabel('supplier',{exact:true}).fill('Synthetic vendor');
@@ -284,7 +292,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(await purchase.getByLabel('payment method').inputValue(),'CREDIT');
  assert.equal(await purchase.getByLabel('expiry date').inputValue(),'2027-01-12');
  assert.equal(await purchase.getByLabel('supplier',{exact:true}).inputValue(),'Synthetic vendor');
- await page.getByRole('button',{name:'Clear draft',exact:true}).click();
+ page.once('dialog',d=>d.accept());
+ await page.getByRole('button',{name:'Clear this step',exact:true}).click();
  await page.getByText('Draft cleared',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Close preview'}).click();
  await page.getByText(/existing shift requires manager review/i).waitFor();
@@ -410,7 +419,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  {id:'order',poNumber:'PO-A',supplierId:lot.supplierId,branchId,status:'ORDERED',approvedByUid:'reviewer',createdByUid:'buyer',items:[{ingredientId:'i',unit:'ml',qty:20,unitCostPaise:2}]}]});
  await page.getByRole('button',{name:'Tools',exact:true}).click();
  await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Stock',exact:true}).click();
- await page.getByLabel('Purchase order').selectOption('order');
+ await page.getByRole('dialog',{name:'Stock',exact:true}).getByRole('button',{name:'Purchase orders',exact:true}).click();
+ await page.getByLabel('Purchase order',{exact:true}).selectOption('order');
  await page.getByLabel('Invoice number').fill('synthetic');
  await page.getByLabel('Invoice date').fill(now.slice(0,10));
  await page.getByLabel(/Quantity received/).fill('20');

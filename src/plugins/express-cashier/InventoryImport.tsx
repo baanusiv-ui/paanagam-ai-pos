@@ -1,7 +1,9 @@
-import { inventoryDraftStore } from './inventoryDraft';
+import { inventoryDraftStore, inventoryStep } from './inventoryDraft';
 import React, { useEffect, useRef, useState } from 'react';
 import { headers, parseInventory, template } from '../../engines/inventoryWorkbook';
 
+const masterTab = '1. Ingredient master';
+const purchaseTab = '2. Record purchases';
 const empty = () => ({ ingredients: [] as string[][], purchases: [] as string[][] });
 const currency = (p: number) => '₹' + (p / 100).toFixed(2);
 function download() {
@@ -25,7 +27,7 @@ export function InventoryImport({
   refresh: () => unknown;
 }) {
   const [data, set] = useState<any>(),
-    [tab, pick] = useState(previewOnly ? 'Excel Import' : ''),
+    [tab, pick] = useState(masterTab),
     [draft, edit] = useState(empty),
     [preview, show] = useState<any>();
   const [error, warn] = useState(''),
@@ -46,7 +48,7 @@ export function InventoryImport({
         store.current = cache;
         if (saved) {
           edit(saved);
-          pick('Excel Import');
+          pick(saved.ingredients.length ? masterTab : purchaseTab);
           report('Draft restored on this browser. Validate again before posting.');
         }
       } catch {
@@ -81,20 +83,25 @@ export function InventoryImport({
     warn('');
     tell('');
   }
+  const master = tab === masterTab;
+  const active = master ? 'ingredients' : 'purchases';
+  const other = master ? 'purchases' : 'ingredients';
   async function submit(confirm?: string) {
     lock(true);
     warn('');
     try {
-      const result = await run({ draft, confirm });
+      if (confirm && previewOnly) return;
+      const result = await run({ draft: inventoryStep(draft, active), confirm });
       if (result.error) {
         warn(result.error);
         show(undefined);
         return;
       }
       if (result.posted) {
-        change(empty());
+        change(inventoryStep(draft, other));
         tell('Posted · ' + result.posted.slice(0, 12));
         await load();
+        if (master) pick(purchaseTab);
         await refresh();
       } else show(result);
     } catch {
@@ -128,6 +135,27 @@ export function InventoryImport({
               >
                 {headers[purchase ? 1 : 0].map((field, j) => {
                   if (!purchase && j >= 4) return null;
+                  if (purchase && j === 4) return null;
+                  if (purchase && j === 5) return (
+                    <label key={field}>Registered ingredient
+                      <select value={data.master.find((m:any) => m.active !== false &&
+                        (row[4] ? m.id === row[4] : m.name.toLowerCase() === row[5].toLowerCase()))?.id || ''}
+                        onChange={e => {
+                          const item = data.master.find((m:any) => m.id === e.target.value);
+                          const next = rows.map(r => [...r]);
+                          next[i][4] = item?.id || '';
+                          next[i][5] = item?.name || '';
+                          next[i][7] = item?.storageUnit || item?.unit || '';
+                          next[i][9] = '';
+                          next[i][11] = '';
+                          update(next);
+                        }}>
+                        <option value="">{row[5] || 'Choose ingredient…'}</option>
+                        {data.master.filter((m:any) => m.active !== false).map((m:any) =>
+                          <option key={m.id} value={m.id}>{m.name} ({m.storageUnit || m.unit})</option>)}
+                      </select>
+                    </label>
+                  );
                   const options =
                     field === 'payment_method'
                       ? ['CASH', 'UPI', 'BANK', 'CREDIT']
@@ -193,27 +221,23 @@ export function InventoryImport({
   return (
     <section>
       <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
-        {!previewOnly && <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
-          {[
-            'Ingredients',
-            'Suppliers',
-            'Direct Purchase',
-            'FIFO Stock',
-            'Excel Import',
-            'Import History',
-          ].map((t) => (
+        <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
+          {[masterTab, purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
             <button
+              className={tab === t ? "xc-primary" : undefined}
               aria-pressed={tab === t}
               key={t}
               onClick={() => {
                 pick(t);
+                warn('');
+                tell('');
                 show(undefined);
               }}
             >
               {t}
             </button>
           ))}
-        </div>}
+        </div>
         {data && (
           <>
             <datalist id="inventoryNames">
@@ -226,18 +250,11 @@ export function InventoryImport({
                 <option key={m.id}>{m.name}</option>
               ))}
             </datalist>
-            <h3>{tab}</h3>
+            {message && <p role="status">{message}</p>}
             {recovery && <p role="status">{recovery}</p>}
-            {tab === 'Ingredients' &&
-              data.master.map((m: any) => (
-                <p key={m.id}>
-                  {m.name} · {m.storageUnit || m.unit} · {m.id}
-                  {m.perishable ? ' · expiry required' : ''}
-                </p>
-              ))}
             {tab === 'Suppliers' && (
               <>
-                <p>Add a supplier below or enter a new supplier on a direct purchase.</p>
+                <p>Enter a new supplier when recording a purchase.</p>
                 {data.vendors.map((s: any) => (
                   <p key={s.id}>
                     {s.name} · {s.phone}
@@ -273,10 +290,14 @@ export function InventoryImport({
                     ))}
                   </details>
                 ))}
-            {tab === 'Excel Import' && (
+            {(master || tab === purchaseTab) && (
               <>
-                <button onClick={download}>Download Excel template</button>
-                <input
+                <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
+                  : 'Choose registered ingredients or upload the Purchases sheet. Use actual invoice quantities and rates. Posting creates FIFO stock and accounting entries.'}</p>
+                <details><summary>Excel template and units</summary><p>Leave the {master ? 'Purchases' : 'Ingredients'} sheet empty. Units: g, kg, ml, L or nos.</p>
+                {draft[other].length > 0 && <p>{draft[other].length} pending rows in {master ? purchaseTab : masterTab}.</p>}
+                <button onClick={download}>Download Excel template</button></details>
+                {!preview && <input
                   type="file"
                   accept=".xlsx"
                   aria-label="Upload Excel workbook"
@@ -289,55 +310,46 @@ export function InventoryImport({
                       if (!/\.xlsx$/i.test(f.name) || f.size > 1048576)
                         throw Error('Select an XLSX up to 1 MB');
                       const parsed = parseInventory(new Uint8Array(await f.arrayBuffer()));
-                      if ((draft.ingredients.length || draft.purchases.length) &&
-                        !window.confirm('Replace the saved draft and its edits with this workbook?')) return;
-                      change(parsed);
+                      if (parsed[other].length) throw Error('Use separate workbooks. Leave the ' + other + ' sheet empty.');
+                      if (!parsed[active].length) throw Error('No ' + active + ' rows found.');
+                      if (draft[active].length &&
+                        !window.confirm('Replace only this step’s draft with the uploaded rows?')) return;
+                      change({ ...draft, [active]: parsed[active] });
                     } catch (e) {
                       warn(e instanceof Error ? e.message : 'Invalid file');
                     } finally {
                       lock(false);
                     }
                   }}
-                />
-              </>
-            )}
-            {['Excel Import', 'Direct Purchase', 'Ingredients'].includes(tab) && (
-              <>
-                <p>
-                  One shared draft. Use g, kg, ml, L or nos. Enter actual purchase rates only. No GST. CASH
+                />}
+                {!master && <p>No GST. CASH
                   uses the sales drawer. BANK and UPI use the business bank account. CREDIT posts to payables.
-                </p>
-                {!!totals.size && <section>
+                </p>}
+                {!master && !!totals.size && <section>
                   <strong>Draft total · {currency([...totals.values()].reduce((a,b)=>a+b,0))}</strong>
                   {[...totals].map(([label,value])=><p key={label}>{label} · {currency(value)}</p>)}
                   {draft.purchases.some(r=>!r[10])&&<p>Select payment for each invoice before posting.</p>}
                   {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
                 </section>}
-                {!!review.length && (
-                  <details>
-                    <summary>
-                      {review.length} excluded for review · edit units and status in Excel to include
-                    </summary>
-                    {review.map((r, i) => (
-                      <span key={i}>{r[1]} · </span>
-                    ))}
-                  </details>
+                {!master && editor('purchases')}
+                {master && draft.ingredients.length > 0 && !preview && (
+                  <p role="status"><strong>{draft.ingredients.length} draft rows · not posted</strong> · {draft.ingredients.length - review.length} to validate · {review.length} excluded</p>
                 )}
-                {editor('ingredients')}
-                {editor('purchases')}
-                <div className="xc-actions">
-                  <button onClick={() => change(empty())}>Clear draft</button>
-                  <button onClick={() => submit()}>Validate and preview</button>
-                </div>
+                {!preview && draft[active].length > 0 && (
+                  <button className="xc-primary" onClick={() => submit()}>Validate and preview</button>
+                )}
                 {preview && (
                   <article>
-                    <h3>Owner review · {currency(preview.totalPaise)}</h3>
-                    <p>{preview.review.length} excluded · GST ₹0</p>
-                    {preview.added.map((m: any) => (
-                      <p key={m.id}>
-                        Create {m.name} ({m.storageUnit}) without opening stock
-                      </p>
-                    ))}
+                    <h3>{master ? 'Review ingredients · ' + preview.added.length + ' new · zero opening stock' : 'Review purchases · ' + currency(preview.totalPaise)}</h3>
+                    {master && <>
+                      <p>{draft.ingredients.length - preview.added.length - preview.review.length} already registered · {preview.review.length} excluded · No purchase or stock movement</p>
+                      <details>
+                        <summary>View {preview.added.length} new ingredients</summary>
+                        <div style={{maxHeight: '30vh', overflowY: 'auto'}}>
+                          {preview.added.map((m: any) => <p key={m.id}>{m.name} · {m.storageUnit}</p>)}
+                        </div>
+                      </details>
+                    </>}
                     {preview.suppliers.map((s: any) => (
                       <p key={s.id}>
                         New supplier · {s.name} {s.phone}
@@ -357,17 +369,46 @@ export function InventoryImport({
                         ))}
                       </section>
                     ))}
-                    {!previewOnly && <button onClick={() => submit(preview.token)}>
-                      Confirm and post {currency(preview.totalPaise)}
+                    <button onClick={() => show(undefined)}>Back to draft</button>
+                    {!previewOnly && <button className="xc-primary" onClick={() => submit(preview.token)}>
+                      {master ? 'Confirm and add ingredients at zero stock' : 'Confirm and record purchases · ' + currency(preview.totalPaise)}
                     </button>}
                   </article>
                 )}
+                {error && <p role="alert">{error}</p>}
+                {master && !!review.length && (
+                  <details>
+                    <summary>
+                      {review.length} excluded for review · edit units and status in Excel to include
+                    </summary>
+                    {review.map((r, i) => (
+                      <span key={i}>{r[1]} · </span>
+                    ))}
+                  </details>
+                )}
+                {master && !preview && (
+                  <details key={draft.ingredients.length ? 'loaded' : 'empty'}>
+                    <summary>{draft.ingredients.length ? 'Edit ingredient rows' : 'Enter ingredients manually'}</summary>
+                    {editor('ingredients')}
+                  </details>
+                )}
+                {!preview && draft[active].length > 0 &&
+                  <button onClick={() => {
+                    if (window.confirm('Clear the draft for this step?')) change(inventoryStep(draft, other));
+                  }}>Clear this step</button>}
+            {master && <details><summary>Registered ingredients ({data.master.length})</summary>{
+              data.master.map((m: any) => (
+                <p key={m.id}>
+                  {m.name} · {m.storageUnit || m.unit} · {m.id}
+                  {m.perishable ? ' · expiry required' : ''}
+                </p>
+              ))}</details>}
+
               </>
             )}
           </>
         )}
-        {message && <p role="status">{message}</p>}
-        {error && <p role="alert">{error}</p>}
+        {!data && error && <p role="alert">{error}</p>}
       </fieldset>
     </section>
   );

@@ -5,6 +5,8 @@ import type {Product} from '../../types/domain';
 import React,{useEffect,useState} from 'react';
 import {useBusinessOS} from './candidateContext';
 import {OpeningCatalogue,type Manage} from './OpeningCatalogue';
+import {InventoryImport} from './InventoryImport';
+import {StockBalances} from './StockBalances';
 import {Receiving,type Stock} from './Receiving';
 import {PrinterSettings} from './PrinterSettings';
 import {OutletStaff} from './OutletStaff';
@@ -77,8 +79,8 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  const [stock,setStock]=useState<Stock>();
  const [epoch,bump]=useState(0);
  const [showPrinter,printer]=useState(false);
- const [receiving,receive]=useState(false);
- const back=()=>{go('Dashboard');receive(false);printer(false);void refresh()};
+ const [inventoryView,viewInventory]=useState(os.inventoryImport?'Register & buy':'Stock on hand');
+ const back=()=>{go('Dashboard');viewInventory(os.inventoryImport?'Register & buy':'Stock on hand');printer(false);void refresh()};
  useEffect(()=>{
   let valid=true;
   const abort=new AbortController();
@@ -129,9 +131,19 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {tab==='Catalogue'&&<OpeningCatalogue command={command} close={back} openInventory={()=>go('Inventory')} openExpenses={finance}/>}
  {tab==='Staff'&&<OutletStaff command={command}/>}
  {tab==='Finance'&&<><p>Record owner capital, spending and reversals. Review audit history in the ledger. Bill refunds require an active authorized register.</p><button onClick={finance}>Investments &amp; Expenses</button></>}
- {tab==='Inventory'&&<><button onClick={()=>receive(true)}>Stock receiving and Excel import</button>
- {stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>}</>}
- {(tab==='Purchases'||receiving)&&<Receiving close={back}/>}
+ {tab==='Inventory'&&<>
+ <nav className="stock-tabs" aria-label="Inventory tasks">
+ {[(os.inventoryImport?'Register & buy':''),'Stock on hand','Physical count','Purchase orders'].filter(Boolean).map(label=>
+   <button key={label} aria-pressed={inventoryView===label} onClick={()=>viewInventory(label)}>{label}</button>)}
+ </nav>
+ {os.inventoryImport&&<div hidden={inventoryView!=='Register & buy'}>
+   <InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>
+ </div>}
+ {inventoryView==='Stock on hand'&&(stock?<StockBalances stock={stock.stock} ta={os.language==='ta'}/>:<p>Stock unavailable. Refresh to retry.</p>)}
+ {inventoryView==='Physical count'&&(stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>)}
+ {inventoryView==='Purchase orders'&&<Receiving ordersOnly close={()=>{viewInventory('Stock on hand');void os.stock?.().then(setStock).catch(()=>setStock(undefined))}}/>}
+ </>}
+ {tab==='Purchases'&&<Receiving ordersOnly close={back}/>}
  {owner&&tab==='Settings'&&<><h3>Admin · POS Settings</h3>
  <button disabled={loadingMenu||!os.saveMenuDisplay} onClick={async()=>{
   loadMenu(true);menuFailed(false);

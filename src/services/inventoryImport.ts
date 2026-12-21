@@ -55,6 +55,8 @@ export function planImport(
   uid: string,
   now: string,
 ) {
+  check(!(draft.ingredients.length && draft.purchases.length),
+    'Register ingredients first, then record purchases separately.');
   const added: any[] = [],
     suppliers: any[] = [],
     review: string[] = [],

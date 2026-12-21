@@ -142,3 +142,20 @@
 .xc-display-row{flex-wrap:wrap;cursor:grab}
 .xc-display-row label{flex:1 1 160px}
 .xc-root .xc-display-row input:not([type=checkbox]){flex:1 1 120px;min-width:0;max-width:14em}
+
+.stock-heading,.stock-tabs,.stock-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.stock-heading{justify-content:space-between}
+.stock-heading h2{margin:0}
+.stock-tabs{border-bottom:1px solid #d9cebb;margin:12px 0;padding-bottom:10px}
+.stock-tabs button{flex:1 1 140px}
+.stock-tools input{flex:1 1 190px;min-width:0}
+.stock-tools button,.stock-tabs button,.stock-tools input{min-height:44px}
+.stock-tabs button[aria-pressed=true],.stock-tools button[aria-pressed=true]{background:#124d3b;color:white}
+.stock-scroll{max-height:48dvh;overflow:auto;border:1px solid #d9cebb;border-radius:10px;margin-top:12px;background:white}
+.stock-scroll table{border-collapse:collapse;width:100%;text-align:left}
+.stock-scroll th,.stock-scroll td{padding:9px 14px;border-bottom:1px solid #eee7db}
+.stock-scroll thead th{position:sticky;top:0;background:#e7efe8;color:#174635}
+.stock-scroll tbody th{font-weight:500;overflow-wrap:anywhere}
+.stock-scroll tr>:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}
+.stock-scroll .stock-low{color:#953e15;font-weight:700}
+.stock-scroll p{padding:0 14px}
