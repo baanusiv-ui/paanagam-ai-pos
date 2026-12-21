@@ -419,7 +419,8 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  {id:'order',poNumber:'PO-A',supplierId:lot.supplierId,branchId,status:'ORDERED',approvedByUid:'reviewer',createdByUid:'buyer',items:[{ingredientId:'i',unit:'ml',qty:20,unitCostPaise:2}]}]});
  await page.getByRole('button',{name:'Tools',exact:true}).click();
  await page.getByRole('dialog',{name:'Register tools'}).getByRole('button',{name:'Stock',exact:true}).click();
- await page.getByLabel('Purchase order').selectOption('order');
+ await page.getByRole('dialog',{name:'Stock',exact:true}).getByRole('button',{name:'Purchase orders',exact:true}).click();
+ await page.getByLabel('Purchase order',{exact:true}).selectOption('order');
  await page.getByLabel('Invoice number').fill('synthetic');
  await page.getByLabel('Invoice date').fill(now.slice(0,10));
  await page.getByLabel(/Quantity received/).fill('20');
