@@ -1,3 +1,4 @@
+import {StockBalances} from './StockBalances';
 import {InventoryImport} from './InventoryImport';
 import {Purchasing} from './Purchasing';
 import React,{useEffect,useState} from 'react';
@@ -7,15 +8,16 @@ import {Dialog} from './dialogs';
 import {useBusinessOS} from './candidateContext';
 
 export type Stock={revision:number;pending:PurchaseOrder[];suppliers:{id:string;name:string}[];orders:PurchaseOrder[];stock:{id:string;name:string;unit:string;quantity:number}[]};
-export function Receiving({close}:{close:()=>void}){
+export function Receiving({close,ordersOnly=false}:{close:()=>void;ordersOnly?:boolean}){
  const os=useBusinessOS();
  const [data,load]=useState<Stock>();
  const [error,warn]=useState('');
  const [busy,lock]=useState(false);
+ const [view,setView]=useState(ordersOnly?'orders':os.inventoryImport?'inventory':'balances');
  const [poId,pick]=useState('');
  const [key]=useState(()=>crypto.randomUUID());
  const ta=os.language==='ta';
- const title=ta?'சரக்கு':'Stock';
+ const title=ordersOnly?(ta?'கொள்முதல் ஆணைகள்':'Purchase orders'):ta?'சரக்கு':'Stock';
  useEffect(()=>{void os.stock?.().then(load).catch(()=>warn('Verified inventory unavailable.'));},[]);
  const po=data?.orders.find(p=>p.id===poId);
  async function receive(e:React.FormEvent<HTMLFormElement>){
@@ -40,14 +42,22 @@ export function Receiving({close}:{close:()=>void}){
   finally{lock(false);}
  }
  return <Dialog label={title} wide>
- <div className="xc-actions"><button disabled={busy} onClick={close}>{ta?'மூடு':'Close'}</button></div>
- <h2>{title}</h2>
+ <header className="stock-heading"><h2>{title}</h2>
+ <button disabled={busy} onClick={close}>{ta?'மூடு':'Close'}</button></header>
+ {!ordersOnly&&<nav aria-label={title} className="stock-tabs">
+ {[
+   ...(os.inventoryImport ? [['inventory',ta?'பொருட்கள் மற்றும் கொள்முதல்':'Ingredients & purchases']] : []),
+   ['balances',ta?'கையிருப்பு':'Stock on hand'],
+   ['orders',ta?'கொள்முதல் ஆணைகள்':'Purchase orders'],
+ ].map(([id,label])=><button key={id} type="button" disabled={busy} aria-pressed={view===id}
+   onClick={()=>setView(id)}>{label}</button>)}
+ </nav>}
  {error&&<p role="alert">{error}</p>}
- {os.inventoryImport&&<InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(load)}/>}
- {data&&<details open={!os.inventoryImport}>
- <summary>{ta?"சரக்கு மற்றும் கொள்முதல்":"Stock balances and purchase orders"}</summary>
- <p>{ta?'செயலில் உள்ள தொகுதிகள்':'Active lot balances, before expiry and sale eligibility checks'}</p>
- {data.stock.map(s=><p key={s.id}>{s.name} · {s.quantity} {s.unit}</p>)}
+ {!ordersOnly&&os.inventoryImport&&<div hidden={view!=='inventory'}>
+   <InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(load)}/>
+ </div>}
+ {data&&view==='balances'&&<StockBalances stock={data.stock} ta={ta}/>}
+ {data&&<div hidden={view!=='orders'}>
  {os.purchase&&<Purchasing key={data.revision} data={data} reload={load}/>}
  <h3>{ta?'கொள்முதல் வரவு':'Receive an approved purchase order'}</h3>
  {!data.orders.length?<p>No outstanding approved orders.</p>:<select value={poId} disabled={busy} aria-label="Purchase order" onChange={e=>pick(e.target.value)}>
@@ -68,6 +78,6 @@ export function Receiving({close}:{close:()=>void}){
  <label>Invoice total (₹)<input name="total" type="number" required min="0.01" step="0.01"/></label>
  <button className="xc-primary" disabled={busy||!os.isOnline}>Record receipt</button>
  </form>}
- </details>}
+ </div>}
  </Dialog>;
 }

@@ -333,7 +333,7 @@ export function InventoryImport({
                 </section>}
                 {!master && editor('purchases')}
                 {master && draft.ingredients.length > 0 && !preview && (
-                  <p role="status"><strong>{draft.ingredients.length} rows loaded</strong> · {draft.ingredients.length - review.length} to validate · {review.length} excluded</p>
+                  <p role="status"><strong>{draft.ingredients.length} draft rows · not posted</strong> · {draft.ingredients.length - review.length} to validate · {review.length} excluded</p>
                 )}
                 {!preview && draft[active].length > 0 && (
                   <button className="xc-primary" onClick={() => submit()}>Validate and preview</button>
