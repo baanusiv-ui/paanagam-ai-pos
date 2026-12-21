@@ -1,7 +1,9 @@
-import { inventoryDraftStore } from './inventoryDraft';
+import { inventoryDraftStore, inventoryStep } from './inventoryDraft';
 import React, { useEffect, useRef, useState } from 'react';
 import { headers, parseInventory, template } from '../../engines/inventoryWorkbook';
 
+const masterTab = '1. Ingredient master';
+const purchaseTab = '2. Record purchases';
 const empty = () => ({ ingredients: [] as string[][], purchases: [] as string[][] });
 const currency = (p: number) => '₹' + (p / 100).toFixed(2);
 function download() {
@@ -25,7 +27,7 @@ export function InventoryImport({
   refresh: () => unknown;
 }) {
   const [data, set] = useState<any>(),
-    [tab, pick] = useState(previewOnly ? 'Excel Import' : ''),
+    [tab, pick] = useState(masterTab),
     [draft, edit] = useState(empty),
     [preview, show] = useState<any>();
   const [error, warn] = useState(''),
@@ -46,7 +48,7 @@ export function InventoryImport({
         store.current = cache;
         if (saved) {
           edit(saved);
-          pick('Excel Import');
+          pick(saved.ingredients.length ? masterTab : purchaseTab);
           report('Draft restored on this browser. Validate again before posting.');
         }
       } catch {
@@ -81,20 +83,25 @@ export function InventoryImport({
     warn('');
     tell('');
   }
+  const master = tab === masterTab;
+  const active = master ? 'ingredients' : 'purchases';
+  const other = master ? 'purchases' : 'ingredients';
   async function submit(confirm?: string) {
     lock(true);
     warn('');
     try {
-      const result = await run({ draft, confirm });
+      if (confirm && previewOnly) return;
+      const result = await run({ draft: inventoryStep(draft, active), confirm });
       if (result.error) {
         warn(result.error);
         show(undefined);
         return;
       }
       if (result.posted) {
-        change(empty());
+        change(inventoryStep(draft, other));
         tell('Posted · ' + result.posted.slice(0, 12));
         await load();
+        if (master) pick(purchaseTab);
         await refresh();
       } else show(result);
     } catch {
@@ -128,6 +135,27 @@ export function InventoryImport({
               >
                 {headers[purchase ? 1 : 0].map((field, j) => {
                   if (!purchase && j >= 4) return null;
+                  if (purchase && j === 4) return null;
+                  if (purchase && j === 5) return (
+                    <label key={field}>Registered ingredient
+                      <select value={data.master.find((m:any) => m.active !== false &&
+                        (row[4] ? m.id === row[4] : m.name.toLowerCase() === row[5].toLowerCase()))?.id || ''}
+                        onChange={e => {
+                          const item = data.master.find((m:any) => m.id === e.target.value);
+                          const next = rows.map(r => [...r]);
+                          next[i][4] = item?.id || '';
+                          next[i][5] = item?.name || '';
+                          next[i][7] = item?.storageUnit || item?.unit || '';
+                          next[i][9] = '';
+                          next[i][11] = '';
+                          update(next);
+                        }}>
+                        <option value="">{row[5] || 'Choose ingredient…'}</option>
+                        {data.master.filter((m:any) => m.active !== false).map((m:any) =>
+                          <option key={m.id} value={m.id}>{m.name} ({m.storageUnit || m.unit})</option>)}
+                      </select>
+                    </label>
+                  );
                   const options =
                     field === 'payment_method'
                       ? ['CASH', 'UPI', 'BANK', 'CREDIT']
@@ -193,27 +221,22 @@ export function InventoryImport({
   return (
     <section>
       <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
-        {!previewOnly && <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
-          {[
-            'Ingredients',
-            'Suppliers',
-            'Direct Purchase',
-            'FIFO Stock',
-            'Excel Import',
-            'Import History',
-          ].map((t) => (
+        <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
+          {[masterTab, purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
             <button
               aria-pressed={tab === t}
               key={t}
               onClick={() => {
                 pick(t);
+                warn('');
+                tell('');
                 show(undefined);
               }}
             >
               {t}
             </button>
           ))}
-        </div>}
+        </div>
         {data && (
           <>
             <datalist id="inventoryNames">
@@ -228,16 +251,16 @@ export function InventoryImport({
             </datalist>
             <h3>{tab}</h3>
             {recovery && <p role="status">{recovery}</p>}
-            {tab === 'Ingredients' &&
+            {master && <details><summary>Registered ingredients ({data.master.length})</summary>{
               data.master.map((m: any) => (
                 <p key={m.id}>
                   {m.name} · {m.storageUnit || m.unit} · {m.id}
                   {m.perishable ? ' · expiry required' : ''}
                 </p>
-              ))}
+              ))}</details>}
             {tab === 'Suppliers' && (
               <>
-                <p>Add a supplier below or enter a new supplier on a direct purchase.</p>
+                <p>Enter a new supplier when recording a purchase.</p>
                 {data.vendors.map((s: any) => (
                   <p key={s.id}>
                     {s.name} · {s.phone}
@@ -273,8 +296,12 @@ export function InventoryImport({
                     ))}
                   </details>
                 ))}
-            {tab === 'Excel Import' && (
+            {(master || tab === purchaseTab) && (
               <>
+                <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
+                  : 'Choose registered ingredients or upload the Purchases sheet. Use actual invoice quantities and rates. Posting creates FIFO stock and accounting entries.'}</p>
+                <p>Leave the {master ? 'Purchases' : 'Ingredients'} sheet empty. Units: g, kg, ml, L or nos.</p>
+                {draft[other].length > 0 && <p>{draft[other].length} pending rows in {master ? purchaseTab : masterTab}.</p>}
                 <button onClick={download}>Download Excel template</button>
                 <input
                   type="file"
@@ -289,9 +316,11 @@ export function InventoryImport({
                       if (!/\.xlsx$/i.test(f.name) || f.size > 1048576)
                         throw Error('Select an XLSX up to 1 MB');
                       const parsed = parseInventory(new Uint8Array(await f.arrayBuffer()));
-                      if ((draft.ingredients.length || draft.purchases.length) &&
-                        !window.confirm('Replace the saved draft and its edits with this workbook?')) return;
-                      change(parsed);
+                      if (parsed[other].length) throw Error('Use separate workbooks. Leave the ' + other + ' sheet empty.');
+                      if (!parsed[active].length) throw Error('No ' + active + ' rows found.');
+                      if (draft[active].length &&
+                        !window.confirm('Replace only this step’s draft with the uploaded rows?')) return;
+                      change({ ...draft, [active]: parsed[active] });
                     } catch (e) {
                       warn(e instanceof Error ? e.message : 'Invalid file');
                     } finally {
@@ -299,21 +328,16 @@ export function InventoryImport({
                     }
                   }}
                 />
-              </>
-            )}
-            {['Excel Import', 'Direct Purchase', 'Ingredients'].includes(tab) && (
-              <>
-                <p>
-                  One shared draft. Use g, kg, ml, L or nos. Enter actual purchase rates only. No GST. CASH
+                {!master && <p>No GST. CASH
                   uses the sales drawer. BANK and UPI use the business bank account. CREDIT posts to payables.
-                </p>
-                {!!totals.size && <section>
+                </p>}
+                {!master && !!totals.size && <section>
                   <strong>Draft total · {currency([...totals.values()].reduce((a,b)=>a+b,0))}</strong>
                   {[...totals].map(([label,value])=><p key={label}>{label} · {currency(value)}</p>)}
                   {draft.purchases.some(r=>!r[10])&&<p>Select payment for each invoice before posting.</p>}
                   {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
                 </section>}
-                {!!review.length && (
+                {master && !!review.length && (
                   <details>
                     <summary>
                       {review.length} excluded for review · edit units and status in Excel to include
@@ -323,15 +347,17 @@ export function InventoryImport({
                     ))}
                   </details>
                 )}
-                {editor('ingredients')}
-                {editor('purchases')}
+                {master && draft.ingredients.length > 0 ?
+                  <details><summary>Review or edit {draft.ingredients.length - review.length} included rows</summary>
+                    {editor('ingredients')}
+                  </details> : editor(active)}
                 <div className="xc-actions">
-                  <button onClick={() => change(empty())}>Clear draft</button>
-                  <button onClick={() => submit()}>Validate and preview</button>
+                  <button onClick={() => change(inventoryStep(draft, other))}>Clear this step</button>
+                  <button disabled={!draft[active].length} onClick={() => submit()}>Validate and preview</button>
                 </div>
                 {preview && (
                   <article>
-                    <h3>Owner review · {currency(preview.totalPaise)}</h3>
+                    <h3>{master ? 'Review ingredients · ' + preview.added.length + ' new · zero opening stock' : 'Review purchases · ' + currency(preview.totalPaise)}</h3>
                     <p>{preview.review.length} excluded · GST ₹0</p>
                     {preview.added.map((m: any) => (
                       <p key={m.id}>
@@ -358,7 +384,7 @@ export function InventoryImport({
                       </section>
                     ))}
                     {!previewOnly && <button onClick={() => submit(preview.token)}>
-                      Confirm and post {currency(preview.totalPaise)}
+                      {master ? 'Confirm and add ingredients at zero stock' : 'Confirm and record purchases · ' + currency(preview.totalPaise)}
                     </button>}
                   </article>
                 )}

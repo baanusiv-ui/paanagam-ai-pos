@@ -1,4 +1,12 @@
 export type InventoryDraft = { ingredients: string[][]; purchases: string[][] };
+// The encrypted draft can hold both steps, but each approval covers only one.
+export function inventoryStep(draft: InventoryDraft, step: keyof InventoryDraft): InventoryDraft {
+  return {
+    ingredients: step === 'ingredients' ? draft.ingredients : [],
+    purchases: step === 'purchases' ? draft.purchases : [],
+  };
+}
+
 const encoder = new TextEncoder();
 const encode = (bytes: Uint8Array) => {
   let raw = '';

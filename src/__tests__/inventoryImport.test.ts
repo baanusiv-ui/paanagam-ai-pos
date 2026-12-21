@@ -21,7 +21,20 @@ const line = [
   '',
 ];
 const plan = (purchases = [line], ingredients = [ingredient], prior: any[] = []) =>
-  planImport({ ingredients, purchases }, [], [], prior, 'b', 'u', now);
+  planImport({ ingredients: purchases.length ? [] : ingredients, purchases },
+    purchases.length ? [{id: ingredient[0], name: ingredient[1], unit: 'g'}] : [], [], prior, 'b', 'u', now);
+it('requires a separate registered master before creating a purchase lot', () => {
+  const buy = (master: any[], ingredients: string[][] = []) =>
+    planImport({ ingredients, purchases: [line] }, master, [], [], 'b', 'u', now);
+  expect(() => buy([], [ingredient])).toThrow(/separately/);
+  expect(() => buy([])).toThrow(/unknown ingredient/);
+  const registration = plan([], [ingredient]);
+  expect(registration.receipts).toHaveLength(0);
+  expect(registration.suppliers).toHaveLength(0);
+  const purchase = buy(registration.added);
+  expect(purchase.added).toHaveLength(0);
+  expect(purchase.receipts[0].batches[0].remainingQty).toBe(5000);
+});
 it('creates an uncosted master with no stock and ignores SOP notes', () => {
   const p = plan([], [[...ingredient.slice(0, 5), 'SOP ₹100']]);
   expect(p.receipts).toEqual([]);

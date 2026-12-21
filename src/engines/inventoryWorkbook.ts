@@ -17,6 +17,9 @@ export function template() {
       n === 2
         ? [headers[1]]
         : [
+            ['Fill only one sheet per upload. Retain both header rows.'],
+            ['1. Register Ingredients at zero stock.'],
+            ['2. Record Purchases for registered ingredients in a separate workbook.'],
             ['Use NEW or EXISTING. REVIEW rows are excluded.'],
             ['Use g, kg, ml, L or nos. Dates YYYY-MM-DD.'],
             ['Payment CASH, UPI, BANK or CREDIT. No GST. Enter actual costs only.'],
