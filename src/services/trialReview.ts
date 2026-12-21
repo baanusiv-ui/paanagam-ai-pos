@@ -94,7 +94,9 @@ export function commercialRows<T extends Doc,J extends Doc>(sales:T[],journals:J
  if(!approval)return {sales,journals};
  const pairs=bills({sales,journals,refunds});
  requireMatch(approval.kind==='TRIAL_REPORT_ADJUSTMENT'&&approval.ledger===digest(pairs)&&approval.assurance==='aal2'&&
-  approval.owner&&review?.reviewer&&approval.owner!==review.reviewer&&approval.reviewHash===digest(review)&&
+  approval.owner&&review?.reviewer&&review.assurance==='aal2'&&review.reviewer!==review.cashier&&
+  review.finding==='NO_FUNDS_OR_STOCK_MOVED_SIMULATED_FLOAT_AND_COUNT'&&approval.drawerExceptionPaise===34000&&
+  approval.owner!==review.reviewer&&approval.reviewHash===digest(review)&&
   review.version===approval.version&&review.ledger===approval.ledger&&approval.revenueAdjustmentPaise===-8000&&approval.drawerPostingPaise===0);
  return {sales:sales.filter(s=>!pairs.some(p=>p.sale.id===s.id)),journals:journals.filter(j=>!pairs.some(p=>p.journal.id===j.id))};
 }

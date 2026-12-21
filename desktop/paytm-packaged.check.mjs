@@ -95,17 +95,23 @@ try{
  for(const row of seed.db.prepare('select * from documents').all())
   await db.query('insert into pos.checkout_candidate_documents values($1,$2,$3,$4,$5,now())',[org,outlet,row.path,row.id,row.body]);
  seed.close();
- await db.query(readFileSync('../supabase-runtime/migrations/20261219_desktop_ledger_v1.sql','utf8'));
+ await db.query(readFileSync(new URL('../supabase-runtime/migrations/20261219_desktop_ledger_v1.sql',import.meta.url),'utf8'));
  await db.query('set role paanagam_pos_runtime');
 
  await launch(true);
  const shiftId=randomUUID();
  await command({op:'open',input:{requestId:shiftId,cash:0,petty:0}});await drain();
- async function draft(split=false){
+ async function draft(split=false,hosted=false){
   const state=await command({op:'state'});
   const input={txId:randomUUID(),shiftId,orderType:'DINE_IN',discountPercent:0,lines:[{productId:'p',qty:1,modifierIds:[]}],
    payments:split?[{method:'CASH',amountPaise:400},{method:'UPI',amountPaise:600}]:[{method:'UPI',amountPaise:1000}]};
   input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,state.products,state.revision);
+  if(hosted){
+   assert.equal((await command({op:'beginPayment',input})).state,'PENDING');
+   assert.equal(await command({op:'pendingPayment'}),true);
+   assert.equal((await action('command',{op:'beginPayment',input})).ok,false);
+   return input;
+  }
   const order=await command({op:'paytmOrder',input});
   assert.equal(order.txnToken,'fixture-'+input.txId);
   assert.equal((await command({op:'paytmOrder',input})).duplicate,true);
@@ -115,7 +121,7 @@ try{
  const failed=await draft();
  results.set(failed.txId,{status:'TXN_FAILURE'});
  assert.equal((await status(failed)).state,'FAILED');
- const upi=await draft();
+ const upi=await draft(false,true);
  assert.equal((await status(upi)).state,'PENDING');
  const attempted=structuredClone(upi);attempted.payments[0].reference='123456789012';
  assert.equal((await action('command',{op:'checkout',input:attempted})).ok,false);
@@ -133,7 +139,12 @@ try{
   const proof=await status(input);assert.equal(proof.verified,true);
   input.payments.at(-1).reference=proof.reference;
   const bill={op:'checkout',input};
-  const paid=await command(bill);
+  const paid=split?await command(bill):(await command({op:'resumePayment'})).bill;
+  if(!split){
+   assert.equal((await command({op:'resumePayment'})).state,'RECORDED');
+   await command({op:'ackPayment',input:input.txId});
+   assert.equal(await command({op:'pendingPayment'}),false);
+  }
   assert.equal(paid.sale.taxPaise,0);assert.equal(paid.sale.totalPaise,1000);
   assert.equal((await action('command',bill)).ok,false);
   await drain();

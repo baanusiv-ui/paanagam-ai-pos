@@ -76,6 +76,8 @@ let busy=false;
 export async function sendPrint(p:PrinterSettings,sale?:Sale,copy=false){
  if(busy)throw Error('Printer busy. Check the paper and use Bills to reprint.');
  const text=receiptText(p.width,sale,copy);
+ const terminal=(window as any).paanagamTerminal;
+ if(terminal)return terminal.print(text,p.width);
  if(p.mode==='browser'){printText(text,p.width);return 'Browser print requested.';}
  const data=escpos(text);
  if(p.mode==='android'){

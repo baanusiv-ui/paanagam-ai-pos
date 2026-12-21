@@ -42,6 +42,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const [error,notify]=useState('');
  const [openingChecks,setOpeningChecks]=useState<{ownerMirror:boolean;outlet:boolean;gstEvidence:boolean;inventoryBaselinePresent:boolean;sellableProducts:number;approvedLinkedRecipes:number}>();
  const [review,allowReview]=useState(false);
+ const [merchantPending,merchantQueue]=useState(false);
  const [pending,queue]=useState(false);
  const [confirmed,showReceipt]=useState('');
  const opening=useRef(false);
@@ -74,7 +75,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const reconciling=useRef(false);
  const [checking,check]=useState(false);
  const [readFailed,failRead]=useState(false);
- const [online,network]=useState(navigator.onLine);
+ const [online,network]=useState((Boolean((window as any).paanagamTerminal)||navigator.onLine));
  useEffect(()=>{
   if(workspace||!state||state.sessionUser.role==="INVENTORY_MANAGER")return;
   const {branchId,uid}=state.sessionUser;
@@ -98,6 +99,16 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }finally{window.clearTimeout(timer);}
  }
  async function request(op:string,input?:unknown,signal?:AbortSignal){
+  const terminal=(window as any).paanagamTerminal;
+  if(terminal){
+   const reply=await terminal.command({op,input,shiftId:state?.activeShift?.id});
+   if(!reply.ok)throw new RegisterFailure(reply.message);
+   if(op==='state'&&reply.result.printer&&reply.result.printer.mode!=='off'){
+    const device=await terminal.status();
+    reply.result.printer={...reply.result.printer,width:device.width};
+   }
+   return reply.result;
+  }
   const t=await token();
   signal?.throwIfAborted();
   if(!t)throw new RegisterFailure('Session expired. Sign in again.');
@@ -143,6 +154,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    const next:RegisterState=await command(workspace?'workspace':'state');
    nextCheck.current=performance.now()+(next.openingDelayMs??10000)+500;
    failRead(false);
+   if((window as any).paanagamTerminal&&!workspace)merchantQueue(await command('pendingPayment'));
    set(next);
    if(next.activeShift)requestId.current=null;
    queue(!workspace&&Boolean(localStorage.getItem(pendingKey(next))));
@@ -181,9 +193,11 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  },[state,online,openingBusy,pending,readFailed,checking,workspace]);
  useEffect(()=>{
   void reload();
-  const update=()=>{reconnect.current=navigator.onLine;network(navigator.onLine);};
+  const refreshed=()=>{if(!opening.current&&!reading.current)void reload()};
+  if((window as any).paanagamTerminal)window.addEventListener('pos-catalogue',refreshed);
+  const update=()=>{reconnect.current=(Boolean((window as any).paanagamTerminal)||navigator.onLine);network((Boolean((window as any).paanagamTerminal)||navigator.onLine));};
   window.addEventListener('online',update);window.addEventListener('offline',update);
-  return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+  return ()=>{window.removeEventListener('pos-catalogue',refreshed);window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
  useEffect(()=>{
   if(workspace||!state||!online)return;
@@ -236,7 +250,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
  async function release(){
-  if(reconciling.current||!navigator.onLine)return;
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
   reconciling.current=true;
   try{
    const raw=localStorage.getItem(key);
@@ -247,7 +261,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }catch{notify('Could not verify the original order. Reconcile before proceeding.');}finally{reconciling.current=false;}
  }
  async function recover(){
-  if(reconciling.current||!navigator.onLine)return;
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
   reconciling.current=true;
   try{
    const order=JSON.parse(localStorage.getItem(key)||'null');
@@ -262,6 +276,26 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    await reload();
   }catch(e){allowReview(true);notify(e instanceof RegisterFailure?e.message:'Payment not confirmed. Keep this device and reconcile the original order before charging again.');}finally{reconciling.current=false;}
  }
+ async function resumePayment(){
+  if(reconciling.current)return;
+  reconciling.current=true;
+  try{
+   const result=await command('resumePayment');
+   if(!['FAILED','PAID','RECORDED'].includes(result.state)){
+    notify('Payment not confirmed. Keep the original order and check again. Do not collect twice.');return;
+   }
+   if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===result.txId)localStorage.removeItem(cartKey);
+   if(result.state!=='FAILED')await command('ackPayment',result.txId);
+   merchantQueue(false);
+   if(result.bill){printConfirmed(result.bill);showReceipt(result.bill.sale.billNumber)}
+   await reload();
+   notify(result.state==='FAILED'?'Paytm confirmed failure. Start a new order.':result.state==='RECORDED'?'Already recorded. Check Bills before reprinting.':'');
+  }catch{notify('Reconcile the original Paytm order online with the same operator. Do not charge again.')}
+  finally{reconciling.current=false}
+ }
+ if(merchantPending)return <main className="auth"><h1>Paytm reconciliation</h1>
+ <p>Close the payment window when finished. Check the original payment before starting another bill.</p>
+ <button onClick={resumePayment}>Check Paytm status</button><button onClick={logout}>Sign out</button><p role="alert">{error}</p></main>;
  if(pending)return <main className="auth"><h1>Cash payment pending</h1>
  <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
  <button disabled={!online} onClick={recover}>Reconcile original order</button><button onClick={logout}>Sign out</button>
@@ -329,6 +363,13 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
     lines:v.lines.map(l=>({productId:l.product.id,qty:l.qty,sizeVariant:l.sizeVariant,modifierIds:l.selectedModifiers.map(m=>m.id)})),
     payments:v.splits,...(v.phone?{receiptContact:{phone:v.phone,consent:true}}:{})};
    const order={...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
+   if((window as any).paanagamTerminal&&v.splits.some(p=>p.method==='UPI')){
+    if(!navigator.onLine)return {ok:false,error:'Reconnect before starting Paytm.'};
+    try{await command('beginPayment',order)}
+    catch{notify('Check the original payment before retrying.')}
+    await reload();
+    return {ok:false,error:'Paytm requires an online linked terminal and synchronized shift. Check payment status.'};
+   }
    if(cashOnly){
     if(localStorage.getItem(key)){queue(true);return {ok:false};}
     localStorage.setItem(key,JSON.stringify(order));

@@ -52,9 +52,9 @@ export function terminal(file,mode){
   try{const result=await f();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}
  }
  const head=()=>db.prepare('select * from outbox order by seq limit 1').get();
- const merchant=merchantOrders({db,get,serial,head});
- async function run(a,command,now=Date.now(),verify){
-  if(['paytmOrder','paytmStatus'].includes(command.op))return merchant.request(a,command,now);
+ const merchant=merchantOrders({db,get,serial,head,transaction});
+ async function run(a,command,now=Date.now(),verify,reserve){
+  if(['paytmOrder','paytmStatus'].includes(command.op))return merchant.request(a,command,now,reserve);
   if(merchant.linked()&&command.op==='checkout'&&command.input.payments.some(p=>p.method==='UPI')){
    const result=await merchant.request(a,{op:'paytmStatus',input:command.input},now);
    check(result.verified&&result.reference===command.input.payments.find(p=>p.method==='UPI').reference,'UPI requires an online verified transaction');

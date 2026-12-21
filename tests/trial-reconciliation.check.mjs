@@ -56,6 +56,9 @@ export async function checkTrial({seed,q,root,branchId,access,manager,command}){
  const {review,approval}=await run(access,'trialPreview');
  assert.equal(approval.drawerPostingPaise,0);
  assert.equal(approval.drawerExceptionPaise,34000);
+ for(const modification of [{drawerExceptionPaise:0},{drawerPostingPaise:34000},{owner:review.reviewer}]){
+  assert.throws(()=>commercialRows(source.sales,source.journals,[],{...approval,...modification},review));
+ }
  const rows=commercialRows([...source.sales,{id:'keep'}],source.journals,[],approval,review);
  assert.deepEqual(rows,{sales:[{id:'keep'}],journals:[]});
  assert.deepEqual(await snapshot(),before);

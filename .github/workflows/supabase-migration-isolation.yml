@@ -34,7 +34,7 @@ jobs:
 
       - name: Launch controls and isolated integration contracts
         run: |
-          node --import tsx --test tests/catalogue-images.check.mjs tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs
+          node --import tsx --test tests/catalogue-images.check.mjs tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs desktop/paytm-flow.check.mjs
           npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
@@ -129,27 +129,13 @@ jobs:
         run: docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh after
 
   desktop-compatibility:
-    if: github.event_name == 'pull_request' && (github.head_ref == 'launch/pos-production-backend' || github.head_ref == 'fix/pos-integrated-launch-readiness')
+    if: github.event_name == 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: compat
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ed5cf0467c7e4ece0bcaf4e368990319ea3558d9
-          path: compat
-          persist-credentials: false
-      - name: Exercise pinned client with PR backend in disposable runner
-        run: |
-          Copy-Item ../desktop/*.mjs,../desktop/product-images.json desktop -Force
-          Copy-Item ../src/services/*.ts src/services -Force
-          Copy-Item ../supabase-runtime/*.mjs supabase-runtime -Force
-          Copy-Item ../supabase-runtime/package*.json supabase-runtime -Force
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -165,7 +151,7 @@ jobs:
           node --import tsx --test desktop/ledger.check.mjs | Tee-Object -FilePath tests.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package acceptance-only Windows x64 binaries
-        working-directory: compat/desktop
+        working-directory: desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
@@ -191,3 +177,11 @@ jobs:
           } finally {
             & "$bin\pg_ctl.exe" -D $data -m fast -w stop
           }
+
+      - name: Publish tested acceptance installer only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Paanagam-POS-v0.2.4-Windows-x64-acceptance
+          path: desktop/release/Paanagam-POS-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7

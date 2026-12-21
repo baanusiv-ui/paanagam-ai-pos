@@ -120,6 +120,7 @@ export function mountDesktop(app,runtime,express){
    if(mode!=='commercial'&&!fixture)return res.sendStatus(403);
    try{receipt=op==='paytmOrder'?await initiatePaytm(req.body.input,fixture?.env,fixture?.request):await paytmStatus(op==='verify'?req.body.input:req.body.event.command.input,fixture?.env,fixture?.request)}
    catch{return res.sendStatus(503)}
+   if(op==='paytmOrder'&&!fixture)receipt.mid=process.env.POS_PAYTM_MID;
    const fresh=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!fresh.ok||a.userId!==fresh.userId||a.role!==fresh.role)return res.sendStatus(403);
    c=await runtime.pool.connect();

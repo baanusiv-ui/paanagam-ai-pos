@@ -36,7 +36,7 @@ export const OpenShiftPanel: React.FC<{ t: Copy; pettyFloatPaise: number; onOpen
       <h2>{t.openShift}</h2>
       <p id="shift-reason" role="status">{reason}</p>
       {firstShiftZero&&<p>First shift requires ₹0 opening cash and ₹0 petty cash. Contact the owner if the amounts differ.</p>}
-      <label>{t.openingCash}<input inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} /></label>
+      <label>{t.openingCash}<input autoFocus={Boolean((window as any).paanagamTerminal)} inputMode="decimal" value={cash} onChange={(e) => setCash(e.target.value)} /></label>
       <label>{t.pettyFloat}<input inputMode="decimal" value={petty} onChange={(e) => setPetty(e.target.value)} /></label>
       {recheck&&isOnline&&!openingBusy&&!checking&&(readFailed||commercialOpeningAt)&&<button type="button" onClick={recheck}>Check again</button>}
       <button type="submit" aria-describedby="shift-reason" disabled={Boolean(reason)} className="xc-btn xc-primary">{openingBusy?"Checking shift…":t.start}</button>
@@ -134,11 +134,18 @@ export const CloseShiftDialog: React.FC<{ t: Copy; shift: Shift; heldCount: numb
       {!summary ? (
         <>
           <p className="xc-note">{t.countHint}</p>
-          <div className="xc-count">
+          <div className="xc-count" onKeyDown={e=>{
+            if(!(window as any).paanagamTerminal||e.key!=='Enter'||e.repeat)return;
+            e.preventDefault();
+            const fields=Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not([readonly])'));
+            const index=fields.indexOf(e.target as HTMLInputElement);
+            if(index<0||!fields[index].value.trim())return;
+            if(index===fields.length-1){if(!blocked)confirm()}else fields[index+1].focus();
+          }}>
             <label>{t.opening}<input readOnly value={formatINR(shift.openingCashPaise)} /></label>
             {[500, 200, 100, 50, 20, 10].map((d) => (
               <label key={d}>₹{d} {t.notes}
-                <input inputMode="numeric" value={notes[d] ?? ''} onChange={(e) => setNotes({ ...notes, [d]: e.target.value.replace(/\D/g, '') })} />
+                <input autoFocus={d===500&&Boolean((window as any).paanagamTerminal)} inputMode="numeric" value={notes[d] ?? ''} onChange={(e) => setNotes({ ...notes, [d]: e.target.value.replace(/\D/g, '') })} />
               </label>
             ))}
             <label>{t.coins}<input inputMode="decimal" value={notes.coins ?? ''} onChange={(e) => setNotes({ ...notes, coins: e.target.value })} /></label>
@@ -159,7 +166,7 @@ export const CloseShiftDialog: React.FC<{ t: Copy; shift: Shift; heldCount: numb
           <div className="xc-actions">
             <button type="button" className="xc-btn" onClick={onClose}>{t.back}</button>
             <button type="button" className="xc-btn" onClick={print}>{t.print}</button>
-            <button type="button" className="xc-btn xc-primary" disabled={blocked} onClick={finish}>{t.closeLogout}</button>
+            <button type="button" className="xc-btn xc-primary" disabled={blocked} autoFocus={Boolean((window as any).paanagamTerminal)} onClick={finish}>{t.closeLogout}</button>
           </div>
         </>
       )}
