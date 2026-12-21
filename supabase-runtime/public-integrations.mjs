@@ -1,8 +1,31 @@
+import {productImages} from '../desktop/product-images.mjs';
+import {openingProducts} from '../src/services/openingBook.ts';
+import {readMenuDisplay} from '../src/services/menuDisplay.ts';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 const matches=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const table='pos.checkout_candidate_documents';
 const scope="organization_id='paanagam' and outlet_id='branch_valayapatty'";
 const path='/api/webhooks/whatsapp';
+
+// Approval to bill is not approval to advertise. Only explicitly listed,
+// owner-confirmed available items from the validated book may supplement
+// the legacy public rows. Nothing from the recipe or price is serialized.
+export async function publicOpeningRows(client,configured){
+ if(!configured)return [];
+ const ids=configured.split(',').map(id=>id.trim());
+ if(ids.length>100||new Set(ids).size!==ids.length||ids.some(id=>!/^hot_[a-z0-9_]+$/.test(id)))throw Error('Invalid public menu selection');
+ const {rows}=await client.query("select collection_path,document_id,body from "+table+" where "+scope+
+  " and (collection_path='bomRecipes' or (collection_path='posInventory/branch_valayapatty/settings' and document_id in ('opening_catalog','display_menu')))");
+ const setting=id=>rows.find(r=>r.collection_path.endsWith('/settings')&&r.document_id===id)?.body;
+ const hidden=readMenuDisplay(setting('display_menu')).hiddenProductIds;
+ const recipes=rows.filter(r=>r.collection_path==='bomRecipes').map(r=>({...r.body,id:r.document_id}));
+ const items=openingProducts([],setting('opening_catalog'),recipes);
+ return ids.flatMap(id=>{
+  const p=items.find(item=>item.id===id);
+  if(!p||!p.available||hidden.includes(id))return [];
+  return [{id,body:{name:p.name,category:p.category,sku:p.sku,isVeg:p.isVeg}}];
+ });
+}
 
 export function mountPublicIntegrations(app,pool,express,env=process.env){
  if(env.POS_PUBLIC_MENU_ENABLED==='1')app.get('/api/v1/web-handshake',(req,res)=>{
@@ -21,10 +44,12 @@ export function mountPublicIntegrations(app,pool,express,env=process.env){
    const result=await client.query("select document_id as id,body from "+table+" where "+scope+
     " and collection_path='products' and body->'available'='true'::jsonb and body->'isPublic'='true'::jsonb order by document_id");
    const outletId='valayapatty-namakkal';
-   const menu=result.rows.map(({id,body:p},i)=>{
+   const extra=await publicOpeningRows(client,env.POS_PUBLIC_OPENING_AVAILABLE_IDS);
+   if(extra.some(item=>result.rows.some(row=>row.id===item.id)))throw Error('Duplicate catalogue ID');
+   const menu=[...result.rows,...extra].map(({id,body:p},i)=>{
     const text=v=>typeof v==='string'?v:'';
     return {id,name:text(p.name),tamilName:text(p.tamilName)||text(p.name),hindiName:text(p.name),category:text(p.category),
-     description:text(p.description),imageUrl:text(p.imageUrl),available:true,availability:'in_stock',dietary:p.isVeg===true?'veg':'non_veg',
+     description:text(p.description),imageUrl:productImages(p.sku).imageUrl,available:true,availability:'in_stock',dietary:p.isVeg===true?'veg':'non_veg',
      displayOrder:i+1,isPublic:true,outletId};
    });
    res.set('Cache-Control','no-store').json({status:'ok',outletId,syncedAt:new Date().toISOString(),menu});

@@ -1,3 +1,4 @@
+import {commercialOpeningAt} from './zeroOpening';
 import {committedTamilReceiptFields,isExactApprovedTamilTemplate,POS_TAMIL_RECEIPT_TEMPLATE} from './posTamilReceiptTemplate';
 
 type Pool={connect():Promise<{query(sql:string,args?:unknown[]):Promise<{rows:any[]}>;release():void}>};
@@ -76,8 +77,9 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
   };
   const pending=await db.query("select q.document_id from "+table+" q where "+scope+
    " and q.collection_path=$1 and q.body->>'status'='QUEUED' and q.body->>'channel'='POS_META' and q.body->>'saleId'=q.document_id"+
+   " and exists (select 1 from "+table+" s where s.organization_id=q.organization_id and s.outlet_id=q.outlet_id and s.collection_path=$3 and s.document_id=q.document_id and (s.body->>'createdAt')::timestamptz >= $4::timestamptz)"+
    " and not exists (select 1 from "+table+" c where c.collection_path=$2 and c.document_id=q.document_id and c.organization_id=q.organization_id and c.outlet_id=q.outlet_id) order by q.document_id limit 1",
-   [root+'receiptOutbox',root+'receiptClaims']);
+   [root+'receiptOutbox',root+'receiptClaims',root+'sales',commercialOpeningAt]);
   const id=pending.rows[0]?.document_id;
   if(!id)return 'EMPTY';
   let call=direct,transport:Route='META_CLOUD_API';

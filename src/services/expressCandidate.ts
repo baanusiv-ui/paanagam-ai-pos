@@ -1,3 +1,4 @@
+import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {inventoryImport,ImportError} from './inventoryImport';
@@ -23,14 +24,14 @@ const registerOps=['state','menuDisplay','open','close','checkout','hold','retri
 export function permitsCommand(role:string,op:string){
  if(role==='OWNER')return true;
  if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
- if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','reviewClose','stock','receive','recordRefund'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any){
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any,terminal?:{at:string;eventId:string}){
  const db=createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
- const pos=new PosSqlCheckoutRehearsal(db);
+ const pos=new PosSqlCheckoutRehearsal(db,terminal?.at);
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
@@ -39,7 +40,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   catch(e){if(e instanceof ImportError)return {error:e.message};throw e}
  }
  if(op==='stock')return receiveStock(db,actor);
- if(op==='receive'&&input)return receiveStock(db,actor,input);
+ if(op==='receive'&&input)return receiveStock(db,actor,input,terminal?.at);
  if(op==='reconcile')return pos.reconcileCheckout(actor,input);
  if(op==='checkout'){
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
@@ -129,7 +130,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
-   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,new Date().toISOString(),recipes);
+   const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
    tx.set(bookRef,next);
    return {version:next.version};
   }
@@ -175,7 +176,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
-   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,new Date().toISOString());
+   const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,terminal?.at??new Date().toISOString());
    tx.create(nested('settings').doc('display_menu_audit_'+next.version),{
     action:'BILLING_MENU_UPDATED',actor:actor.uid,role:actor.role,at:next.updatedAt,previous,next
    });
@@ -183,6 +184,19 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   const shifts=await all(db.collection('shifts'));
+  const settings=nested('settings');
+  if(['trialPreview','trialReview','trialApprove'].includes(op)){
+   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role)||
+      book?.openingBalancePaise!==0||book?.openingInventoryPaise!==0||baseline?.state!=='RECONCILED_READ_ONLY')throw Error('Review unavailable');
+   const evidence=trialEvidence({shifts,sales:await all(nested('sales')),journals:await all(nested('journals')),
+    refunds:await all(nested('refundRecords')),counts:await all(nested('blindShiftCounts')),commands:await all(nested('checkoutCommands'))});
+   const prior=(await tx.get(settings.doc(reviewDocumentId))).data();
+   const approved=(await tx.get(settings.doc(approvalDocumentId))).data();
+   const action=trialAction(evidence,{...actor,aal:access.aal},op,input,prior,approved);
+   if(action.view)return action.view;
+   if(action.key&&action.record)tx.create(settings.doc(action.key),action.record);
+   return {recorded:true,duplicate:!!action.duplicate};
+  }
   const live=shifts.filter(s=>s.status==='OPEN'||s.status==='REOPENED');
   const active:Shift|undefined=live.find(s=>s.status==='OPEN');
   const review=op==='reviewClose';
@@ -205,7 +219,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     const original=(await tx.get(db.collection('users').doc(active.cashierUid))).data();
     if(original?.role!=='CASHIER'||original.branchId!==branchId||original.uid!==active.cashierUid)throw Error('Shift requires review');
    }else{
-    const total=sales.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
+    const approval=(await tx.get(settings.doc(approvalDocumentId))).data();
+    const commercial=approval?commercialRows(sales,await all(nested('journals')),await all(nested('refundRecords')),approval,(await tx.get(settings.doc(reviewDocumentId))).data()).sales:sales;
+    const total=commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
      revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
      cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
     }),{revenue:0,cost:0});
@@ -214,7 +230,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
-     overview:{...total,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
+     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
       active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
       history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
        .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};
@@ -222,14 +238,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   }
   if(live.length>1||live.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
   if(active&&((!review&&active.cashierUid!==actor.uid)||active.branchId!==branchId))throw Error('Foreign shift');
-  const now=new Date().toISOString();
+  const now=terminal?.at??new Date().toISOString();
   const policy=op==='open'||op==='state'?await gst(istDateKey(now)):undefined;
   if(op==='open'||op==='state'){
    if(!policy)throw Error('GST evidence unavailable');
    assertInventoryBaseline(baseline,branchId,await all(db.collection('ingredients')),await all(nested('lots')));
    assertFinishedInventoryDigest(baseline,await all(nested('finishedGoods')));
   }
-  const firstShiftZero=Boolean(baseline?.opening)&&!shifts.length;
+  const firstShiftZero=Boolean(baseline?.opening||terminal&&baseline?.verifiedOpening)&&!shifts.length;
   if(op==='open'){
    validateShiftAmounts(firstShiftZero,input?.cash,input?.petty);
    // Replaying the same request must never create a new shift, including after close.
@@ -258,7 +274,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');
   if(op==='hold'){
    if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>50)throw Error('Invalid cart');
-   const id=randomUUID();
+   const id=terminal?.eventId??randomUUID();
    tx.create(nested('heldBills').doc(id),{id,branchId,label:'Express',tableNumber:'',createdByUid:actor.uid,createdAt:now,discountPercent:0,orderType:input.orderType,lines:input.lines});
    return {id};
   }
@@ -277,7 +293,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    closedShift.expectedSalesCashPaise!-=partial;
    closedShift.cashVariancePaise!+=partial;
    tx.create(nested('blindShiftCounts').doc(active.id),{actorUid:actor.uid,submittedAt:now,denominations:input.denominations,countedPettyCashPaise:input.countedPettyCashPaise,...(review?{review:true,reason:input.remarks,role:actor.role,version:input.version}:{})});
-   tx.set(db.collection('shifts').doc(active.id),{...closedShift,...(review?{reviewedByUid:actor.uid,reviewedAt:now}:{}),closingRemarks:String(input.remarks??'').slice(0,500)});
+   tx.set(db.collection('shifts').doc(active.id),{...closedShift,...(terminal?{closedAt:now}:{}),...(review?{reviewedByUid:actor.uid,reviewedAt:now}:{}),closingRemarks:String(input.remarks??'').slice(0,500)});
    return {id:active.id};
   }
   throw Error('Unknown cashier operation');

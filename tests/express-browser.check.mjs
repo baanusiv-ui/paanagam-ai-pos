@@ -1,3 +1,4 @@
+import {checkTrial} from './trial-reconciliation.check.mjs';
 import "./cashier-display.check.mjs";
 import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -130,12 +131,12 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const staff=await browser.newPage({viewport:{width:1280,height:760}});
  staff.setDefaultTimeout(15000);
  gateTime=Date.parse(commercialOpeningAt)-60000;
- let failRead=false;
+ let failRead=0;
  const starts=[];
  await staff.route('**/api/candidate/cashier',route=>{
   const {op,input}=route.request().postDataJSON();
   if(op==='state'&&failRead){
-   failRead=false;
+   failRead--;
    return route.fulfill({status:503,json:{ok:false}});
   }
   if(op==='open'){
@@ -152,10 +153,11 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(await start.isDisabled(),true);
  assert.match(await form.innerText(),/Commercial shifts start/);
  gateTime=Date.parse(commercialOpeningAt);
- failRead=true;
+ failRead=2;
  await form.getByText('Check again').click();
  await form.getByText(/Register status unknown/).waitFor();
  assert.equal(await start.isDisabled(),true);
+ // Fail the wake check too. Only the next timer should recover.
  await staff.evaluate(()=>window.dispatchEvent(new Event('pageshow')));
  await form.locator('button[type=submit]:enabled').waitFor();
  await cash.fill('-1');
@@ -349,7 +351,27 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await page.getByText('Cash payment pending').waitFor();
  await page.context().setOffline(false);
  await page.reload();
+ let submissions=0,original;
+ const rejectCash=route=>{
+  const {op,input}=route.request().postDataJSON();
+  if(op!=='checkout')return route.fallback();
+  submissions++;
+  original=input;
+  return route.fulfill({status:409,json:{ok:false,code:'CHECKOUT_STOCK'}});
+ };
+ await page.route('**/api/candidate/cashier',rejectCash);
  await page.getByText('Reconcile original order').click();
+ await page.getByText(/Insufficient verified ingredient stock/).waitFor();
+ await page.context().setOffline(true);
+ await page.context().setOffline(false);
+ await page.reload();
+ await page.getByText('Cash payment pending').waitFor();
+ assert.equal(submissions,1);
+ assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].n,'1');
+ await page.unroute('**/api/candidate/cashier',rejectCash);
+ const replay=page.waitForRequest(r=>r.url().endsWith('/api/candidate/cashier')&&r.postDataJSON().op==='checkout');
+ await page.getByText('Reconcile original order').click();
+ assert.deepEqual((await replay).postDataJSON().input,original);
  await page.getByText('Bill confirmed').waitFor();
  assert.equal((await q("select count(*) as n from pos.checkout_candidate_documents where collection_path=$1",[root+'/sales'])).rows[0].n,'2');
  console.log('mobile offline cash reconciled');
@@ -404,13 +426,13 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const menu=base+'/api/v1/public-menu';
  assert.equal((await fetch(menu,{headers:{Origin:'https://unrelated.invalid'}})).status,403);
  assert.deepEqual((await (await fetch(menu)).json()).menu,[]);
- await seed('products','visible',{...product,id:'visible',isPublic:true,supplierId:'private-fixture'});
+ await seed('products','visible',{...product,id:'visible',isPublic:true,imageUrl:'https://drive.google.com/private-fixture',stockQty:9,margin:14,cost:7,supplierId:'private-fixture'});
  const response=await fetch(menu,{headers:{Origin:'https://96degree.co.in'}});
  assert.equal(response.headers.get('access-control-allow-origin'),'https://96degree.co.in');
  const data=await response.json();
  assert.equal(data.menu.length,1);
  assert.equal(data.menu[0].id,'visible');
- assert.doesNotMatch(JSON.stringify(data),/supplierId|private-fixture|pricePaise|recipeId/);
+ assert.doesNotMatch(JSON.stringify(data),/supplierId|private-fixture|pricePaise|recipeId|stockQty|margin|cost/);
  const hook=base+'/api/webhooks/whatsapp';
  assert.equal(await (await fetch(hook+'?hub.mode=subscribe&hub.verify_token='+verify+'&hub.challenge=123')).text(),'123');
  await seed(root+'/receiptResults','receiptTest',{id:'receiptTest',state:'ACCEPTED',providerId:'wamid.synthetic'});
@@ -427,4 +449,22 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(events.rows[0].body.saleId,'receiptTest');
  assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
  console.log('Website menu and signed delivery tracking confirmed');
+ await checkTrial({seed,q,root,branchId,access,manager,command:(a,c)=>cashierCommand(posPool,a,c)});
+ const guard=await posPool.connect();
+ try{
+  const locked=await guard.query("update pos.checkout_candidate_documents set body='{}' where collection_path=$1 and document_id like 'trial_20261218_%' returning document_id",[root+'/settings']);
+  assert.equal(locked.rows.length,0);
+  await assert.rejects(guard.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,'trial_20261218_extra','{}')",[branchId,root+'/settings']),{code:'42501'});
+ }finally{guard.release(true);}
+ session=access;
+ const auditPage=await browser.newPage({viewport:{width:1024,height:720}});
+ auditPage.setDefaultTimeout(12000);
+ await auditPage.route('**/api/candidate/finance',route=>route.fulfill({json:{ok:true,result:{rows:[]}}}));
+ await auditPage.goto(base+'/?owner');
+ await auditPage.getByRole('navigation',{name:'Outlet modules'}).getByRole('button',{name:'Reports'}).click();
+ await auditPage.getByText('Load trial evidence').click();
+ await auditPage.getByText(/Approved by owner at/).waitFor();
+ await auditPage.getByText(/Commercial totals · ₹80 trial excluded/).waitFor();
+ assert.equal(await auditPage.getByRole('button',{name:/Approve trial exclusion/}).count(),0);
+ await auditPage.close();
 }finally{await browser?.close();server?.close();await pool.end()}

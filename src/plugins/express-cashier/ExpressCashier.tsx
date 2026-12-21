@@ -19,7 +19,26 @@ import { PaymentScreen, type PaymentRequest } from './PaymentScreen';
 import { CloseShiftDialog, OpenShiftPanel } from './ShiftDialogs';
 import { COPY } from './text';
 import {useCashierDisplay} from './useCashierDisplay';
+import {sendPrint} from './pbx1';
+import { createNumpadState, handleNumpadKey, normalizeNumpadKey } from './numpadEngine';
 import './express.css';
+
+function playNumpadBeep(ok: boolean): void {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = ok ? 880 : 220;
+    osc.connect(ctx.destination);
+    osc.onended=()=>void ctx.close();
+    osc.start();
+    osc.stop(ctx.currentTime + (ok ? 0.06 : 0.14));
+  } catch {
+    // Ignore audio errors in headless environments
+  }
+}
 
 const newTxId = () => `tx_${crypto.randomUUID()}`;
 type Receipt = { sale: Sale; changePaise: number; whatsapp: 'none' | 'waPending' | 'waQueued' | 'waSent' | 'waDisabled' | 'waFailed' };
@@ -141,13 +160,101 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   const categories=useMemo(()=>['ALL',...Array.from(new Set(displayProducts.map(p=>billingCategory(p,os.menuDisplay))))],[displayProducts,os.menuDisplay]);
   useEffect(()=>{if(!categories.includes(category)){setCategory('ALL');setPage(0);}},[categories,category]);
   const filtered=useMemo(()=>displayProducts.filter(p=>category==='ALL'||billingCategory(p,os.menuDisplay)===category),[displayProducts,category,os.menuDisplay]);
-  const {rows=4,columns=6}=os.menuDisplay??{};
+  // Keep the shared catalogue order and visibility, but never inherit a phone layout on Windows.
+  const {rows=4,columns=6}=(window as any).paanagamTerminal?{}:os.menuDisplay??{};
   const capacity=rows*columns;
   const { pages, current, slots } = paginate(filtered, page, capacity);
   const summary = cartSummary(lines);
   const nameOf = (p: Product) => (language === 'ta' && p.tamilName ? p.tamilName : p.name);
   const imageOf = (p: Product) =>
     p.imageUrl || os.resolveRecipeImage({ productId: p.id, recipeId: p.recipeId, sku: p.sku, category: p.category, title: p.name }).url;
+
+  const desktop=Boolean((window as any).paanagamTerminal);
+  const [paymentMode,choosePayment]=useState<'CASH'|'UPI'|'SPLIT'>('CASH');
+  const [amount,chooseAmount]=useState('');
+  const [entry,showEntry]=useState('');
+  const codes=useMemo(()=>{
+    const result=new Map<string,Product>();
+    const taken=new Set<string>();
+    for(const p of products){
+      const code=desktop?(p as Product&{terminalCode?:string}).terminalCode:[p.sku,p.id].find(v=>/^[0-8][0-9]$/.test(v));
+      if(!code)continue;
+      if(taken.has(code))result.delete(code);else result.set(code,p);
+      taken.add(code);
+    }
+    return result;
+  },[products,desktop]);
+  const numpadStateRef = useRef(createNumpadState());
+  useEffect(() => {
+    if (!shiftOpen || busy || screen!=='menu'||picked||retrieving||toolsOpen||stockOpen||catalogue||menuSettings||printerOpen||historyOpen||closing) {
+      numpadStateRef.current=createNumpadState();showEntry('');return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if(desktop&&window.innerWidth<=window.innerHeight)return;
+      if(e.ctrlKey||e.metaKey||e.altKey||document.querySelector('.tools,[role="dialog"]')||!normalizeNumpadKey(e.key,e.code))return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      e.preventDefault();
+      if(e.repeat||inFlight.current)return;
+      const { state, action } = handleNumpadKey(numpadStateRef.current, e.key, e.code, Date.now());
+      numpadStateRef.current = state;
+      showEntry(state.mode==='MENU'?state.buffer:state.mode.replaceAll('_',' ')+' '+state.buffer+' · Enter to confirm');
+      if (action.type === 'NONE') return;
+      e.preventDefault();
+      if (action.type === 'PRODUCT_CODE') {
+        const prod=codes.get(action.code);
+        if(!prod||!displayProducts.includes(prod)||!isSellable(prod)){
+          playNumpadBeep(false);setError('Unavailable or unassigned code '+action.code);return;
+        }
+        const orderType=lines.length&&lines.every(l=>l.orderType==='TAKEAWAY')?'TAKEAWAY':'DINE_IN';
+        const cur=lines.find(l=>l.product.id===prod.id&&(l.orderType||'DINE_IN')===orderType&&!l.selectedModifiers.length&&(!l.sizeVariant||l.sizeVariant==='REGULAR'))?.qty??0;
+        updateLines(setLineQty(lines,{product:prod,qty:cur+1,selectedModifiers:[],orderType,sizeVariant:'REGULAR'},cur+1));
+        playNumpadBeep(true);
+      } else if (action.type === 'ADD_ITEM' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last, last.qty + 1));
+        playNumpadBeep(true);
+      } else if (action.type === 'REMOVE_ITEM' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last, Math.max(0, last.qty - 1)));
+        playNumpadBeep(true);
+      } else if (action.type === 'SET_QTY' && lines.length) {
+        const last = lines[lines.length - 1];
+        updateLines(setLineQty(lines, last, action.qty));
+        playNumpadBeep(true);
+      } else if (action.type === 'HOLD') {
+        void hold();
+        playNumpadBeep(lines.length > 0);
+      } else if (action.type === 'RETRIEVE') {
+        if(held.length===1&&!lines.length)void retrieve(held[0]);else setRetrieving(true);
+        playNumpadBeep(held.length>0);
+      } else if (action.type==='SET_AMOUNT_PAISE'&&lines.length){
+        chooseAmount((action.paise/100).toFixed(2));choosePayment('CASH');setScreen('pay');
+      } else if (action.type === 'PAYMENT' || action.type === 'PAY_CASH' || action.type === 'PAY_UPI' || action.type === 'PAY_SPLIT') {
+        choosePayment(action.type==='PAY_UPI'?'UPI':action.type==='PAY_SPLIT'?'SPLIT':'CASH');
+        chooseAmount('');
+        if (lines.length) setScreen('pay');
+        playNumpadBeep(lines.length > 0);
+      } else if (action.type === 'REPRINT') {
+        const last=receipt?.sale??[...os.sales].filter(s=>s.shiftId===activeShift?.id&&s.paymentStatus==='PAID').sort((a,b)=>b.createdAt.localeCompare(a.createdAt))[0];
+        if(!last||!os.printer){setError('No confirmed bill to reprint');return}
+        void sendPrint(os.printer,last,true).then(setMessage).catch(()=>setError('Check printer and paper before retrying.'));
+        playNumpadBeep(true);
+      } else if (action.type === 'CONFIRM_CANCEL') {
+        updateLines([]);
+        setScreen('menu');
+        playNumpadBeep(true);
+      } else if (action.type === 'CONFIRM_CLOSE_SHIFT') {
+        setClosing(true);
+        playNumpadBeep(true);
+      } else if (action.type === 'INVALID_CODE') {
+        setError(`Invalid code ${action.code}`);
+        playNumpadBeep(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [shiftOpen,busy,screen,picked,retrieving,toolsOpen,stockOpen,catalogue,menuSettings,printerOpen,historyOpen,closing,codes,displayProducts,lines,receipt,language,os,held]);
 
   const hold = async () => {
     if (inFlight.current || !lines.length) return;
@@ -204,7 +311,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
           })
           .catch(() => done('waFailed'));
       }
-      if (os.receiptPrinterConfig.autoPrintOnSale) printThermalReceipt(sale, os.receiptPrinterConfig, language);
+      if (!desktop&&os.receiptPrinterConfig.autoPrintOnSale) printThermalReceipt(sale, os.receiptPrinterConfig, language);
     } catch {
       setError(t.billError);
     } finally {
@@ -223,7 +330,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
         <img src={logo} alt="Paanagam Café" />
         {back&&<button disabled={busy} onClick={back}>Dashboard</button>}
         <b className="xc-name">{user.name}</b>
-        <span className={isOnline ? 'xc-status ok' : 'xc-status bad'}>{isOnline ? t.online : t.offline}</span>
+        <span className={isOnline ? 'xc-status ok' : 'xc-status bad'}>{desktop?'SQLite':isOnline ? t.online : t.offline}</span>
         <span className={shiftOpen ? 'xc-status ok' : 'xc-status bad'}>{shiftOpen ? t.shiftOpen : t.shiftClosed}</span>
         {isOnline && queued > 0 && <button type="button" onClick={() => void os.syncOfflineOutboxNow()}>{t.sync} ({queued})</button>}
         <span className="xc-grow" />
@@ -251,6 +358,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
               </span>
             )}
           </nav>
+          {entry&&<output className="xc-banner">{entry}</output>}
           {error && <p className="xc-error xc-banner" role="alert">{error}</p>}
           <main
             className="xc-grid"
@@ -269,7 +377,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
               const qty = lines.filter((l) => l.product.id === p.id).reduce((s, l) => s + l.qty, 0);
               return (
                 <button type="button" key={p.id} className={qty ? 'xc-tile selected' : 'xc-tile'} disabled={!isSellable(p)} onClick={() => setPicked(p)}>
-                  <TileName name={nameOf(p)} />
+                  <TileName name={((desktop&&[...codes].find(([,v])=>v.id===p.id)?.[0])||'')+' '+nameOf(p)} />
                   <span className="xc-tile-meta"><span className="xc-price">{isSellable(p) ? formatINR(p.pricePaise) : t.unavailable}</span>
                   {qty > 0 && <span className="xc-badge">{qty}</span>}</span>
                 </button>
@@ -282,11 +390,11 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
             <button type="button" className="xc-outline" disabled={!lines.length} onClick={hold}>{t.hold}</button>
             <button type="button" className="xc-outline" onClick={() => { setError(''); setRetrieving(true); }}>{t.retrieve} ({held.length})</button>
         <button type="button" disabled={busy || !shiftOpen} onClick={() => { if (!inFlight.current) setClosing(true); }}>{t.closeShift}</button>
-            <button type="button" className="xc-pay-btn" disabled={!lines.length} onClick={() => { setError(''); setScreen('pay'); }}>{t.payBill}</button>
+            <button type="button" className="xc-pay-btn" disabled={!lines.length} onClick={() => { setError(''); choosePayment('CASH');chooseAmount('');setScreen('pay'); }}>{t.payBill}</button>
           </footer>
         </>
       ) : (
-        <PaymentScreen
+        <PaymentScreen transactionId={txId.current} initialMethod={paymentMode} initialReceived={amount}
           lines={lines}
           language={language}
           t={t}

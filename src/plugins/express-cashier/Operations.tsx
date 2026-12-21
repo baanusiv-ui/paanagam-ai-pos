@@ -1,3 +1,4 @@
+import {TrialReview} from './TrialReview';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import type {MenuDisplay} from '../../services/menuDisplay';
 import type {Product} from '../../types/domain';
@@ -11,7 +12,7 @@ import {formatINR as money} from '../../utils/formatters';
 import {summarize,type Summary} from '../../services/ownerFinanceModel';
 
 export type Overview={
- version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
+ trialApproved?:boolean;version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
  active?:{id:string;opened:string;name:string;own:boolean;cashier:boolean};
  history:{closed:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
 };
@@ -116,11 +117,12 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {tab!=='Shifts'&&<button onClick={()=>go('Shifts')}>Review shifts</button>}
  {tab==='Shifts'&&active&&!active.own&&active.cashier&&!data.issue&&<Review key={data.version+epoch} data={data} command={command} refresh={refresh}/>}
  </section>}
- {['Dashboard','Reports'].includes(tab)&&<><h3>Outlet totals · all recorded bills</h3><div className="ops-grid">
+ {['Dashboard','Reports'].includes(tab)&&<><h3>{data.trialApproved?'Commercial totals · ₹80 trial excluded':'Outlet totals · all recorded bills'}</h3><div className="ops-grid">
  {Object.entries({'Sales after refunds':amount(data.revenue),'Cost of goods':amount(data.cost),'Gross profit':amount(data.revenue-data.cost),
  'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Recorded spending':funds?amount(funds.spentPaise):'Unavailable','Owner funds remaining':funds?amount(funds.availablePaise):'Unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
  {owner&&<p>Owner funds exclude sales. Drawer cash is verified at blind close.</p>}
  {shortage?.length?<p>Check stock · {shortage.map(i=>i.name).join(', ')}</p>:null}</>}
+ {tab==='Reports'&&<TrialReview owner={owner} command={command} refresh={refresh}/>}
  {['Shifts','Reports'].includes(tab)&&<section><h3>Last 30 closures · cash and petty cash variances</h3>
  {!data.history.length&&<p>No closed shifts.</p>}
  {data.history.map((s,i)=><p key={i}>{when(s.closed)} · {s.reviewed?'Manager review':'Register close'} · {s.counted?'Blind count recorded':'Check count record'} · {amount(s.variance)} / {amount(s.petty)}</p>)}</section>}

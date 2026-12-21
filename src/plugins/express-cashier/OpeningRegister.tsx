@@ -26,6 +26,8 @@ const registerMessages:Record<string,string>={
  REGISTER_STOCK:'Stock reconciliation needs owner review.',
  REGISTER_PERMISSION:'The register service lacks database permissions. Contact the owner.',
  REGISTER_LOAD:'Register data could not be loaded. Retry or contact the owner.',
+ COMMERCIAL_HOLD:'Commercial billing is not approved. Ask the owner to complete release checks.',
+ DESKTOP_AUTHORITY:'The approved desktop terminal owns billing. Use the assigned terminal.',
 };
 class RegisterFailure extends Error{
  constructor(message:string,readonly canCheckOpening=false){super(message);}
@@ -40,6 +42,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const [error,notify]=useState('');
  const [openingChecks,setOpeningChecks]=useState<{ownerMirror:boolean;outlet:boolean;gstEvidence:boolean;inventoryBaselinePresent:boolean;sellableProducts:number;approvedLinkedRecipes:number}>();
  const [review,allowReview]=useState(false);
+ const [merchantPending,merchantQueue]=useState(false);
  const [pending,queue]=useState(false);
  const [confirmed,showReceipt]=useState('');
  const opening=useRef(false);
@@ -69,9 +72,10 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const nextCheck=useRef(0);
  const reconnect=useRef(false);
  const reading=useRef(false);
+ const reconciling=useRef(false);
  const [checking,check]=useState(false);
  const [readFailed,failRead]=useState(false);
- const [online,network]=useState(navigator.onLine);
+ const [online,network]=useState((Boolean((window as any).paanagamTerminal)||navigator.onLine));
  useEffect(()=>{
   if(workspace||!state||state.sessionUser.role==="INVENTORY_MANAGER")return;
   const {branchId,uid}=state.sessionUser;
@@ -82,7 +86,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }
  },[state,online,workspace]);
  async function command(op:string,input?:unknown){
-  if(!['billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(!['trialPreview','trialReview','trialApprove','checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
@@ -95,6 +99,16 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }finally{window.clearTimeout(timer);}
  }
  async function request(op:string,input?:unknown,signal?:AbortSignal){
+  const terminal=(window as any).paanagamTerminal;
+  if(terminal){
+   const reply=await terminal.command({op,input,shiftId:state?.activeShift?.id});
+   if(!reply.ok)throw new RegisterFailure(reply.message);
+   if(op==='state'&&reply.result.printer&&reply.result.printer.mode!=='off'){
+    const device=await terminal.status();
+    reply.result.printer={...reply.result.printer,width:device.width};
+   }
+   return reply.result;
+  }
   const t=await token();
   signal?.throwIfAborted();
   if(!t)throw new RegisterFailure('Session expired. Sign in again.');
@@ -121,6 +135,8 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
     CHECKOUT_SHIFT:'Shift unavailable or cash count submitted. Check shift status.',
     CHECKOUT_QUOTE:'Price snapshot changed. Reconcile the original order before retrying.',
     CHECKOUT_TENDER:'Payment total or tender is invalid. Check the payment amounts.',
+    COMMERCIAL_HOLD:'Commercial billing is not approved. Do not collect payment again.',
+    DESKTOP_AUTHORITY:'The approved desktop terminal owns billing. Reconcile on the assigned terminal.',
     CHECKOUT_REVIEW:'Payment not confirmed. Check bill history before retrying.'
    };
    throw new RegisterFailure(typeof failure?.code==='string'&&Object.hasOwn(messages,failure.code)?messages[failure.code]:messages.CHECKOUT_REVIEW);
@@ -138,6 +154,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    const next:RegisterState=await command(workspace?'workspace':'state');
    nextCheck.current=performance.now()+(next.openingDelayMs??10000)+500;
    failRead(false);
+   if((window as any).paanagamTerminal&&!workspace)merchantQueue(await command('pendingPayment'));
    set(next);
    if(next.activeShift)requestId.current=null;
    queue(!workspace&&Boolean(localStorage.getItem(pendingKey(next))));
@@ -161,10 +178,10 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  }
  // Only refresh the server decision. Never start a shift from a timer or wake event.
  useEffect(()=>{
-  if(workspace||!state||state.activeShift||!online||openingBusy||pending||state.sessionUser.role==='INVENTORY_MANAGER')return;
+  if(workspace||checking||state?.activeShift||!online||openingBusy||pending||state?.sessionUser.role==='INVENTORY_MANAGER')return;
   const refresh=()=>{if(!opening.current&&!document.hidden)void reload();};
   if(reconnect.current){reconnect.current=false;refresh();}
-  const delay=readFailed?10000:state.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;
+  const delay=readFailed?10000:state?.commercialOpeningAt?Math.min(Math.max(0,nextCheck.current-performance.now()),2147483647):null;
   const timer=delay===null?undefined:window.setTimeout(refresh,delay);
   window.addEventListener('pageshow',refresh);
   document.addEventListener('visibilitychange',refresh);
@@ -173,12 +190,14 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    window.removeEventListener('pageshow',refresh);
    document.removeEventListener('visibilitychange',refresh);
   };
- },[state,online,openingBusy,pending,readFailed]);
+ },[state,online,openingBusy,pending,readFailed,checking,workspace]);
  useEffect(()=>{
   void reload();
-  const update=()=>{reconnect.current=navigator.onLine;network(navigator.onLine);};
+  const refreshed=()=>{if(!opening.current&&!reading.current)void reload()};
+  if((window as any).paanagamTerminal)window.addEventListener('pos-catalogue',refreshed);
+  const update=()=>{reconnect.current=(Boolean((window as any).paanagamTerminal)||navigator.onLine);network((Boolean((window as any).paanagamTerminal)||navigator.onLine));};
   window.addEventListener('online',update);window.addEventListener('offline',update);
-  return ()=>{window.removeEventListener('online',update);window.removeEventListener('offline',update);};
+  return ()=>{window.removeEventListener('pos-catalogue',refreshed);window.removeEventListener('online',update);window.removeEventListener('offline',update);};
  },[]);
  useEffect(()=>{
   if(workspace||!state||!online)return;
@@ -231,27 +250,52 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  const key=pendingKey(state);
  const cartKey='paanagam_express_cart_v1:'+state.sessionUser.uid+':'+branch;
  async function release(){
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
+  reconciling.current=true;
   try{
    const raw=localStorage.getItem(key);
    if(!raw)return;
    const result=await command('reconcile',JSON.parse(raw));
    if(result.status!=='UNACKNOWLEDGED'||raw!==localStorage.getItem(key))throw Error();
    localStorage.removeItem(key);queue(false);allowReview(false);await reload();
-  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}
+  }catch{notify('Could not verify the original order. Reconcile before proceeding.');}finally{reconciling.current=false;}
  }
  async function recover(){
+  if(reconciling.current||!(Boolean((window as any).paanagamTerminal)||navigator.onLine))return;
+  reconciling.current=true;
   try{
    const order=JSON.parse(localStorage.getItem(key)||'null');
    if(!order||order.receiptContact||order.payments?.length!==1||order.payments[0].method!=='CASH')throw Error();
    const result=await command('checkout',order);
    if(!result.sale?.billNumber||result.sale.id!==order.txId||result.sale.taxPaise!==0)throw Error();
    if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===order.txId)localStorage.removeItem(cartKey);
-   localStorage.removeItem(key);queue(false);
+   if(localStorage.getItem(key)!==JSON.stringify(order))throw Error();
+   localStorage.removeItem(key);queue(false);allowReview(false);
    printConfirmed(result);
    showReceipt(result.sale.billNumber);
    await reload();
-  }catch{allowReview(true);notify('Payment not confirmed. Keep this device and reconcile the original order before charging again.');}
+  }catch(e){allowReview(true);notify(e instanceof RegisterFailure?e.message:'Payment not confirmed. Keep this device and reconcile the original order before charging again.');}finally{reconciling.current=false;}
  }
+ async function resumePayment(){
+  if(reconciling.current)return;
+  reconciling.current=true;
+  try{
+   const result=await command('resumePayment');
+   if(!['FAILED','PAID','RECORDED'].includes(result.state)){
+    notify('Payment not confirmed. Keep the original order and check again. Do not collect twice.');return;
+   }
+   if(JSON.parse(localStorage.getItem(cartKey)||'null')?.txId===result.txId)localStorage.removeItem(cartKey);
+   if(result.state!=='FAILED')await command('ackPayment',result.txId);
+   merchantQueue(false);
+   if(result.bill){printConfirmed(result.bill);showReceipt(result.bill.sale.billNumber)}
+   await reload();
+   notify(result.state==='FAILED'?'Paytm confirmed failure. Start a new order.':result.state==='RECORDED'?'Already recorded. Check Bills before reprinting.':'');
+  }catch{notify('Reconcile the original Paytm order online with the same operator. Do not charge again.')}
+  finally{reconciling.current=false}
+ }
+ if(merchantPending)return <main className="auth"><h1>Paytm reconciliation</h1>
+ <p>Close the payment window when finished. Check the original payment before starting another bill.</p>
+ <button onClick={resumePayment}>Check Paytm status</button><button onClick={logout}>Sign out</button><p role="alert">{error}</p></main>;
  if(pending)return <main className="auth"><h1>Cash payment pending</h1>
  <p>No bill has been confirmed on this device. Do not collect payment twice.</p>
  <button disabled={!online} onClick={recover}>Reconcile original order</button><button onClick={logout}>Sign out</button>
@@ -319,6 +363,16 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
     lines:v.lines.map(l=>({productId:l.product.id,qty:l.qty,sizeVariant:l.sizeVariant,modifierIds:l.selectedModifiers.map(m=>m.id)})),
     payments:v.splits,...(v.phone?{receiptContact:{phone:v.phone,consent:true}}:{})};
    const order={...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
+   if((window as any).paanagamTerminal&&v.splits.some(p=>p.method==='UPI')){
+    if(!navigator.onLine)return {ok:false,error:'Reconnect before starting Paytm.'};
+    try{await command('beginPayment',order)}
+    catch(e){
+     await reload();
+     return {ok:false,error:e instanceof RegisterFailure?e.message:'Check the original payment before retrying.'};
+    }
+    await reload();
+    return {ok:false,error:'Check the original Paytm order. Do not collect again.'};
+   }
    if(cashOnly){
     if(localStorage.getItem(key)){queue(true);return {ok:false};}
     localStorage.setItem(key,JSON.stringify(order));
@@ -326,11 +380,18 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    }
    let receipt;
    try{receipt=await command('checkout',order);}
-   catch(e){if(cashOnly)queue(true);return {ok:false,error:e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.'};}
-   if(receipt.sale?.id!==v.txId||receipt.sale.taxPaise!==0)throw Error('Receipt mismatch');
+   catch(e){
+    const message=e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.';
+    if(cashOnly){notify(message);allowReview(true);queue(true);}
+    return {ok:false,error:message};
+   }
+   if(receipt?.sale?.id!==v.txId||receipt.sale.taxPaise!==0||!receipt.sale.billNumber){
+    if(cashOnly)queue(true);
+    return {ok:false,error:'Receipt mismatch. Check bill history before retrying.'};
+   }
    printConfirmed(receipt);
    if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
-   if(cashOnly)localStorage.removeItem(key);
+   if(cashOnly&&localStorage.getItem(key)===JSON.stringify(order))localStorage.removeItem(key);
    await reload();
    return {ok:true,sale:receipt.sale};
   },

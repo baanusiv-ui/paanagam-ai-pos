@@ -1,7 +1,7 @@
 name: Supabase migration isolation checks
 on:
   push:
-    branches: [main, migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation, launch/pos-production-backend]
   pull_request:
     branches: [main, migration/supabase-foundation]
 permissions:
@@ -32,6 +32,10 @@ jobs:
       - name: Test existing checkout engine through SQL rehearsal
         run: npx --no-install vitest run src/__tests__/posSqlCheckoutRehearsal.test.ts src/__tests__/expressCashier.test.ts src/services/outletPurchasing.test.ts src/services/staffPermissions.test.ts src/services/zeroOpening.test.ts src/services/openingBook.test.ts src/services/ownerFinance.test.ts
 
+      - name: Launch controls and isolated integration contracts
+        run: |
+          node --import tsx --test tests/catalogue-images.check.mjs tests/checkout-diagnostics.check.mjs supabase-runtime/paytm.check.mjs desktop/ledger.check.mjs desktop/paytm-flow.check.mjs
+          npx --no-install vitest run src/__tests__/expressReceiptFallback.test.ts src/__tests__/posMenuUpdateTrigger.test.mjs
       - name: Test POS user management HTTP endpoints
         run: node --test tests/pos-user-management-router.check.mjs
       - name: Official SDK runtime checks
@@ -106,3 +110,87 @@ jobs:
           NODE_ENV: test
           POS_EXCHANGE_PG_TEST: '1'
         run: node --import tsx tests/express-browser.check.mjs
+
+      - name: Verify pre-migration backup and restore on an empty database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp supabase-runtime/migrations/20261219_desktop_ledger_v1.sql "$PG_CONTAINER:/tmp/desktop.sql"
+          docker cp tests/desktop-restore.sh "$PG_CONTAINER:/tmp/restore.sh"
+          docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh before
+      - name: Rehearse proposed ledger migration and terminal lifecycle on disposable PostgreSQL
+        env:
+          NODE_ENV: test
+          POS_EXCHANGE_PG_TEST: '1'
+        run: node --import tsx desktop/cloud.check.mjs
+      - name: Recover populated ledger and test restored privileges
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -e GITHUB_ACTIONS=true "$PG_CONTAINER" sh /tmp/restore.sh after
+
+  desktop-compatibility:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - run: npm ci --prefix desktop --ignore-scripts
+      - run: node desktop/build.mjs
+        env:
+          DESKTOP_ACCEPTANCE_ORIGIN: https://acceptance.invalid
+      - run: npx --no-install vitest run src/__tests__/numpadEngine.test.ts
+      - name: SQLite and failure recovery
+        run: |
+          node --import tsx --test desktop/ledger.check.mjs | Tee-Object -FilePath tests.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package acceptance-only Windows x64 binaries
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: .\node_modules\.bin\electron-builder.cmd --win --x64 --publish never
+      - name: Launch packaged Electron
+        run: |
+          node desktop/smoke.mjs | Tee-Object -FilePath tests.txt -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Signed Paytm packaged IPC and disposable PostgreSQL
+        env:
+          NODE_ENV: test
+        run: |
+          $bin = (Get-ChildItem 'C:\Program Files\PostgreSQL' -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName + '\bin'
+          $data = Join-Path $env:RUNNER_TEMP 'pos-fixture-db'
+          & "$bin\initdb.exe" -D $data -U postgres --auth=trust --encoding=UTF8 --locale=C
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$bin\pg_ctl.exe" -D $data -l "$env:RUNNER_TEMP\pos-fixture.log" -o "-h 127.0.0.1 -p 54329" -w start
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          try {
+            & "$bin\createdb.exe" -h 127.0.0.1 -p 54329 -U postgres pos_packaged_fixture
+            if ($LASTEXITCODE) { throw 'Fixture database creation failed' }
+            node --import tsx desktop/paytm-packaged.check.mjs
+            if ($LASTEXITCODE) { throw 'Packaged Paytm fixture failed' }
+          } finally {
+            & "$bin\pg_ctl.exe" -D $data -m fast -w stop
+          }
+
+      - name: Hash the tested acceptance installer
+        shell: pwsh
+        run: |
+          Set-Location desktop/release
+          $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath Paanagam-POS-Setup-x64.exe).Hash
+          "$hash  Paanagam-POS-Setup-x64.exe" | Set-Content SHA256SUMS.txt -Encoding ascii
+          Write-Output "Setup SHA256 $hash"
+      - name: Publish tested acceptance installer only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Paanagam-POS-v0.2.4-Windows-x64-acceptance
+          path: |
+            desktop/release/Paanagam-POS-Setup-x64.exe
+            desktop/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

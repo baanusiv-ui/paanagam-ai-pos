@@ -9,6 +9,7 @@ import type { Copy } from './text';
 export type PaymentRequest = { splits: PaymentSplit[]; phone: string | null; changePaise: number };
 
 export const PaymentScreen: React.FC<{
+  transactionId?:string; initialMethod?:PayMethod; initialReceived?:string;
   lines: CartLineInput[];
   language: Language;
   t: Copy;
@@ -21,10 +22,11 @@ export const PaymentScreen: React.FC<{
   onHold: () => void;
   onRetrieve: () => void;
   onPay: (request: PaymentRequest) => void;
-}> = ({ lines, language, t, busy, error, heldCount, onQty, onOrderType, onBack, onHold, onRetrieve, onPay }) => {
-  const [method, setMethod] = useState<PayMethod>('CASH');
-  const [received, setReceived] = useState('');
+}> = ({ transactionId,initialMethod,initialReceived,lines, language, t, busy, error, heldCount, onQty, onOrderType, onBack, onHold, onRetrieve, onPay }) => {
+  const [method, setMethod] = useState<PayMethod>(initialMethod??'CASH');
+  const [received, setReceived] = useState(initialReceived??'');
   const [splitCash, setSplitCash] = useState('');
+  const desktop=Boolean((window as any).paanagamTerminal);
   const [phone, setPhone] = useState('');
   const [consent, setConsent] = useState(false);
   const { count, totalPaise } = cartSummary(lines);
@@ -34,8 +36,34 @@ export const PaymentScreen: React.FC<{
   const phoneCheck = normalizeIndianPhone(phone);
   const willSend = phoneCheck.valid && consent;
   const methods: [PayMethod, string][] = [['CASH', t.cash], ['UPI', t.upi]];
-  if (import.meta.env.VITE_EXPRESS_CASHIER_CARD !== 'false') methods.push(['CARD', t.card]);
+  if (!desktop&&import.meta.env.VITE_EXPRESS_CASHIER_CARD !== 'false') methods.push(['CARD', t.card]);
   if (import.meta.env.VITE_EXPRESS_CASHIER_SPLIT !== 'false') methods.push(['SPLIT', t.split]);
+  const bank=method==='UPI'||method==='SPLIT';
+  const complete=()=>{
+    if(busy||tender.error)return;
+    onPay({splits:tender.splits,
+      phone:willSend?phoneCheck.e164:null,changePaise:tender.changePaise});
+  };
+  React.useEffect(()=>{
+    if(!desktop)return;
+    function key(e:KeyboardEvent){
+      if(e.ctrlKey||e.altKey||e.metaKey||document.querySelector('.tools,[role="dialog"]'))return;
+      if(e.key==='Escape'){e.preventDefault();if(!busy)onBack();return}
+      if((e.target as HTMLElement)?.matches('input,textarea,select'))return;
+      const k=/^Numpad[0-9]$/.test(e.code)?e.code.slice(-1):e.code==='NumpadDecimal'?'.':e.key;
+      if(!/^[0-9.]$/.test(k)&&!['Enter','Backspace','-'].includes(k))return;
+      e.preventDefault();
+      if(busy||e.repeat)return;
+      if(k==='Enter'){
+        complete();return;
+      }
+      if(method==='UPI')return;
+      const current=method==='SPLIT'?splitCash:received;
+      const next=k==='-'||k==='Backspace'?current.slice(0,-1):current+k;
+      if(/^\d{0,7}(\.\d{0,2})?$/.test(next))(method==='SPLIT'?setSplitCash:setReceived)(next);
+    }
+    window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);
+  });
   const allTakeaway = lines.every((l) => l.orderType === 'TAKEAWAY');
   const allDineIn = lines.every((l) => (l.orderType || 'DINE_IN') === 'DINE_IN');
 
@@ -69,7 +97,7 @@ export const PaymentScreen: React.FC<{
         <section className="xc-tender">
           <div className="xc-methods">
             {methods.map(([m, label]) => (
-              <button type="button" key={m} aria-pressed={method === m} onClick={() => setMethod(m)}>{label}</button>
+              <button type="button" key={m} aria-pressed={method === m} onClick={() => {setMethod(m);}}>{label}</button>
             ))}
           </div>
           {method === 'CASH' && (
@@ -95,7 +123,8 @@ export const PaymentScreen: React.FC<{
               {tender.error === 'SPLIT' && <p className="xc-note">{t.splitError}</p>}
             </>
           )}
-          {(method === 'UPI' || method === 'SPLIT') && <p className="xc-note">{t.confirmUpi}</p>}
+          {desktop&&bank&&<p className="xc-note">Paytm will verify this order online. Never enter a manual bank reference. {transactionId}</p>}
+          {!desktop&&bank&&<p className="xc-note">{t.confirmUpi}</p>}
           <label>{t.phone}<input inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
           <label className="xc-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
           {phone && !willSend && <p className="xc-note">{t.noSend}</p>}
@@ -108,8 +137,8 @@ export const PaymentScreen: React.FC<{
         <button type="button" className="xc-outline" disabled={busy} onClick={onBack}>{t.editOrder}</button>
         <button type="button" className="xc-outline" disabled={busy} onClick={onHold}>{t.hold}</button>
         <button type="button" className="xc-outline" disabled={busy} onClick={onRetrieve}>{t.retrieve} ({heldCount})</button>
-        <button type="button" className="xc-pay-btn" disabled={busy || !!tender.error} onClick={() => onPay({ splits: tender.splits, phone: willSend ? phoneCheck.e164 : null, changePaise: tender.changePaise })}>
-          {busy ? t.processing : t.complete}
+        <button type="button" className="xc-pay-btn" disabled={busy || !!tender.error} onClick={complete}>
+          {busy ? t.processing : desktop&&bank?'Start Paytm':t.complete}
         </button>
       </footer>
     </>
