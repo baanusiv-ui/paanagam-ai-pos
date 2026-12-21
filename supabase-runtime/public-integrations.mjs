@@ -27,6 +27,42 @@ export async function publicOpeningRows(client,configured){
  });
 }
 
+async function saveReceiptStatus(client,s){
+      const key=createHash('sha256').update(JSON.stringify([s.id,s.status])).digest('hex');
+      // Immutable status events can arrive out of order. Never store the webhook body or contact.
+      await client.query("insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) "+
+       "select organization_id,outlet_id,'posInventory/branch_valayapatty/receiptDelivery',$1,jsonb_build_object('id',$1::text,'saleId',document_id,'state',$2::text,'timestamp',$3::bigint) "+
+       "from "+table+" where "+scope+" and collection_path='posInventory/branch_valayapatty/receiptResults' and body->>'state'='ACCEPTED' and body->>'providerId'=$4 on conflict do nothing",
+       [key,s.status,s.timestamp,s.id]);
+}
+
+// Optional delivery-only relay. The shared Meta webhook is never subscribed or modified here.
+// Signed, minimized events cannot inject sales, create receipts or trigger replies.
+export function mountReceiptRelay(app,pool,express,env,clock=Date.now){
+ const key=env.POS_WHATSAPP_RELAY_KEY_HEX;
+ if(!/^[a-f0-9]{64}$/i.test(key??'')||env.POS_META_WABA_ID!=='1153607770460877'||env.POS_META_PHONE_ID!=='1538899789298059')return;
+ const route='/api/pos/whatsapp/status';
+ app.post(route,express.raw({type:'application/json',limit:'2kb',inflate:false}),async(req,res)=>{
+  const at=req.get('x-pos-timestamp');
+  if(!Buffer.isBuffer(req.body)||!/^\d{10,11}$/.test(at??'')||Math.abs(clock()/1000-Number(at))>300)return res.sendStatus(401);
+  const signature=createHmac('sha256',Buffer.from(key,'hex')).update('pos-status-v1.'+at+'.').update(req.body).digest('hex');
+  if(!matches(req.get('x-pos-signature'),signature))return res.sendStatus(401);
+  let event;
+  try{event=JSON.parse(req.body.toString('utf8'));}catch{return res.sendStatus(400);}
+  if(!event||Object.keys(event).sort().join(',')!=='id,phoneId,status,timestamp,wabaId'||
+   event.wabaId!==env.POS_META_WABA_ID||event.phoneId!==env.POS_META_PHONE_ID||
+   typeof event.id!=='string'||!/^wamid\.[^\s]{1,506}$/.test(event.id)||
+   !['sent','delivered','read','failed'].includes(event.status)||typeof event.timestamp!=='string'||
+   !/^\d{10,11}$/.test(event.timestamp))return res.sendStatus(400);
+  let client;
+  try{
+   client=await pool.connect();
+   await saveReceiptStatus(client,event);
+   res.sendStatus(204);
+  }catch{res.sendStatus(503);}finally{client?.release();}
+ });
+}
+
 export function mountPublicIntegrations(app,pool,express,env=process.env){
  if(env.POS_PUBLIC_MENU_ENABLED==='1')app.get('/api/v1/web-handshake',(req,res)=>{
   const origin=req.get('origin');
@@ -55,6 +91,7 @@ export function mountPublicIntegrations(app,pool,express,env=process.env){
    res.set('Cache-Control','no-store').json({status:'ok',outletId,syncedAt:new Date().toISOString(),menu});
   }catch{res.sendStatus(503);}finally{client?.release();}
  });
+ mountReceiptRelay(app,pool,express,env);
  const secret=env.POS_META_APP_SECRET,verify=env.POS_META_VERIFY_TOKEN;
  if(!secret||!verify||env.POS_META_WABA_ID!=='1153607770460877'||env.POS_META_PHONE_ID!=='1538899789298059')return;
  app.get(path,(req,res)=>{
@@ -78,12 +115,7 @@ export function mountPublicIntegrations(app,pool,express,env=process.env){
      for(const s of v.statuses){
       if(typeof s?.id!=='string'||!/^wamid\.[^\s]{1,506}$/.test(s.id)||!['sent','delivered','read','failed'].includes(s.status)||!/^\d{10,11}$/.test(String(s.timestamp)))continue;
       client??=await pool.connect();
-      const key=createHash('sha256').update(JSON.stringify([s.id,s.status])).digest('hex');
-      // Immutable status events can arrive out of order. Never store the webhook body or contact.
-      await client.query("insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) "+
-       "select organization_id,outlet_id,'posInventory/branch_valayapatty/receiptDelivery',$1,jsonb_build_object('id',$1::text,'saleId',document_id,'state',$2::text,'timestamp',$3::bigint) "+
-       "from "+table+" where "+scope+" and collection_path='posInventory/branch_valayapatty/receiptResults' and body->>'state'='ACCEPTED' and body->>'providerId'=$4 on conflict do nothing",
-       [key,s.status,s.timestamp,s.id]);
+      await saveReceiptStatus(client,s);
      }
     }
    }

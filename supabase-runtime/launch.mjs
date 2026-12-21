@@ -24,6 +24,12 @@ app.get('/api/candidate/session',async(req,res)=>{
 const {mountFinance}=await import('./finance.mjs');
 mountFinance(app,runtime,express);
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
+ if(process.env.RENDER==='true'){
+  // A single non-blocking, read-only probe per process. Never log provider responses.
+  void import('../src/services/expressReceipts.ts').then(m=>m.receiptReadiness(process.env))
+   .then(status=>console.info('POS WhatsApp readiness',JSON.stringify(status)))
+   .catch(()=>console.warn('POS WhatsApp readiness unavailable'));
+ }
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express,Date.now,true);
  if(process.env.POS_DESKTOP_ISOLATED_ACCEPTANCE!=='1')mountDesktop(app,runtime,express);
