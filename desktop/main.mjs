@@ -145,11 +145,17 @@ async function start(){
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',e=>e.preventDefault());
  ipcMain.handle('terminal',async(e,op,x)=>{
   check(e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame&&e.senderFrame.url===pathToFileURL(page).href);
-  try{return {ok:true,result:await handle(op,x)}}catch(error){
+  try{
+   if(op==='minimize'){win.minimize();return {ok:true,result:true};}
+   if(op==='restore'){if(win.isMinimized())win.restore();win.setFullScreen(true);return {ok:true,result:true};}
+   if(op==='exit'){win.close();return {ok:true,result:true};}
+   return {ok:true,result:await handle(op,x)}
+  }catch(error){
    const safe=['Sign in again','Offline authorization expired','Online renewal required','Online management required','Sync conflict. Stop and reconcile.','UPI requires an online verified transaction','Enter the owner PIN','Select a printer first','Check paper before reprinting from Bills.','Commercial opening not reached'];
    return {ok:false,message:safe.includes(error.message)?error.message:x?.op==='checkout'?messages[checkoutFailure(error)]:'Action unavailable. Verify access and local records.'};
   }
  });
+ win.on('restore',()=>win.setFullScreen(true));
  await win.loadFile(page);setInterval(()=>void sync(),5000).unref();
 }
 if(!app.requestSingleInstanceLock())app.quit();

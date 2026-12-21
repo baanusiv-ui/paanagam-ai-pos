@@ -1,9 +1,10 @@
 name: Supabase migration isolation checks
 on:
+  workflow_dispatch:
   push:
-    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos]
+    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
   pull_request:
-    branches: [main, migration/supabase-foundation]
+    branches: [main, migration/supabase-foundation, feature/windows-local-first-pos, launch/pos-desktop-closure]
 permissions:
   contents: read
 jobs:
@@ -120,7 +121,7 @@ jobs:
           name: desktop-reconciliation
           path: reconciliation.txt
   windows-desktop:
-    if: github.ref == 'refs/heads/feature/windows-local-first-pos' || github.head_ref == 'feature/windows-local-first-pos'
+    if: github.ref == 'refs/heads/feature/windows-local-first-pos' || github.head_ref == 'feature/windows-local-first-pos' || github.ref == 'refs/heads/launch/pos-desktop-closure' || github.head_ref == 'launch/pos-desktop-closure'
     runs-on: windows-latest
     timeout-minutes: 25
     needs: [candidate, postgres-exchange]
@@ -163,7 +164,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: Paanagam-POS-v0.2.3-Windows-x64-acceptance
+          name: Paanagam-POS-v0.2.4-Windows-x64-acceptance
           if-no-files-found: error
           path: |
             desktop/release/Paanagam-POS-Setup-x64.exe
