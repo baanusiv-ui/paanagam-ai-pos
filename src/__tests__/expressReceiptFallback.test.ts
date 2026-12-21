@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {dispatchNextReceipt} from '../services/expressReceipts';
+import {dispatchNextReceipt,receiptReadiness} from '../services/expressReceipts';
 import {POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_HEADER,POS_TAMIL_RECEIPT_BODY} from '../services/posTamilReceiptTemplate';
 
 const phone='1538899789298059',waba='1153607770460877',branch='branch_valayapatty',root='posInventory/'+branch+'/',id='test-receipt-1';
@@ -36,7 +36,7 @@ function fixture(scenario:Scenario,overrides:NodeJS.ProcessEnv={}){
   }
   return new Response(JSON.stringify(proxy?{status,data}:data),{status:proxy?200:status});
  };
- return {requests,records,run:()=>dispatchNextReceipt(pool,{...env,...overrides},request)};
+ return {requests,records,inspect:()=>receiptReadiness({...env,...overrides},request),run:()=>dispatchNextReceipt(pool,{...env,...overrides},request)};
 }
 describe('Supabase receipt direct-first routing',()=>{
  it.each(['accepted','held'] as const)('never falls back after %s',async scenario=>{
@@ -76,5 +76,31 @@ describe('Supabase receipt direct-first routing',()=>{
   const f=fixture('auth',{POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:undefined});
   expect(await f.run()).toBe('REJECTED');
   expect(f.requests.filter(x=>x.includes(':POST:'))).toEqual(['META:POST:messages']);
+ });
+});
+
+describe('POS receipt provisioning without sends',()=>{
+ it('verifies both routes without claims or sends while held',async()=>{
+  const f=fixture('accepted',{POS_META_RECEIPTS_ENABLED:'0',POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'0'});
+  const result=await f.inspect();
+  expect(result).toMatchObject({direct:'READY',fallback:'READY',fallbackEnabled:false});
+  expect(f.requests).toEqual(['META:GET:phone_numbers','META:GET:message_templates','COMPOSIO:GET:phone_numbers','COMPOSIO:GET:message_templates']);
+  expect(f.records).toEqual([]);
+  expect(JSON.stringify(result)).not.toMatch(/test-direct|test-fallback|ca_test|test-pos|wamid/);
+ });
+ it('never silently makes the backup transport primary',async()=>{
+  const f=fixture('accepted',{POS_META_ACCESS_TOKEN:undefined});
+  expect(await f.run()).toBe('DISABLED');
+  expect(f.requests).toEqual([]);
+ });
+ it('skips all requests on mismatched config',async()=>{
+  const f=fixture('accepted',{POS_META_PHONE_ID:'other'});
+  expect(await f.inspect()).toMatchObject({direct:'NOT_CHECKED',fallback:'NOT_CHECKED'});
+  expect(f.requests).toEqual([]);
+ });
+ it.each([['wrong-sender','WRONG_SENDER'],['unapproved','UNAPPROVED'],['preflight-down','UNAVAILABLE']] as const)('reports %s per route',async(scenario,expected)=>{
+  const f=fixture(scenario);
+  expect(await f.inspect()).toMatchObject({direct:expected,fallback:'READY'});
+  expect(f.requests.some(x=>x.includes(':POST:'))).toBe(false);
  });
 });

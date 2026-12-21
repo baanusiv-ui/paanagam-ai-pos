@@ -23,7 +23,7 @@ function directCall(token:string,version:string,request:typeof fetch):GraphCall{
  };
 }
 function fallbackCall(env:NodeJS.ProcessEnv,version:string,request:typeof fetch):GraphCall|null{
- if(env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED!=='1')return null;
+
  const key=env.POS_COMPOSIO_API_KEY?.trim(),accountId=env.POS_COMPOSIO_CONNECTED_ACCOUNT_ID?.trim(),userId=env.POS_COMPOSIO_USER_ID?.trim();
  if(!key||!accountId||!userId||!/^ca_[A-Za-z0-9_-]+$/.test(accountId))return null;
  return async(path,body)=>{
@@ -39,17 +39,53 @@ function fallbackCall(env:NodeJS.ProcessEnv,version:string,request:typeof fetch)
 function authRejected(r:GraphResult):boolean{
  return !r.ok&&(r.status===400||r.status===401)&&r.data?.error?.code===190&&!r.data?.messages;
 }
+const templatePath=account+'/message_templates?fields=id,name,language,category,status,components&name='+POS_TAMIL_RECEIPT_TEMPLATE;
+const matchesSender=(result:GraphResult)=>Array.isArray(result.data?.data)&&result.data.data.some((p:any)=>
+ p?.id===phone&&typeof p.display_phone_number==='string'&&p.display_phone_number.replace(/\D/g,'')==='919488713616');
+const approvedTemplate=(result:GraphResult)=>Array.isArray(result.data?.data)&&result.data.data.some(isExactApprovedTamilTemplate);
 async function preflight(call:GraphCall):Promise<Preflight>{
  try{
-  const approval=await call(account+'/message_templates?fields=id,name,language,category,status,components&name='+POS_TAMIL_RECEIPT_TEMPLATE);
+  const approval=await call(templatePath);
   if(!approval.ok)return authRejected(approval)||approval.status>=500?'UNAVAILABLE':'UNAPPROVED';
-  if(!Array.isArray(approval.data?.data)||!approval.data.data.some(isExactApprovedTamilTemplate))return 'UNAPPROVED';
+  if(!approvedTemplate(approval))return 'UNAPPROVED';
   const sender=await call(account+'/phone_numbers?fields=id,display_phone_number');
   if(!sender.ok)return authRejected(sender)||sender.status>=500?'UNAVAILABLE':'WRONG_SENDER';
-  if(!Array.isArray(sender.data?.data)||!sender.data.data.some((p:any)=>p.id===phone&&p.display_phone_number?.replace(/\D/g,'')==='919488713616'))return 'WRONG_SENDER';
+  if(!matchesSender(sender))return 'WRONG_SENDER';
   return 'READY';
  }catch{return 'UNAVAILABLE';}
 }
+// Provisioning can check both credentials even when all delivery switches are off.
+// This path has no database access, recipient, message body or dispatch capability.
+export async function receiptReadiness(env:NodeJS.ProcessEnv,request:typeof fetch=fetch){
+ const version=env.POS_META_GRAPH_VERSION?.trim();
+ const token=env.POS_META_ACCESS_TOKEN?.trim();
+ const configured=env.POS_META_PHONE_ID===phone && env.POS_META_WABA_ID===account;
+ const settings={
+  sender:configured?'MATCH':'MISSING_OR_MISMATCH',
+  graphVersion:!!version&&/^v[1-9][0-9]\.0$/.test(version),
+  webhook:!!env.POS_META_APP_SECRET?.trim()&&!!env.POS_META_VERIFY_TOKEN?.trim(),
+  relayKey:/^[a-f0-9]{64}$/i.test(env.POS_WHATSAPP_RELAY_KEY_HEX??''),
+  fallbackEnabled:env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED==='1',
+  directToken:!!token,
+  fallbackCredentials:!!fallbackCall(env,'v1.0',request),
+ };
+ if(!configured||!settings.graphVersion||!version)return {...settings,direct:'NOT_CHECKED',fallback:'NOT_CHECKED'};
+ const inspect=async(call:GraphCall|null)=>{
+  if(!call)return 'MISSING';
+  try{
+   const sender=await call(account+'/phone_numbers?fields=id,display_phone_number');
+   if(!sender.ok)return authRejected(sender)?'AUTH_REJECTED':'SENDER_UNAVAILABLE';
+   if(!matchesSender(sender))return 'WRONG_SENDER';
+   const approval=await call(templatePath);
+   if(!approval.ok)return authRejected(approval)?'AUTH_REJECTED':'TEMPLATE_UNAVAILABLE';
+   return approvedTemplate(approval)?'READY':'UNAPPROVED';
+  }catch{return 'UNAVAILABLE';}
+ };
+ const direct=await inspect(token?directCall(token,version,request):null);
+ const fallback=await inspect(fallbackCall(env,version,request));
+ return {...settings,direct,fallback};
+}
+
 async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
  try{
   const r=await call(phone+'/messages',payload),mid=r.data?.messages?.[0]?.id;
@@ -66,9 +102,9 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
  const token=env.POS_META_ACCESS_TOKEN,version=env.POS_META_GRAPH_VERSION;
  if(env.POS_META_RECEIPTS_ENABLED!=='1'||!version||!/^v[1-9][0-9]\.0$/.test(version)
   ||env.POS_META_PHONE_ID!==phone||env.POS_META_WABA_ID!==account)return 'DISABLED';
- const fallback=fallbackCall(env,version,request);
+ const fallback=env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED==='1'?fallbackCall(env,version,request):null;
  const direct=token?.trim()?directCall(token,version,request):null;
- if(!direct&&!fallback)return 'DISABLED';
+ if(!direct)return 'DISABLED';
  const db=await pool.connect();
  try{
   const record=async(path:string,id:string,state:string,providerId?:string,transport?:Route)=>{
