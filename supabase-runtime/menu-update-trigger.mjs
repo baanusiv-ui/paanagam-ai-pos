@@ -12,6 +12,7 @@ export async function notifyWebsiteMenuUpdated(env=process.env,send=fetch){
   });
   if(!response.ok)return 'unavailable';
   const body=await response.json();
-  return body?.ok===true?'refreshed':'unavailable';
+  // An empty feed or an old acknowledgement cannot certify the opening menu.
+  return body?.ok===true&&Number.isSafeInteger(body.itemCount)&&body.itemCount>0?'refreshed':'unavailable';
  }catch{return 'unavailable';}
 }

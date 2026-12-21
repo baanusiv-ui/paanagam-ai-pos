@@ -160,7 +160,8 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   const categories=useMemo(()=>['ALL',...Array.from(new Set(displayProducts.map(p=>billingCategory(p,os.menuDisplay))))],[displayProducts,os.menuDisplay]);
   useEffect(()=>{if(!categories.includes(category)){setCategory('ALL');setPage(0);}},[categories,category]);
   const filtered=useMemo(()=>displayProducts.filter(p=>category==='ALL'||billingCategory(p,os.menuDisplay)===category),[displayProducts,category,os.menuDisplay]);
-  const {rows=4,columns=6}=os.menuDisplay??{};
+  // Keep the shared catalogue order and visibility, but never inherit a phone layout on Windows.
+  const {rows=4,columns=6}=(window as any).paanagamTerminal?{}:os.menuDisplay??{};
   const capacity=rows*columns;
   const { pages, current, slots } = paginate(filtered, page, capacity);
   const summary = cartSummary(lines);

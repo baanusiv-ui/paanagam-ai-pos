@@ -178,10 +178,19 @@ jobs:
             & "$bin\pg_ctl.exe" -D $data -m fast -w stop
           }
 
+      - name: Hash the tested acceptance installer
+        shell: pwsh
+        run: |
+          Set-Location desktop/release
+          $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath Paanagam-POS-Setup-x64.exe).Hash
+          "$hash  Paanagam-POS-Setup-x64.exe" | Set-Content SHA256SUMS.txt -Encoding ascii
+          Write-Output "Setup SHA256 $hash"
       - name: Publish tested acceptance installer only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Paanagam-POS-v0.2.4-Windows-x64-acceptance
-          path: desktop/release/Paanagam-POS-Setup-x64.exe
+          path: |
+            desktop/release/Paanagam-POS-Setup-x64.exe
+            desktop/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

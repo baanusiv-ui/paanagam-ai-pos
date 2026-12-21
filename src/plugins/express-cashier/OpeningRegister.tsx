@@ -366,9 +366,12 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
    if((window as any).paanagamTerminal&&v.splits.some(p=>p.method==='UPI')){
     if(!navigator.onLine)return {ok:false,error:'Reconnect before starting Paytm.'};
     try{await command('beginPayment',order)}
-    catch{notify('Check the original payment before retrying.')}
+    catch(e){
+     await reload();
+     return {ok:false,error:e instanceof RegisterFailure?e.message:'Check the original payment before retrying.'};
+    }
     await reload();
-    return {ok:false,error:'Paytm requires an online linked terminal and synchronized shift. Check payment status.'};
+    return {ok:false,error:'Check the original Paytm order. Do not collect again.'};
    }
    if(cashOnly){
     if(localStorage.getItem(key)){queue(true);return {ok:false};}

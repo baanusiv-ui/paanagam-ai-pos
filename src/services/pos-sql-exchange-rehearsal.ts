@@ -1,4 +1,4 @@
-import {commercialRows,approvalDocumentId,reviewDocumentId} from './trialReview';
+import {assertTrialClearedForExchange,commercialRows,approvalDocumentId,reviewDocumentId} from './trialReview';
 // Isolated clean-start SQL publisher. No fake legacy comparison, no live writer grants.
 import type {Ingredient,JournalEntry,PurchaseBatch,Sale,StockMovement,ProductionBatch} from '../types/domain';
 import type {LedgerRefund} from '../engines/sharedLedgerReport';
@@ -37,6 +37,7 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
   const rawSales=await list<Sale>(root+'/sales',1000),refunds=await list<LedgerRefund>(root+'/refundRecords',1000),rawJournals=await list<JournalEntry>(root+'/journals',5000);
   const audit=async(key:string)=>(await c.query('select body from pos.checkout_candidate_documents where organization_id=$1 and outlet_id=$2 and collection_path=$3 and document_id=$4',[org,branchId,root+'/settings',key])).rows[0]?.body as Row|undefined;
   const approval=await audit(approvalDocumentId);
+  assertTrialClearedForExchange(rawSales,approval);
   const {sales,journals}=commercialRows(rawSales,rawJournals,refunds,approval,approval?await audit(reviewDocumentId):undefined);
   const ingredients=await list<Ingredient>('ingredients',500),rawLots=await list<PurchaseBatch>(root+'/lots',1000),finishedLots=await list<ValuedFinishedLot>(root+'/finishedGoods',500),production=await list<ProductionBatch>('productionBatches',500),movements=await list<StockMovement>(root+'/movements',5000);
   // No legacy mirror is manufactured. Existing immutable ledger checks and

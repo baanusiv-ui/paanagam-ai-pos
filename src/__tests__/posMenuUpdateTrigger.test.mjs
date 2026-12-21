@@ -12,7 +12,7 @@ vi.mock('../services/zeroOpening.ts',()=>({
 const token='x'.repeat(40);
 describe('POS website menu trigger',()=>{
  it('sends only a scoped authenticated event to the fixed website endpoint',async()=>{
-  const send=vi.fn(async()=>({ok:true,json:async()=>({ok:true})}));
+  const send=vi.fn(async()=>({ok:true,json:async()=>({ok:true,itemCount:1})}));
   expect(await notifyWebsiteMenuUpdated({POS_MENU_SYNC_TOKEN:token},send)).toBe('refreshed');
   expect(send).toHaveBeenCalledOnce();
   const [url,options]=send.mock.calls[0];
@@ -27,6 +27,12 @@ describe('POS website menu trigger',()=>{
  it('fails closed when the website rejects or is unreachable',async()=>{
   expect(await notifyWebsiteMenuUpdated({POS_MENU_SYNC_TOKEN:token},async()=>({ok:false}))).toBe('unavailable');
   expect(await notifyWebsiteMenuUpdated({POS_MENU_SYNC_TOKEN:token},async()=>{throw Error('network');})).toBe('unavailable');
+ });
+ it('never certifies an empty, missing or malformed catalogue count',async()=>{
+  for(const itemCount of [0,undefined,-1,'1',1.5]){
+   const ack=async()=>({ok:true,json:async()=>({ok:true,itemCount})});
+   expect(await notifyWebsiteMenuUpdated({POS_MENU_SYNC_TOKEN:token},ack)).toBe('unavailable');
+  }
  });
  it('requires an explicit successful website acknowledgement',async()=>{
   expect(await notifyWebsiteMenuUpdated({POS_MENU_SYNC_TOKEN:token},async()=>({ok:true,json:async()=>({ok:false})}))).toBe('unavailable');
@@ -54,7 +60,7 @@ describe('committed catalogue notifications',()=>{
   vi.stubEnv('POS_MENU_SYNC_TOKEN',token);
   vi.stubGlobal('fetch',send);
   vi.mocked(cashierCommand).mockReset();
-  send.mockReset().mockResolvedValue({ok:true,json:async()=>({ok:true})});
+  send.mockReset().mockResolvedValue({ok:true,json:async()=>({ok:true,itemCount:1})});
   authorize=vi.fn().mockResolvedValue({ok:true,role:'OWNER',aal:'aal2'});
   const post=vi.fn((path,middleware,fn)=>{handler=fn;});
   mountCashier({post},{authorize,scope:{},pool:{}},{json:()=>()=>{}},()=>Date.parse('2026-12-21T00:00:00Z'));

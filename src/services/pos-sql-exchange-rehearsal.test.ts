@@ -60,6 +60,16 @@ describe('SQL checkout to exchange rehearsal',()=>{
   expect(JSON.stringify(payload)).not.toMatch(/synthetic-private-phone|synthetic-staff|synthetic-supplier|synthetic-sale/);
   expect(await runPosSqlExchangeRehearsal(t.pool,day)).toMatchObject({revision:2,state:'already_published'});
  });
+ it('holds analytics without mutating an unapproved pre-opening sale',async()=>{
+  const t=setup();
+  const sale=t.data[root+'/sales'][0];
+  sale.createdAt='2026-12-18T00:09:15.924Z';
+  const original=structuredClone(sale);
+  await expect(runPosSqlExchangeRehearsal(t.pool,day)).rejects.toThrow('Trial approval pending');
+  expect(sale).toEqual(original);
+  expect(t.getStored()).toBeNull();
+  expect(t.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');
+ });
  it('refuses inconsistent ledger and rolls back without publishing',async()=>{
   const t=setup();t.data[root+'/journals']=[];await expect(runPosSqlExchangeRehearsal(t.pool,day)).rejects.toThrow();
   expect(t.getStored()).toBeNull();expect(t.query.mock.calls.at(-1)?.[0]).toBe('ROLLBACK');

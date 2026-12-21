@@ -110,8 +110,12 @@ export function mountDesktop(app,runtime,express){
    if(!req.get('X-Terminal')||req.body.mode!==mode||(req.body.event?.device??req.body.device)!==device)return res.sendStatus(403);
    c=await runtime.pool.connect();
    if(['enroll','replace','revoke','status'].includes(op)&&(mode==='commercial'&&['enroll','replace'].includes(op)&&process.env.POS_DESKTOP_MANAGEMENT_ENABLED!=='1'||a.role!=='OWNER'||a.aal!=='aal2'))return res.sendStatus(403);
-   if(op==='paytmOrder'&&!fixture&&(mode!=='commercial'||process.env.POS_PAYTM_ENV!=='production'||process.env.POS_PAYTM_ORDERS_ENABLED!=='1'||process.env.POS_PAYTM_STATUS_ENABLED!=='1'))return res.sendStatus(403);
+   const paytmReady=Boolean(fixture)||(enabled&&mode==='commercial'&&process.env.POS_PAYTM_ENV==='production'&&
+    process.env.POS_PAYTM_ORDERS_ENABLED==='1'&&process.env.POS_PAYTM_STATUS_ENABLED==='1'&&
+    /^[a-zA-Z0-9]{8,32}$/.test(process.env.POS_PAYTM_MID??'')&&Buffer.byteLength(process.env.POS_PAYTM_MERCHANT_KEY??'')===16);
+   if(op==='paytmOrder'&&!paytmReady)return res.sendStatus(403);
    const result=await exchange(c,a,req.body,device,now(),mode,enabled);
+   if(op==='session'&&result?.ok)return res.json({...result,paytmReady});
    if(result!==lookup)return res.json(result);
    // Release the lock and connection during Paytm I/O. Repeat lease, ACK
    // and identity checks before committing any ledger changes.

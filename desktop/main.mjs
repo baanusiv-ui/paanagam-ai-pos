@@ -124,6 +124,7 @@ async function handle(op,x){
   check(win.getBounds().width>win.getBounds().height&&win.isFullScreen());
   if(['beginPayment','resumePayment'].includes(x.op)){
    check(isolated&&token&&safeStorage.isEncryptionAvailable()&&!checkoutWindow);
+   if(x.op==='beginPayment')check(actor.paytmReady===true,'Paytm unavailable. Check terminal configuration.');
    return payments.handle(actor,x);
   }
   if(x.op==='pendingPayment')return payments.pending();
@@ -152,6 +153,7 @@ async function handle(op,x){
   return true;
  }
  if(op==='backup'){
+  check(mode==='training','Use encrypted recovery for linked devices');
   check(actor.role==='OWNER'&&actor.aal==='aal2');
   const out=await dialog.showSaveDialog(win,{defaultPath:'Paanagam-'+Date.now()+'.sqlite'});
   if(out.canceled)return false;
@@ -193,7 +195,7 @@ async function start(){
    if(op==='exit'){win.close();return {ok:true,result:true};}
    return {ok:true,result:await handle(op,x)}
   }catch(error){
-   const safe=['Sign in again','Offline authorization expired','Online renewal required','Online management required','Sync conflict. Stop and reconcile.','UPI requires an online verified transaction','Enter the owner PIN','Select a printer first','Check paper before reprinting from Bills.','Commercial opening not reached'];
+   const safe=['Paytm unavailable. Check terminal configuration.','Sign in again','Offline authorization expired','Online renewal required','Online management required','Sync conflict. Stop and reconcile.','UPI requires an online verified transaction','Enter the owner PIN','Select a printer first','Check paper before reprinting from Bills.','Commercial opening not reached'];
    return {ok:false,message:safe.includes(error.message)?error.message:x?.op==='checkout'?messages[checkoutFailure(error)]:'Action unavailable. Verify access and local records.'};
   }
  });

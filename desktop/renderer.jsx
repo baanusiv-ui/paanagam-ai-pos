@@ -70,7 +70,7 @@ function App(){
  <label>Roll width<select name="width" defaultValue={info.width}><option value="80">80 mm</option><option value="58">58 mm</option></select></label>
  <label><input name="start" type="checkbox" defaultChecked={info.start}/> Start installed app with Windows</label><button disabled={busy}>Save</button>
  <button type="button" onClick={()=>attempt(async()=>say(await api.print('Paanagam PBX1 • Printer test',80)))}>Test print</button></form>
- {info.role==='OWNER'&&<><button onClick={()=>attempt(async()=>say(await api.backup()?'Backup saved.':'Cancelled'))}>Save local backup</button>
+ {info.role==='OWNER'&&<>{!info.isolated&&<button onClick={()=>attempt(async()=>say(await api.backup()?'Training copy saved.':'Cancelled'))}>Save training copy</button>}
  <h2>Owner ledger</h2><form onSubmit={e=>{e.preventDefault();const form=e.currentTarget;const data=Object.fromEntries(new FormData(form));attempt(async()=>{
  const r=await api.command({op:'finance',input:{...data,idempotencyKey:crypto.randomUUID(),paymentMethod:'CASH',amountPaise:Math.round(Number(data.rupees)*100),occurredOn:istToday()}});
  if(!r.ok)throw Error(r.message);form.reset();say('Saved locally. Do not enter twice.');

@@ -1,18 +1,15 @@
 # Desktop v0.2.4 and website catalogue handoff
 
-Target desktop commit ed5cf0467c7e4ece0bcaf4e368990319ea3558d9 (PR #70). CI copies shared services into a disposable client checkout. No client UI changes or release uploads. The package alone cannot demonstrate linked-terminal acceptance. Keep training data isolated.
+The opening PR builds the integrated terminal from this branch. Only the acceptance installer and checksum are uploaded. See [opening gates](OPENING-20261222.md).
 
 ## Antigravity
 Use POST /api/candidate/desktop with bearer, X-Terminal and mode=commercial only from the clean paired terminal after approval. Enrollment is an owner AAL2 action. Request session then pull to completion. Preserve device and original event UUID, timestamp and proof on every retry. Stop on conflict. Never automatically create another bill. Stop trading at lease expiry. Use status and revoke before an owner-controlled replacement.
 
 ### Paytm on the existing v0.2.4 command bridge
 
-The shared terminal service accepts the following calls through window.paanagamTerminal.command. The pinned renderer is unchanged. IPC replies use {ok,result} or {ok:false,message}. External sandbox and live processing are disabled in the acceptance package.
+The cashier requests beginPayment with the fixed UUID, shift, quote and UPI or split amounts. Only the main process receives the commercial token. Its isolated hosted payment page cannot settle a bill. After closing the page, use Check Paytm status. A sealed draft survives restart and requires the original operator. Only a verified status with the exact reference can reach the repeat checkout check. A local sale remains pending cloud ACK. Never substitute another payment for an ambiguous order.
 
-1. Sign in online and wait for the active shift to sync. Keep the original priced checkout input, UUID, cart, shift, quote fingerprint and exact integer paise amounts. Call {op:'paytmOrder',input} with the UPI portion and no bank reference. Only the first creation returns a short-lived txnToken. Do not log it or add it to checkout input, browser storage, receipts or events. A token does not establish payment. Any customer-facing Paytm payment interaction requires separate approval.
-2. Use {op:'paytmStatus',input} to check the original order, including after timeout or restart. Keep the original draft available to the caller. SQLite retains its hash, order identity and status, not a copy of the cart or token. Repeated paytmOrder does not submit another creation. Pending, unknown, rejected, duplicate and review results do not authorize a sale. Never change to cash on an ambiguous result.
-3. Only after verified=true, put the returned bank reference on the UPI tender of that same input. Use {op:'checkout',input}. The terminal rechecks status online before its SQLite write. The service checks the provider again before cloud commit. Keep the immutable outbox UUID until acknowledged. A local PAID row is not cloud settlement.
-4. The packaged check drives the existing command bridge, including login, signed fixture initiation, restart, status, UPI and split checkout, ACKs and FIFO. It substitutes a loopback service, synthetic identity, controlled clock and generated test merchant key. It does not exercise a customer payment screen, real Supabase login or live Paytm.
+Acceptance uses signed fixture functions only. Live activation, callbacks, merchant reconciliation and physical keypad, display and printer tests remain operator gates.
 
 Use desktop/product-images.json as a mapping contract. Resolve SKU only through an approved product-to-SKU assignment. Preserve cashier layout, existing IDs, prices, BOM versions, availability and assigned codes. Current POS settings contain ten hot-beverage records and a customized 3 by 3 display. Never auto-import the thirteen sheet rows. Offline icon filenames are relative to icons/. Package only approved PNG files. Render the existing text fallback if absent.
 

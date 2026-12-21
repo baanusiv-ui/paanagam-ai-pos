@@ -99,6 +99,7 @@ try{
  await db.query('set role paanagam_pos_runtime');
 
  await launch(true);
+ await assert.rejects(action('backup'));
  const shiftId=randomUUID();
  await command({op:'open',input:{requestId:shiftId,cash:0,petty:0}});await drain();
  async function draft(split=false,hosted=false){

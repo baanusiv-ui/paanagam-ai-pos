@@ -8,6 +8,12 @@ const specs=[
  {time:'2026-12-18T00:11:46.427Z',method:'UPI',qty:1,account:'1040'}
 ];
 type Doc=Record<string,any>;
+export function assertTrialClearedForExchange(sales:Doc[],approval?:Doc){
+ // Do not publish a pre-opening trial while the independent decision is pending.
+ // The register and financial reports retain the original entries.
+ if(!approval&&sales.some(s=>specs.some(spec=>s.createdAt===spec.time)))
+  throw Error('Trial approval pending. Analytics publication held.');
+}
 type Source={sales:Doc[];journals:Doc[];refunds:Doc[];shifts:Doc[];counts:Doc[];commands:Doc[]};
 function requireMatch(ok:unknown):asserts ok{
  if(!ok)throw Error('Trial evidence requires independent review');
