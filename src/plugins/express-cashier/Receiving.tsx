@@ -44,7 +44,8 @@ export function Receiving({close}:{close:()=>void}){
  <h2>{title}</h2>
  {error&&<p role="alert">{error}</p>}
  {os.inventoryImport&&<InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(load)}/>}
- {data&&<>
+ {data&&<details open={!os.inventoryImport}>
+ <summary>{ta?"சரக்கு மற்றும் கொள்முதல்":"Stock balances and purchase orders"}</summary>
  <p>{ta?'செயலில் உள்ள தொகுதிகள்':'Active lot balances, before expiry and sale eligibility checks'}</p>
  {data.stock.map(s=><p key={s.id}>{s.name} · {s.quantity} {s.unit}</p>)}
  {os.purchase&&<Purchasing key={data.revision} data={data} reload={load}/>}
@@ -67,6 +68,6 @@ export function Receiving({close}:{close:()=>void}){
  <label>Invoice total (₹)<input name="total" type="number" required min="0.01" step="0.01"/></label>
  <button className="xc-primary" disabled={busy||!os.isOnline}>Record receipt</button>
  </form>}
- </>}
+ </details>}
  </Dialog>;
 }

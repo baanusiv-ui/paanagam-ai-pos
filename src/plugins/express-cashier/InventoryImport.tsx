@@ -224,6 +224,7 @@ export function InventoryImport({
         <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
           {[masterTab, purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
             <button
+              className={tab === t ? "xc-primary" : undefined}
               aria-pressed={tab === t}
               key={t}
               onClick={() => {
@@ -249,15 +250,8 @@ export function InventoryImport({
                 <option key={m.id}>{m.name}</option>
               ))}
             </datalist>
-            <h3>{tab}</h3>
+            {message && <p role="status">{message}</p>}
             {recovery && <p role="status">{recovery}</p>}
-            {master && <details><summary>Registered ingredients ({data.master.length})</summary>{
-              data.master.map((m: any) => (
-                <p key={m.id}>
-                  {m.name} · {m.storageUnit || m.unit} · {m.id}
-                  {m.perishable ? ' · expiry required' : ''}
-                </p>
-              ))}</details>}
             {tab === 'Suppliers' && (
               <>
                 <p>Enter a new supplier when recording a purchase.</p>
@@ -300,10 +294,10 @@ export function InventoryImport({
               <>
                 <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
                   : 'Choose registered ingredients or upload the Purchases sheet. Use actual invoice quantities and rates. Posting creates FIFO stock and accounting entries.'}</p>
-                <p>Leave the {master ? 'Purchases' : 'Ingredients'} sheet empty. Units: g, kg, ml, L or nos.</p>
+                <details><summary>Excel template and units</summary><p>Leave the {master ? 'Purchases' : 'Ingredients'} sheet empty. Units: g, kg, ml, L or nos.</p>
                 {draft[other].length > 0 && <p>{draft[other].length} pending rows in {master ? purchaseTab : masterTab}.</p>}
-                <button onClick={download}>Download Excel template</button>
-                <input
+                <button onClick={download}>Download Excel template</button></details>
+                {!preview && <input
                   type="file"
                   accept=".xlsx"
                   aria-label="Upload Excel workbook"
@@ -327,7 +321,7 @@ export function InventoryImport({
                       lock(false);
                     }
                   }}
-                />
+                />}
                 {!master && <p>No GST. CASH
                   uses the sales drawer. BANK and UPI use the business bank account. CREDIT posts to payables.
                 </p>}
@@ -337,33 +331,25 @@ export function InventoryImport({
                   {draft.purchases.some(r=>!r[10])&&<p>Select payment for each invoice before posting.</p>}
                   {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
                 </section>}
-                {master && !!review.length && (
-                  <details>
-                    <summary>
-                      {review.length} excluded for review · edit units and status in Excel to include
-                    </summary>
-                    {review.map((r, i) => (
-                      <span key={i}>{r[1]} · </span>
-                    ))}
-                  </details>
+                {!master && editor('purchases')}
+                {master && draft.ingredients.length > 0 && !preview && (
+                  <p role="status"><strong>{draft.ingredients.length} rows loaded</strong> · {draft.ingredients.length - review.length} to validate · {review.length} excluded</p>
                 )}
-                {master && draft.ingredients.length > 0 ?
-                  <details><summary>Review or edit {draft.ingredients.length - review.length} included rows</summary>
-                    {editor('ingredients')}
-                  </details> : editor(active)}
-                <div className="xc-actions">
-                  <button onClick={() => change(inventoryStep(draft, other))}>Clear this step</button>
-                  <button disabled={!draft[active].length} onClick={() => submit()}>Validate and preview</button>
-                </div>
+                {!preview && draft[active].length > 0 && (
+                  <button className="xc-primary" onClick={() => submit()}>Validate and preview</button>
+                )}
                 {preview && (
                   <article>
                     <h3>{master ? 'Review ingredients · ' + preview.added.length + ' new · zero opening stock' : 'Review purchases · ' + currency(preview.totalPaise)}</h3>
-                    <p>{preview.review.length} excluded · GST ₹0</p>
-                    {preview.added.map((m: any) => (
-                      <p key={m.id}>
-                        Create {m.name} ({m.storageUnit}) without opening stock
-                      </p>
-                    ))}
+                    {master && <>
+                      <p>{draft.ingredients.length - preview.added.length - preview.review.length} already registered · {preview.review.length} excluded · No purchase or stock movement</p>
+                      <details>
+                        <summary>View {preview.added.length} new ingredients</summary>
+                        <div style={{maxHeight: '30vh', overflowY: 'auto'}}>
+                          {preview.added.map((m: any) => <p key={m.id}>{m.name} · {m.storageUnit}</p>)}
+                        </div>
+                      </details>
+                    </>}
                     {preview.suppliers.map((s: any) => (
                       <p key={s.id}>
                         New supplier · {s.name} {s.phone}
@@ -383,17 +369,46 @@ export function InventoryImport({
                         ))}
                       </section>
                     ))}
-                    {!previewOnly && <button onClick={() => submit(preview.token)}>
+                    <button onClick={() => show(undefined)}>Back to draft</button>
+                    {!previewOnly && <button className="xc-primary" onClick={() => submit(preview.token)}>
                       {master ? 'Confirm and add ingredients at zero stock' : 'Confirm and record purchases · ' + currency(preview.totalPaise)}
                     </button>}
                   </article>
                 )}
+                {error && <p role="alert">{error}</p>}
+                {master && !!review.length && (
+                  <details>
+                    <summary>
+                      {review.length} excluded for review · edit units and status in Excel to include
+                    </summary>
+                    {review.map((r, i) => (
+                      <span key={i}>{r[1]} · </span>
+                    ))}
+                  </details>
+                )}
+                {master && !preview && (
+                  <details key={draft.ingredients.length ? 'loaded' : 'empty'}>
+                    <summary>{draft.ingredients.length ? 'Edit ingredient rows' : 'Enter ingredients manually'}</summary>
+                    {editor('ingredients')}
+                  </details>
+                )}
+                {!preview && draft[active].length > 0 &&
+                  <button onClick={() => {
+                    if (window.confirm('Clear the draft for this step?')) change(inventoryStep(draft, other));
+                  }}>Clear this step</button>}
+            {master && <details><summary>Registered ingredients ({data.master.length})</summary>{
+              data.master.map((m: any) => (
+                <p key={m.id}>
+                  {m.name} · {m.storageUnit || m.unit} · {m.id}
+                  {m.perishable ? ' · expiry required' : ''}
+                </p>
+              ))}</details>}
+
               </>
             )}
           </>
         )}
-        {message && <p role="status">{message}</p>}
-        {error && <p role="alert">{error}</p>}
+        {!data && error && <p role="alert">{error}</p>}
       </fieldset>
     </section>
   );
