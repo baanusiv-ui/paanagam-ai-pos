@@ -257,34 +257,47 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   }, [shiftOpen,busy,screen,picked,retrieving,toolsOpen,stockOpen,catalogue,menuSettings,printerOpen,historyOpen,closing,codes,displayProducts,lines,receipt,language,os,held]);
 
   const hold = async () => {
-    if (inFlight.current || !lines.length) return;
+    if (!shiftOpen || inFlight.current || !lines.length) return;
     inFlight.current = true;
+    setBusy(true);
     try {
       const saved = await os.holdPosCart({ label: 'Express', orderType: effectiveOrderType(lines), discountPercent: 0, lines });
       if (!saved) return setError(t.holdFailed);
       updateLines([]);
       txId.current = newTxId();
       setMessage(t.heldSaved);
+    } catch {
+      setError(t.holdFailed);
     } finally {
+      setBusy(false);
       inFlight.current = false;
     }
   };
 
   const retrieve = async (bill: HeldBill) => {
-    if (inFlight.current) return;
+    if (!shiftOpen || inFlight.current) return;
     if (lines.length) return setError(t.cartBusy);
     if (!canRetrieveExpressBill(bill)) return setError(language === 'ta' ? 'தள்ளுபடி உள்ள பில்லை வழக்கமான பில்லிங் திரையில் திறக்கவும்.' : 'Discounted held bills require an approved billing workflow. The held bill has not been consumed.');
     const back = restoreLines(bill.lines, products);
     if (!back) return setError(t.heldChanged);
-    if (!await os.resumeHeldBill(bill.id)) return setError(t.heldGone);
-    txId.current = newTxId();
-    updateLines(back);
-    setRetrieving(false);
-    setClosing(false);
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      if (!await os.resumeHeldBill(bill.id)) return setError(t.heldGone);
+      txId.current = newTxId();
+      updateLines(back);
+      setRetrieving(false);
+      setClosing(false);
+    } catch {
+      setError(t.heldGone);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
   const pay = async ({ splits, phone, changePaise }: PaymentRequest) => {
-    if (inFlight.current || !lines.length) return;
+    if (!shiftOpen || inFlight.current || !lines.length) return;
     inFlight.current = true;
     setBusy(true);
     setError('');
@@ -324,7 +337,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
   const queued = offlineOutbox.filter((e) => e.status === 'QUEUED').length;
 
   return (
-    <div className="xc-root xc-register" lang={language}>
+    <div className="xc-root xc-register" lang={language} aria-busy={busy} inert={busy && screen === 'menu'}>
 
       <header className="xc-header">
         <img src={logo} alt="Paanagam Café" />
@@ -447,7 +460,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
           cartBusy={lines.length > 0}
           onRetrieve={retrieve}
           onDiscard={(bill) => os.deleteHeldBill(bill.id)}
-          onClose={() => setRetrieving(false)}
+          onClose={() => { if (!inFlight.current) setRetrieving(false); }}
         />
       )}
       {message && <div className="xc-toast" role="status">{message}</div>}

@@ -16,7 +16,11 @@ window.mount=(role,language='en',menuDisplay={version:0,hiddenProductIds:[]})=>r
  sessionUser:{role,uid:role,branchId:'a',name:'Test'},selectedBranchId:'a',activeShift:{branchId:'a',status:'OPEN'},
  language,products,menuDisplay,saveMenuDisplay:async(version,hiddenProductIds,orderedProductIds,layout)=>{
    window.savedMenu={version:version+1,hiddenProductIds,orderedProductIds,...layout};return true;
- },branches:[],heldBills:[],offlineOutbox:[],isOnline:true,resolveRecipeImage:()=>({url:''})
+ },branches:[],heldBills:['first','second'].map(id=>({id,branchId:'a',createdByUid:role,createdAt:new Date().toISOString(),discountPercent:0,
+   lines:[{productId:'0',qty:2,modifierIds:[],unitPricePaise:100}]})),
+ holdPosCart:()=>new Promise(resolve=>{window.finishHold=resolve}),
+ resumeHeldBill:id=>new Promise(resolve=>{window.claims.push(id);window.finishClaim=resolve}),
+ offlineOutbox:[],isOnline:true,resolveRecipeImage:()=>({url:''})
 }}><ExpressCashier key={role}/></RegisterContext.Provider>);
 window.requests=0;
 Object.defineProperty(document,'fullscreenEnabled',{value:true});
@@ -130,5 +134,18 @@ try {
  await page.waitForFunction(()=>document.fullscreenElement===document.documentElement);
  assert.equal(await page.evaluate(()=>window.requests),afterMenu+1);
  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),saved);
+ // Keep input locked until a hold is acknowledged. Two rapid claims may consume only one bill.
+ await page.evaluate(()=>{window.claims=[];document.querySelector('.xc-footer button').click()});
+ await page.waitForSelector('.xc-register[inert]');
+ assert.equal(await page.locator('.xc-badge').count(),1);
+ await page.evaluate(()=>window.finishHold(true));
+ await page.waitForSelector('.xc-register:not([inert])');
+ await page.locator('.xc-footer button').nth(1).tap();
+ await page.waitForSelector('.xc-heldrow');
+ await page.evaluate(()=>document.querySelectorAll('.xc-heldrow .xc-primary').forEach(b=>b.click()));
+ assert.deepEqual(await page.evaluate(()=>window.claims),['first']);
+ await page.evaluate(()=>window.finishClaim(true));
+ await page.waitForSelector('.xc-register:not([inert]) .xc-badge');
+ assert.equal(await page.locator('.xc-badge').innerText(),'2');
  console.log('Cashier landscape, resume, cart and owner isolation passed');
 } finally {await browser.close()}
