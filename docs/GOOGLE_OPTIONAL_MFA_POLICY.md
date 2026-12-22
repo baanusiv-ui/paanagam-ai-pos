@@ -1,0 +1,11 @@
+# Reversible Google-authenticated owner policy — design gate
+
+This source-only component is NOT live authorization. The hosted Google preview and existing MFA gates remain unchanged.
+
+Evidence on 22 December 2026: owner Google identity is linked, and the latest observed OAuth session has AAL1 and generic oauth AMR. A password session for the same linked user also exists. Neither a linked identity, email, app_metadata.provider nor generic oauth AMR alone establishes that a current session was authenticated by Google.
+
+Proposed implementation: use Google Identity Services with an app-origin, server-issued, browser-bound one-time nonce; verify the signed ID token using a pinned Google library (issuer, audience, signature, nonce, expiration, subject and verified email). Exchange with Supabase using signInWithIdToken and the documented nonce handling. Independently verify Supabase JWT and online user, live database session, exact Google subject from auth.identities and existing scoped membership. Atomically consume the challenge and save an app-specific, short-lived binding for the exact Supabase session in a private scoped database broker. Do not accept browser-provided claims or challenge records. Use strict/default-required mode; opt-in google_optional accepts the verified binding, never changes AAL, never removes TOTP factors. A return to required mode immediately denies optional-path requests. Keep separate per-app grants and keys. No global settings, user grants or cross-app schema access. Google GIS CSP, cookie/CSRF, nonce storage/atomic replay protection, expiry, renewal and signout need full integration and hosted tests. No real token or secret in source or logs.
+
+Next: implement trusted verifier/challenge storage/broker, scope owner route guards using an explicit verified policy result (not fake aal2), validate all staff/manager and offline/PWA entry points independently, then review migration and exact release with owner. Existing POS commercial billing restrictions are independent and unchanged. No production DDL or deployment in this PR.
+
+Reference: https://supabase.com/docs/guides/auth/social-sign-in/auth-google and https://developers.google.com/identity/gsi/web/guides/verify-google-id-token.
