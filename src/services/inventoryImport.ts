@@ -149,14 +149,15 @@ export function planImport(
       expiryDate ? validDay(expiryDate) && expiryDate >= day : !ing.perishable,
       label + ' · valid expiry required for ' + item,
     );
-    const qty = (Number(q) * scale(purchaseUnit)) / scale(storage),
+    const micros = Math.round(Number(q)*1e6)*scale(purchaseUnit)/scale(storage);
+    const qty = micros/1e6,
       netPaise = Math.round(+q * +rate * 100);
     check(
       /^\d+(\.\d{1,6})?$/.test(q) &&
         /^\d+(\.\d{1,2})?$/.test(rate) &&
         qty > 0 &&
         qty <= 1e8 &&
-        +qty.toFixed(6) === qty &&
+        Number.isSafeInteger(micros) &&
         (storage !== 'nos' || Number.isInteger(qty)) &&
         netPaise > 0 &&
         netPaise <= 1e10 &&

@@ -53,19 +53,61 @@ function Review({data,command,refresh}:{data:Overview;command:Manage;refresh:()=
  <button type="submit">{busy?'Submitting count…':'Confirm count and close shift'}</button></fieldset></form>
  <p role="status">{notice}</p></details>
 }
-function StockReview({stock,command}:{stock:Stock;command:Manage}){
+type CountItem={ingredientId:string;name:string;systemQty:number;unit:string};
+type ReviewEvent={key:string;by:string;at:string;status:string;reviewer?:string;reviewedAt?:string;note?:string;canReview:boolean;stale:boolean;
+ rows:(CountItem&{countedQty:number;variance:number;lossPaise:number|null;reason:string})[]};
+function StockReview({stock,command,refreshStock}:{stock:Stock;command:Manage;refreshStock:()=>void}){
  const [rows,setRows]=useState<{date:string;ingredient:string;kind:string;quantity:number}[]>();
  const [error,warn]=useState(false);
- const [counts,change]=useState<Record<string,string>>({});
- useEffect(()=>{void command('movements').then(setRows).catch(()=>warn(true))},[]);
+ const [book,load]=useState<{revision:string;items:CountItem[];history:ReviewEvent[]}>();
+ const [busy,lock]=useState(false),[message,tell]=useState(''),[search,filter]=useState('');
+ const [counts,change]=useState<Record<string,string>>({}),[reasons,explain]=useState<Record<string,string>>({});
+ const [notes,note]=useState<Record<string,string>>({});
+ const reload=()=>{
+  void command('movements').then(setRows).catch(()=>warn(true));
+  void command('physicalStock').then(load).catch(()=>tell('Stock review unavailable. Check access and reload.'));
+ };
+ useEffect(reload,[]);
+ const selected=book?.items.filter(i=>counts[i.ingredientId])??[];
+ const invalid=selected.some(({ingredientId:id,systemQty,unit})=>!/^\d{1,9}(\.\d{1,6})?$/.test(counts[id])||
+  +counts[id]>1e8||(['nos','pkt','tray','box'].includes(unit)&&!Number.isInteger(+counts[id]))||
+  (+counts[id]!==systemQty&&!reasons[id]?.trim()));
+ async function save(action:string,key:string){
+  if(busy||!window.confirm(action==='submit'?'Submit entered quantities for independent review?':
+    action==='approve'?'Approve and post the listed stock changes?':'Reject this count without changing stock?'))return;
+  lock(true);
+  try{
+   const result=await command('physicalStock',action==='submit'?{action,key,revision:book?.revision,
+    counts:selected.map(({ingredientId:id})=>({ingredientId:id,countedQty:+counts[id],reason:reasons[id]??''}))}:{action,key,note:notes[key]});
+   tell('Count '+result.status);load(undefined);change({});explain({});note({});reload();refreshStock();
+  }catch{tell('Unable to confirm. Check history and current stock before retrying.')}
+  finally{lock(false)}
+ }
  return <>
  <h3>Physical count comparison</h3>
- <p>Preview only. Counts stay on this screen. Compare with active lots in the listed units. No adjustment is posted.</p>
- <div className="ops-grid">{stock.stock.map(i=>{
-  const value=counts[i.id]??'';
-  return <article key={i.id}><label>{i.name} · {i.quantity} {i.unit}<input value={value} inputMode="decimal" placeholder="Physical quantity" onChange={e=>change({...counts,[i.id]:e.target.value})}/></label>
-   {value!==''&&<output>{/^\d{1,9}(\.\d{1,6})?$/.test(value)?'Variance '+Number((Number(value)-i.quantity).toFixed(6))+' '+i.unit:'Enter a nonnegative quantity.'}</output>}</article>;
+ <p>Count usable, unexpired stock. Leave unchecked quantities blank. A different owner must review each submission. Surplus needs a verified source.</p>
+ <p role="status">{message}</p>
+ <input aria-label="Search ingredients" placeholder="Search ingredients" value={search} onChange={e=>filter(e.target.value)}/>
+ <fieldset disabled={busy}><div className="ops-grid">{book?.items.filter(i=>i.name.toLowerCase().includes(search.toLowerCase())).map(i=>{
+  const id=i.ingredientId,value=counts[id]??'';
+  return <article key={id}><label>{i.name} · {i.systemQty} {i.unit}<input value={value} inputMode="decimal" placeholder="Physical quantity" onChange={e=>change({...counts,[id]:e.target.value})}/></label>
+   {value!==''&&<><output>{/^\d{1,9}(\.\d{1,6})?$/.test(value)?'Variance '+Number((Number(value)-i.systemQty).toFixed(6))+' '+i.unit:'Enter a nonnegative quantity.'}</output>
+    <input aria-label={'Reason for '+i.name} maxLength={250} placeholder="Reason for variance" value={reasons[id]??''} onChange={e=>explain({...reasons,[id]:e.target.value})}/></>}</article>;
  })}</div>
+ {invalid&&<p>Check quantities, whole pieces and reasons for each difference.</p>}
+ <button disabled={!selected.length||invalid} onClick={()=>save('submit',crypto.randomUUID())}>Submit {selected.length} counts</button>
+ <h3>Count history</h3>
+ {book?.history.map(e=>{
+  const blocked=e.stale||e.rows.some(r=>r.variance>0||r.lossPaise===null);
+  return <details key={e.key}><summary>{when(e.at)} · {e.by} · {e.status}</summary>
+  {e.rows.map(r=><p key={r.ingredientId}>{r.name} · {r.systemQty} → {r.countedQty} {r.unit} · {r.reason} {r.lossPaise!==null&&' · loss ₹'+(r.lossPaise/100).toFixed(2)}</p>)}
+  {e.reviewer&&<p>{e.reviewer} · {when(e.reviewedAt!)} · {e.note}</p>}
+  {e.canReview&&<>{blocked&&<p>Reject and reconcile the source or recount changed stock.</p>}
+  <input aria-label="Review note" placeholder="Review note" maxLength={250} value={notes[e.key]??''} onChange={v=>note({...notes,[e.key]:v.target.value})}/>
+  <button disabled={blocked||!!selected.length||!notes[e.key]?.trim()} onClick={()=>save('approve',e.key)}>Approve</button>
+  <button disabled={!!selected.length||!notes[e.key]?.trim()} onClick={()=>save('reject',e.key)}>Reject</button></>}
+  </details>
+ })}</fieldset>
  <h3>Latest 50 stock movements</h3>
  {error?'Movement history unavailable. Refresh to retry.':!rows?'Loading history…':!rows.length?'No stock movements recorded.':
  rows.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}
@@ -140,7 +182,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
    <InventoryImport run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>
  </div>}
  {inventoryView==='Stock on hand'&&(stock?<StockBalances stock={stock.stock} ta={os.language==='ta'}/>:<p>Stock unavailable. Refresh to retry.</p>)}
- {inventoryView==='Physical count'&&(stock?<StockReview key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>)}
+ {inventoryView==='Physical count'&&(stock?<StockReview refreshStock={()=>void os.stock?.().then(setStock).catch(()=>setStock(undefined))} key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>)}
  {inventoryView==='Purchase orders'&&<Receiving ordersOnly close={()=>{viewInventory('Stock on hand');void os.stock?.().then(setStock).catch(()=>setStock(undefined))}}/>}
  </>}
  {tab==='Purchases'&&<Receiving ordersOnly close={back}/>}

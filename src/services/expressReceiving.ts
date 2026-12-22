@@ -1,3 +1,4 @@
+import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
 import {createHash} from 'node:crypto';
 import type {PurchaseOrder,Ingredient,PurchaseBatch,Supplier} from '../types/domain';
 import {planPurchaseReceipt,type ReceiptInput,type PurchaseReceiptPlan} from '../engines/purchaseReceiptEngine';
@@ -37,10 +38,14 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
    if(latest&&latest.sequence!==history.length)throw Error('Receipt history incomplete');
    return latest?.updatedOrder??po;
   }).filter(po=>po.status!=='RECEIVED');
-  if(!request)return {orders,revision:source?.revision??0,
+  if(!request)return {orders,
+   receipts:prior.filter(r=>r.branchId===branch).map(r=>({
+    id:r.id,date:r.invoiceDate,invoice:r.invoiceNumber,supplier:source?.suppliers.find(s=>s.id===r.supplierId)?.name??r.supplierId,
+    total:r.totalPaise,lines:r.batches.length
+   })).sort((a,b)=>b.date.localeCompare(a.date)),revision:source?.revision??0,
    suppliers:(source?.suppliers??[]).filter(s=>s.active!==false).map(s=>({id:s.id,name:s.name})),
    pending:(source?.purchaseOrders??[]).filter(o=>o.branchId===branch&&['SUBMITTED','APPROVED'].includes(o.status)),stock:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit,
-   quantity:lots.filter(l=>l.ingredientId===i.id&&l.status==='ACTIVE').reduce((sum,l)=>sum+l.remainingQty,0)}))};
+   quantity:lots.filter(l=>l.ingredientId===i.id&&isBatchEligibleForConsumption(l,branch,istDateKey(terminalTime??new Date().toISOString()))).reduce((sum,l)=>sum+l.remainingQty,0)}))};
   const {key,poId,receipt}=request;
   if(typeof key!=='string'||typeof poId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(key)||!receipt||receipt.taxTreatment!=='NON_RECOVERABLE')throw Error('Invalid receipt request');
   const requestDigest=digest([actor.uid,poId,receipt]);

@@ -1,4 +1,5 @@
 import { it, expect } from 'vitest';
+import {verifiedPurchaseIds} from '../services/masterReview';
 import { planImport } from '../services/inventoryImport';
 import { consumeIngredientFIFO } from '../engines/fifoEngine';
 import { parseInventory, template } from '../engines/inventoryWorkbook';
@@ -23,6 +24,16 @@ const line = [
 const plan = (purchases = [line], ingredients = [ingredient], prior: any[] = []) =>
   planImport({ ingredients: purchases.length ? [] : ingredients, purchases },
     purchases.length ? [{id: ingredient[0], name: ingredient[1], unit: 'g'}] : [], [], prior, 'b', 'u', now);
+it('converts fractional purchase units and verifies receipt evidence without repricing FIFO',()=>{
+  const row=[...line];row[6]='1.001';row[9]='800.8';
+  const [receipt]=plan([row]).receipts;
+  const [lot]=receipt.batches;
+  expect(lot.initialQty).toBe(1001);
+  expect(lot.unitCostPaise).toBe(80);
+  expect([...verifiedPurchaseIds('b',[lot],[receipt])]).toEqual([ingredient[0]]);
+  expect(verifiedPurchaseIds('b',[{...lot,unitCostPaise:81,originalInvoiceTotalPaise:81081}],[receipt]).size).toBe(0);
+  expect(verifiedPurchaseIds('b',[lot],[receipt,receipt]).size).toBe(0);
+});
 it('requires a separate registered master before creating a purchase lot', () => {
   const buy = (master: any[], ingredients: string[][] = []) =>
     planImport({ ingredients, purchases: [line] }, master, [], [], 'b', 'u', now);

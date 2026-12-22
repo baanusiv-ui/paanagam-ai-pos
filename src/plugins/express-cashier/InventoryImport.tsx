@@ -364,7 +364,7 @@ export function InventoryImport({
                         {r.lines.map((l: any) => (
                           <p key={l.ingredientId}>
                             {l.name} · {l.quantity} {l.purchaseUnit} × ₹{l.rate} = {currency(l.netPaise)} ·{' '}
-                            {l.qty} {l.storage} {l.expiryDate}
+                            {l.qty} {l.storage} · ₹{(l.netPaise/100/l.qty).toFixed(6)} per {l.storage} {l.expiryDate}
                           </p>
                         ))}
                       </section>

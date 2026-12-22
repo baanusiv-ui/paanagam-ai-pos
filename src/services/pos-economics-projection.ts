@@ -31,7 +31,7 @@ export function projectGrossItemEconomics(sales:Sale[],day:string):Row[]{
 }
 // Master readiness only: never derive actual cost from costStatus or a recipe version.
 // Do not expose ingredient identities, supplier/lot identifiers, contacts or raw documents.
-export function projectBomReadiness(recipes:RecipeInput[],ingredients:IngredientInput[]){
+export function projectBomReadiness(recipes:RecipeInput[],ingredients:IngredientInput[],verified?:Set<string>){
  if(recipes.length>1000||ingredients.length>500)throw Error('BOM readiness capacity exceeded');
  const masters=new Map<string,IngredientInput>();
  for(const ingredient of ingredients){
@@ -52,7 +52,7 @@ export function projectBomReadiness(recipes:RecipeInput[],ingredients:Ingredient
   for(const line of lines){
    if(!line||typeof line!=='object')throw Error('Invalid recipe line');
    const i=safeId(line.ingredientId)?masters.get(line.ingredientId):undefined;
-   if(!i||i.active!==true||i.costStatus!=='VERIFIED_GRN'||(line.lineType!==undefined&&line.lineType!=='INGREDIENT')||line.semiFinishedRecipeId!=null)r.unverifiedIngredientCount++;
+   if(!i||i.active!==true||(verified?!verified.has(String(i.id)):i.costStatus!=='VERIFIED_GRN')||(line.lineType!==undefined&&line.lineType!=='INGREDIENT')||line.semiFinishedRecipeId!=null)r.unverifiedIngredientCount++;
   }
   r.recipeYieldPortions=r.approvedRecipeCount===1&&typeof recipe.yieldPortions==='number'&&Number.isSafeInteger(recipe.yieldPortions)&&recipe.yieldPortions>0?recipe.yieldPortions:null;
   byProduct.set(recipe.productId,r);

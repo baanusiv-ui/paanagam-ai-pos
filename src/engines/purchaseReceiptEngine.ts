@@ -20,7 +20,7 @@ export function planPurchaseReceipt(p:{id:string;po:PurchaseOrder;input:ReceiptI
   const {id,po,input,suppliers,ingredients,prior,actor,day,now}=p;
   if (!id||!actor.uid||!canManageWastageAndStock(actor.role)||actor.branchId!==po.branchId||po.branchId==='ALL') throw Error('Authorized receiving role and matching branch required.');
   if (!['ORDERED','PARTIALLY_RECEIVED'].includes(po.status)||!po.approvedByUid) throw Error('An independently approved and ordered PO is required.');
-  if (!suppliers.some(s=>s.id===po.supplierId&&s.active!==false)) throw Error('Supplier is not active.');
+  if (suppliers.filter(s=>s.id===po.supplierId).length!==1||!suppliers.some(s=>s.id===po.supplierId&&s.active!==false)) throw Error('Supplier is not active.');
   const invoiceNumber=input.invoiceNumber.trim().toUpperCase();
   if (!invoiceNumber||invoiceNumber.length>100||!validDay(input.invoiceDate)||!validDay(day)||input.invoiceDate>day) throw Error('Valid invoice number and non-future invoice date required.');
   const year=Number(input.invoiceDate.slice(0,4))-(Number(input.invoiceDate.slice(5,7))<4?1:0);
@@ -39,6 +39,7 @@ export function planPurchaseReceipt(p:{id:string;po:PurchaseOrder;input:ReceiptI
     const ing=ingredients.find(i=>i.id===line.ingredientId&&i.active!==false);
     if(!ordered||!ing) throw Error('Receipt line is not an active PO ingredient.');
     const unit=normalizeUnit(ing.storageUnit||ing.unit);
+    if(unit==='nos'&&!Number.isSafeInteger(line.qty))throw Error('Whole pieces required.');
     if(!ordered.unit||ordered.unit!==unit) throw Error('Storage unit changed or legacy order lacks unit. Reconcile first.');
     const remaining=roundQty(ordered.qty-(ordered.receivedQty??0));
     if(!Number.isFinite(line.qty)||line.qty<=0||line.qty!==roundQty(line.qty)||line.qty>remaining) throw Error('Received quantity must be positive and within the outstanding quantity.');
