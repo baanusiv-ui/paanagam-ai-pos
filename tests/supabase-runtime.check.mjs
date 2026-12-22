@@ -53,3 +53,5 @@ import './google-session-policy.check.mjs';
 import './google-proof-exchange.check.mjs';
 
 import './google-owner-store.check.mjs';
+
+import './google-owner-integration-local.check.mjs';
