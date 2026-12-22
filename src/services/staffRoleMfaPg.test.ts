@@ -2,7 +2,7 @@
 // Run: POS_STAFF_MFA_PG_TEST=1 POS_STAFF_MFA_PG_URL=postgres://user:pw@127.0.0.1:5432/postgres npx vitest run src/services/staffRoleMfaPg.test.ts
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const enabled = process.env.POS_STAFF_MFA_PG_TEST === '1' && /^postgres(ql)?:\/\/[^@]*@(127\.0\.0\.1|localhost)[:/]/.test(process.env.POS_STAFF_MFA_PG_URL ?? '');
@@ -89,6 +89,42 @@ describe.skipIf(!enabled)('staff_role_mfa_upgrade.sql on PostgreSQL', () => {
       has_function_privilege('authenticated','pos.staff_broker_v1(uuid,uuid,bigint,text,bytea,bytea)','execute') as authed,
       has_function_privilege('anon','pos.resolve_active_membership(uuid,uuid,text,text,text)','execute') as anon_resolver`);
     expect(r.rows[0]).toEqual({ runtime: true, anon: false, authed: false, anon_resolver: false });
+  });
+
+  it('limits owner setup to a live scoped AAL1 session and requires its verified TOTP at AAL2', async () => {
+    const key = Buffer.alloc(32, 7);
+    await db.query('create schema extensions; create extension pgcrypto with schema extensions; create table pos.owner_broker_key(singleton boolean, material bytea)');
+    await db.query('insert into pos.owner_broker_key values(true,$1)', [key]);
+    await db.query(readFileSync('supabase-runtime/owner_mfa_v1.sql','utf8'));
+    const fn = 'pos.owner_mfa_v1(uuid,uuid,bigint,text,bytea)';
+    for (const role of ['anon','authenticated','service_role','paanagam_pos_runtime']) {
+      const result = await db.query("select has_function_privilege($1,$2,'execute') as ok",[role,fn]);
+      expect(result.rows[0].ok).toBe(role==='paanagam_pos_runtime');
+    }
+    const owner = users.get('OWNER')!;
+    const check = async (user=owner, aal='aal1', sid=aal==='aal1'?user.aal1:user.aal2, outletName=outlet) => {
+      const deadline = Math.floor(Date.now()/1000)+20;
+      const proof = createHmac('sha256',key).update(['owner-mfa-v1','pos',org,outletName,aal,user.uid,sid,deadline].join(':')).digest();
+      const r = await db.query('select pos.owner_mfa_v1($1,$2,$3,$4,$5) as ok',[user.uid,sid,deadline,aal,proof]);
+      return r.rows[0].ok;
+    };
+    expect(await check()).toBe(false);
+    expect(await check(owner,'aal2')).toBe(true);
+    expect(await check(owner,'aal2',owner.aal1)).toBe(false);
+    await db.query("update auth.mfa_factors set status='unverified'");
+    expect(await check()).toBe(true);
+    expect(await check(owner,'aal2')).toBe(false);
+    expect(await check(users.get('CASHIER'))).toBe(false);
+    expect(await check(owner,'aal1',owner.aal1,'foreign')).toBe(false);
+    await db.query("update pos.auth_memberships set outlet_id='foreign' where user_id=$1",[owner.uid]);
+    expect(await check()).toBe(false);
+    await db.query("update pos.auth_memberships set outlet_id=$1,status='revoked' where user_id=$2",[outlet,owner.uid]);
+    expect(await check()).toBe(false);
+    await db.query("update pos.auth_memberships set status='active' where user_id=$1",[owner.uid]);
+    await db.query("update auth.sessions set not_after=now()-interval '1 minute' where id=$1",[owner.aal1]);
+    expect(await check()).toBe(false);
+    await db.query("update auth.mfa_factors set status='verified'");
+    expect(await check(owner,'aal2')).toBe(true);
   });
 
   it('refuses to overwrite a resolver that drifted from the reviewed definition', async () => {

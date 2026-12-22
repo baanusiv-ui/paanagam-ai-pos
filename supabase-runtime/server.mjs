@@ -54,14 +54,25 @@ export async function createCandidateRuntime(env=process.env){
   const authClient=createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
   const verifyClaims=createVerifiedAuthAdapter(authClient);
   const query=(sql,params)=>pool.query(sql,params);
+  const installed=await query("select to_regprocedure('pos.owner_mfa_v1(uuid,uuid,bigint,text,bytea)') is not null as ready");
+  const checkOwnerMfa=async(uid,sid,exp,aal)=>{
+   if(!installed.rows[0]?.ready)return false;
+   const deadline=Math.min(exp,Math.floor(Date.now()/1000)+20);
+   const message=['owner-mfa-v1','pos','paanagam','branch_valayapatty',aal,uid.toLowerCase(),sid.toLowerCase(),deadline].join(':');
+   const proof=createHmac('sha256',Buffer.from(key,'hex')).update(message).digest();
+   const result=await query('select pos.owner_mfa_v1($1,$2,$3,$4,$5) as allowed',[uid,sid,deadline,aal,proof]);
+   return result.rows[0]?.allowed===true;
+  };
+  const enrollmentLookup=(uid,sid,exp)=>checkOwnerMfa(uid,sid,exp,'aal1');
   const ownerLookup=async(uid,sid,exp)=>{
    const deadline=Math.min(exp,Math.floor(Date.now()/1000)+20);
    const message=['v1','pos','paanagam','branch_valayapatty','aal2',uid.toLowerCase(),sid.toLowerCase(),deadline].join(':');
    const proof=createHmac('sha256',Buffer.from(key,'hex')).update(message).digest();
    const result=await query('select pos.verify_opening_owner($1,$2,$3,$4) as role',[uid,sid,deadline,proof]);
-   return result.rows[0]?.role;
+   if(result.rows[0]?.role==='OWNER')return 'OWNER';
+   return await checkOwnerMfa(uid,sid,exp,'aal2')?'OWNER':null;
   };
-  const owner=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup}));
+  const owner=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,enrollmentLookup}));
   // A staff lookup can accept an invitation. Restricted hosted trials use the read-only owner proof.
   const authorize=env.RENDER==='true'?owner:staffAuthorization({owner,verifyClaims,query,key});
   return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};

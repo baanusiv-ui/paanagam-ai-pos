@@ -19,7 +19,7 @@ app.get('/api/candidate/release',(_req,res)=>res.json({...inventoryReleaseStatus
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
-  if(!r.ok)return res.status(r.status).json({ok:false,enroll:r.enroll,pending:r.pending});
+  if(!r.ok)return res.status(r.status).json({ok:false,ownerEnrollment:r.ownerEnrollment,enroll:r.enroll,pending:r.pending});
   return res.json({ok:true,role:r.role,aal:r.aal,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });

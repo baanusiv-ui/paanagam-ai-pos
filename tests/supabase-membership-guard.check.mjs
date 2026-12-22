@@ -67,3 +67,17 @@ test('MFA is mandatory for owner and manager roles only; cashier and inventory s
  for(const role of ['OWNER','BRANCH_MANAGER'])assert.equal((await build({aal:'aal1'},async()=>({rows:[{role}]}))(request)).ok,false,role+' aal1');
  for(const role of ['OWNER','BRANCH_MANAGER','CASHIER','INVENTORY_MANAGER'])assert.equal((await build({aal:'aal2'},async()=>({rows:[{role}]}))(request)).ok,true,role+' aal2');
 });
+test('owner setup is a denied session with a scoped enrollment hint, never dashboard access',async()=>{
+ let calls=0;
+ const run=(patch={},scope={},allowed=true)=>createSupabaseMembershipGuard({
+  verifyClaims:async()=>({data:{claims:{...claims,aal:'aal1',...patch}}}),now:()=>1000,
+  query:async()=>assert.fail(),ownerLookup:async()=>null,
+  enrollmentLookup:async(...args)=>{calls++;assert.deepEqual(args,[uid,sid,claims.exp]);return allowed;}
+ })({...request,organizationId:'paanagam',outletId:'branch_valayapatty',...scope});
+ const deny={ok:false,status:403};
+ assert.deepEqual(await run(),{...deny,ownerEnrollment:true});
+ assert.deepEqual(await run({},{},false),deny);
+ for(const patch of [{exp:999},{aal:'aal2'},{is_anonymous:true}])assert.deepEqual(await run(patch),deny);
+ for(const scope of [{outletId:'foreign'},{organizationId:'other'}])assert.deepEqual(await run({},scope),deny);
+ assert.equal(calls,2);
+});

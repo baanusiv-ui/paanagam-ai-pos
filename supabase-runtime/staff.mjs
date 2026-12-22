@@ -8,7 +8,7 @@ export function staffAuthorization({owner,verifyClaims,query,key}){
   const verified=await owner(request);
   if(action&&(!verified.ok||verified.role!=='OWNER'||verified.aal!=='aal2'||
    !['list','add','invite','cancel','activate','deactivate','revoke'].includes(action.op)))return deny;
-  if(!action&&(verified.ok||verified.status!==403))return verified;
+  if(!action&&(verified.ok||verified.ownerEnrollment||verified.status!==403))return verified;
   const token=/^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/.exec(request.authorization??'')?.[1];
   if(!token||token.length>16384)return deny;
   const c=(await verifyClaims(token))?.data?.claims;
