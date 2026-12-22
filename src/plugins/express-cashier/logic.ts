@@ -72,8 +72,12 @@ export function effectiveOrderType(lines: CartLineInput[]): OrderType {
 
 /** Rebuilds cart lines from saved ids. Returns null if anything is no longer sellable. */
 export function restoreLines(saved: HeldBillCartLine[], products: Product[]): CartLineInput[] | null {
+  if (!Array.isArray(saved) || !saved.length || saved.length > 50) return null;
   const out: CartLineInput[] = [];
   for (const row of saved) {
+    if (!row || !Number.isSafeInteger(row.qty) || row.qty < 1 || row.qty > MAX_QTY ||
+        !Array.isArray(row.modifierIds) || new Set(row.modifierIds).size !== row.modifierIds.length ||
+        (row.orderType !== undefined && !['DINE_IN','TAKEAWAY'].includes(row.orderType))) return null;
     const product = products.find((p) => p.id === row.productId);
     if (!product || !isSellable(product)) return null;
     const modifiers = product.modifiers.filter((m) => row.modifierIds.includes(m.id));

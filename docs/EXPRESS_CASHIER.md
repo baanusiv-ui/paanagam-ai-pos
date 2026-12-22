@@ -97,3 +97,11 @@ Use the isolated candidate only. Keep automatic deployment and real receipt disp
 4. Approval writes the signed zero financial and inventory statement and reconciliation digest atomically in the outlet inventory document. No journal or stock lot is generated. An existing baseline or prior activity blocks this action. The first shift opens at zero. Stock is received separately against independently approved orders.
 
 An existing GST record, even if invalid, takes precedence over signed opening evidence. The signed opening is not a way to reset a trading outlet. Do not activate the candidate until the required approvals and operational acceptance have been completed.
+
+## Task 03 cashier acceptance
+
+The default landscape grid has four rows and six columns. The existing owner display editor controls web layout and categories. The Windows terminal retains its dedicated 4 × 6 default independently of phone settings. Fullscreen and orientation lock depend on browser permission and user gestures.
+
+Hold and Retrieve share the checkout action lock. The current cart remains in place until a hold succeeds. During a pending claim a second click or keypad selection cannot claim another bill. Recovery rejects empty, oversized and invalid-quantity carts before restoring lines. An uncertain response still requires reconciliation before retrying. Shift validation and tenant, outlet and cashier scope remain server responsibilities.
+
+Run the express cashier unit suite and tests/cashier-display.check.mjs. The Chrome fixture uses simulated responses for delayed hold and simultaneous claim attempts. The isolated PostgreSQL job covers shift, hold, replay and offline reconciliation paths.

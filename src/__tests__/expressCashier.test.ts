@@ -48,6 +48,11 @@ describe('express cashier cart', () => {
     expect(restoreLines(saved, [product()])).toHaveLength(1);
     expect(restoreLines(saved, [product({ available: false })])).toBeNull();
     expect(restoreLines(saved, [])).toBeNull();
+    expect(restoreLines([], [product()])).toBeNull();
+    expect(restoreLines(Array(51).fill(saved[0]), [product()])).toBeNull();
+    for (const qty of [0,-1,1.5,10001,NaN,Infinity])
+      expect(restoreLines([{...saved[0],qty}], [product()])).toBeNull();
+    expect(restoreLines([{...saved[0],modifierIds:['x','x']}], [product()])).toBeNull();
   });
 });
 
