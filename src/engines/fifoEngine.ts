@@ -281,7 +281,7 @@ export function getIngredientUnitCostInfoFIFO(
   );
 
   const historical = batches
-    .filter((b) => b.ingredientId === ingredientId && b.unitCostPaise > 0 && b.status !== 'REJECTED')
+    .filter((b) => b.branchId === branchId && b.ingredientId === ingredientId && b.unitCostPaise > 0 && b.status !== 'REJECTED')
     .sort((a, b) => new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime());
 
   if (historical.length > 0) {

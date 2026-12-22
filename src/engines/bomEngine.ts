@@ -217,9 +217,20 @@ export function calculateMultiLevelRecipeCosting(params: {
     ...pkgLines,
   ];
 
+  if (!recipe.approved) validationIssues.push('Recipe approval pending');
+  if (!Number.isSafeInteger(recipe.yieldPortions) || recipe.yieldPortions < 1 ||
+      !Number.isFinite(sizeMult) || sizeMult <= 0 || applicableLines.length <= pkgLines.length) {
+    validationIssues.push('Invalid yield, size or missing recipe lines');
+  }
   for (const line of applicableLines) {
+    if (!Number.isFinite(line.qtyPerBatch) || line.qtyPerBatch <= 0 ||
+        [line.prepLossPercent, line.cookLossPercent, line.wastagePercent ?? 0]
+          .some(v => !Number.isFinite(v) || v < 0 || v > 90)) {
+      validationIssues.push('Invalid quantity or loss for ' + line.ingredientId);
+      continue;
+    }
     const ing = ingredients.find((i) => i.id === line.ingredientId);
-    if (!ing) {
+    if (!ing || ing.active === false) {
       uncostedSet.add(line.ingredientId);
       validationIssues.push(`Unmapped ingredient ID "${line.ingredientId}" in recipe "${recipe.name || recipe.id}"`);
       continue;
@@ -265,7 +276,7 @@ export function calculateMultiLevelRecipeCosting(params: {
           ing,
           true
         );
-        if (info.costed && info.unitCostPaise !== null) {
+        if (info.source === 'ACTIVE_BATCH' && info.unitCostPaise !== null) {
           usedLiveSemiFinishedStock = true;
           unitCostBase = info.unitCostPaise;
         } else {
@@ -302,8 +313,15 @@ export function calculateMultiLevelRecipeCosting(params: {
         ing,
         true
       );
-      if (info.costed && info.unitCostPaise !== null) {
+      if (info.source === 'ACTIVE_BATCH' && info.unitCostPaise !== null) {
         unitCostBase = info.unitCostPaise;
+      } else if (ing.costStatus === 'VERIFIED_GRN' && Number.isFinite(ing.pricePerStorageUnitPaise)
+          && ing.pricePerStorageUnitPaise! > 0) {
+        // Historical lots and purchase prices are not current master rates.
+        unitCostBase = ing.pricePerStorageUnitPaise!;
+      } else if (info.source === 'MASTER_COST' && info.costStatus === 'ESTIMATED_FROM_SOP') {
+        unitCostBase = info.unitCostPaise ?? 0;
+        validationIssues.push('Estimated SOP rate for ' + ing.name);
       } else {
         uncostedSet.add(line.ingredientId);
         validationIssues.push(
@@ -318,7 +336,11 @@ export function calculateMultiLevelRecipeCosting(params: {
     const lineWasteCostFloat = scaledWaste * unitCostBase;
     const lineTotalFloat = scaledGross * unitCostBase;
 
-    wastageBatchFloat += lineWasteCostFloat;
+    // Packaging and consumables already include their gross loss in lineTotalFloat.
+    if (line.lineType !== 'PACKAGING' && role !== 'PACKAGING' &&
+        role !== 'CONSUMABLE' && role !== 'CLEANING_HOUSEKEEPING') {
+      wastageBatchFloat += lineWasteCostFloat;
+    }
 
     if (line.lineType === 'PACKAGING' || role === 'PACKAGING') {
       packagingBatchFloat += lineTotalFloat;
@@ -346,10 +368,11 @@ export function calculateMultiLevelRecipeCosting(params: {
       : recipe.packagingCostPaise;
   const wastagePer = Math.round(wastageBatchFloat / portions);
 
+  // An energy allocation is not evidence of a separate labour charge.
   const labourPer =
     recipe.labourAllocationPaise !== undefined
       ? recipe.labourAllocationPaise
-      : Math.round(recipe.energyAllocationPaise * 0.6);
+      : 0;
   const elecFuelPer =
     recipe.electricityFuelAllocationPaise !== undefined
       ? recipe.electricityFuelAllocationPaise
@@ -410,7 +433,7 @@ export function calculateMultiLevelRecipeCosting(params: {
     targetFoodCostPercent: targetPct,
     recommendedSellingPricePaise,
     usedLiveSemiFinishedStock,
-    isFullyCosted: uncostedIngredientIds.length === 0 && validationIssues.length === 0,
+    isFullyCosted: Number.isSafeInteger(totalBatchCostPaise) && totalBatchCostPaise >= 0 && uncostedIngredientIds.length === 0 && validationIssues.length === 0,
     uncostedIngredientIds,
     validationIssues,
   };
@@ -1338,6 +1361,7 @@ export function generateLocalBomAiRecommendations(params: {
       branchId: scopedBranch,
       netSellingPricePaise: netPrice,
     });
+    if (!cost.isFullyCosted || !rec.approved) continue;
     if (cost.foodCostPercent >= 35) {
       recs.push({
         id: `ai_bom_hfc_${rec.id}`,
@@ -1678,7 +1702,8 @@ export function buildAll13BomReports(params: {
       title: '5. Multi-Level Recipe Costing Report',
       financialRestricted: true,
       headers: ['Recipe', 'Primary', 'Secondary', 'Semi-Fin', 'Packaging', 'Labour+Utility', 'Total / Serving'],
-      rows: costings.map(({ rec, c }) => [
+      rows: costings.map(({ rec, c }) => !c.isFullyCosted
+        ? [rec.name || rec.productId, 'Incomplete', '—', '—', '—', '—', '—'] : [
         rec.name || rec.productId,
         `₹${(c.primaryCostPerServingPaise / 100).toFixed(2)}`,
         `₹${(c.secondaryCostPerServingPaise / 100).toFixed(2)}`,
@@ -1741,7 +1766,8 @@ export function buildAll13BomReports(params: {
       headers: ['Product', 'Net Selling Price', 'Cost / Serving', 'Food Cost %', 'Target %', 'Recommended Price'],
       rows: costings
         .filter((x) => x.rec.targetType !== 'SEMI_FINISHED' && x.prod)
-        .map(({ prod, netPrice, c }) => [
+        .map(({ prod, netPrice, c }) => !c.isFullyCosted
+          ? [prod!.name, netPrice / 100, 'Incomplete', '—', '—', '—'] : [
           prod!.name,
           `₹${(netPrice / 100).toFixed(2)}`,
           `₹${(c.totalProductionCostPerServingPaise / 100).toFixed(2)}`,

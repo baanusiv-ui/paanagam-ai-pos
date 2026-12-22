@@ -17,6 +17,13 @@ describe('Recipe planning worksheet',()=>{
   expect(()=>calculateRecipePlan({...params,netSellingPricePaise:Number.MAX_SAFE_INTEGER})).toThrow(/monetary range/);
   expect(calculateRecipePlan({...params,batches:[lot,{...lot,branchId:'other'}]}).rows[0].stock).toBe(1000);
  });
+ it('computes planned gross profit from net revenue and loss-adjusted batch costs',()=>{
+  const p=calculateRecipePlan(params);
+  expect(p.totalCostPaise).toBe(5000);
+  expect(p.grossProfitPaise).toBe(11000);
+  expect(p.cost.totalProductionCostPerServingPaise).toBe(625);
+  expect(calculateRecipePlan({...params,recipe:{...recipe,approved:false}}).grossProfitPaise).toBeNull();
+ });
  it('withholds cost and profit if cost input is missing',()=>{
   const p=calculateRecipePlan({...params,batches:[]});expect(p.complete).toBe(false);expect(p.totalCostPaise).toBeNull();expect(p.grossProfitPaise).toBeNull();
  });
