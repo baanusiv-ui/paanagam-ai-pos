@@ -49,3 +49,38 @@ test('disabled preview, duplicate codes and failed callback never exchange code'
 });
 
 import './pos-approved-recipe-projection.check.mjs';
+
+import {mountOwnerPreview,applyInventoryReleaseHold} from '../supabase-runtime/inventory-release.mjs';
+import {createRequire} from 'node:module';
+test('restricted Render trial forwards only reads and unconfirmed previews to authenticated handlers',async t=>{
+ const express=createRequire(new URL('../supabase-runtime/package.json',import.meta.url))('express');
+ const app=express();
+ const env={POS_DESKTOP_MANAGEMENT_ENABLED:'1',POS_PAYTM_ORDERS_ENABLED:'1',
+  POS_PAYTM_STATUS_ENABLED:'1',POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'1'};
+ applyInventoryReleaseHold(env);
+ assert.ok(Object.values(env).every(v=>v==='0'));
+ mountOwnerPreview(app,express);
+ const forwarded=[];
+ app.use(express.json(),(req,res)=>{forwarded.push(req.body?.op);res.sendStatus(403)});
+ const server=app.listen(0,'127.0.0.1');
+ await new Promise(resolve=>server.once('listening',resolve));
+ t.after(()=>server.close());
+ const call=async(body,path='cashier',method='POST')=>(await fetch(
+  'http://127.0.0.1:'+server.address().port+'/api/candidate/'+path,
+  {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})).status;
+ for(const op of ['checkout','hold','open','close','retrieve','recordRefund','fullRefund','refund','reviewClose',
+   'staff','purchase','receive','produce','pack','trialReview','trialApprove','approveZero','savePrinter',
+   'editCatalogue','saveMenuDisplay','unknown'])assert.equal(await call({op}),409,op);
+ for(const action of ['submit','approve','reject'])assert.equal(await call({op:'physicalStock',input:{action}}),409);
+ assert.equal(await call({op:'inventoryImport',input:{draft:{},confirm:'token'}}),409);
+ assert.equal(await call({op:'inventoryImport',input:{confirm:null}}),409);
+ for(const op of ['create','reverse'])assert.equal(await call({op},'finance'),409);
+ assert.equal(await call({op:'paytmOrder'},'desktop'),409);
+ assert.equal(await call({op:'state'},'cashier','PUT'),409);
+ assert.deepEqual(forwarded,[]);
+ for(const op of ['state','workspace','catalogue','trialPreview','physicalStock','stock','movements'])
+   assert.equal(await call({op}),403);
+ assert.equal(await call({op:'inventoryImport',input:{draft:{}}}),403);
+ assert.equal(await call({op:'list'},'finance'),403);
+ assert.deepEqual(forwarded,['state','workspace','catalogue','trialPreview','physicalStock','stock','movements','inventoryImport','list']);
+});

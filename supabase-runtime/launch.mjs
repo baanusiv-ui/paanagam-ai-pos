@@ -2,9 +2,10 @@ import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
 import {createCandidateRuntime} from './server.mjs';
-import { applyInventoryReleaseHold, inventoryReleaseStatus } from './inventory-release.mjs';
+import { applyInventoryReleaseHold, inventoryReleaseStatus, mountOwnerPreview } from './inventory-release.mjs';
 // Scope the hold to this hosted process. No persistent environment or database changes.
-if (process.env.RENDER === 'true') applyInventoryReleaseHold(process.env);
+const ownerPreview=process.env.RENDER==='true';
+if(ownerPreview) applyInventoryReleaseHold(process.env);
 const runtime=await createCandidateRuntime();
 const app=express();
 app.disable('x-powered-by');
@@ -12,8 +13,9 @@ app.use((_req,res,next)=>{
  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
  next();
 });
-app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.publishable,googleLoginPreview:process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
-app.get('/api/candidate/release',(_req,res)=>res.json(inventoryReleaseStatus(process.env)));
+if(ownerPreview)mountOwnerPreview(app,express);
+app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleLoginPreview:process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
+app.get('/api/candidate/release',(_req,res)=>res.json({...inventoryReleaseStatus(process.env),ownerPreview}));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
@@ -24,7 +26,7 @@ app.get('/api/candidate/session',async(req,res)=>{
 const {mountFinance}=await import('./finance.mjs');
 mountFinance(app,runtime,express);
 if(process.env.POS_EXPRESS_CANDIDATE==='1'){
- if(process.env.RENDER==='true'){
+ if(!ownerPreview&&process.env.POS_META_RECEIPTS_ENABLED==='1'){
   // A single non-blocking, read-only probe per process. Never log provider responses.
   void import('../src/services/expressReceipts.ts').then(m=>m.receiptReadiness(process.env))
    .then(status=>console.info('POS WhatsApp readiness',JSON.stringify(status)))

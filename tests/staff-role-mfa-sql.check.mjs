@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-const read=name=>readFileSync(new URL('../supabase-runtime/'+name,import.meta.url),'utf8');
+const read=name=>readFileSync(new URL('../supabase-runtime/'+name,import.meta.url),'utf8').replace(/\r\n/g,'\n');
 const fn=sql=>/create or replace function pos\.staff_broker_v1[\s\S]*?\nend \$\$;\n/.exec(sql)?.[0];
 test('upgrade script is re-runnable and identical to the base broker definition',()=>{
  const base=read('staff.sql'),upgrade=read('staff_role_mfa_upgrade.sql');
