@@ -1,5 +1,6 @@
 import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
+import {purchaseTimeline,reviewMasters} from './masterReview';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
@@ -126,8 +127,15 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
       }catch{/* Missing or invalid evidence fails closed. */}
      }
     }
-    return {book,freshOpening,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
-    ingredients:(await all(db.collection('ingredients'))).map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
+    const ingredients=await all(db.collection('ingredients'));
+    const lots=book?await tx.get(nested('lots').limit(1001)):undefined;
+    const receipts=book?await tx.get(nested('purchaseReceipts').limit(1001)):undefined;
+    const review=book&&ingredients.length<=500&&lots&&lots.size<=1000&&receipts&&receipts.size<=1000
+      ?reviewMasters(access,book,recipes,ingredients,purchaseTimeline(branchId,
+        lots.docs.map(d=>({...d.data(),id:d.id})),receipts.docs.map(d=>d.data())))
+      :undefined;
+    return {book,review,freshOpening,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
+    ingredients:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
    const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);

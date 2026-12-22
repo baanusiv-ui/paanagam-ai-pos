@@ -323,11 +323,22 @@ export function validateIngredientUnitConfig(ing: Partial<Ingredient>): {
   if (!sUnit) errors.push(`Unsupported storageUnit "${String(sUnitRaw)}"`);
   if (!cUnit) errors.push(`Unsupported consumptionUnit "${String(cUnitRaw)}"`);
 
-  if (ing.purchaseToStorageFactor !== undefined && ing.purchaseToStorageFactor <= 0) {
+  if (ing.purchaseToStorageFactor !== undefined && (!Number.isFinite(ing.purchaseToStorageFactor) || ing.purchaseToStorageFactor <= 0)) {
     errors.push('purchaseToStorageFactor must be greater than 0');
   }
-  if (ing.storageToConsumptionFactor !== undefined && ing.storageToConsumptionFactor <= 0) {
+  if (ing.storageToConsumptionFactor !== undefined && (!Number.isFinite(ing.storageToConsumptionFactor) || ing.storageToConsumptionFactor <= 0)) {
     errors.push('storageToConsumptionFactor must be greater than 0');
+  }
+
+  for (const [from, to, factor] of [
+    [pUnit, sUnit, ing.purchaseToStorageFactor],
+    [sUnit, cUnit, ing.storageToConsumptionFactor],
+  ] as const) {
+    if (!from || !to || factor === undefined) continue;
+    if (from === to || (getUnitDimension(from) === getUnitDimension(to) && getUnitDimension(from) !== 'COUNT')) {
+      const expected = convertUnitQty({qty: 1, fromUnit: from, toUnit: to});
+      if (factor !== expected) errors.push(`Expected 1 ${from} = ${expected} ${to}`);
+    }
   }
 
   if (pUnit && sUnit && pUnit !== sUnit) {

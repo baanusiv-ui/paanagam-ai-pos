@@ -59,7 +59,9 @@ export function importRecipeWorksheet(csv:string,recipes:Recipe[]):RecipeWorkshe
  const fields=lines[1].split(',').map(v=>v.trim());
  if(fields.length!==6||!/^[-A-Za-z0-9_.:]+$/.test(fields[0])||fields[0].startsWith('-')||!/^\d+$/.test(fields[1])||!/^\d+$/.test(fields[2]))throw Error('Invalid worksheet fields.');
  const [recipeId,versionText,qty,channel,size,optional]=fields;
- const version=Number(versionText),servings=Number(qty),recipe=recipes.find(r=>r.id===recipeId);
+ const matches=recipes.filter(r=>r.id===recipeId);
+ if(matches.length>1)throw Error('Ambiguous recipe ID.');
+ const version=Number(versionText),servings=Number(qty),recipe=matches[0];
  if(!recipe||recipe.version!==version)throw Error('Recipe missing or version changed. Download a fresh worksheet.');
  if(!Number.isInteger(servings)||servings<1||servings>100000||!['DINE_IN','TAKEAWAY','ONLINE'].includes(channel)||!['SMALL','REGULAR','LARGE'].includes(size)||!['YES','NO'].includes(optional))throw Error('Invalid serving count, channel, size or optional flag.');
  return {recipeId,version,servings,orderType:channel as OrderType,sizeVariant:size as ProductSizeVariant,includeOptional:optional==='YES'};

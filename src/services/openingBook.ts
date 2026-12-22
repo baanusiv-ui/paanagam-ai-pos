@@ -68,7 +68,7 @@ export function openingProducts(existing:Product[],book?:Book,recipes:Recipe[]=[
   if(products.some(p=>p.id===r.id||p.name.trim().toLowerCase()===r.name.toLowerCase()))throw Error('Catalogue collision');
   const price=r.pricePaise??0;
   const bom=eligibleBom(r,recipes);
-  const ready=r.tracking==='BILLING_ONLY'||Boolean(bom&&r.bom?.hash===bom.hash&&r.bom.id===bom.id);
+  const ready=r.tracking==='BILLING_ONLY'||Boolean(bom&&r.bom?.hash===bom.hash&&r.bom.id===bom.id&&r.bom.version===bom.version);
   products.push({id:r.id,name:r.name,sku:r.id,barcode:'',category:r.category,tamilName:'',pricePaise:price,
    available:ready&&Number.isSafeInteger(price)&&price>0,recipeId:bom?.id??r.id,description:'',department:'BEVERAGE',taxInclusive:false,
    taxRatePercent:0,modifiers:[],allergens:[],isVeg:true,packagingCostPaise:0,inventoryTracking:r.tracking});

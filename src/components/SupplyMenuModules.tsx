@@ -2129,18 +2129,10 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
       })
       .slice(0, 10);
 
-    return sortedProds.map((prod) => {
-      const rec = recipes.find((r) => r.productId === prod.id);
-      if (!rec) {
-        return {
-          productId: prod.id,
-          name: prod.name,
-          ingredientCost: 0,
-          labourCost: 0,
-          overheadCost: 0,
-          totalCost: 0,
-        };
-      }
+    return sortedProds.flatMap((prod) => {
+      const matches = recipes.filter(r => r.productId === prod.id && r.approved);
+      if (matches.length !== 1) return [];
+      const rec = matches[0];
       const netPrice = prod.taxInclusive
         ? Math.round((prod.pricePaise * 100) / (100 + prod.taxRatePercent))
         : prod.pricePaise;
@@ -2153,6 +2145,7 @@ export const RecipesProductionModule: React.FC<{ workspace?: 'recipes' | 'produc
         netSellingPricePaise: netPrice,
       });
 
+      if (!costing.isFullyCosted) return [];
       const ingredientCost =
         costing.primaryCostPerServingPaise +
         costing.secondaryCostPerServingPaise +
@@ -4023,8 +4016,14 @@ export const MenuEngineeringModule: React.FC = () => {
   const matrix = useMemo(
     () =>
       computeMenuEngineeringMatrix({
-        products: products.filter(p=>p.productType!=='RESALE' && recipes.some(r=>r.productId===p.id)),
-        recipes,
+        products: products.filter(p=>{
+          if (p.productType==='RESALE'||selectedBranchId==='ALL'||!ingredients.length) return false;
+          const matches=recipes.filter(r=>r.productId===p.id&&r.approved);
+          return matches.length===1&&calculateMultiLevelRecipeCosting({
+            recipe:matches[0],recipes,ingredients,batches,branchId:selectedBranchId,netSellingPricePaise:p.pricePaise
+          }).isFullyCosted;
+        }),
+        recipes:recipes.filter(r=>r.approved),
         ingredients,
         batches,
         sales,
@@ -4035,6 +4034,7 @@ export const MenuEngineeringModule: React.FC = () => {
   );
 
   if (!sessionUser || !canViewFinancialSecrets(sessionUser.role)) return <p>Menu financial analysis is restricted to authorized roles.</p>;
+  if (!matrix.items.length) return <><ResaleWorkspace /><p>Select an outlet with approved, fully costed recipes to view margins.</p></>;
   return (
     <div className="space-y-6">
       <ResaleWorkspace />
