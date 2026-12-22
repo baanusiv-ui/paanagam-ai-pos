@@ -12,7 +12,10 @@ type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
 class MfaFailure extends Error {}
 const expired='Session expired. Please sign in again.';
-async function checked<T extends {error?:unknown}>(request:()=>Promise<T>,message:string):Promise<T>{
+type Factor={id:string;status:string;factor_type?:string};
+type SessionResult={session:{access_token:string;expires_at?:number}|null};
+type AuthResponse<T>={data:T|null;error?:unknown};
+async function checked<T>(request:()=>Promise<AuthResponse<T>>,message:string):Promise<AuthResponse<T>>{
  try{
   const result=await request();
   if(result.error)throw result.error;
@@ -77,10 +80,10 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
  });};
  const beginMfa=()=>void action(async()=>{
   const attempt=generation.current;
-  const session=await checked(()=>client.auth.getSession(),'Unable to check your session. Try again.');
+  const session=await checked<SessionResult>(()=>client.auth.getSession(),'Unable to check your session. Try again.');
   const current=session.data?.session;
   if(!current?.access_token||(current.expires_at!=null&&current.expires_at*1000<=Date.now()))throw new MfaFailure(expired);
-  const r=await checked(()=>client.auth.mfa.listFactors(),'Could not load authenticators. Check your connection and retry.');
+  const r=await checked<{totp?:Factor[];all?:Factor[]}>(()=>client.auth.mfa.listFactors(),'Could not load authenticators. Check your connection and retry.');
   if(attempt!==generation.current)throw new MfaFailure(expired);
   const {totp,all}=r.data??{};
   if(!Array.isArray(totp)&&!Array.isArray(all))throw new MfaFailure('Invalid authenticator response. Try again.');
@@ -94,7 +97,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
   const [verified]=ids;
   if(verified){setFactor(verified);return;}
   if(!ownerPreview&&access?.enroll&&Array.isArray(totp)&&Array.isArray(all)){
-   const enrollment=await checked(()=>client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'}),'Authenticator setup failed. Try again.');
+   const enrollment=await checked<{id:string;totp:{secret:string}}>(()=>client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'}),'Authenticator setup failed. Try again.');
    if(attempt!==generation.current)throw new MfaFailure(expired);
    if(!enrollment.data?.id||!enrollment.data.totp?.secret)throw new MfaFailure('Authenticator setup failed. Try again.');
    setSecret(enrollment.data.totp.secret);setFactor(enrollment.data.id);return;
@@ -109,10 +112,10 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
   try{
    await checked(()=>client.auth.mfa.challengeAndVerify({factorId:factor,code}),'Authenticator verification failed. Check the code and retry.');
    setSecret('');
-   const refreshed=await checked(()=>client.auth.refreshSession(),'Session refresh failed. Sign in again.');
+   const refreshed=await checked<SessionResult>(()=>client.auth.refreshSession(),'Session refresh failed. Sign in again.');
    const t=refreshed.data?.session?.access_token;
    if(!t||attempt!==generation.current)throw new MfaFailure(expired);
-   const level=await checked(()=>client.auth.mfa.getAuthenticatorAssuranceLevel(t),'Unable to confirm MFA assurance. Sign in again.');
+   const level=await checked<{currentLevel:string|null}>(()=>client.auth.mfa.getAuthenticatorAssuranceLevel(t),'Unable to confirm MFA assurance. Sign in again.');
    if(level.data?.currentLevel!=='aal2')throw new MfaFailure('AAL2 verification incomplete. Sign in again.');
    let res:Response,v:Access;
    try{
