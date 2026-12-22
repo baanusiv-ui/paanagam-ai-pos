@@ -62,7 +62,8 @@ export async function createCandidateRuntime(env=process.env){
    return result.rows[0]?.role;
   };
   const owner=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup}));
-  const authorize=staffAuthorization({owner,verifyClaims,query,key});
+  // A staff lookup can accept an invitation. Restricted hosted trials use the read-only owner proof.
+  const authorize=env.RENDER==='true'?owner:staffAuthorization({owner,verifyClaims,query,key});
   return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
  }catch(e){await pool.end();throw e;}
 }

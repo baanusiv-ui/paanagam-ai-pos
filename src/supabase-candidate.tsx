@@ -1,3 +1,4 @@
+import {showOwnerPreview} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import {OwnerHome} from './plugins/finance/OwnerHome';
 import React,{useCallback,useEffect,useState} from 'react';
@@ -113,7 +114,8 @@ void(async()=>{
   const response=await fetch('/api/candidate/config',{cache:'no-store',credentials:'omit'});
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
-  const client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
+    if(cfg.ownerPreview===true) showOwnerPreview();
+    const client = createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
   root.render(<CandidateAuth client={client} googlePreview={cfg.googleLoginPreview===true}/>);
  }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();

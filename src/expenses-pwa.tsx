@@ -1,3 +1,4 @@
+import {showOwnerPreview} from './ownerPreview';
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createCandidateBrowserClient } from '../supabase-runtime/browser.mjs';
@@ -174,6 +175,7 @@ void (async () => {
     const response = await fetch('/api/candidate/config', { cache: 'no-store', credentials: 'omit' });
     const cfg = await response.json();
     if (!response.ok) throw Error('Configuration unavailable');
+    if(cfg.ownerPreview===true) showOwnerPreview();
     const client = createCandidateBrowserClient(cfg.publishableKey, sessionStorage);
     root.render(<ExpensesPwa client={client} />);
   } catch {
