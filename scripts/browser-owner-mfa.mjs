@@ -9,7 +9,7 @@ const bundle=await build({
  define:{'process.env.NODE_ENV':'"production"'},
  plugins:[{name:'isolated-auth',setup(b){
   const replacements={
-   'browser.mjs':'export const createCandidateBrowserClient=()=>window.fixture',
+   'browser.mjs':'export const createCandidateBrowserClient=(_key,storage)=>{window.selectedStorage=storage===localStorage?"persistent":"tab";return window.fixture}',
    'pwa-register':'export const registerPwa=()=>{}',
    OwnerHome:'export const OwnerHome=()=>"Authorized dashboard"',
    OpeningRegister:'export const OpeningRegister=()=>"Register"'
@@ -80,7 +80,12 @@ try{
    };
   },mode);
 
+  // Opt in for a verified-owner scenario and for a non-owner deployment.
+  // Owner preview alone may use the chosen persistent storage backend.
+  if(['totp','enroll'].includes(mode))await page.evaluate(()=>localStorage.setItem('paanagam-pos-private-browser-v1','yes'));
   await page.addScriptTag({content:bundle.outputFiles[0].text});
+  await page.waitForFunction(()=>window.selectedStorage);
+  assert.equal(await page.evaluate(()=>window.selectedStorage),mode==='totp'?'persistent':'tab');
   await page.waitForFunction(()=>window.calls.includes('initial'));
   if(mode!=='enroll')await page.getByText(/Restricted owner preview/).waitFor();
   const setup=['setup','invalid','revoked','setupExpired','setupDenied'].includes(mode);

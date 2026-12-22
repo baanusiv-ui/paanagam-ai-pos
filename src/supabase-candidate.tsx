@@ -25,11 +25,29 @@ async function checked<T>(request:()=>Promise<AuthResponse<T>>,message:string):P
   throw new MfaFailure(failure?.status===401||['session_not_found','refresh_token_not_found','session_expired'].includes(failure?.code??'')?expired:message);
  }
 }
-function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;googlePreview:boolean;ownerPreview:boolean}){
+const rememberKey='paanagam-pos-private-browser-v1';
+// Opt-in only for the restricted owner preview. This stores the SDK session, not a
+// new credential or authorization grant; the server still requires live owner AAL2.
+function privateBrowserStorage(ownerPreview:boolean){
+ try{
+  if(ownerPreview&&localStorage.getItem(rememberKey)==='yes')return localStorage;
+ }catch{/* storage blocked: keep tab-only behavior */}
+ return sessionStorage;
+}
+function changePrivateBrowser(remember:boolean){
+ try{
+  if(remember)localStorage.setItem(rememberKey,'yes');
+  else localStorage.removeItem(rememberKey);
+  // Reinitialize the SDK with a single storage backend before starting OAuth.
+  location.reload();
+ }catch{throw new MfaFailure('Browser storage is unavailable. Use normal sign-in.');}
+}
+function CandidateAuth({client,googlePreview,ownerPreview,remembered}:{client:Client;googlePreview:boolean;ownerPreview:boolean;remembered:boolean}){
  const verifying=useRef(false);
  const generation=useRef(0);
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
  const [qr,setQr]=useState('');
+ const [ready,setReady]=useState(false);
  const [needsPassword,requirePassword]=useState(false);
  const [invite,setInvite]=useState(''),[newPassword,change]=useState(''),[secret,setSecret]=useState('');
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
@@ -40,7 +58,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
    try{
     await completeGoogleCallback(client,location,history,'',googlePreview);
     const r=await client.auth.getSession();if(r.error)throw r.error;if(active){setSigned(Boolean(r.data.session));setMessage('');}
-   }catch{if(active)setMessage(verifiedError);}
+   }catch{if(active)setMessage(verifiedError);}finally{if(active)setReady(true);}
   })();
   return()=>{active=false;subscription.unsubscribe();};
  },[client,googlePreview]);
@@ -157,7 +175,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
  <h1>Paanagam POS</h1><p className="notice">Valayapatty · {ownerPreview?'Restricted owner preview. Read only. Billing and posting are disabled.':'Confirmed entries change real outlet records. Use only verified amounts.'}</p>
- {!signed?<>{googlePreview&&<><button type="button" disabled={busy} onClick={googleLogin}>Continue with Google (preview)</button><p>Use your approved POS account. Existing role-specific verification remains required during transition.</p></>}<form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
+ {!signed?<>{ownerPreview&&ready&&<label><input type="checkbox" checked={remembered} disabled={busy} onChange={e=>{const selected=e.target.checked;void action(async()=>changePrivateBrowser(selected));}}/> Keep me signed in on this private browser</label>}{ownerPreview&&ready&&<p>Only use this on your own locked device. Sign out to remove the saved session. New or expired sessions still require verification.</p>}{googlePreview&&<><button type="button" disabled={busy} onClick={googleLogin}>Continue with Google (preview)</button><p>Use your approved POS account. Existing role-specific verification remains required during transition.</p></>}<form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
  <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
 
  <p>Existing accounts keep their current password.</p><button disabled={busy}>Accept invitation</button></form></details></>:
@@ -181,7 +199,8 @@ void(async()=>{
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
     if(cfg.ownerPreview===true) showOwnerPreview();
-    const client = createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
-  root.render(<CandidateAuth ownerPreview={cfg.ownerPreview===true} client={client} googlePreview={cfg.googleLoginPreview===true}/>);
+    const storage=privateBrowserStorage(cfg.ownerPreview===true);
+    const client = createCandidateBrowserClient(cfg.publishableKey,storage);
+  root.render(<CandidateAuth ownerPreview={cfg.ownerPreview===true} client={client} googlePreview={cfg.googleLoginPreview===true} remembered={storage!==sessionStorage}/>);
  }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();
