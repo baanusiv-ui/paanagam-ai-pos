@@ -1,7 +1,7 @@
 import {showOwnerPreview} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import {OwnerHome} from './plugins/finance/OwnerHome';
-import React,{useCallback,useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
 import {beginGoogleSignIn,completeGoogleCallback} from '../supabase-runtime/google-login.mjs';
@@ -10,14 +10,31 @@ import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
 type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
-function CandidateAuth({client,googlePreview}:{client:Client;googlePreview:boolean}){
+class MfaFailure extends Error {}
+const expired='Session expired. Please sign in again.';
+type Factor={id:string;status:string;factor_type?:string};
+type SessionResult={session:{access_token:string;expires_at?:number}|null};
+type AuthResponse<T>={data:T|null;error?:unknown};
+async function checked<T>(request:()=>Promise<AuthResponse<T>>,message:string):Promise<AuthResponse<T>>{
+ try{
+  const result=await request();
+  if(result.error)throw result.error;
+  return result;
+ }catch(error){
+  const failure=error as {status?:number;code?:string};
+  throw new MfaFailure(failure?.status===401||['session_not_found','refresh_token_not_found','session_expired'].includes(failure?.code??'')?expired:message);
+ }
+}
+function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;googlePreview:boolean;ownerPreview:boolean}){
+ const verifying=useRef(false);
+ const generation=useRef(0);
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
  const [needsPassword,requirePassword]=useState(false);
  const [invite,setInvite]=useState(''),[newPassword,change]=useState(''),[secret,setSecret]=useState('');
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
  useEffect(()=>{
   let active=true;
-  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){requirePassword(false);setSecret('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED')setRevision(x=>x+1);}}});
+  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){generation.current++;requirePassword(false);setSecret('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(!verifying.current&&(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED'))setRevision(x=>x+1);}}});
   void(async()=>{
    try{
     await completeGoogleCallback(client,location,history,'',googlePreview);
@@ -28,17 +45,18 @@ function CandidateAuth({client,googlePreview}:{client:Client;googlePreview:boole
  },[client,googlePreview]);
  useEffect(()=>{
   let alive=true;setAccess(null);if(!signed)return;
+  const initial=generation.current;
   void(async()=>{
    try{
-    const t=await token();if(!t)return;
+    const t=await token();if(!t){if(alive)setMessage(expired);return;}
     const r=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+t}});
     const v=await r.json() as Access;
-    if(alive)setAccess(r.ok&&v.ok?v:{ok:false,enroll:v.enroll,pending:v.pending});
-   }catch{if(alive)setAccess({ok:false});}
+    if(alive&&initial===generation.current&&!verifying.current)setAccess(r.ok&&v.ok&&(!ownerPreview||(v.role==='OWNER'&&v.aal==='aal2'))?v:{ok:false,enroll:v.enroll,pending:v.pending});
+   }catch{if(alive&&initial===generation.current)setAccess({ok:false});}
   })();
   return()=>{alive=false;};
- },[signed,revision,token]);
- const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch{setMessage(verifiedError);}finally{setBusy(false);}};
+ },[signed,revision,token,ownerPreview]);
+ const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch(error){setMessage(error instanceof MfaFailure?error.message:verifiedError);}finally{setBusy(false);}};
  const login=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{const r=await client.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(r.error)throw r.error;});};
  const googleLogin=()=>void action(async()=>{if(!googlePreview)throw Error('Google preview disabled');await beginGoogleSignIn(client,window.location.origin);});
  const accept=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
@@ -61,27 +79,55 @@ function CandidateAuth({client,googlePreview}:{client:Client;googlePreview:boole
   requirePassword(false);setMessage('Password set. Owners and managers must now set up an authenticator; cashiers and inventory staff wait for owner activation.');
  });};
  const beginMfa=()=>void action(async()=>{
-  const r=await client.auth.mfa.listFactors();if(r.error)throw r.error;
-  const verified=r.data.totp.find((f:{status:string;id:string})=>f.status==='verified');
-  if(!verified&&access?.enroll){
-   const enrollment=await client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'});
-   if(enrollment.error)throw enrollment.error;
+  const attempt=generation.current;
+  const session=await checked<SessionResult>(()=>client.auth.getSession(),'Unable to check your session. Try again.');
+  const current=session.data?.session;
+  if(!current?.access_token||(current.expires_at!=null&&current.expires_at*1000<=Date.now()))throw new MfaFailure(expired);
+  const r=await checked<{totp?:Factor[];all?:Factor[]}>(()=>client.auth.mfa.listFactors(),'Could not load authenticators. Check your connection and retry.');
+  if(attempt!==generation.current)throw new MfaFailure(expired);
+  const {totp,all}=r.data??{};
+  if(!Array.isArray(totp)&&!Array.isArray(all))throw new MfaFailure('Invalid authenticator response. Try again.');
+  const ids=new Set<string>();
+  for(const f of Array.isArray(totp)?totp:[]){
+   if(f?.status==='verified'&&(f.factor_type===undefined||f.factor_type==='totp')&&typeof f.id==='string'&&f.id.trim())ids.add(f.id);
+  }
+  for(const f of Array.isArray(all)?all:[]){
+   if(f?.status==='verified'&&f.factor_type==='totp'&&typeof f.id==='string'&&f.id.trim())ids.add(f.id);
+  }
+  const [verified]=ids;
+  if(verified){setFactor(verified);return;}
+  if(!ownerPreview&&access?.enroll&&Array.isArray(totp)&&Array.isArray(all)){
+   const enrollment=await checked<{id:string;totp:{secret:string}}>(()=>client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'}),'Authenticator setup failed. Try again.');
+   if(attempt!==generation.current)throw new MfaFailure(expired);
+   if(!enrollment.data?.id||!enrollment.data.totp?.secret)throw new MfaFailure('Authenticator setup failed. Try again.');
    setSecret(enrollment.data.totp.secret);setFactor(enrollment.data.id);return;
   }
-  if(!verified)throw Error('Existing authenticator required');
-  setFactor(verified.id);
+  throw new MfaFailure('No verified TOTP authenticator found. Check the signed-in account or contact the administrator.');
  });
  const verifyMfa=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
-  if(!factor||!/^\d{6}$/.test(code))throw Error('Invalid code');
-  const r=await client.auth.mfa.challengeAndVerify({factorId:factor,code});setCode('');if(r.error)throw r.error;
-  const aal2Token=r.data?.access_token??(await token());
-  if(!aal2Token)throw Error('Session unavailable');
-  const res=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+aal2Token}});
-  const v=await res.json() as Access;
-  setSecret('');
-  if(v.pending){setAccess(v);setFactor('');return;}
-  if(!res.ok||!v.ok)throw Error('Authorization failed');
-  setFactor('');setAccess(v);
+  if(!factor||!/^\d{6}$/.test(code))throw new MfaFailure('Enter a six-digit code.');
+  const attempt=++generation.current;
+  verifying.current=true;
+  setCode('');
+  try{
+   await checked(()=>client.auth.mfa.challengeAndVerify({factorId:factor,code}),'Authenticator verification failed. Check the code and retry.');
+   setSecret('');
+   const refreshed=await checked<SessionResult>(()=>client.auth.refreshSession(),'Session refresh failed. Sign in again.');
+   const t=refreshed.data?.session?.access_token;
+   if(!t||attempt!==generation.current)throw new MfaFailure(expired);
+   const level=await checked<{currentLevel:string|null}>(()=>client.auth.mfa.getAuthenticatorAssuranceLevel(t),'Unable to confirm MFA assurance. Sign in again.');
+   if(level.data?.currentLevel!=='aal2')throw new MfaFailure('AAL2 verification incomplete. Sign in again.');
+   let res:Response,v:Access;
+   try{
+    res=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+t}});
+    v=await res.json();
+   }catch{throw new MfaFailure('Outlet authorization service unavailable. Retry sign-in.');}
+   if(attempt!==generation.current||res.status===401)throw new MfaFailure(expired);
+   if(res.status>=500)throw new MfaFailure('Outlet authorization service unavailable. Retry sign-in.');
+   if(!ownerPreview&&v.pending){setAccess({ok:false,pending:true});setFactor('');return;}
+   if(!res.ok||!v.ok||v.aal!=='aal2'||(ownerPreview&&v.role!=='OWNER'))throw new MfaFailure('Access denied for this outlet. Check your account with the administrator.');
+   setFactor('');setAccess(v);
+  }finally{verifying.current=false;}
  });};
  const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');setSecret('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
  if(needsPassword&&signed)return <main className="auth"><h1>Set staff password</h1>
@@ -91,7 +137,7 @@ function CandidateAuth({client,googlePreview}:{client:Client;googlePreview:boole
  if(access?.ok&&access.expressEnabled&&access.role==='BRANCH_MANAGER'&&access.aal==='aal2')return <OwnerHome manager token={token} logout={signout} expressEnabled/>;
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
- <h1>Paanagam POS</h1><p className="notice">Valayapatty · Controlled trials. Confirmed entries change real outlet records. Use only verified amounts.</p>
+ <h1>Paanagam POS</h1><p className="notice">Valayapatty · {ownerPreview?'Restricted owner preview. Read only. Billing and posting are disabled.':'Confirmed entries change real outlet records. Use only verified amounts.'}</p>
  {!signed?<>{googlePreview&&<><button type="button" disabled={busy} onClick={googleLogin}>Continue with Google (preview)</button><p>Use your approved POS account. Existing role-specific verification remains required during transition.</p></>}<form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
  <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
 
@@ -116,6 +162,6 @@ void(async()=>{
   if(!response.ok)throw Error('Configuration unavailable');
     if(cfg.ownerPreview===true) showOwnerPreview();
     const client = createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
-  root.render(<CandidateAuth client={client} googlePreview={cfg.googleLoginPreview===true}/>);
+  root.render(<CandidateAuth ownerPreview={cfg.ownerPreview===true} client={client} googlePreview={cfg.googleLoginPreview===true}/>);
  }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();
