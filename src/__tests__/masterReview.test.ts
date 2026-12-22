@@ -76,8 +76,8 @@ it('updates from same-day receipt posting time, asks for missing purchases and b
 });
 
 it('links a spelling variant to the existing BOM ID and costs only a verified posted purchase',()=>{
-  const ing={...milk,name:'Coriander',id:'existing',unit:'g',storageUnit:'g',costStatus:'UNCOSTED' as const};
-  const recipe={...tea,yieldPortions:1,expectedYieldQty:90,energyAllocationPaise:0,
+  const ing:Ingredient={...milk,name:'Coriander',id:'existing',unit:'g',storageUnit:'g',costStatus:'UNCOSTED' as const};
+  const recipe:Recipe={...tea,yieldPortions:1,expectedYieldQty:90,energyAllocationPaise:0,
     ingredients:[{...tea.ingredients[0],ingredientId:ing.id,qtyPerBatch:5,unit:'g',prepLossPercent:0}]};
   const catalogue={...book,recipes:[{...product,bom:eligibleBom(product,[recipe])}]};
   const [receipt]=planImport({ingredients:[],purchases:[['TEST','2026-12-17','Fixture','','','CORRIANDER',
