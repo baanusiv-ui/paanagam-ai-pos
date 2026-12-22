@@ -80,6 +80,7 @@ try{
   }
   await page.getByText(expected,{exact:false}).waitFor();
   const calls=await page.evaluate(()=>window.calls);
+  assert.deepEqual(calls.slice(calls.indexOf('initial')+1,mode==='expired'?undefined:calls.indexOf('list')+1),mode==='expired'?['session']:['session','list']);
   assert.equal(calls.includes('enroll'),mode==='enroll');
   assert.equal(calls.includes('list'),mode!=='expired');
   assert.equal(calls.includes('fresh'),['all','totp','duplicate','denied','staff'].includes(mode));
@@ -89,4 +90,3 @@ try{
   console.log('CandidateAuth passed',mode);
  }
 }finally{await browser.close();}
-
