@@ -12,7 +12,7 @@ app.use((_req,res,next)=>{
  res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
  next();
 });
-app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.publishable}));
+app.get('/api/candidate/config',(_req,res)=>res.json({publishableKey:runtime.publishable,googleLoginPreview:process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
 app.get('/api/candidate/release',(_req,res)=>res.json(inventoryReleaseStatus(process.env)));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
