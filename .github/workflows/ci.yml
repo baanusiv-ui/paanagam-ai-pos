@@ -93,3 +93,4 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4178/tests/browser/index.html > /dev/null
           POS_BROWSER_TOOL_PATH="$RUNNER_TEMP/pos-browser-tool/node_modules/playwright" node scripts/browser-checkout-storage.mjs
+          POS_BROWSER_TOOL_PATH="$RUNNER_TEMP/pos-browser-tool/node_modules/playwright" node scripts/browser-owner-mfa.mjs
