@@ -1,0 +1,75 @@
+// Dedicated disposable PostgreSQL fixture. No hosted project credentials.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {randomBytes,createHmac} from 'node:crypto';
+import pg from '../supabase-runtime/node_modules/pg/lib/index.js';
+import {createGoogleOwnerStore} from '../supabase-runtime/google-owner-store.mjs';
+import {createGoogleChallenge} from '../supabase-runtime/google-proof-exchange.mjs';
+const app='pos',other=app==='pos'?'pbos':'pos',role='paanagam_'+app+'_runtime';
+const uid='11111111-1111-4111-8111-111111111111',sid='22222222-2222-4222-8222-222222222222',subject='123456789012345678901';
+const stamp=()=>Math.floor(Date.now()/1000);
+test('real PostgreSQL Google broker: scoped grants, atomic replay denial and current membership',{timeout:30000},async()=>{
+ assert.equal(process.env.GITHUB_ACTIONS,'true');
+ assert.equal(process.env.GOOGLE_BROKER_PG_FIXTURE,'1');
+ const pool=new pg.Pool({host:'127.0.0.1',port:54331,database:'google_broker_fixture',user:'postgres',password:'google-broker-fixture-only',ssl:false,max:4});
+ const c=await pool.connect(),a=await pool.connect(),b=await pool.connect();
+ try{
+  assert.equal((await c.query('select current_database() as db')).rows[0].db,'google_broker_fixture');
+  await c.query('create role anon nologin; create role authenticated nologin; create role service_role nologin; create role paanagam_pos_runtime nologin; create role paanagam_pbos_runtime nologin; create schema auth; revoke all on schema auth from public; create schema extensions; create extension pgcrypto with schema extensions');
+  await c.query("create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,deleted_at timestamptz,is_anonymous boolean,banned_until timestamptz); create table auth.sessions(id uuid primary key,user_id uuid references auth.users(id),created_at timestamptz,not_after timestamptz,aal text); create table auth.identities(user_id uuid references auth.users(id),provider text,provider_id text);");
+  await c.query('create schema '+app+'; revoke all on schema '+app+' from public; grant usage on schema '+app+' to '+role+'; create table '+app+'.owner_broker_key(singleton boolean primary key default true,material bytea not null); create table '+app+'.auth_memberships(user_id uuid,organization_id text,outlet_id text,role text,status text)');
+  const key=randomBytes(32);
+  await c.query('insert into '+app+'.owner_broker_key(material) values ($1)',[key]);
+  await c.query("insert into auth.users values($1,'paanagamvpt@gmail.com',now(),null,false,null)",[uid]);
+  await c.query("insert into auth.sessions values($1,$2,now(),null,'aal1')",[sid,uid]);
+  await c.query("insert into auth.identities values($1,'google',$2)",[uid,subject]);
+  await c.query("insert into "+app+".auth_memberships values($1,'paanagam','branch_valayapatty','OWNER','active')",[uid]);
+  await c.query(readFileSync(new URL('../supabase/operations-proposals/google-owner-broker.sql',import.meta.url),'utf8'));
+  const flags=(await c.query("select relrowsecurity,relforcerowsecurity from pg_class where oid in ($1::regclass,$2::regclass)",[app+'.google_owner_challenges_v1',app+'.google_owner_bindings_v1'])).rows;
+  assert.equal(flags.length,2);assert.ok(flags.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
+  await a.query('set role '+role);await b.query('set role '+role);
+  const claims={iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',aud:'authenticated',role:'authenticated',is_anonymous:false,sub:uid,session_id:sid,aal:'aal1',exp:stamp()+600};
+  const store=client=>createGoogleOwnerStore({query:(...args)=>client.query(...args),key:key.toString('hex'),verifyClaims:async()=>({data:{claims}})});
+  const one=store(a),two=store(b);
+  const ch=createGoogleChallenge(app,'a'.repeat(64),stamp());
+  await one.issue(ch);
+  // Simulate the managed Auth session created by the trusted Google token exchange.
+  await c.query('update auth.sessions set created_at=now() where id=$1',[sid]);
+  const args={app,id:ch.id,browserHash:ch.browserHash,now:stamp()};
+  assert.equal(await one.claim({...args,browserHash:'b'.repeat(64)}),null);
+  const reservations=await Promise.all([one.claim(args),two.claim(args)]);
+  assert.equal(reservations.filter(Boolean).length,1);
+  const reservation=reservations.find(Boolean).reservation;
+  const ev=await one.loadVerifiedSession({app,accessToken:'fixture'});
+  assert.equal(ev.identity.subject,subject);assert.equal(ev.session.aal,'aal1');
+  assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  const binding={app,userId:uid,sessionId:sid,googleSubject:subject,expiresAt:stamp()+600};
+  assert.equal(await one.finish({app,id:ch.id,reservation:'c'.repeat(64),binding}),false);
+  assert.equal(await one.finish({app,id:ch.id,reservation,binding:{...binding,googleSubject:'999'}}),false);
+  const finishes=await Promise.all([one.finish({app,id:ch.id,reservation,binding}),two.finish({app,id:ch.id,reservation,binding})]);
+  assert.equal(finishes.filter(Boolean).length,1);
+  assert.equal(await one.claim(args),null);assert.equal(await one.lookup(uid,sid,claims.exp),'OWNER');
+  await assert.rejects(a.query('select * from '+app+'.google_owner_bindings_v1'),{code:'42501'});
+  await assert.rejects(a.query('select * from auth.users'),{code:'42501'});
+  await assert.rejects(a.query('select * from '+app+'.owner_broker_key'),{code:'42501'});
+  const deadline=stamp()+20;
+  const wrongAppProof=createHmac('sha256',key).update(['google-lookup-v1',other,uid,sid,deadline].join(':')).digest();
+  assert.equal((await a.query('select '+app+'.verify_google_owner_v1($1,$2,$3,$4) as role',[uid,sid,deadline,wrongAppProof])).rows[0].role,null);
+  for(const deniedRole of ['anon','authenticated','service_role','paanagam_'+other+'_runtime']){
+   await c.query('set role '+deniedRole);
+   try{await assert.rejects(c.query('select '+app+'.verify_google_owner_v1($1,$2,$3,$4)',[uid,sid,deadline,wrongAppProof]),{code:'42501'});}
+   finally{await c.query('reset role');}
+  }
+  await c.query("update "+app+".auth_memberships set status='revoked'");assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  await c.query("update "+app+".auth_memberships set status='active'");
+  await c.query("update auth.users set banned_until=now()+interval '1 hour'");assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  await c.query('update auth.users set banned_until=null');
+  await c.query("update auth.sessions set not_after=now()-interval '1 second'");assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  await c.query('update auth.sessions set not_after=null');
+  await c.query("update auth.identities set provider_id='999'");assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  await c.query('update auth.identities set provider_id=$1',[subject]);
+  await c.query('update '+app+'.google_owner_bindings_v1 set verified_at=$1,expires_at=$2',[stamp()-2,stamp()-1]);assert.equal(await one.lookup(uid,sid,claims.exp),null);
+  await c.query('delete from auth.sessions');assert.equal(await one.lookup(uid,sid,claims.exp),null);
+ }finally{a.release(true);b.release(true);c.release(true);await pool.end();}
+});
