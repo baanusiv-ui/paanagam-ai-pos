@@ -39,7 +39,7 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
    return latest?.updatedOrder??po;
   }).filter(po=>po.status!=='RECEIVED');
   if(!request)return {orders,
-   receipts:prior.filter(r=>r.branchId===branch).map(r=>({
+   receipts:actor.role==='INVENTORY_MANAGER'?undefined:prior.filter(r=>r.branchId===branch).map(r=>({
     id:r.id,date:r.invoiceDate,invoice:r.invoiceNumber,supplier:source?.suppliers.find(s=>s.id===r.supplierId)?.name??r.supplierId,
     total:r.totalPaise,lines:r.batches.length
    })).sort((a,b)=>b.date.localeCompare(a.date)),revision:source?.revision??0,

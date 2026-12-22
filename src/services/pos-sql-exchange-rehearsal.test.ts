@@ -153,6 +153,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
    {id:'approved',poNumber:'PO-A',branchId,supplierId:lot.supplierId,status:'ORDERED',createdByUid:'buyer',approvedByUid:'reviewer',
     items:[{ingredientId:'i',qty:20,unit:'ml',unitCostPaise:2,receivedQty:0}]}
   ]});
+  await seed('users','receiver',{uid:'receiver',role:'INVENTORY_MANAGER',active:true,branchId});
   const receiving={key:'receiving',poId:'approved',receipt:{invoiceNumber:'CI-1',invoiceDate:day,invoiceTotalPaise:40,taxTreatment:'NON_RECOVERABLE',
    lines:[{ingredientId:'i',qty:20,netPaise:40,cgstPaise:0,sgstPaise:0,igstPaise:0,batchCode:'fixture'}]}};
   await expect(run('receive',{...receiving,receipt:{...receiving.receipt,invoiceTotalPaise:41}})).rejects.toThrow();
@@ -163,6 +164,8 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await run('stock')).stock[0].quantity).toBe(120);
   expect((await run('stock')).orders).toHaveLength(0);
   expect((await run('stock')).receipts).toMatchObject([{invoice:'CI-1',total:40,lines:1}]);
+  const limited=await cashierCommand(posPool,{...owner,role:'INVENTORY_MANAGER',userId:'receiver'},{op:'stock'}) as any;
+  expect(limited.receipts).toBeUndefined();
   expect((await run('state')).menuDisplay).toEqual({version:0,hiddenProductIds:[]});
   await expect(cashierCommand(posPool,{...owner,role:'CASHIER'},{op:'saveMenuDisplay',input:{expectedVersion:0,hiddenProductIds:[product.id]}})).rejects.toThrow();
   await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:['missing']})).rejects.toThrow();
@@ -252,6 +255,11 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect(afterCount.items[0].systemQty).toBe(99);
   expect(afterCount.history[0]).toMatchObject({by:'counter',reviewer:'owner',status:'APPROVED'});
   expect(await docs('stockReviews')).toHaveLength(2);
+  const restricted=await posPool.connect();
+  try{
+   const attempt=await restricted.query('update pos.checkout_candidate_documents set body=body where collection_path=$1',[root+'/stockReviews']);
+   expect(attempt.rowCount).toBe(0);
+  }finally{restricted.release(true)}
   await countAs({...submit,key:'surplus1',revision:afterCount.revision,counts:[{...submit.counts[0],countedQty:101}]});
   await expect(run('physicalStock',{...approve,key:'surplus1'})).rejects.toThrow();
   await run('physicalStock',{...approve,key:'surplus1',action:'reject'});

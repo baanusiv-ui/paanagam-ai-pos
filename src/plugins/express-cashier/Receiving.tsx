@@ -60,8 +60,8 @@ export function Receiving({close,ordersOnly=false}:{close:()=>void;ordersOnly?:b
  {data&&<div hidden={view!=='orders'}>
  {os.purchase&&<Purchasing key={data.revision} data={data} reload={load}/>}
  <h3>{ta?'கொள்முதல் வரவு':'Receive an approved purchase order'}</h3>
- <details><summary>Purchase history ({data.receipts?.length??0})</summary>
- {data.receipts?.map(r=><p key={r.id}>{r.date} · {r.supplier} · {r.invoice} · {r.lines} lots · ₹{(r.total/100).toFixed(2)}</p>)}</details>
+ {data.receipts&&<details><summary>Purchase history ({data.receipts?.length??0})</summary>
+ {data.receipts?.map(r=><p key={r.id}>{r.date} · {r.supplier} · {r.invoice} · {r.lines} lots · ₹{(r.total/100).toFixed(2)}</p>)}</details>}
  {!data.orders.length?<p>No outstanding approved orders.</p>:<select value={poId} disabled={busy} aria-label="Purchase order" onChange={e=>pick(e.target.value)}>
  <option value="">Select order</option>{data.orders.map(o=><option key={o.id} value={o.id}>{o.poNumber}</option>)}</select>}
  {po&&<form key={po.id} onSubmit={receive}>
