@@ -1,3 +1,4 @@
+import {ingredientKey,ownerRoster} from '../../engines/ownerIngredients';
 import { inventoryDraftStore, inventoryStep } from './inventoryDraft';
 import React, { useEffect, useRef, useState } from 'react';
 import { headers, parseInventory, template } from '../../engines/inventoryWorkbook';
@@ -34,6 +35,7 @@ export function InventoryImport({
     [busy, lock] = useState(false),
     [message, tell] = useState('');
   const store = useRef<Awaited<ReturnType<typeof inventoryDraftStore>> | undefined>(undefined);
+  const [filter,setFilter]=useState('');
   const [recovery, report] = useState('');
   const saving = useRef(false);
   const revision = useRef(0);
@@ -83,6 +85,7 @@ export function InventoryImport({
     warn('');
     tell('');
   }
+  const roster=React.useMemo(()=>ownerRoster(data?.master??[]),[data]);
   const master = tab === masterTab;
   const active = master ? 'ingredients' : 'purchases';
   const other = master ? 'purchases' : 'ingredients';
@@ -139,7 +142,7 @@ export function InventoryImport({
                   if (purchase && j === 5) return (
                     <label key={field}>Registered ingredient
                       <select value={data.master.find((m:any) => m.active !== false &&
-                        (row[4] ? m.id === row[4] : m.name.toLowerCase() === row[5].toLowerCase()))?.id || ''}
+                        (!row[4] || m.id === row[4]) && ingredientKey(m.name) === ingredientKey(row[5]))?.id || ''}
                         onChange={e => {
                           const item = data.master.find((m:any) => m.id === e.target.value);
                           const next = rows.map(r => [...r]);
@@ -294,6 +297,25 @@ export function InventoryImport({
               <>
                 <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
                   : 'Choose registered ingredients or upload the Purchases sheet. Use actual invoice quantities and rates. Posting creates FIFO stock and accounting entries.'}</p>
+                {master&&!preview&&<details>
+                  <summary>Owner ingredient list ({roster.rows.length}) · {roster.rows.filter(r=>r.item).length} linked</summary>
+                  <p>Search before adding a new ingredient. Open Edit ingredient rows to enter the storage unit. Enter actual purchase units from the invoice. Approved recipes and posted purchases keep their existing IDs.</p>
+                  <input aria-label="Filter owner ingredients" value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Ingredient name"/>
+                  {roster.rows.filter(r=>ingredientKey(r.name).includes(ingredientKey(filter))).map(({name,item,reason,canDraft,needsDecision})=>{
+                    const staged=draft.ingredients.some(r=>ingredientKey(r[1])===ingredientKey(name));
+                    return <p key={name}><b>{name}</b> · {item ? item.id+' · '+(item.storageUnit||item.unit) : reason}
+                      {item&&<button type="button" onClick={()=>{
+                        change({...draft,purchases:[...draft.purchases,['','','','',item.id,item.name,'','','','','','']]});
+                        pick(purchaseTab);
+                      }}>Add purchase line</button>}
+                      {(canDraft||needsDecision)&&<button type="button" disabled={staged} onClick={()=>{
+                        if(needsDecision&&!window.confirm(reason+'. Confirm '+name+' is a distinct purchased ingredient before drafting.'))return;
+                        change({...draft,ingredients:[...draft.ingredients,['',name,'','NEW','','']]});
+                      }}>{staged?'In draft':needsDecision?'Review as distinct item':'Add to draft'}</button>}
+                    </p>;
+                  })}
+                  <p>Retained outside this list · {roster.retained.map(m=>m.name).join(', ')||'None'}</p>
+                </details>}
                 <details><summary>Excel template and units</summary><p>Leave the {master ? 'Purchases' : 'Ingredients'} sheet empty. Units: g, kg, ml, L or nos.</p>
                 {draft[other].length > 0 && <p>{draft[other].length} pending rows in {master ? purchaseTab : masterTab}.</p>}
                 <button onClick={download}>Download Excel template</button></details>
