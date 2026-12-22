@@ -23,3 +23,27 @@ test('opening runtime admits only scoped MFA owner and preserves fail-closed err
  assert.deepEqual(await decide({ok:false,status:503}),{ok:false,status:503});
  assert.deepEqual(await decide({ok:false,status:403}),{ok:false,status:403});
 });
+
+import {googleRedirect,beginGoogleSignIn,completeGoogleCallback} from '../supabase-runtime/google-login.mjs';
+test('Google preview uses fixed same-origin callback and PKCE exchange',async()=>{
+ const calls=[];
+ const client={auth:{signInWithOAuth:async options=>{calls.push(options);return {error:null};},exchangeCodeForSession:async code=>{calls.push(code);return {data:{session:{}}};}}};
+ const origin='https://pos.example.com';
+ await beginGoogleSignIn(client,origin);
+ assert.deepEqual(calls[0],{provider:'google',options:{redirectTo:origin+'/supabase-candidate.html',queryParams:{prompt:'select_account'}}});
+ const loc={search:'?code=fixture&access_token=untrusted',hash:'#ignored',pathname:'/supabase-candidate.html'};
+ const history={replaceState:(_state,_title,target)=>calls.push(target)};
+ await completeGoogleCallback(client,loc,history,'?fixture=route',true);
+ assert.deepEqual(calls.slice(1),['/supabase-candidate.html?fixture=route','fixture']);
+ assert.throws(()=>googleRedirect('https://pos.example.com/path'));
+ assert.throws(()=>googleRedirect('http://pos.example.com'));
+});
+test('disabled preview, duplicate codes and failed callback never exchange code',async()=>{
+ let exchanges=0;const client={auth:{exchangeCodeForSession:async()=>{exchanges++;return {data:{session:{}}};}}};
+ const history={replaceState:()=>{}};
+ for(const [search,enabled] of [['?code=fixture',false],['?code=a&code=b',true],['?error=access_denied&code=a',true],['?code=',true]]){
+  await assert.rejects(completeGoogleCallback(client,{search,hash:'',pathname:'/supabase-candidate.html'},history,'',enabled));
+ }
+ await completeGoogleCallback(client,{search:'?fixture=route',hash:'#access_token=untrusted',pathname:'/supabase-candidate.html'},history,'?fixture=route',true);
+ assert.equal(exchanges,0);
+});
