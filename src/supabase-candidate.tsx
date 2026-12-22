@@ -1,3 +1,4 @@
+import {createGoogleOwnerBrowser} from '../supabase-runtime/google-owner-browser.mjs';
 import {showOwnerPreview} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import {OwnerHome} from './plugins/finance/OwnerHome';
@@ -191,6 +192,96 @@ function CandidateAuth({client,googlePreview,ownerPreview,remembered}:{client:Cl
  <p role="status">{message}</p>
  </main>;
 }
+type GoogleId={
+ initialize:(opts:{client_id:string;nonce:string;auto_select:false;callback:(r:{credential:string})=>void})=>void;
+ renderButton:(target:HTMLElement,opts:Record<string,string>)=>void;
+ disableAutoSelect:()=>void;
+};
+const identity=()=> (window as Window & {google?:{accounts:{id:GoogleId}}}).google?.accounts.id;
+function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
+ const target=useRef<HTMLDivElement>(null);
+ const [state,setState]=useState<'checking'|'login'|'dashboard'|'error'>('checking');
+ const epoch=useRef(0);
+ const token=useCallback(async()=>{
+  const r=await client.auth.getSession();
+  return r.error?null:r.data.session?.access_token??null;
+ },[client]);
+ const logout=useCallback(async()=>{
+  epoch.current++;
+  setState('checking');
+  identity()?.disableAutoSelect();
+  try{
+   const result=await client.auth.signOut({scope:'local'});
+   setState(result.error?'error':'login');
+  }catch{setState('error');}
+ },[client]);
+ const verify=useCallback(async()=>{
+  const attempt=++epoch.current;
+  try{
+   const t=await token();
+   if(attempt!==epoch.current)return;
+   if(!t){setState('login');return;}
+   const r=await fetch('/api/candidate/session',{headers:{Authorization:'Bearer '+t},cache:'no-store',credentials:'omit'});
+   const a=await r.json();
+   if(attempt!==epoch.current)return;
+   if(!r.ok||a.ok!==true||a.authenticationMethod!=='google_session'||a.role!=='OWNER'||a.aal!=='aal1'||a.expressEnabled!==true){
+    await logout();return;
+   }
+   setState('dashboard');
+  }catch{if(attempt===epoch.current)setState('error');}
+ },[token,logout]);
+ useEffect(()=>{
+  void verify();
+  const {data:{subscription}}=client.auth.onAuthStateChange((event:string)=>{
+   if(event==='SIGNED_OUT'){epoch.current++;setState('login');}
+   if(event==='TOKEN_REFRESHED')queueMicrotask(()=>void verify());
+  });
+  return ()=>{epoch.current++;subscription.unsubscribe();};
+ },[client,verify]);
+ useEffect(()=>{
+  if(state!=='dashboard')return;
+  const refresh=()=>void verify();
+  const timer=setInterval(refresh,60000);
+  window.addEventListener('pageshow',refresh);
+  window.addEventListener('focus',refresh);
+  return ()=>{clearInterval(timer);window.removeEventListener('pageshow',refresh);window.removeEventListener('focus',refresh);};
+ },[state,verify]);
+ useEffect(()=>{
+  if(state!=='login')return;
+  let active=true;
+  const fail=()=>{if(active)setState('error');};
+  const gis=document.createElement('script');
+  const start=async()=>{
+   try{
+    const broker=createGoogleOwnerBrowser({client});
+    const {nonce}=await broker.prepare();
+    if(!active||!target.current)return;
+    const api=identity();
+    if(!api)throw Error();
+    api.initialize({client_id:clientId,nonce,auto_select:false,callback:async result=>{
+     if(!active)return;
+     try{await broker.acceptCredential(result.credential);if(active)await verify();}catch{fail();}
+    }});
+    target.current.replaceChildren();
+    api.renderButton(target.current,{type:'standard',text:'continue_with',theme:'outline',size:'large'});
+   }catch{fail();}
+  };
+  if(identity())void start();
+  else{
+   gis.src='https://accounts.google.com/gsi/client';
+   gis.onload=()=>void start();
+   gis.onerror=fail;
+   document.head.append(gis);
+  }
+  return ()=>{active=false;gis.remove();};
+ },[state,client,clientId,verify]);
+ if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout}/>;
+ return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Read-only owner dashboard</p>
+  {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
+  {state==='checking'&&<p role="status">Checking access…</p>}
+  {state==='error'&&<><p role="alert">Google sign-in unavailable or expired. Use an approved owner account.</p><button onClick={logout}>Retry</button></>}
+ </main>;
+}
 registerPwa('/supabase-candidate.html');
 const root=createRoot(document.getElementById('root')!);
 void(async()=>{
@@ -199,8 +290,15 @@ void(async()=>{
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
     if(cfg.ownerPreview===true) showOwnerPreview();
-    const storage=privateBrowserStorage(cfg.ownerPreview===true);
-    const client = createCandidateBrowserClient(cfg.publishableKey,storage);
+  if(cfg.googleOwnerClientId){
+   if(cfg.ownerPreview!==true||("paanagamTerminal" in window))throw Error();
+   // A saved MFA login must never select persistent storage for Google-only access.
+   const client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage,true);
+   root.render(<GoogleOwner client={client} clientId={cfg.googleOwnerClientId}/>);
+   return;
+  }
+  const storage=privateBrowserStorage(cfg.ownerPreview===true);
+  const client=createCandidateBrowserClient(cfg.publishableKey,storage);
   root.render(<CandidateAuth ownerPreview={cfg.ownerPreview===true} client={client} googlePreview={cfg.googleLoginPreview===true} remembered={storage!==sessionStorage}/>);
  }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();

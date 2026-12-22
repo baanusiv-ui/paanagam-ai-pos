@@ -115,7 +115,7 @@ function StockReview({stock,command,refreshStock}:{stock:Stock;command:Manage;re
  rows.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}
  </>
 }
-export function Operations({data,command,refresh,register,finance,token}:{data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
+export function Operations({readOnly=false,data,command,refresh,register,finance,token}:{readOnly?:boolean;data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
  const os=useBusinessOS();
  const owner=os.sessionUser.role==='OWNER';
  const [tab,go]=useState('Dashboard');
@@ -130,6 +130,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
   let valid=true;
   const abort=new AbortController();
   setStock(undefined);setFunds(undefined);setManualRows(undefined);
+  if(readOnly)return;
   void os.stock?.().then(s=>{if(valid)setStock(s)}).catch(()=>{});
   if(owner)void (async()=>{
    const t=await token();
@@ -140,12 +141,18 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
    if(valid&&r.ok&&body.ok){setFunds(summarize(body.result.rows));setManualRows(body.result.rows);}
   })().catch(()=>{});
   return ()=>{valid=false;abort.abort()};
- },[data,owner]);
+ },[data,owner,readOnly]);
  const active=data.active;
  const blocked=Boolean(data.issue||active&&!active.own);
  const [menu,setMenu]=useState<{display:MenuDisplay;products:Product[]}>();
  const [loadingMenu,loadMenu]=useState(false);
  const [menuError,menuFailed]=useState(false);
+ if(readOnly)return <div className="xc-root ops">
+  <header><strong>Paanagam · Valayapatty</strong><button onClick={()=>void refresh()}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
+  <main><h2>Owner dashboard</h2><section><h3>{data.trialApproved?'Sales overview':'Trial overview'}</h3>
+  <p>Revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p>
+  <p>{data.bills} current bills · {data.refunds} refunds · {data.held} held orders</p>
+  <p>Read only. Billing, posting and administration are disabled.</p></section></main></div>;
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  const consolidated=manualRows&&stock?.purchaseFinance&&stock?.commercialFinance?consolidateCashFlow(manualRows,stock.purchaseFinance,stock.commercialFinance):undefined;

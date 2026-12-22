@@ -39,6 +39,8 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
    }
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
+   if(a.authenticationMethod==='google_session'&&(!hosted||!runtime.googleHttp||req.body?.op!=='workspace'))
+    return res.status(403).json({ok:false});
    access=a;
    if(hosted&&['open','hold','checkout'].includes(req.body?.op)&&process.env.POS_WEB_COMMERCIAL_APPROVED!=='1')
     return res.status(409).json({ok:false,code:'COMMERCIAL_HOLD'});

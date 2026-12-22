@@ -7,7 +7,7 @@ import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { createHash, randomUUID } from 'node:crypto';
-import { createOpeningStore } from './posSqlCheckoutStore';
+import { createOpeningStore,googleDashboardStore } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
 import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
@@ -29,8 +29,10 @@ export function permitsCommand(role:string,op:string){
  if(role==='BRANCH_MANAGER')return [...registerOps,'physicalStock','movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any,terminal?:{at:string;eventId:string}){
- const db=createOpeningStore(pool,access);
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string;authenticationMethod?:string}, command:any,terminal?:{at:string;eventId:string}){
+ const google=access.authenticationMethod==='google_session';
+ if(google&&(command?.op!=='workspace'||terminal))throw Error('Operation not permitted');
+ const db=google?googleDashboardStore(pool,access):createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const commercialAuthorized=terminal?process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1':process.env.POS_WEB_COMMERCIAL_APPROVED==='1';
@@ -158,7 +160,10 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     inventoryBaselinePresent:baseline?.state==='RECONCILED_READ_ONLY'&&baseline.legacyWritesFrozen===true,
     sellableProducts:sellable.length,approvedLinkedRecipes:linked.length},diagnosticOnly:true};
   }
-  if(!user||user.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branchId||branch?.active!==true)throw Error('Inactive outlet membership');
+  // Private active membership is authoritative for a Google summary. Never create a
+  // register mirror or ignore a conflicting mirror when one already exists.
+  const mirrorMatches=user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId;
+  if(branch?.active!==true||(!mirrorMatches&&!(google&&user===undefined)))throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='movements'){
    if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
@@ -212,7 +217,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const active:Shift|undefined=live.find(s=>s.status==='OPEN');
   const review=op==='reviewClose';
   if(op==='workspace'||review){
-   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
+   if((!google&&access.aal!=='aal2')||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
    const sales:Sale[]=await all(nested('sales'));
    const unresolved=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt);
    const counts=await all(nested('blindShiftCounts'));
@@ -236,6 +241,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
      revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
      cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
     }),{revenue:0,cost:0});
+    if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
+     overview:{...total,held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
+      trialApproved:!!approval,history:[],issue:'',version:'',receiptWorker:false,exchangeWorker:false}};
     const raw=(await tx.get(printerRef)).data();
     let printer;
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}

@@ -35,7 +35,16 @@ export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string})
  }
  return scopedStore(pool,scope,check,true);
 }
-function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean){
+// Separate read capability. Never relax allowsRegisterSession (also used by desktop and purchases).
+export function googleDashboardStore(pool:Pool,scope:CheckoutScope & {aal:string;authenticationMethod?:string}){
+ return scopedStore(pool,scope,()=>{
+  if(process.env.RENDER!=='true'||process.env.POS_OWNER_AUTH_POLICY!=='google_only'||
+   process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_EXPRESS_CANDIDATE!=='1'||
+   scope.authenticationMethod!=='google_session'||scope.role!=='OWNER'||scope.aal!=='aal1'||
+   scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')throw Error('Operation not permitted');
+ },false,true);
+}
+function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
  const scopeArgs=[scope.organizationId,scope.outletId];
@@ -49,7 +58,7 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
  async function runTransaction<T>(fn:(tx:Tx)=>Promise<T>):Promise<T>{
   assertLocal();const c=await pool.connect();let poisoned=false;
   try{
-   await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+   await c.query(readOnly?'BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY':'BEGIN ISOLATION LEVEL SERIALIZABLE');
    const pending:{sql:string;args:unknown[]}[]=[];
    const get=async(ref:Doc|Collection):Promise<DocSnap|QuerySnap>=>{
     if(ref.kind==='doc'){
@@ -83,7 +92,7 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
     if(!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
     pending.push({sql:"select pos.inventory_import_v1($1,$2,$3,decode($4,'hex'))",args:[uid,deadline,payload,proof]});
    },openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
-   const value=await fn(tx);for(const p of pending)await c.query(p.sql,p.args);
+   const value=await fn(tx);if(readOnly&&pending.length)throw Error("Read only");for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
  }

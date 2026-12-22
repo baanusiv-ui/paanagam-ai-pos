@@ -1,3 +1,8 @@
+import {OAuth2Client} from 'google-auth-library';
+import {createGoogleOwnerStore} from './google-owner-store.mjs';
+import {createGoogleOwnerAuthorization} from './google-owner-authorization.mjs';
+import {createGoogleOwnerHttp} from './google-owner-http.mjs';
+import {createGoogleChallenge,publicGoogleChallenge,createGoogleProofExchange,clientId} from './google-proof-exchange.mjs';
 import {staffAuthorization} from './staff.mjs';
 import {createHmac} from 'node:crypto';
 // Isolated runtime composition; no production server import, no automatic grants.
@@ -26,6 +31,14 @@ export function createOwnerOnlyAuthorization(authorize){
   return result;
  };
 }
+export function googleOwnerPolicy(env){
+ const mode=env.POS_OWNER_AUTH_POLICY??'required';
+ if(mode==='required')return false;
+ if(mode!=='google_only'||env.RENDER!=='true'||env.POS_EXPRESS_CANDIDATE!=='1'||
+    env.POS_GOOGLE_OWNER_ORIGIN!=='https://paanagam-pos-supabase-candidate.onrender.com')
+  throw Error('Invalid restricted Google owner settings');
+ return true;
+}
 export async function createCandidateRuntime(env=process.env){
  if(env.PAANAGAM_SUPABASE_CANDIDATE!=='1')throw Error('Explicit candidate mode required');
  const publishable=env.SUPABASE_PUBLISHABLE_KEY;
@@ -49,8 +62,8 @@ export async function createCandidateRuntime(env=process.env){
   const check=await pool.query("select current_user as role,rolsuper,rolbypassrls,has_schema_privilege(current_user,'pos','USAGE') as own_scope,has_schema_privilege(current_user,'pbos','USAGE') as other_scope,has_function_privilege(current_user,'pos.resolve_active_membership(uuid,uuid,text,text,text)','EXECUTE') as raw_access,has_function_privilege(current_user,'pos.verify_opening_owner(uuid,uuid,bigint,bytea)','EXECUTE') as resolver,rolcreaterole,rolcreatedb,rolreplication from pg_roles where rolname=current_user");
   const s=check.rows[0];
   if(!s||s.role!==expectedRole||s.rolsuper||s.rolbypassrls||!s.own_scope||s.other_scope||s.raw_access||s.rolcreaterole||s.rolcreatedb||s.rolreplication||!s.resolver)throw Error('Dedicated app-scoped database role not ready');
-  const scope=await pool.query("select organization_id,outlet_id,opening_mode from pos.opening_scope where organization_id=$1 and outlet_id=$2",['paanagam','branch_valayapatty']);
-  if(scope.rows.length!==1||scope.rows[0].opening_mode!=='FRESH_START')throw Error('Approved opening scope missing');
+  const opening=await pool.query("select organization_id,outlet_id,opening_mode from pos.opening_scope where organization_id=$1 and outlet_id=$2",['paanagam','branch_valayapatty']);
+  if(opening.rows.length!==1||opening.rows[0].opening_mode!=='FRESH_START')throw Error('Approved opening scope missing');
   const authClient=createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
   const verifyClaims=createVerifiedAuthAdapter(authClient);
   const query=(sql,params)=>pool.query(sql,params);
@@ -74,7 +87,19 @@ export async function createCandidateRuntime(env=process.env){
   };
   const owner=createOwnerOnlyAuthorization(createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,enrollmentLookup}));
   // A staff lookup can accept an invitation. Restricted hosted trials use the read-only owner proof.
+  const scope={organizationId:'paanagam',outletId:'branch_valayapatty'};
+  if(googleOwnerPolicy(env)){
+   if(!(await query('select pos_google.ready() as ready')).rows[0]?.ready)throw Error('Owner identity approval incomplete');
+   const store=createGoogleOwnerStore({query,verifyClaims,key});
+   const mode='google_only';
+   const exchange=createGoogleProofExchange({app:'pos',googleClient:new OAuth2Client(clientId),store,
+    createAuthClient:()=>createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})});
+   const googleHttp=createGoogleOwnerHttp({mode,origin:env.POS_GOOGLE_OWNER_ORIGIN,store,exchange,
+    createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});
+   const authorize=createGoogleOwnerAuthorization({mode,requiredOwner:owner,verifyClaims,lookup:store.lookup});
+   return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId};
+  }
   const authorize=env.RENDER==='true'?owner:staffAuthorization({owner,verifyClaims,query,key});
-  return {pool,query,verifyClaims,authorize,publishable,scope:{organizationId:'paanagam',outletId:'branch_valayapatty'}};
+  return {pool,query,verifyClaims,authorize,publishable,scope};
  }catch(e){await pool.end();throw e;}
 }
