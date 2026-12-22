@@ -3,6 +3,19 @@ import {convertUnitQty, validateIngredientUnitConfig} from '../engines/unitConve
 import {projectApprovedRecipeCosting} from './pos-approved-recipe-projection.mjs';
 import {eligibleBom, type Book} from './openingBook';
 
+// A posted purchase already carries the capitalized cost per storage unit.
+// A depleted lot still records a purchase. Never infer a price from stock value.
+function latestPurchase(history:PurchaseBatch[]){
+  const latest=history[0];
+  if(!latest||history.some(l=>!Number.isFinite(Date.parse(l.receivedAt))))return null;
+  const sameTime=history.filter(l=>Date.parse(l.receivedAt)===Date.parse(latest.receivedAt));
+  if(sameTime.some(l=>l.status!=='ACTIVE'||l.unitCostPaise!==latest.unitCostPaise||
+    !Number.isFinite(l.unitCostPaise)||l.unitCostPaise<=0||!Number.isFinite(l.initialQty)||l.initialQty<=0||
+    !Number.isSafeInteger(l.originalInvoiceTotalPaise)||l.originalInvoiceTotalPaise!<=0||
+    Math.round(l.initialQty*l.unitCostPaise)!==l.originalInvoiceTotalPaise))return null;
+  return {rate:latest.unitCostPaise,date:latest.receivedAt};
+}
+
 // Private owner review only. No publisher or historical stock valuation.
 export function reviewMasters(scope:{organizationId:string;outletId:string}, book:Book,
   recipes:Recipe[], ingredients:Ingredient[], lots:PurchaseBatch[]) {
@@ -22,10 +35,12 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
     const rate=i.costStatus==='VERIFIED_GRN'&&Number.isFinite(i.pricePerStorageUnitPaise)&&i.pricePerStorageUnitPaise!>=0
       ? i.pricePerStorageUnitPaise : null;
     if(rate===null) issues.push('Master rate pending');
-    const history=lots.filter(l=>l.branchId===scope.outletId&&l.ingredientId===i.id&&l.sourceType==='PURCHASE'&&l.status!=='REJECTED')
-      .sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt)).slice(0,5)
+    const purchases=lots.filter(l=>l.branchId===scope.outletId&&l.ingredientId===i.id&&l.sourceType==='PURCHASE'&&l.status!=='REJECTED')
+      .sort((a,b)=>Date.parse(b.receivedAt)-Date.parse(a.receivedAt));
+    const purchase=latestPurchase(purchases);
+    const history=purchases.slice(0,5)
       .map(l=>({date:l.receivedAt,rate:Number.isFinite(l.unitCostPaise)&&l.unitCostPaise>0?l.unitCostPaise:null}));
-    return {id:i.id,name:i.name,unit:i.storageUnit||i.unit,issues,rate,history};
+    return {id:i.id,name:i.name,unit:i.storageUnit||i.unit,issues,rate,history,purchase};
   });
   const products=book.recipes.map(p=>{
     const bom=eligibleBom(p,recipes);
@@ -35,11 +50,13 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
     const inputs=linked&&source&&Array.isArray(source.ingredients)?source.ingredients.map(l=>({
       id:l.ingredientId,qty:l.qtyPerBatch,unit:l.unit,prep:l.prepLossPercent,cook:l.cookLossPercent,waste:l.wastagePercent
     })):[];
-    const result={id:p.id,inputs,cost:null as number|null,margin:null as number|null,
+    const result={id:p.id,inputs,purchaseCost:null as number|null,purchaseMargin:null as number|null,cost:null as number|null,margin:null as number|null,
       status:p.tracking==='BILLING_ONLY'?'Billing only':row?.state==='ambiguous_recipe'?'Conflict':!linked?'Pending BOM':'Approved · incomplete'};
     if(!linked||!source||!Array.isArray(source.ingredients)||source.servingSizeLabel!=='Regular 90 ml'||source.expectedYieldQty!==90*source.yieldPortions||
-      row?.state!=='master_rates_available'||!row.recipe||row.recipe.version!==bom.version)return result;
+      !row?.recipe||row.recipe.version!==bom.version||row.recipe.conditionalCosting||
+      row.recipe.lines.some((l:{state:string})=>l.state==='unresolved_line'))return result;
     let sum=0;
+    let purchaseSum:number|null=0;
     for(const line of source.ingredients){
       const i=ingredients.find(i=>i.id===line.ingredientId);
       if([line.prepLossPercent,line.cookLossPercent,line.wastagePercent??0].some(x=>x>90))return result;
@@ -47,8 +64,19 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
       try{
         const qty=convertUnitQty({qty:line.qtyPerBatch,fromUnit:line.unit||i.consumptionUnit||i.unit,toUnit:i.storageUnit||i.unit,ingredient:i});
         const retained=[line.prepLossPercent,line.cookLossPercent,line.wastagePercent??0].reduce((v,x)=>v*(1-x/100),1);
-        sum+=qty*i.pricePerStorageUnitPaise!/retained;
+        if(row.state==='master_rates_available')sum+=qty*i.pricePerStorageUnitPaise!/retained;
+        const purchase=masters.find(m=>m.id===i.id)?.purchase;
+        if(!purchase)purchaseSum=null;
+        else if(purchaseSum!==null)purchaseSum+=qty*purchase.rate/retained;
       }catch{return result;}
+    }
+    if(purchaseSum!==null&&Number.isSafeInteger(source.energyAllocationPaise)&&source.energyAllocationPaise>=0){
+      const serving=Math.round(purchaseSum/source.yieldPortions+source.energyAllocationPaise);
+      if(Number.isSafeInteger(serving)&&serving>0){
+        result.purchaseCost=serving;
+        result.purchaseMargin=p.pricePaise&&p.pricePaise>0?Number(((p.pricePaise-serving)*100/p.pricePaise).toFixed(1)):null;
+        result.status='Approved · purchase cost available';
+      }
     }
     const cost=Math.round(sum/source.yieldPortions);
     if(!Number.isSafeInteger(cost)||cost<=0)return result;

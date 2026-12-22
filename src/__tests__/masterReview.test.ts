@@ -41,3 +41,18 @@ it('rejects ambiguous worksheet identity before applying planning inputs',()=>{
   const row=exportRecipeWorksheet({recipeId:'r',version:1,servings:1,sizeVariant:'REGULAR',orderType:'DINE_IN',includeOptional:false});
   expect(()=>importRecipeWorksheet(row,[tea,tea])).toThrow(/Ambiguous/);
 });
+it('uses posted outlet purchases only and leaves master rates and FIFO untouched',()=>{
+  const recipe={...tea,energyAllocationPaise:50};
+  const catalogue={...book,recipes:[{...product,bom:eligibleBom(product,[recipe])}]};
+  const batch:PurchaseBatch={...lot,branchId:scope.outletId,initialQty:100,status:'ACTIVE',originalInvoiceTotalPaise:700};
+  const preview=(lots:PurchaseBatch[])=>reviewMasters(scope,catalogue,[recipe],[milk],lots).products[0];
+  expect(preview([])).toMatchObject({cost:313,purchaseCost:null,purchaseMargin:null});
+  const newer={...batch,id:'new',receivedAt:'2026-12-02',unitCostPaise:8,originalInvoiceTotalPaise:800};
+  expect(preview([newer,batch])).toMatchObject({cost:313,purchaseCost:550,purchaseMargin:56});
+  expect(preview([{...newer,receivedAt:batch.receivedAt},batch]).purchaseCost).toBeNull();
+  for(const patch of [{branchId:'other'},{sourceType:'OPENING' as const},{status:'REJECTED' as const},
+    {status:'QUARANTINED' as const},{originalInvoiceTotalPaise:1},{unitCostPaise:0}])
+    expect(preview([{...batch,...patch}]).purchaseCost).toBeNull();
+  const unpriced={...milk,costStatus:'UNCOSTED' as const,pricePerStorageUnitPaise:undefined};
+  expect(reviewMasters(scope,catalogue,[recipe],[unpriced],[newer]).products[0]).toMatchObject({cost:null,purchaseCost:550});
+});
