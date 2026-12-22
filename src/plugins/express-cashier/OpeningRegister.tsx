@@ -5,7 +5,8 @@ import type {Sale} from '../../types/domain';
 import {InventoryImport} from './InventoryImport';
 import {Dialog} from './dialogs';
 import {Receiving} from './Receiving';
-import {OpeningCatalogue} from './OpeningCatalogue';
+import {announcePurchase} from './purchaseUpdates';
+import {OpeningCatalogue,PurchaseCostNotice} from './OpeningCatalogue';
 import React,{useEffect,useRef,useState} from 'react';
 import {RegisterContext,type RegisterState} from './candidateContext';
 import {ExpressCashier} from './ExpressCashier';
@@ -35,6 +36,7 @@ class RegisterFailure extends Error{
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
 export function OpeningRegister({token,logout,openExpenses,workspace,back,register}:{workspace?:boolean;back?:()=>void;register?:()=>void;token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
+ const [postedFor,showCosts]=useState<string>();
  const [previewExcel,setPreviewExcel]=useState(false);
  const [setup,configure]=useState(false);
  const [state,set]=useState<RegisterState>();
@@ -86,7 +88,17 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   }
  },[state,online,workspace]);
  async function command(op:string,input?:unknown){
-  if(!['trialPreview','trialReview','trialApprove','checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
+  if(op==='receive'||op==='inventoryImport'){
+   const result=await request(op,input);
+   const posted=op==='receive'?result?.id&&!result.deduplicated:
+     result?.posted&&(input as {draft?:{purchases?:unknown[]}}|undefined)?.draft?.purchases?.length;
+   if(posted){
+    announcePurchase(op,result);
+    if(state?.sessionUser.role==='OWNER')showCosts(state.sessionUser.uid+':'+(result.posted??result.id));
+   }
+   return result;
+  }
+  if(!['catalogue','trialPreview','trialReview','trialApprove','checkout','reconcile','billingMenu','workspace','reviewClose','stock','movements','state','open','openingReadiness'].includes(op))return request(op,input);
   const controller=new AbortController();
   let timer:number|undefined;
   try{
@@ -399,6 +411,8 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
  {workspace&&state.overview&&register?<Operations token={token} command={command} data={state.overview} refresh={reload} register={register} finance={openExpenses}/>:state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier back={back} openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
+ {postedFor&&state.sessionUser.role==='OWNER'&&postedFor.startsWith(state.sessionUser.uid+':')&&
+   <PurchaseCostNotice key={postedFor} command={command} close={()=>showCosts(undefined)}/>}
  {printNotice&&<button className="xc-print-notice" role="status" onClick={()=>printStatus('')}>{printNotice} ×</button>}
  {error&&<button role="alert" style={{position:'fixed',bottom:0,zIndex:9999}} onClick={reload}>{error}</button>}
  </RegisterContext.Provider>;

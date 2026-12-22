@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {reviewMasters} from '../services/masterReview';
+import {purchaseTimeline,reviewMasters} from '../services/masterReview';
 import {eligibleBom,type Book} from '../services/openingBook';
 import {getIngredientUnitCostInfoFIFO} from '../engines/fifoEngine';
 import {validateIngredientUnitConfig} from '../engines/unitConversionEngine';
@@ -55,4 +55,21 @@ it('uses posted outlet purchases only and leaves master rates and FIFO untouched
     expect(preview([{...batch,...patch}]).purchaseCost).toBeNull();
   const unpriced={...milk,costStatus:'UNCOSTED' as const,pricePerStorageUnitPaise:undefined};
   expect(reviewMasters(scope,catalogue,[recipe],[unpriced],[newer]).products[0]).toMatchObject({cost:null,purchaseCost:550});
+});
+it('updates from same-day receipt posting time, asks for missing purchases and blocks price conflicts',()=>{
+  const recipe={...tea,energyAllocationPaise:50};
+  const catalogue={...book,recipes:[{...product,bom:eligibleBom(product,[recipe])}]};
+  const branchId=scope.outletId;
+  const first:PurchaseBatch={...lot,branchId,initialQty:100,status:'ACTIVE',originalInvoiceTotalPaise:700};
+  const second={...first,id:'second',unitCostPaise:8,originalInvoiceTotalPaise:800};
+  const early={branchId,receivedAt:'2026-12-01T08:00:00Z',batches:[first]};
+  const late={branchId,receivedAt:'2026-12-01T09:00:00Z',batches:[second]};
+  const preview=(lots:PurchaseBatch[],receipts:typeof early[])=>reviewMasters(scope,catalogue,[recipe],[milk],
+    purchaseTimeline(branchId,lots,receipts)).products[0];
+  expect(preview([],[])).toMatchObject({missingPurchases:['Milk'],purchaseCost:null,purchaseMargin:null});
+  expect(preview([first],[early]).purchaseCost).toBe(488);
+  expect(preview([second,first],[late,early])).toMatchObject({missingPurchases:[],purchaseCost:550,purchaseMargin:56});
+  expect(preview([second,first],[{...late,receivedAt:early.receivedAt},early]).purchaseCost).toBeNull();
+  expect(preview([first],[{...early,branchId:'other'}]).purchaseCost).toBeNull();
+  expect(first.receivedAt).toBe('2026-12-01');
 });

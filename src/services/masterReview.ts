@@ -3,6 +3,27 @@ import {convertUnitQty, validateIngredientUnitConfig} from '../engines/unitConve
 import {projectApprovedRecipeCosting} from './pos-approved-recipe-projection.mjs';
 import {eligibleBom, type Book} from './openingBook';
 
+type ReceiptStamp={branchId:string;receivedAt:string;batches:PurchaseBatch[]};
+
+// Direct-entry lots store invoice midnight. Use the posting timestamp without
+// changing the stored lot or the FIFO order used at checkout.
+export function purchaseTimeline(branch:string,lots:PurchaseBatch[],receipts:ReceiptStamp[]){
+  const stamps=new Map<string,string>();
+  for(const receipt of receipts){
+    if(receipt.branchId!==branch||!Array.isArray(receipt.batches))continue;
+    for(const batch of receipt.batches){
+      if(batch.branchId!==branch||batch.sourceType!=='PURCHASE')continue;
+      const key=JSON.stringify([batch.id,batch.ingredientId]);
+      stamps.set(key,stamps.has(key)?'':receipt.receivedAt);
+    }
+  }
+  return lots.map(lot=>{
+    if(lot.branchId!==branch||lot.sourceType!=='PURCHASE')return lot;
+    const stamp=stamps.get(JSON.stringify([lot.id,lot.ingredientId]));
+    return {...lot,receivedAt:stamp??''};
+  });
+}
+
 // A posted purchase already carries the capitalized cost per storage unit.
 // A depleted lot still records a purchase. Never infer a price from stock value.
 function latestPurchase(history:PurchaseBatch[]){
@@ -50,7 +71,11 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
     const inputs=linked&&source&&Array.isArray(source.ingredients)?source.ingredients.map(l=>({
       id:l.ingredientId,qty:l.qtyPerBatch,unit:l.unit,prep:l.prepLossPercent,cook:l.cookLossPercent,waste:l.wastagePercent
     })):[];
-    const result={id:p.id,inputs,purchaseCost:null as number|null,purchaseMargin:null as number|null,cost:null as number|null,margin:null as number|null,
+    const missingPurchases=[...new Set(inputs.flatMap(line=>{
+      const ingredient=masters.find(m=>m.id===line.id);
+      return ingredient?.purchase?[]:[ingredient?.name??line.id];
+    }))];
+    const result={id:p.id,inputs,missingPurchases,purchaseCost:null as number|null,purchaseMargin:null as number|null,cost:null as number|null,margin:null as number|null,
       status:p.tracking==='BILLING_ONLY'?'Billing only':row?.state==='ambiguous_recipe'?'Conflict':!linked?'Pending BOM':'Approved · incomplete'};
     if(!linked||!source||!Array.isArray(source.ingredients)||source.servingSizeLabel!=='Regular 90 ml'||source.expectedYieldQty!==90*source.yieldPortions||
       !row?.recipe||row.recipe.version!==bom.version||row.recipe.conditionalCosting||

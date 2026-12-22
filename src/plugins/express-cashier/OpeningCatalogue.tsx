@@ -1,8 +1,8 @@
-import {buildWorkbook} from '../../engines/recipeXlsx';
+import {watchPurchases} from './purchaseUpdates';
 import {OutletStaff} from './OutletStaff';
 import {printText} from '../../utils/printReceipt';
 import {ZeroOpening,type FreshOpeningSummary} from './ZeroOpening';
-import React,{useState,useEffect} from 'react';
+import React,{useState,useEffect,useRef} from 'react';
 import type {Book} from '../../services/openingBook';
 import {Dialog} from './dialogs';
 
@@ -10,36 +10,36 @@ type Summary={review?:ReturnType<typeof import('../../services/masterReview').re
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
 export function OpeningCatalogue({command,close,openExpenses,openInventory}:{command:Manage;openInventory?:()=>void;close:()=>void;openExpenses?:()=>void}){
  const [data,set]=useState<Summary>();
+ const [unavailable,failed]=useState(false);
  const [query,search]=useState('');
  const [pending,filter]=useState(false);
  const [tab,choose]=useState('Products');
  const [busy,lock]=useState(false);
  const [message,report]=useState('');
  const [source,file]=useState('');
+ const generation=useRef(0);
+ const current=useRef(command);
+ current.current=command;
  async function load(){
-  try{set(await command('catalogue'));}catch{report('Owner access or outlet setup unavailable.');}
- }
- useEffect(()=>{void load();},[]);
- async function exportPurchases(){
-  lock(true);
+  const version=++generation.current;
   try{
-   const fresh:Summary=await command('catalogue');
-   set(fresh);
-   if(!fresh.review)throw Error();
-
-   const bytes=buildWorkbook([
-    ['Ingredient ID','Storage unit','INR per storage unit','Received at','Outlet'],
-    ...fresh.review.masters.map(i=>[i.id,i.unit,i.purchase?i.purchase.rate/100:'',i.purchase?.date??'',fresh.book!.outlet!])
-   ]);
-   const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-   const a=document.createElement('a');
-   a.href=url;
-   a.download='POS-purchase-rates.xlsx';
-   a.click();
-   setTimeout(()=>URL.revokeObjectURL(url),1000);
-  }catch{report('Purchase rates unavailable. Refresh the owner catalogue.');}
-  finally{lock(false);}
+   const next=await current.current('catalogue');
+   if(generation.current===version){set(next);failed(false);}
+  }catch{
+   if(generation.current===version){
+    set(undefined);
+    failed(true);
+   }
+  }
  }
+ useEffect(()=>{
+  void load();
+  const stop=tab==='Recipes'?watchPurchases(()=>{
+   set(previous=>previous?{...previous,review:undefined}:previous);
+   void load();
+  },load):undefined;
+  return ()=>{generation.current++;stop?.();};
+ },[tab]);
  async function save(input:unknown){
   if(busy||!window.confirm('Approve this catalogue change for the current outlet?'))return;
   lock(true);
@@ -54,17 +54,13 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
  return <Dialog wide label="Owner catalogue">
   <div className="xc-actions"><h2>Owner catalogue</h2>{openInventory&&<button disabled={busy} onClick={openInventory}>Inventory</button>}{openExpenses&&<button disabled={busy} onClick={openExpenses}>Investments &amp; Expenses</button>}<button disabled={busy} onClick={close}>Close</button></div>
   <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening','Device'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
-  <p role="status">{message}</p>
+  <p role="status">{unavailable?'Owner catalogue unavailable. Check your connection and owner access.':message}</p>
   {['Products','Recipes','Ingredients'].includes(tab)&&<div className="xc-actions">
    <input aria-label="Search catalogue" placeholder="Name, category or ID" value={query} onChange={e=>search(e.target.value)}/>
    <label><input type="checkbox" checked={pending} onChange={e=>filter(e.target.checked)}/> Needs review</label>
    {book&&!data?.review&&<span>Cost review unavailable</span>}
   </div>}
-  {data?.review&&tab==='Recipes'&&<div className="xc-actions">
-   <button disabled={busy} onClick={()=>void load()}>Refresh purchase costs</button>
-   <button disabled={busy} onClick={()=>void exportPurchases()}>Export POS purchase rates</button>
-   <p>Latest posted purchase per ingredient plus energy. Packaging and separate labour excluded. Missing or conflicting rates leave costs blank.</p>
-  </div>}
+  {tab==='Recipes'&&<p>Costs update automatically from posted purchases plus energy. Packaging and separate labour are excluded.</p>}
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
   {data&&!book&&tab==='Products'&&<section>
    {data.preparedAvailable&&<><p>Owner-confirmed regular prices and approved BOM links are prepared. Import once using your verified owner session. No stock or balances are posted.</p><button disabled={busy} onClick={()=>save({importPrepared:true})}>Import confirmed catalogue and BOMs</button></>}
@@ -87,8 +83,18 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
    const bom=data?.links?.find(l=>l.id===r.id)?.bom;
    const linked=!!bom&&r.bom?.hash===bom.hash&&r.bom.id===bom.id&&r.bom.version===bom.version;
    const review=data?.review?.products.find(p=>p.id===r.id);
-   return <details key={r.id}><summary>{r.name} · {r.category} · {r.tracking==='BILLING_ONLY'?'Billing only':linked?(review?.purchaseCost!=null?'Approved · costed':'Approved · pending purchase rates'):review?.status??'Pending BOM'}</summary>
-    {linked&&<p>Regular 90 ml · Cost per serving {review?.purchaseCost!=null?'₹'+(review.purchaseCost/100).toFixed(2):'—'} · Gross margin {review?.purchaseMargin!=null?review.purchaseMargin+'%':'—'}</p>}
+   const prompt=review?.missingPurchases.length
+    ? 'Please enter or verify the purchase for '+review.missingPurchases.join(', ')+'.'
+    : review?.purchaseCost==null?'Please check the approved recipe, units, yield and energy allocation.'
+    : review.purchaseMargin==null?'Please confirm the selling price.':'';
+   return <details key={r.id}><summary>
+    {r.name} · {r.category} · {r.tracking==='BILLING_ONLY'?'Billing only':linked?'Approved':review?.status??'Pending BOM'}
+    {linked&&review&&<span style={{display:'block'}} aria-live="polite">
+     Cost per serving <strong>{review.purchaseCost!=null?'₹'+(review.purchaseCost/100).toFixed(2):''}</strong>
+     {' · '}Gross margin <strong>{review.purchaseMargin!=null?review.purchaseMargin+'%':''}</strong>
+     {prompt&&<span style={{display:'block'}}>{prompt}</span>}
+    </span>}
+   </summary>
     {review?.inputs.map((l,index)=><p key={index}>Approved batch · {l.id} · {l.qty} {l.unit} · prep {l.prep}% · cook {l.cook}% · extra loss {l.waste==null?'unspecified':l.waste+'%'}</p>)}
     <strong>Source notes only · other sizes require separate approval</strong>
     {r.lines.map(([name,size,amount],i)=><p key={i}>{size} · {name} · {amount}</p>)}
@@ -107,6 +113,38 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
   {tab==='Device'&&<DeviceChecks/>}
   {tab==='Staff'&&<OutletStaff command={command}/>}
  </Dialog>;
+}
+
+// A failed costing read must never change the purchase acknowledgement.
+export function PurchaseCostNotice({command,close}:{command:Manage;close:()=>void}){
+ const [snapshot,set]=useState<Summary|null>();
+ useEffect(()=>{
+  let live=true;
+  void command('catalogue').then(next=>{if(live)set(next);},()=>{if(live)set(null);});
+  return ()=>{live=false;};
+ },[]);
+ const products=snapshot?.review?.products.filter(p=>p.inputs.length);
+ const missing=[...new Set(products?.flatMap(p=>p.missingPurchases))];
+ return <aside aria-label="Purchase costing" style={{position:'fixed',right:12,bottom:12,zIndex:10000,
+   background:'#fff',color:'#17334b',padding:14,borderRadius:12,boxShadow:'0 2px 16px #0003',
+   maxWidth:'min(420px,90vw)',maxHeight:'42vh',overflow:'auto'}}>
+  <button style={{float:'right'}} onClick={close}>Dismiss</button>
+  <strong>Purchase posted</strong>
+  <div role="status">
+   {snapshot===undefined?'Calculating recipe costs…':!products?.length?'No linked recipe costs available.':
+    <>
+     {missing.length>0&&<p>Please enter or verify purchases for {missing.join(', ')}.</p>}
+     <table><thead><tr><th>Recipe</th><th>Cost / serving</th><th>Gross margin</th></tr></thead>
+      <tbody>{products.map(p=><tr key={p.id}>
+       <td>{snapshot?.book?.recipes.find(r=>r.id===p.id)?.name??p.id}</td>
+       <td>{p.purchaseCost==null?'':'₹'+(p.purchaseCost/100).toFixed(2)}</td>
+       <td>{p.purchaseMargin==null?'':p.purchaseMargin+'%'}</td>
+      </tr>)}</tbody>
+     </table>
+     <small>At posting · Includes energy. Excludes separate labour and packaging.</small>
+    </>}
+  </div>
+ </aside>;
 }
 
 function DeviceChecks(){

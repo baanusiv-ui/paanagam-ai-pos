@@ -16,8 +16,8 @@ The inspected snapshot contract pos-candidate-snapshot-v1 keys organization, out
 
 ## Purchase-based owner preview
 
-Open Owner catalogue → Recipes after posting a purchase. Refresh purchase costs to reread the current outlet. Only posted PURCHASE lots count. The latest non-rejected receipt timestamp wins, including depleted lots. Ambiguous prices at the same time, quarantined or expired status, missing rates and invoice inconsistencies block the affected preview. No fallback to spreadsheet prices, opening stock, master rates or SOP estimates.
+A confirmed owner purchase opens a dismissible cost summary. The Recipes tab reads the scoped catalogue on entry, after a local posting signal, on visibility or connection recovery and every 15 seconds while visible. A cross-tab signal carries no data. Every read still requires the existing owner and outlet checks. Drafts and purchase orders do not supply costs.
 
-The receipt already records paise per storage unit. Convert BOM quantities to that unit, apply declared losses once, divide the batch cost by yield, add energy per serving and round to paise. Gross margin uses the opening catalogue selling price. Packaging and separate labour remain excluded. This read-only calculation never changes master rates or FIFO allocations.
+Only posted PURCHASE lots with a matching receipt qualify. The latest non-rejected posting timestamp wins, including depleted lots. Conflicting prices at the same time, missing timestamps, quarantined or expired status, missing rates and invoice inconsistencies block the affected preview. The owner sees a request naming missing ingredients. There is no spreadsheet or master rate fallback.
 
-Export POS purchase rates refreshes the scoped snapshot and writes IDs, units, INR per storage unit, timestamps and outlet to an Excel file. For offline review clear the previous POS rates rows and paste the whole export starting at A1. The workbook has no live database access.
+The receipt records paise per storage unit. Convert BOM quantities to that unit, apply declared losses once, divide by yield, add energy per serving and round to paise. Gross margin uses the catalogue selling price. Packaging and separate labour remain excluded. This calculation never changes master rates or FIFO allocations.
