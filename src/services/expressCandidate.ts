@@ -1,5 +1,6 @@
 import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
+import {physicalStock} from './physicalStock';
 import {purchaseTimeline,reviewMasters} from './masterReview';
 import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {inventoryImport,ImportError} from './inventoryImport';
@@ -25,7 +26,7 @@ const registerOps=['state','menuDisplay','open','close','checkout','hold','retri
 export function permitsCommand(role:string,op:string){
  if(role==='OWNER')return true;
  if(role==='INVENTORY_MANAGER')return ['state','stock','receive'].includes(op);
- if(role==='BRANCH_MANAGER')return [...registerOps,'movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
+ if(role==='BRANCH_MANAGER')return [...registerOps,'physicalStock','movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
 export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string}, command:any,terminal?:{at:string;eventId:string}){
@@ -36,6 +37,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
+ if(op==='physicalStock')return physicalStock(db,access,input);
  if(op==='inventoryImport'&&access.aal==='aal2'&&access.role==='OWNER'){
   try{return await inventoryImport(db,actor,input)}
   catch(e){if(e instanceof ImportError)return {error:e.message};throw e}

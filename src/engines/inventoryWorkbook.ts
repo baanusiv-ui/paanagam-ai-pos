@@ -61,6 +61,10 @@ export function parseInventory(bytes: Uint8Array) {
   const shared = parts.has('xl/sharedStrings.xml')
     ? find(xml('xl/sharedStrings.xml'), 'si').map((e) => e.textContent)
     : [];
+  if (rels.some(r=>r.getAttribute('TargetMode')==='External') ||
+      new Set(rels.map(r=>r.getAttribute('Id'))).size!==rels.length)
+    throw Error('Duplicate or external workbook relationship.');
+  const seenPaths=new Set<string>();
   if (tabs.length !== 3) throw Error('Use the three-sheet template');
   const data = sheets.map((name, index) => {
     const tab = tabs.find((t) => t.getAttribute('name') === name);
@@ -73,14 +77,20 @@ export function parseInventory(bytes: Uint8Array) {
       ?.getAttribute('Target')
       ?.replace(/^\/xl\//, '');
     if (!path || !/^worksheets\/sheet\d+\.xml$/.test(path)) throw Error('Missing ' + name);
+    if(seenPaths.has(path)||tab?.getAttribute('state')==='veryHidden')throw Error('Invalid sheet mapping for '+name);
+    seenPaths.add(path);
     const doc = xml('xl/' + path);
     if (index === 2) return [];
     const rows: string[][] = [];
+    let lastRow=0;
     let total = 0,
       footer = false;
     for (const row of find(doc, 'row')) {
       const n = Number(row.getAttribute('r')),
         values: string[] = [];
+      if(!Number.isSafeInteger(n)||n<=lastRow||n>1048576||row.getAttribute('hidden')==='1'||row.getAttribute('hidden')==='true')
+        throw Error(name+' invalid, hidden or repeated row '+n);
+      lastRow=n;
       for (const c of find(row, 'c')) {
         const ref = c.getAttribute('r') || '',
           j = ref.charCodeAt(0) - 65;
@@ -95,10 +105,11 @@ export function parseInventory(bytes: Uint8Array) {
         const type = c.getAttribute('t') || 'n',
           raw = find(c, 'v')[0]?.textContent || '';
         if (!['inlineStr', 's', 'str', 'n'].includes(type)) throw Error('Invalid ' + ref);
+        if(type==='s'&&!/^\d+$/.test(raw))throw Error(name+' invalid shared text '+ref);
         const v = type === 's' ? shared[Number(raw)] : type === 'inlineStr' ? c.textContent : raw;
         if (v == null || v.length > 500) throw Error('Check ' + ref);
         values[j] = v.trim();
-        if (index === 1 && j === 1 && type === 'n' && /^\d{5}$/.test(raw))
+        if (index === 1 && (j === 1 || j === 11) && type === 'n' && /^\d{5}$/.test(raw))
           values[j] = new Date((+raw - 25569) * 86400000).toISOString().slice(0, 10);
       }
       if (!values.some(Boolean)) continue;
@@ -116,12 +127,16 @@ export function parseInventory(bytes: Uint8Array) {
         continue;
       } else if (index) {
         if (footer) throw Error('Unexpected row after total');
-        total += Math.round(+values[6] * +values[8] * 100);
+        const amount=Math.round(Number(values[6])*Number(values[8])*100);
+        if(!Number.isSafeInteger(amount)||amount<=0||Number(values[6])<=0||
+           (values[9]&&Number(values[9])!==amount/100))throw Error('Purchases row '+n+' · check quantity, rate and total');
+        total += amount;
       }
       rows.push(headers[index].map((_, j) => values[j] || ''));
     }
     if (!rows.length) throw Error('Missing headers');
     return rows.slice(1);
   });
+  if(data[0].length&&data[1].length)throw Error('Use separate uploads for ingredients and purchases.');
   return { ingredients: data[0], purchases: data[1] };
 }

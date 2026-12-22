@@ -9,17 +9,18 @@ type ReceiptStamp={branchId:string;receivedAt:string;batches:PurchaseBatch[]};
 // changing the stored lot or the FIFO order used at checkout.
 export function purchaseTimeline(branch:string,lots:PurchaseBatch[],receipts:ReceiptStamp[]){
   const stamps=new Map<string,string>();
+  const identity=(b:PurchaseBatch)=>JSON.stringify([b.id,b.ingredientId,b.supplierId,b.initialQty,b.unitCostPaise,b.originalInvoiceTotalPaise]);
   for(const receipt of receipts){
     if(receipt.branchId!==branch||!Array.isArray(receipt.batches))continue;
     for(const batch of receipt.batches){
       if(batch.branchId!==branch||batch.sourceType!=='PURCHASE')continue;
-      const key=JSON.stringify([batch.id,batch.ingredientId]);
+      const key=identity(batch);
       stamps.set(key,stamps.has(key)?'':receipt.receivedAt);
     }
   }
   return lots.map(lot=>{
     if(lot.branchId!==branch||lot.sourceType!=='PURCHASE')return lot;
-    const stamp=stamps.get(JSON.stringify([lot.id,lot.ingredientId]));
+    const stamp=stamps.get(identity(lot));
     return {...lot,receivedAt:stamp??''};
   });
 }
@@ -35,6 +36,13 @@ function latestPurchase(history:PurchaseBatch[]){
     !Number.isSafeInteger(l.originalInvoiceTotalPaise)||l.originalInvoiceTotalPaise!<=0||
     Math.round(l.initialQty*l.unitCostPaise)!==l.originalInvoiceTotalPaise))return null;
   return {rate:latest.unitCostPaise,date:latest.receivedAt};
+}
+
+export function verifiedPurchaseIds(branch:string,lots:PurchaseBatch[],receipts:ReceiptStamp[]){
+  const timeline=purchaseTimeline(branch,lots,receipts).filter(l=>l.branchId===branch&&l.sourceType==='PURCHASE')
+    .sort((a,b)=>Date.parse(b.receivedAt)-Date.parse(a.receivedAt));
+  return new Set([...new Set(timeline.map(l=>l.ingredientId))].filter(id=>
+    latestPurchase(timeline.filter(l=>l.ingredientId===id))));
 }
 
 // Private owner review only. No publisher or historical stock valuation.

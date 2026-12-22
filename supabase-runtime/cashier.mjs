@@ -44,7 +44,8 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
     return res.status(409).json({ok:false,code:'COMMERCIAL_HOLD'});
    // An explicitly approved single-writer cutover leaves web reports and administration intact.
    if(process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1'&&
-      ['open','close','reviewClose','hold','discard','retrieve','checkout','recordRefund','refund','fullRefund','receive','produce','pack'].includes(req.body?.op))
+      (['open','close','reviewClose','hold','discard','retrieve','checkout','recordRefund','refund','fullRefund','receive','produce','pack'].includes(req.body?.op)||
+       (req.body?.op==='physicalStock'&&req.body.input)||(req.body?.op==='inventoryImport'&&req.body.input?.confirm)))
     return res.status(409).json({ok:false,code:'DESKTOP_AUTHORITY'});
    if(req.body?.op==='purchase')return res.json({ok:true,result:await purchase(runtime.query,a,req.body.input)});
    const now=clock();

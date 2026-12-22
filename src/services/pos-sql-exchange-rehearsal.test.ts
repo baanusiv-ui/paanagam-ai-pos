@@ -21,7 +21,7 @@ function setup(){
  vi.stubEnv('PAANAGAM_SUPABASE_CANDIDATE','1');vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','1');
  const p=planSharedCheckout({input,actor,shift,products:[product],recipes:[recipe],ingredients:[ingredient],batches:[lot],finishedStockPresent:false,billNumber:'PNG-1',day,now});
  const manifest={branchId,state:'RECONCILED_READ_ONLY',sourceRevision:'synthetic',preparedBy:'one',verifiedBy:'two',legacyWritesFrozen:true,...reconcileInventoryBaseline(branchId,[ingredient],p.batches),finishedDigest:finishedInventoryDigest([])};
- const data:Record<string,{id:string;[key:string]:unknown}[]>={ingredients:[ingredient as any],[root+'/sales']:[{...p.sale,customerPhone:'synthetic-private-phone'} as any],[root+'/refundRecords']:[],[root+'/journals']:p.journals as any,[root+'/lots']:p.batches as any,[root+'/finishedGoods']:[],[root+'/movements']:p.movements as any,productionBatches:[]};
+ const data:Record<string,{id:string;[key:string]:unknown}[]>={ingredients:[ingredient as any],[root+'/purchaseReceipts']:[],[root+'/sales']:[{...p.sale,customerPhone:'synthetic-private-phone'} as any],[root+'/refundRecords']:[],[root+'/journals']:p.journals as any,[root+'/lots']:p.batches as any,[root+'/finishedGoods']:[],[root+'/movements']:p.movements as any,productionBatches:[]};
  let stored:unknown[]|null=null;
  const query=vi.fn(async(sql:string,args:unknown[]=[]):Promise<{rows:Record<string,unknown>[]} >=>{
   if(/^(BEGIN|COMMIT|ROLLBACK|select pg_advisory)/.test(sql))return {rows:[]};
@@ -89,6 +89,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215121000_candidate_purchase_receipts.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/20261215122000_receipt_dispatch.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/menu-display-policy.sql',import.meta.url),'utf8'));
+  await pool.query(readFileSync(new URL('../../supabase-runtime/migrations/20261222_stock_reviews_v1.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../supabase-runtime/migrations/20261220_trial_review_v1.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/receipt-delivery.sql',import.meta.url),'utf8'));
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/opening-catalog.sql',import.meta.url),'utf8'));
@@ -152,6 +153,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
    {id:'approved',poNumber:'PO-A',branchId,supplierId:lot.supplierId,status:'ORDERED',createdByUid:'buyer',approvedByUid:'reviewer',
     items:[{ingredientId:'i',qty:20,unit:'ml',unitCostPaise:2,receivedQty:0}]}
   ]});
+  await seed('users','receiver',{uid:'receiver',role:'INVENTORY_MANAGER',active:true,branchId});
   const receiving={key:'receiving',poId:'approved',receipt:{invoiceNumber:'CI-1',invoiceDate:day,invoiceTotalPaise:40,taxTreatment:'NON_RECOVERABLE',
    lines:[{ingredientId:'i',qty:20,netPaise:40,cgstPaise:0,sgstPaise:0,igstPaise:0,batchCode:'fixture'}]}};
   await expect(run('receive',{...receiving,receipt:{...receiving.receipt,invoiceTotalPaise:41}})).rejects.toThrow();
@@ -161,6 +163,9 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   await expect(run('receive',{...receiving,key:'another'})).rejects.toThrow();
   expect((await run('stock')).stock[0].quantity).toBe(120);
   expect((await run('stock')).orders).toHaveLength(0);
+  expect((await run('stock')).receipts).toMatchObject([{invoice:'CI-1',total:40,lines:1}]);
+  const limited=await cashierCommand(posPool,{...owner,role:'INVENTORY_MANAGER',userId:'receiver'},{op:'stock'}) as any;
+  expect(limited.receipts).toBeUndefined();
   expect((await run('state')).menuDisplay).toEqual({version:0,hiddenProductIds:[]});
   await expect(cashierCommand(posPool,{...owner,role:'CASHIER'},{op:'saveMenuDisplay',input:{expectedVersion:0,hiddenProductIds:[product.id]}})).rejects.toThrow();
   await expect(run('saveMenuDisplay',{expectedVersion:0,hiddenProductIds:['missing']})).rejects.toThrow();
@@ -230,6 +235,35 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   })).toBe('REVIEW');
   expect(await dispatchNextReceipt(posPool,env,mock)).toBe('EMPTY');
   expect(sends).toBe(1);
+  await seed('users','counter',{uid:'counter',role:'BRANCH_MANAGER',active:true,branchId});
+  const counter={...owner,role:'BRANCH_MANAGER',userId:'counter'};
+  const countAs=(input?:unknown)=>cashierCommand(posPool,counter,{op:'physicalStock',input}) as Promise<any>;
+  for(const scope of [{...counter,aal:'aal1'},{...counter,outletId:'foreign'},{...counter,organizationId:'foreign'}])
+   await expect(cashierCommand(posPool,scope,{op:'physicalStock'})).rejects.toThrow();
+  const before=await countAs();
+  expect(before.items[0].systemQty).toBe(120-recipe.ingredients[0].qtyPerBatch*2);
+  const submit={action:'submit',revision:before.revision,key:'testcount',counts:[{ingredientId:'i',countedQty:99,reason:'Fixture shortage'}]};
+  const approve={action:'approve',key:submit.key,note:'Verified fixture'};
+  await expect(countAs({...submit,counts:[{...submit.counts[0],reason:''}]})).rejects.toThrow();
+  await countAs(submit);
+  await expect(countAs(approve)).rejects.toThrow();
+  expect((await run('physicalStock')).items[0].systemQty).toBe(100);
+  await run('physicalStock',approve);
+  await expect(run('physicalStock',approve)).rejects.toThrow();
+  await expect(countAs({...submit,key:'oldcount'})).rejects.toThrow();
+  const afterCount=await countAs();
+  expect(afterCount.items[0].systemQty).toBe(99);
+  expect(afterCount.history[0]).toMatchObject({by:'counter',reviewer:'owner',status:'APPROVED'});
+  expect(await docs('stockReviews')).toHaveLength(2);
+  const restricted=await posPool.connect();
+  try{
+   const attempt=await restricted.query('update pos.checkout_candidate_documents set body=body where collection_path=$1',[root+'/stockReviews']);
+   expect(attempt.rowCount).toBe(0);
+  }finally{restricted.release(true)}
+  await countAs({...submit,key:'surplus1',revision:afterCount.revision,counts:[{...submit.counts[0],countedQty:101}]});
+  await expect(run('physicalStock',{...approve,key:'surplus1'})).rejects.toThrow();
+  await run('physicalStock',{...approve,key:'surplus1',action:'reject'});
+  expect((await countAs()).items[0].systemQty).toBe(99);
  }finally{await pool.end();}
 },30000);
 
