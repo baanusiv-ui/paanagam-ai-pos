@@ -47,3 +47,11 @@ test('disabled preview, duplicate codes and failed callback never exchange code'
  await completeGoogleCallback(client,{search:'?fixture=route',hash:'#access_token=untrusted',pathname:'/supabase-candidate.html'},history,'?fixture=route',true);
  assert.equal(exchanges,0);
 });
+
+import './google-session-policy.check.mjs';
+
+import './google-proof-exchange.check.mjs';
+
+import './google-owner-store.check.mjs';
+
+import './google-owner-integration-local.check.mjs';
