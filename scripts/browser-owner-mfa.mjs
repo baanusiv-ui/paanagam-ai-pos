@@ -24,7 +24,9 @@ try{
   all:'Authorized dashboard',totp:'Authorized dashboard',duplicate:'Authorized dashboard',
   expired:'Session expired',missing:'No verified TOTP',api:'Could not load authenticators',
   challenge:'Authenticator verification failed',refresh:'Session refresh failed',
-  low:'AAL2 verification incomplete',denied:'Access denied',staff:'Access denied',enroll:'private setup key'
+  low:'AAL2 verification incomplete',denied:'Access denied',staff:'Access denied',enroll:'private setup key',
+  setup:'Authorized dashboard',invalid:'Authenticator verification failed',revoked:'no longer authorized',
+  setupExpired:'Session expired',otherOutlet:'No verified TOTP',setupDenied:'Access denied'
  })){
   const page=await browser.newPage();
   page.setDefaultTimeout(5000);
@@ -33,6 +35,7 @@ try{
   await page.goto('http://127.0.0.1/');
   await page.evaluate(mode=>{
    const calls=window.calls=[];
+   const eligible=['setup','invalid','revoked','setupExpired','setupDenied'].includes(mode);
    const factor={id:'existing',factor_type:'totp',status:'verified'};
    const unrelated=[{...factor,id:'phone',factor_type:'phone'},{...factor,id:'pending',status:'unverified'}];
    const failure={error:new Error('PRIVATE_FIXTURE_ERROR')};
@@ -40,20 +43,23 @@ try{
    const session={access_token:'initial'};
    window.fixture={auth:{
     onAuthStateChange(fn){listener=fn;return {data:{subscription:{unsubscribe(){}}}};},
-    async getSession(){calls.push('session');return {data:{session:mode==='expired'&&calls.includes('initial')?null:session}};},
+    async getSession(){calls.push('session');return {data:{session:['expired','setupExpired'].includes(mode)&&calls.includes('initial')?null:session}};},
     async refreshSession(){calls.push('refresh');return mode==='refresh'?failure:{data:{session:{access_token:'fresh'}}};},
     mfa:{
      async listFactors(){
       calls.push('list');
       if(mode==='api')throw failure.error;
       if(mode==='totp')return {data:{totp:[factor]}};
-      if(mode==='missing'||mode==='enroll')return {data:{totp:[],all:unrelated}};
+      if(eligible||['missing','otherOutlet','enroll'].includes(mode))return {data:{totp:[],all:unrelated}};
       return {data:{all:[...unrelated,factor],...(mode==='duplicate'?{totp:[factor]}:{})}};
      },
-     async enroll(){calls.push('enroll');return {data:{id:'new',totp:{secret:'fixture'}}};},
+     async enroll(input){
+      calls.push(input.factorType==='totp'&&input.friendlyName?'enroll':'unexpected');
+      return {data:{id:'new',totp:{secret:'fixture',qr_code:'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'}}};
+     },
      async challengeAndVerify({factorId,code}){
       calls.push(factorId,code==='123456'?'code':'bad');
-      if(mode==='challenge')return failure;
+      if(mode==='challenge'||mode==='invalid')return failure;
       listener('MFA_CHALLENGE_VERIFIED',session);
       return {data:{access_token:'unrefreshed'}};
      },
@@ -65,7 +71,11 @@ try{
     if(url!=='/api/candidate/session')throw Error('Unexpected route');
     const token=options.headers.Authorization.split(' ')[1];
     calls.push(token);
-    if(token!=='fresh'||mode==='denied')return Response.json({ok:false,enroll:mode==='enroll'},{status:403});
+    if(token==='initial'&&eligible){
+     const permitted=mode!=='revoked'||calls.filter(c=>c==='initial').length===1;
+     return Response.json({ok:false,ownerEnrollment:permitted},{status:403});
+    }
+    if(token!=='fresh'||mode==='denied'||mode==='setupDenied')return Response.json({ok:false,enroll:mode==='enroll'},{status:403});
     return Response.json({ok:true,role:mode==='staff'?'CASHIER':'OWNER',aal:'aal2',expressEnabled:true});
    };
   },mode);
@@ -73,18 +83,30 @@ try{
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   await page.waitForFunction(()=>window.calls.includes('initial'));
   if(mode!=='enroll')await page.getByText(/Restricted owner preview/).waitFor();
-  await page.getByRole('button',{name:mode==='enroll'?/Set up or verify/:/Verify existing/}).click();
-  if(!['expired','missing','api','enroll'].includes(mode)){
-   await page.getByLabel('Six-digit authenticator code').fill('123456');
+  const setup=['setup','invalid','revoked','setupExpired','setupDenied'].includes(mode);
+  if(mode==='otherOutlet')assert.equal(await page.getByText('Set up authenticator').count(),0);
+  await page.getByRole('button',{name:setup?'Set up authenticator':mode==='enroll'?/Set up or verify/:/Verify existing/}).click();
+  const enrolled=['setup','invalid','setupDenied'].includes(mode);
+  if(enrolled){
+   await page.getByText('fixture',{exact:true}).waitFor();
+   await page.getByRole('img',{name:/Scan this QR/}).waitFor();
+   await page.waitForFunction(()=>document.querySelector('.auth img')?.naturalWidth>0);
+   assert.equal(await page.getByText('Authorized dashboard').count(),0);
+  }
+  if(!['expired','missing','api','enroll','setupExpired','revoked','otherOutlet'].includes(mode)){
+   await page.getByLabel('Six-digit authenticator code').fill(mode==='invalid'?'000000':'123456');
    await page.getByRole('button',{name:'Verify MFA'}).click();
   }
   await page.getByText(expected,{exact:false}).waitFor();
   const calls=await page.evaluate(()=>window.calls);
-  assert.deepEqual(calls.slice(calls.indexOf('initial')+1,mode==='expired'?undefined:calls.indexOf('list')+1),mode==='expired'?['session']:['session','list']);
-  assert.equal(calls.includes('enroll'),mode==='enroll');
-  assert.equal(calls.includes('list'),mode!=='expired');
-  assert.equal(calls.includes('fresh'),['all','totp','duplicate','denied','staff'].includes(mode));
-  if(calls.includes('fresh'))assert.deepEqual(calls.slice(-5),['existing','code','refresh','aal:fresh','fresh']);
+  const expired=['expired','setupExpired'].includes(mode);
+  assert.deepEqual(calls.slice(calls.indexOf('initial')+1,expired?undefined:calls.indexOf('list')+1),expired?['session']:['session','list']);
+  if(mode==='invalid')assert.ok(calls.includes('bad')&&!calls.includes('refresh'));
+  if(enrolled)assert.equal(calls.filter(x=>x==='initial').length,2);
+  assert.equal(calls.includes('enroll'),enrolled||mode==='enroll');
+  assert.equal(calls.includes('list'),!expired);
+  assert.equal(calls.includes('fresh'),['all','totp','duplicate','denied','staff','setup','setupDenied'].includes(mode));
+  if(calls.includes('fresh'))assert.deepEqual(calls.slice(-5),[enrolled?'new':'existing','code','refresh','aal:fresh','fresh']);
   assert.doesNotMatch(await page.locator('body').innerText(),/PRIVATE_FIXTURE_ERROR|Controlled trials/);
   await page.close();
   console.log('CandidateAuth passed',mode);

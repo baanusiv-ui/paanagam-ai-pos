@@ -9,7 +9,7 @@ const allowedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRA
 const privilegedRoles=new Set(["SUPER_ADMIN","OWNER","ADMIN","FRANCHISE_OWNER","BRANCH_MANAGER","ACCOUNTANT","PURCHASE_MANAGER","MARKETING_MANAGER","AUDITOR"]);
 const denied=()=>Object.freeze({ok:false,status:403});
 const unavailable=()=>Object.freeze({ok:false,status:503});
-export function createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,now=()=>Math.floor(Date.now()/1000)}){
+export function createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,enrollmentLookup,now=()=>Math.floor(Date.now()/1000)}){
  if(typeof verifyClaims!=='function'||typeof query!=='function')throw new TypeError('Trusted verifier and query are required');
  return async function authorize({authorization,organizationId,outletId}={}){
   if(typeof authorization!=='string'||authorization.length>16384||!scopeOk(organizationId)||!scopeOk(outletId)||outletId==='ALL'||organizationId==='ALL')return denied();
@@ -30,7 +30,12 @@ export function createSupabaseMembershipGuard({verifyClaims,query,ownerLookup,no
      !['aal1','aal2'].includes(c.aal))return denied();
   try{
    if(ownerLookup){
-    if(c.aal!=='aal2'||organizationId!=='paanagam'||outletId!=='branch_valayapatty')return denied();
+    if(organizationId!=='paanagam'||outletId!=='branch_valayapatty')return denied();
+    if(c.aal==='aal1'){
+     if(enrollmentLookup&&await enrollmentLookup(c.sub,c.session_id,c.exp)===true)
+      return Object.freeze({ok:false,status:403,ownerEnrollment:true});
+     return denied();
+    }
     const role=await ownerLookup(c.sub,c.session_id,c.exp);
     if(role!=='OWNER')return denied();
     return Object.freeze({ok:true,userId:c.sub,organizationId,outletId,role,aal:c.aal});

@@ -8,7 +8,7 @@ import {beginGoogleSignIn,completeGoogleCallback} from '../supabase-runtime/goog
 import {registerPwa} from './pwa-register';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
-type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
+type Access={ownerEnrollment?:boolean;enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
 class MfaFailure extends Error {}
 const expired='Session expired. Please sign in again.';
@@ -29,12 +29,13 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
  const verifying=useRef(false);
  const generation=useRef(0);
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
+ const [qr,setQr]=useState('');
  const [needsPassword,requirePassword]=useState(false);
  const [invite,setInvite]=useState(''),[newPassword,change]=useState(''),[secret,setSecret]=useState('');
  const token=useCallback(async()=>{const r=await client.auth.getSession();return r.error?null:r.data.session?.access_token??null;},[client]);
  useEffect(()=>{
   let active=true;
-  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){generation.current++;requirePassword(false);setSecret('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(!verifying.current&&(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED'))setRevision(x=>x+1);}}});
+  const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){generation.current++;requirePassword(false);setSecret('');setQr('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(!verifying.current&&(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED'))setRevision(x=>x+1);}}});
   void(async()=>{
    try{
     await completeGoogleCallback(client,location,history,'',googlePreview);
@@ -51,7 +52,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
     const t=await token();if(!t){if(alive)setMessage(expired);return;}
     const r=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+t}});
     const v=await r.json() as Access;
-    if(alive&&initial===generation.current&&!verifying.current)setAccess(r.ok&&v.ok&&(!ownerPreview||(v.role==='OWNER'&&v.aal==='aal2'))?v:{ok:false,enroll:v.enroll,pending:v.pending});
+    if(alive&&initial===generation.current&&!verifying.current)setAccess(r.ok&&v.ok&&(!ownerPreview||(v.role==='OWNER'&&v.aal==='aal2'))?v:{ok:false,ownerEnrollment:r.status===403&&v.ok===false&&v.ownerEnrollment===true,enroll:v.enroll,pending:v.pending});
    }catch{if(alive&&initial===generation.current)setAccess({ok:false});}
   })();
   return()=>{alive=false;};
@@ -96,11 +97,29 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
   }
   const [verified]=ids;
   if(verified){setFactor(verified);return;}
-  if(!ownerPreview&&access?.enroll&&Array.isArray(totp)&&Array.isArray(all)){
-   const enrollment=await checked<{id:string;totp:{secret:string}}>(()=>client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS'}),'Authenticator setup failed. Try again.');
+  const setup=access?.ownerEnrollment===true;
+  if((setup||(!ownerPreview&&access?.enroll))&&Array.isArray(totp)&&Array.isArray(all)){
+   if(setup){
+    const response=await fetch('/api/candidate/session',{cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+current.access_token}});
+    if(response.status===401)throw new MfaFailure(expired);
+    const permission=await response.json() as Access;
+    if(response.status!==403||permission.ok!==false||permission.ownerEnrollment!==true)
+     throw new MfaFailure('Authenticator setup is no longer authorized. Sign in again.');
+    if(attempt!==generation.current||await token()!==current.access_token)throw new MfaFailure(expired);
+   }
+   // An unfinished setup has no retrievable secret. Enroll a fresh, uniquely named
+   // TOTP and let Supabase retire incomplete factors on verification. Never unenroll.
+   const enrollment=await checked<{id:string;totp:{secret:string;qr_code:string}}>(
+    ()=>client.auth.mfa.enroll({factorType:'totp',issuer:'Paanagam POS',friendlyName:'POS '+crypto.randomUUID()}),
+    'Authenticator setup failed. Retry or contact the administrator.');
    if(attempt!==generation.current)throw new MfaFailure(expired);
-   if(!enrollment.data?.id||!enrollment.data.totp?.secret)throw new MfaFailure('Authenticator setup failed. Try again.');
-   setSecret(enrollment.data.totp.secret);setFactor(enrollment.data.id);return;
+   const details=enrollment.data?.totp;
+   if(!enrollment.data?.id||!details?.secret)throw new MfaFailure('Authenticator setup failed. Try again.');
+   if(details.qr_code?.startsWith('data:image/svg+xml;utf-8,')){
+    const svg=details.qr_code.slice('data:image/svg+xml;utf-8,'.length);
+    setQr('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg));
+   }
+   setSecret(details.secret);setFactor(enrollment.data.id);return;
   }
   throw new MfaFailure('No verified TOTP authenticator found. Check the signed-in account or contact the administrator.');
  });
@@ -111,7 +130,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
   setCode('');
   try{
    await checked(()=>client.auth.mfa.challengeAndVerify({factorId:factor,code}),'Authenticator verification failed. Check the code and retry.');
-   setSecret('');
+   setSecret('');setQr('');
    const refreshed=await checked<SessionResult>(()=>client.auth.refreshSession(),'Session refresh failed. Sign in again.');
    const t=refreshed.data?.session?.access_token;
    if(!t||attempt!==generation.current)throw new MfaFailure(expired);
@@ -129,7 +148,7 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
    setFactor('');setAccess(v);
   }finally{verifying.current=false;}
  });};
- const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');setSecret('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
+ const signout=()=>void action(async()=>{setAccess(null);setCode('');setFactor('');setSecret('');setQr('');const r=await client.auth.signOut({scope:'local'});if(r.error)throw r.error;setSigned(false);setAccess(null);setFactor('');});
  if(needsPassword&&signed)return <main className="auth"><h1>Set staff password</h1>
  <form onSubmit={savePassword}><label>New password (at least 12 characters)<input type="password" minLength={12} maxLength={72} autoComplete="new-password" required value={newPassword} onChange={e=>change(e.target.value)}/></label>
  <button disabled={busy}>Save password</button></form><p role="status">{message}</p></main>;
@@ -143,7 +162,8 @@ function CandidateAuth({client,googlePreview,ownerPreview}:{client:Client;google
 
  <p>Existing accounts keep their current password.</p><button disabled={busy}>Accept invitation</button></form></details></>:
  <><button disabled={busy} onClick={signout}>Sign out</button>
-  {!access?.pending&&<button disabled={busy||!!factor} onClick={beginMfa}>{access?.enroll?'Set up or verify authenticator':'Verify existing authenticator'}</button>}
+  {!access?.pending&&<button disabled={busy||!!factor} onClick={beginMfa}>{access?.ownerEnrollment?'Set up authenticator':access?.enroll?'Set up or verify authenticator':'Verify existing authenticator'}</button>}
+ {qr&&<img src={qr} alt="Scan this QR code with your authenticator app" width={220} height={220} style={{maxWidth:'100%',height:'auto'}}/>}
  {secret&&<p>Enter this private setup key in your authenticator app. <code style={{overflowWrap:'anywhere'}}>{secret}</code></p>}
  {factor&&<form onSubmit={verifyMfa}><label>Six-digit authenticator code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={e=>setCode(e.target.value)}/></label><button disabled={busy}>Verify MFA</button></form>}
  {access?.ok?<p>Verified POS membership: {access.role} · {access.aal}</p>:<p>{access?.pending?'Setup complete. Sign out and sign in again after the owner activates your access.':'Owners and managers must verify their authenticator to continue.'}</p>}
