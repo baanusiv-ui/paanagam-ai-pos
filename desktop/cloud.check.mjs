@@ -8,6 +8,7 @@ import {sample,demoActor} from './sample.mjs';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
+import {mock} from 'node:test';
 import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
 import {org,outlet,root,digest} from './protocol.mjs';
 process.env.POS_EXPRESS_CANDIDATE=process.env.PAANAGAM_SUPABASE_CANDIDATE='1';
@@ -30,7 +31,10 @@ try{
  const app=express();
  const runtime={pool:{connect:async()=>({query:c.query.bind(c),release(){}})},authorize:async({authorization})=>
   authorization==='Bearer fixture'?a:authorization==='Bearer staff'?{...a,role:'CASHIER',aal:'aal1'}:{ok:false}};
- mountDesktop(app,runtime,express);
+ // Mount captures Date.now for HTTP sessions. Use the same rehearsal instant
+ // as direct exchanges so the longest lease never depends on the CI wall clock.
+ const httpClock=mock.method(Date,'now',()=>clock);
+ try{mountDesktop(app,runtime,express);}finally{httpClock.mock.restore();}
  const server=app.listen(0,'127.0.0.1');
  await new Promise(resolve=>server.once('listening',resolve));
  try{
@@ -42,7 +46,10 @@ try{
   assert.equal((await post('enroll','fixture','wrong')).status,403);
   assert.equal((await post('enroll','fixture',pairing,'commercial')).status,403);
   assert.equal((await post('enroll')).status,200);
-  assert.equal((await (await post('session')).json()).device,device);
+  const session=await (await post('session')).json();
+  assert.equal(session.device,device);
+  assert.equal(session.issued,clock);
+  assert.equal(session.until,clock+15*60000);
   const verifyLegacy=async extra=>fetch('http://127.0.0.1:'+server.address().port+'/api/candidate/desktop',{
    method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer fixture','X-Terminal':pairing},
    body:JSON.stringify({op:'verify',input:{payments:[]},mode:'acceptance',...extra})});
@@ -150,6 +157,7 @@ try{
  assert.equal(await t.sync(send),'acknowledged');
  const status=await send({op:'status',device});
  assert.equal(status.last.count,4);
+ assert.equal(Date.parse(status.offlineUntil),clock+15*60000);
  const replacement=randomUUID();
  const request={op:'replace',device:replacement,previous:device,evidence:'fixture-close',queueReconciled:true,previousRetired:true};
  const transfer=at=>exchange(c,a,request,replacement,at);
@@ -158,6 +166,7 @@ try{
  await send({op:'revoke',device,evidence:'fixture-return'});
  await assert.rejects(send({op:'pull',device,cursor:'0'}));
  await assert.rejects(transfer(clock));
+ await assert.rejects(transfer(Date.parse(status.offlineUntil)+59999));
  assert.equal((await transfer(clock+9*3600000)).enrolled,true);
  await assert.rejects(send({op:'session',device}));
  await assert.rejects(exchange(c,a,{op:'session',device:replacement},replacement,clock+9*3600000,'acceptance',false));
