@@ -51,3 +51,5 @@ test('disabled preview, duplicate codes and failed callback never exchange code'
 import './google-session-policy.check.mjs';
 
 import './google-proof-exchange.check.mjs';
+
+import './google-owner-store.check.mjs';
