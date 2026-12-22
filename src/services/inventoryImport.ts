@@ -3,6 +3,7 @@ import { createBalancedJournalEntry, DEFAULT_CHART_OF_ACCOUNTS } from '../engine
 import { validateSupplier } from '../engines/procurementEngine';
 import { assertInventoryBaseline, reconcileInventoryBaseline } from './posInventoryBaseline';
 import type { createOpeningStore } from './posSqlCheckoutStore';
+import { ingredientKey as alias } from '../engines/ownerIngredients';
 import { istDateKey } from '../utils/navigation';
 
 const hash = (data: unknown) => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -11,7 +12,6 @@ const norm = (s: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]/gu, '');
-const alias = (s: string) => norm(s).replace(/^(green|jasmine|peppermint)teabags$/, '$1teabag');
 const units = new Map([
   ['g', 'g'],
   ['gram', 'g'],

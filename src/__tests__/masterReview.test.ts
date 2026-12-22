@@ -1,3 +1,4 @@
+import {planImport} from '../services/inventoryImport';
 import {expect,it} from 'vitest';
 import {purchaseTimeline,reviewMasters} from '../services/masterReview';
 import {eligibleBom,type Book} from '../services/openingBook';
@@ -72,4 +73,20 @@ it('updates from same-day receipt posting time, asks for missing purchases and b
   expect(preview([second,first],[{...late,receivedAt:early.receivedAt},early]).purchaseCost).toBeNull();
   expect(preview([first],[{...early,branchId:'other'}]).purchaseCost).toBeNull();
   expect(first.receivedAt).toBe('2026-12-01');
+});
+
+it('links a spelling variant to the existing BOM ID and costs only a verified posted purchase',()=>{
+  const ing:Ingredient={...milk,name:'Coriander',id:'existing',unit:'g',storageUnit:'g',costStatus:'UNCOSTED' as const};
+  const recipe:Recipe={...tea,yieldPortions:1,expectedYieldQty:90,energyAllocationPaise:0,
+    ingredients:[{...tea.ingredients[0],ingredientId:ing.id,qtyPerBatch:5,unit:'g',prepLossPercent:0}]};
+  const catalogue={...book,recipes:[{...product,bom:eligibleBom(product,[recipe])}]};
+  const [receipt]=planImport({ingredients:[],purchases:[['TEST','2026-12-17','Fixture','','','CORRIANDER',
+    '1','kg','100','100','CASH','']]},[ing],[],[],scope.outletId,'fixture','2026-12-17T10:00:00Z').receipts;
+  expect(receipt.batches[0]).toMatchObject({ingredientId:'existing',initialQty:1000,unitCostPaise:10});
+  const lots=purchaseTimeline(scope.outletId,receipt.batches,[receipt]);
+  const result=reviewMasters(scope,catalogue,[recipe],[ing],lots);
+  expect(result.masters[0].boms).toEqual([{id:'tea',name:'Tea'}]);
+  expect(result.products[0]).toMatchObject({purchaseCost:50,cost:null});
+  expect(reviewMasters(scope,catalogue,[recipe],[ing],[]).products[0].purchaseCost).toBeNull();
+  expect(reviewMasters(scope,catalogue,[{...recipe,approved:false}],[ing],lots).masters[0].boms).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import {ingredientKey} from '../../engines/ownerIngredients';
 import {watchPurchases} from './purchaseUpdates';
 import {OutletStaff} from './OutletStaff';
 import {printText} from '../../utils/printReceipt';
@@ -104,9 +105,10 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
    </details>;
   })}</>}
   {tab==='Ingredients'&&<><p>Purchase history and verified master rates are separate from FIFO valuation. Rates in paise per storage unit.</p>
-   {data?.review?data.review.masters.filter(i=>matches(i.id,i.name,i.unit)&&(!pending||i.issues.length)).map(i=>
+   {data?.review?data.review.masters.filter(i=>(matches(i.id,i.name,i.unit,...(i.boms??[]).map(b=>b.name))||ingredientKey(i.name)===ingredientKey(query))&&(!pending||i.issues.length)).map(i=>
     <details key={i.id}><summary>{i.name} · {i.unit} · {i.issues.join(' · ')||'Ready'}</summary>
      <p>{i.id} · Master rate {i.rate??'unavailable'}</p>
+     <p>Linked BOMs · {i.boms?.map(b=>b.name).join(', ')||'No approved link'}</p>
      <p>Recorded purchases (newest first)</p>
      {i.history.length?i.history.map((h,n)=><p key={n}>{h.date} · {h.rate??'unverified'}</p>):<p>No purchase history available</p>}
     </details>):data?.ingredients.filter(i=>matches(i.id,i.name)).map(i=><p key={i.id}>{i.name} · {i.unit}</p>)}</>}

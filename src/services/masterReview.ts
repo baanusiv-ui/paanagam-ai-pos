@@ -1,3 +1,4 @@
+import {ingredientKey as key} from '../engines/ownerIngredients';
 import type {Ingredient, Recipe, PurchaseBatch} from '../types/domain';
 import {convertUnitQty, validateIngredientUnitConfig} from '../engines/unitConversionEngine';
 import {projectApprovedRecipeCosting} from './pos-approved-recipe-projection.mjs';
@@ -53,7 +54,6 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
     !Number.isSafeInteger(book.version)||book.version<1) throw Error('Invalid catalogue scope or revision');
   const rows=projectApprovedRecipeCosting(recipes,ingredients);
   const names=new Map<string,number>();
-  const key=(name:string)=>name.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
   for(const i of ingredients) names.set(key(i.name),(names.get(key(i.name))??0)+1);
   const masters=ingredients.map(i=>{
     const issues=validateIngredientUnitConfig(i).errors;
@@ -116,5 +116,9 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
     return {...result,status:'Approved · ingredients costed',cost,
       margin:p.pricePaise&&p.pricePaise>0?Number(((p.pricePaise-cost)*100/p.pricePaise).toFixed(1)):null};
   });
-  return {products,masters};
+  // Only expose reverse links from the versioned catalogue projection.
+  const linkedMasters=masters.map(m=>({...m,boms:products.flatMap((p,index)=>
+    p.status==='Conflict'||book.recipes[index].tracking!=='FIFO'||!p.inputs.some(l=>l.id===m.id)
+      ? [] : [{id:p.id,name:book.recipes[index].name}])}));
+  return {products,masters:linkedMasters};
 }
