@@ -194,3 +194,33 @@ jobs:
             desktop/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
+
+  google-owner-broker-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: google-broker-fixture-only
+          POSTGRES_DB: google_broker_fixture
+        ports:
+          - 54331:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d google_broker_fixture"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --prefix supabase-runtime --ignore-scripts
+      - name: Disposable PostgreSQL Google owner broker authorization
+        env:
+          GOOGLE_BROKER_PG_FIXTURE: '1'
+        run: node --test tests/google-owner-broker-pg.check.mjs
