@@ -3,12 +3,13 @@ import {OwnerHome} from './plugins/finance/OwnerHome';
 import React,{useCallback,useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createCandidateBrowserClient} from '../supabase-runtime/browser.mjs';
+import {beginGoogleSignIn,completeGoogleCallback} from '../supabase-runtime/google-login.mjs';
 import {registerPwa} from './pwa-register';
 import './supabase-candidate.css';
 type Client=ReturnType<typeof createCandidateBrowserClient>;
 type Access={enroll?:boolean;pending?:boolean;expressEnabled?:boolean;ok:boolean;role?:string;aal?:string};
 const verifiedError='Authentication or verification failed. Check your credentials or contact the administrator.';
-function CandidateAuth({client}:{client:Client}){
+function CandidateAuth({client,googlePreview}:{client:Client;googlePreview:boolean}){
  const [signed,setSigned]=useState(false),[revision,setRevision]=useState(0),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[message,setMessage]=useState('Checking session…'),[busy,setBusy]=useState(false),[access,setAccess]=useState<Access|null>(null),[factor,setFactor]=useState(''),[code,setCode]=useState('');
  const [needsPassword,requirePassword]=useState(false);
  const [invite,setInvite]=useState(''),[newPassword,change]=useState(''),[secret,setSecret]=useState('');
@@ -18,12 +19,12 @@ function CandidateAuth({client}:{client:Client}){
   const {data:{subscription}}=client.auth.onAuthStateChange((event:string,session:unknown)=>{if(active){if(event==='SIGNED_OUT'||!session){requirePassword(false);setSecret('');setAccess(null);setCode('');setFactor('');setSigned(false);}else{setSigned(true);if(event==='SIGNED_IN'||event==='MFA_CHALLENGE_VERIFIED')setRevision(x=>x+1);}}});
   void(async()=>{
    try{
-    if(location.search||location.hash)history.replaceState({},'',location.pathname);
+    await completeGoogleCallback(client,location,history,'',googlePreview);
     const r=await client.auth.getSession();if(r.error)throw r.error;if(active){setSigned(Boolean(r.data.session));setMessage('');}
    }catch{if(active)setMessage(verifiedError);}
   })();
   return()=>{active=false;subscription.unsubscribe();};
- },[client]);
+ },[client,googlePreview]);
  useEffect(()=>{
   let alive=true;setAccess(null);if(!signed)return;
   void(async()=>{
@@ -38,6 +39,7 @@ function CandidateAuth({client}:{client:Client}){
  },[signed,revision,token]);
  const action=async(fn:()=>Promise<void>)=>{if(busy)return;setBusy(true);setMessage('');try{await fn();}catch{setMessage(verifiedError);}finally{setBusy(false);}};
  const login=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{const r=await client.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(r.error)throw r.error;});};
+ const googleLogin=()=>void action(async()=>{if(!googlePreview)throw Error('Google preview disabled');await beginGoogleSignIn(client,window.location.origin);});
  const accept=(e:React.FormEvent)=>{e.preventDefault();void action(async()=>{
   const response=await fetch('https://dmazzhiyljwxwthkzsuv.supabase.co/functions/v1/pos-staff-claim',{
    method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({code:invite.trim()})});
@@ -89,7 +91,7 @@ function CandidateAuth({client}:{client:Client}){
  if(access?.ok&&access.expressEnabled)return <OpeningRegister token={token} logout={signout}/>;
  return <main className="auth">
  <h1>Paanagam POS</h1><p className="notice">Valayapatty · Controlled trials. Confirmed entries change real outlet records. Use only verified amounts.</p>
- {!signed?<><form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
+ {!signed?<>{googlePreview&&<><button type="button" disabled={busy} onClick={googleLogin}>Continue with Google (preview)</button><p>Use your approved POS account. Existing role-specific verification remains required during transition.</p></>}<form onSubmit={login}><label>Email<input required autoComplete="username" type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Password<input required autoComplete="current-password" type="password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy}>Sign in</button></form><details><summary>Accept invitation</summary>
  <form onSubmit={accept}><label>Private invitation code<input autoComplete="off" required pattern="[a-f0-9]{64}" value={invite} onChange={e=>setInvite(e.target.value)}/></label>
 
  <p>Existing accounts keep their current password.</p><button disabled={busy}>Accept invitation</button></form></details></>:
@@ -112,6 +114,6 @@ void(async()=>{
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
   const client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage);
-  root.render(<CandidateAuth client={client}/>);
+  root.render(<CandidateAuth client={client} googlePreview={cfg.googleLoginPreview===true}/>);
  }catch{root.render(<main className="auth"><h1>Paanagam POS</h1><p>Candidate authentication service is unavailable.</p></main>);}
 })();
