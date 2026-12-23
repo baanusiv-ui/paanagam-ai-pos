@@ -10,7 +10,7 @@ import type {CheckoutActor,CheckoutInput} from '../engines/sharedCheckoutEngine'
 import type {SharedAdjustmentReview} from '../engines/sharedAdjustmentApproval';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import {istDateKey} from '../utils/navigation';
-import {registerGst} from './zeroOpening';
+import {registerGst,operationalOpeningAt} from './zeroOpening';
 import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
 import {canExecuteProduction} from '../utils/rbac';
 import {planSharedProduction} from '../engines/sharedProductionEngine';
@@ -25,7 +25,7 @@ type SqlTx=Parameters<Parameters<SqlStore['runTransaction']>[0]>[0];
 const id=(s:unknown):s is string=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(s);
 const digest=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
 export class PosSqlCheckoutRehearsal{
- constructor(private db:SqlStore,private readonly terminalTime?:string){}
+ constructor(private db:SqlStore,private readonly terminalTime?:string,private readonly commercialAuthorized=false){}
  private async auth(tx:SqlTx,a:CheckoutActor){
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
@@ -107,7 +107,7 @@ export class PosSqlCheckoutRehearsal{
      id:plan.sale.id,saleId:plan.sale.id,status:'QUEUED',channel:'POS_META',createdAt:now,attempts:0
     });
    }
-   tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now});
+   tx.create(ackRef,{actorUid:a.uid,hash,saleId:plan.sale.id,createdAt:now,...(this.db.opening&&this.commercialAuthorized&&Date.parse(now)>=Date.parse(operationalOpeningAt)?{financeMode:'COMMERCIAL_V1'}:{})});
    return {ok:true,saleId:plan.sale.id,deduplicated:false};
   });
  }

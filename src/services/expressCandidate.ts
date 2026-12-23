@@ -33,7 +33,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const db=createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
- const pos=new PosSqlCheckoutRehearsal(db,terminal?.at);
+ const commercialAuthorized=terminal?process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1':process.env.POS_WEB_COMMERCIAL_APPROVED==='1';
+ const pos=new PosSqlCheckoutRehearsal(db,terminal?.at,commercialAuthorized);
  const root=db.collection('posInventory').doc(branchId);
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;

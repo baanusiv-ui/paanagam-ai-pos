@@ -11,7 +11,9 @@ import {Receiving,type Stock} from './Receiving';
 import {PrinterSettings} from './PrinterSettings';
 import {OutletStaff} from './OutletStaff';
 import {formatINR as money} from '../../utils/formatters';
-import {summarize,type Summary} from '../../services/ownerFinanceModel';
+import {summarize,type Summary,type FinanceRow} from '../../services/ownerFinanceModel';
+import {consolidateCashFlow} from '../../services/unifiedCashFlow';
+import {summarizePurchases} from '../../services/purchaseFinanceModel';
 
 export type Overview={
  trialApproved?:boolean;version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
@@ -118,6 +120,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  const owner=os.sessionUser.role==='OWNER';
  const [tab,go]=useState('Dashboard');
  const [funds,setFunds]=useState<Summary>();
+ const [manualRows,setManualRows]=useState<FinanceRow[]>();
  const [stock,setStock]=useState<Stock>();
  const [epoch,bump]=useState(0);
  const [showPrinter,printer]=useState(false);
@@ -126,7 +129,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  useEffect(()=>{
   let valid=true;
   const abort=new AbortController();
-  setStock(undefined);setFunds(undefined);
+  setStock(undefined);setFunds(undefined);setManualRows(undefined);
   void os.stock?.().then(s=>{if(valid)setStock(s)}).catch(()=>{});
   if(owner)void (async()=>{
    const t=await token();
@@ -134,7 +137,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
    const r=await fetch('/api/candidate/finance',{method:'POST',credentials:'omit',cache:'no-store',signal:abort.signal,
     headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({op:'list'})});
    const body=await r.json();
-   if(valid&&r.ok&&body.ok)setFunds(summarize(body.result.rows));
+   if(valid&&r.ok&&body.ok){setFunds(summarize(body.result.rows));setManualRows(body.result.rows);}
   })().catch(()=>{});
   return ()=>{valid=false;abort.abort()};
  },[data,owner]);
@@ -145,6 +148,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  const [menuError,menuFailed]=useState(false);
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
+ const consolidated=manualRows&&stock?.purchaseFinance&&stock?.commercialFinance?consolidateCashFlow(manualRows,stock.purchaseFinance,stock.commercialFinance):undefined;
  return <div className="xc-root ops">
  <header><strong>Paanagam · Valayapatty</strong>
  {tab!=='Dashboard'&&<button onClick={back}>Back to dashboard</button>}
@@ -163,8 +167,8 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  </section>}
  {['Dashboard','Reports'].includes(tab)&&<><h3>{data.trialApproved?'Commercial totals · ₹80 trial excluded':'Outlet totals · all recorded bills'}</h3><div className="ops-grid">
  {Object.entries({'Sales after refunds':amount(data.revenue),'Cost of goods':amount(data.cost),'Gross profit':amount(data.revenue-data.cost),
- 'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Recorded spending':funds?amount(funds.spentPaise):'Unavailable','Owner funds remaining':funds?amount(funds.availablePaise):'Unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
- {owner&&<p>Owner funds exclude sales. Drawer cash is verified at blind close.</p>}
+ 'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Manual ledger spending':funds?amount(funds.spentPaise):'Unavailable','Inventory purchases':stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable','Business funds remaining':consolidated&&!consolidated.reviewRequired?amount(consolidated.availablePaise):'Review / unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
+ {owner&&<p>Business funds include verified commercial collections and paid purchases; digital clearing is not bank cash. Drawer cash is verified at blind close.</p>}
  {shortage?.length?<p>Check stock · {shortage.map(i=>i.name).join(', ')}</p>:null}</>}
  {tab==='Reports'&&<TrialReview owner={owner} command={command} refresh={refresh}/>}
  {['Shifts','Reports'].includes(tab)&&<section><h3>Last 30 closures · cash and petty cash variances</h3>
