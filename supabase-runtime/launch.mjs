@@ -19,7 +19,7 @@ app.use((_req,res,next)=>{
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  app.use('/api/candidate/cashier',express.json({limit:'64kb'}),(req,res,next)=>{
-  if(req.method!=='POST'||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
+  if(req.method!=='POST'||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
   next();
  });
  app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));

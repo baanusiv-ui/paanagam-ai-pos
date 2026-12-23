@@ -53,7 +53,7 @@ export function mountOwnerPreview(app, express) {
       // OWNER/AAL2 and the inventory engine verifies scope, draft and signed preview.
       // No ingredient-master writes, PO workflow, physical count or billing unlock.
       if(op==='inventoryImport'&&isDirectPurchaseConfirmation(input))return next();
-      if(reads.has(op)||(op==='physicalStock'&&input==null)||
+      if((op==='ownerReview'&&(input==null||input.section==='staff'&&Object.keys(input).length===1))||reads.has(op)||(op==='physicalStock'&&input==null)||
          (op==='inventoryImport'&&(input==null||Object.keys(input).length===1&&Object.hasOwn(input,'draft'))))
         return next();
       return deny(res);

@@ -1,3 +1,4 @@
+import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
 import {isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
@@ -36,7 +37,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const sid=googleSession(access);
  const direct=google&&command?.op==='inventoryImport'&&isDirectPurchaseConfirmation(command.input);
  if(google){
-  if(!sid||terminal||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
+  if(!sid||terminal||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
   if(command.op==='inventoryImport'&&command.input!=null&&!direct){
    const {draft}=command.input;
    if(Object.keys(command.input).length!==1||!draft||Object.keys(draft).length!==2||
@@ -60,8 +61,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  if(op==='stock'){
   const result=await receiveStock(db,actor);
   if(google&&'stock' in result){
-   const {stock,receipts,purchaseFinance,commercialFinance}=result;
-   return {stock,receipts,purchaseFinance,commercialFinance};
+   const {stock,suppliers,receipts,purchaseFinance,commercialFinance}=result;
+   return {stock,suppliers,receipts,purchaseFinance,commercialFinance};
   }
   return result;
  }
@@ -184,6 +185,22 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const mirrorMatches=user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId;
   if(branch?.active!==true||(!mirrorMatches&&!separateCashierRecord(db,actor,user)))throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
+  if(op==='ownerReview'){
+   if(!google||!sid||(input!=null&&(input.section!=='staff'||Object.keys(input).length!==1))||actor.role!=='OWNER')throw Error('Operation not permitted');
+   const today=istDateKey(new Date().toISOString());
+   if(input?.section==='staff'){
+    const users=await all(db.collection('users'));
+    return users.filter(u=>u.branchId===branchId&&['CASHIER','INVENTORY_MANAGER','BRANCH_MANAGER'].includes(u.role))
+     .map(u=>({name:typeof u.name==='string'?u.name:'Unnamed',role:u.role,active:u.active===true}));
+   }
+   const lots=await all(nested('lots'));
+   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,today)),false)
+    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l)}));
+   const ingredients=await all(db.collection('ingredients'));
+   const review=book?reviewMasters(access,book,await all(db.collection('bomRecipes')),ingredients,
+    purchaseTimeline(branchId,lots,await all(nested('purchaseReceipts')))):null;
+   return {review,fifo};
+  }
   if(op==='movements'){
    if((!google&&access.aal!=='aal2')||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
    return (await all(nested('movements'))).filter(m=>m.branchId===branchId)

@@ -7,3 +7,7 @@
 
 ## Contract rule
 For each changed endpoint record method/path, auth and role/ownership, path/query/body types, response and errors, data writes, rate limits, idempotency, retry and tests. Treat handlers and integration tests as existing contract evidence. No undocumented breaking changes, inferred schemas or real external requests during tests.
+
+### Google owner administration review
+
+The hosted cashier POST operation `ownerReview` requires the live Google owner grant and an active, matching outlet. Omit input for eligible FIFO lots and the scoped catalogue review, or supply only `{"section":"staff"}` for outlet register names, roles and active flags. No account identifiers or credentials are returned by staff review. These transactions are read-only. The stock response includes active supplier IDs and names. The signed direct purchase path remains separate. No new master, staff, ledger, register, payment or print writes are authorized.
