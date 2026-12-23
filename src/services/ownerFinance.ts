@@ -1,5 +1,5 @@
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
-// Server-side owner finance commands for the isolated Supabase runtime. Owner + verified TOTP (aal2) only.
+// Server-side owner finance commands for the isolated Supabase runtime. AAL2 or the explicit broker-verified Google owner route.
 // The runtime role has no table access: every call is an HMAC-signed, short-lived invocation of
 // pos.finance_command_v1, which re-checks active OWNER membership inside the database.
 import { createHmac } from 'node:crypto';
@@ -38,8 +38,9 @@ function allowed(a:Access,op:unknown){
  return canUseFinance(a)||(op==='list'&&!!googleSession(a));
 }
 
-export async function financeCommand(query: Query, a: Access, op: unknown, input?: unknown) {
-  if (!allowed(a,op) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
+export async function financeCommand(query: Query, a: Access, op: unknown, input?: unknown,ownerRoute=false) {
+  const verified=ownerRoute&&!!googleSession(a);
+  if ((!verified&&!allowed(a,op)) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
   const payload = buildPayload(op as Op, input);
   const key = process.env.POS_OWNER_BROKER_KEY_HEX;
   if (!key || !/^[a-f0-9]{64}$/.test(key)) throw new FinanceError('UNAVAILABLE', 503);

@@ -35,7 +35,7 @@ class RegisterFailure extends Error{
 }
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
-export function OpeningRegister({adminGate,googleDashboard=false,token,logout,openExpenses,workspace,back,register}:{adminGate?:React.ReactNode;googleDashboard?:boolean;workspace?:boolean;back?:()=>void;register?:()=>void;token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
+export function OpeningRegister({cashOnly=false,ownerTools,googleDashboard=false,token,logout,openExpenses,workspace,back,register}:{cashOnly?:boolean;ownerTools?:boolean;googleDashboard?:boolean;workspace?:boolean;back?:()=>void;register?:()=>void;token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
  const [postedFor,showCosts]=useState<string>();
  const [previewExcel,setPreviewExcel]=useState(false);
  const [setup,configure]=useState(false);
@@ -112,7 +112,7 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
  }
  async function request(op:string,input?:unknown,signal?:AbortSignal){
   const terminal=(window as any).paanagamTerminal;
-  if(terminal&&!googleDashboard){
+  if(terminal&&!googleDashboard&&!cashOnly){
    const reply=await terminal.command({op,input,shiftId:state?.activeShift?.id});
    if(!reply.ok)throw new RegisterFailure(reply.message);
    if(op==='state'&&reply.result.printer&&reply.result.printer.mode!=='off'){
@@ -353,7 +353,7 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
   products:checkoutPricingProducts(state.products,state.revision),
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
   resolveRecipeImage:()=>({url:''}),
-  savePrinter:state.sessionUser.role==='OWNER'?async input=>{
+  savePrinter:!cashOnly&&state.sessionUser.role==='OWNER'?async input=>{
    const printer=await command('savePrinter',input);
    set(prev=>prev?{...prev,printer}:prev);
    return printer;
@@ -370,14 +370,15 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
   inventoryImport:state.sessionUser.role==='OWNER'?input=>command('inventoryImport',input):undefined,
   purchase:input=>command('purchase',input),
   stock:state.sessionUser.role==='CASHIER'?undefined:()=>command('stock'),receive:input=>post('receive',input),
-  recordRefund:['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
+  recordRefund:!cashOnly&&['OWNER','BRANCH_MANAGER'].includes(state.sessionUser.role)?(saleId,previous,refund)=>post('recordRefund',{saleId,previous,refund}):undefined,
   openingBusy,checking,readFailed,recheck:reload,openNewShift:startShift,
   submitBlindShiftClose:async v=>({ok:await post('close',{...v,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)})}),
   holdPosCart:v=>post('hold',{orderType:v.orderType,lines:toSavedLines(v.lines).map((l,i)=>({...l,unitPricePaise:unitPrice(v.lines[i])}))}),
   resumeHeldBill:id=>post('retrieve',{id}),deleteHeldBill:id=>void post('discard',{id}),
   completePosSale:async v=>{
-   const cashOnly=!v.phone&&v.splits.length===1&&v.splits[0].method==='CASH';
-   if(!online&&!cashOnly)return {ok:false,error:'Reconnect to confirm electronic payments or a phone receipt.'};
+   const cashTender=!v.phone&&v.splits.length===1&&v.splits[0].method==='CASH';
+   if(cashOnly&&(!online||!cashTender))return {ok:false,error:'Connect to the outlet and choose cash.'};
+   if(!online&&!cashTender)return {ok:false,error:'Reconnect to confirm electronic payments or a phone receipt.'};
    if(!state.activeShift||!['DINE_IN','TAKEAWAY'].includes(v.orderType))return {ok:false,error:'Choose one order type for this bill.'};
    const input={txId:v.txId,shiftId:state.activeShift.id,orderType:v.orderType as 'DINE_IN'|'TAKEAWAY',discountPercent:0,
     lines:v.lines.map(l=>({productId:l.product.id,qty:l.qty,sizeVariant:l.sizeVariant,modifierIds:l.selectedModifiers.map(m=>m.id)})),
@@ -393,7 +394,7 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
     await reload();
     return {ok:false,error:'Check the original Paytm order. Do not collect again.'};
    }
-   if(cashOnly){
+   if(cashTender){
     if(localStorage.getItem(key)){queue(true);return {ok:false};}
     localStorage.setItem(key,JSON.stringify(order));
     if(!online){queue(true);return {ok:false};}
@@ -402,11 +403,11 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
    try{receipt=await command('checkout',order);}
    catch(e){
     const message=e instanceof RegisterFailure?e.message:'Payment not confirmed. Check bill history before retrying.';
-    if(cashOnly){notify(message);allowReview(true);queue(true);}
+    if(cashTender){notify(message);allowReview(true);queue(true);}
     return {ok:false,error:message};
    }
    if(receipt?.sale?.id!==v.txId||receipt.sale.taxPaise!==0||!receipt.sale.billNumber){
-    if(cashOnly)queue(true);
+    if(cashTender)queue(true);
     return {ok:false,error:'Receipt mismatch. Check bill history before retrying.'};
    }
    printConfirmed(receipt);
@@ -418,7 +419,7 @@ export function OpeningRegister({adminGate,googleDashboard=false,token,logout,op
   // The outbox entry is committed with the sale. Never send from the browser.
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
- {googleDashboard?(state.overview?<Operations readOnly adminGate={adminGate} token={token} command={command} data={state.overview} refresh={reload} register={()=>{}}/>:<button onClick={logout}>Sign out</button>):workspace&&state.overview&&register?<Operations token={token} command={command} data={state.overview} refresh={reload} register={register} finance={openExpenses}/>:state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier back={back} openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
+ {googleDashboard?(state.overview?<Operations readOnly ownerTools={ownerTools} token={token} command={command} data={state.overview} refresh={reload} register={register??(()=>{})} cashEnabled={!!register}/>:<button onClick={logout}>Sign out</button>):workspace&&state.overview&&register?<Operations token={token} command={command} data={state.overview} refresh={reload} register={register} finance={openExpenses}/>:state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier cashOnly={cashOnly} back={back} openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
  {postedFor&&state.sessionUser.role==='OWNER'&&postedFor.startsWith(state.sessionUser.uid+':')&&
    <PurchaseCostNotice key={postedFor} command={command} close={()=>showCosts(undefined)}/>}
  {printNotice&&<button className="xc-print-notice" role="status" onClick={()=>printStatus('')}>{printNotice} ×</button>}

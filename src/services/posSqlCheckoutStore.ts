@@ -2,7 +2,7 @@ import {isAdminGrant} from '../../supabase-runtime/admin-grant.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // The test factory and the explicitly enabled owner candidate share transaction semantics.
 // Every query is scoped to the same organization and outlet. No runtime grant.
-type Row={body:any;document_id?:string;opening_mode?:string;opening_state?:string;historical_import_required?:boolean;owner_approval_reference?:string};
+type Row={body:any;collection_path?:string;document_id?:string;opening_mode?:string;opening_state?:string;historical_import_required?:boolean;owner_approval_reference?:string};
 type Client={query(sql:string,args?:unknown[]):Promise<{rows:Row[]}>;release(destroy?:boolean):void};
 type Pool={connect():Promise<Client>};
 export type CheckoutScope={organizationId:string;outletId:string;userId:string;role:string;ok:true};
@@ -37,13 +37,14 @@ export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string})
  }
  return scopedStore(pool,scope,check,true);
 }
-// Only the direct purchase command may stage writes. Desktop and register gates are unchanged.
-export function googleDashboardStore(pool:Pool,scope:CheckoutScope & {aal:string;authenticationMethod?:string},direct=false){
+// Google writes are isolated by command. Settings cannot stage purchases or register records.
+export function googleDashboardStore(pool:Pool,scope:CheckoutScope & {aal:string;authenticationMethod?:string},direct=false,settings?:'catalogue'|'editCatalogue'|'saveMenuDisplay',cash=false){
  const sid=googleSession(scope);
  return scopedStore(pool,scope,()=>{
+  if(cash&&(settings||direct||process.env.POS_WEB_COMMERCIAL_APPROVED!=='1'))throw Error('Operation not permitted');
   if(!sid||googleSession(scope)!==sid||scope.role!=='OWNER'||scope.aal!=='aal1'||
    scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')throw Error('Operation not permitted');
- },true,!direct,sid);
+ },true,!cash&&!direct&&(!settings||settings==='catalogue'),sid,settings,cash);
 }
 // A retired cashier assignment is not an owner record. This exception only
 // applies after private Google authorization, never to register sessions.
@@ -52,7 +53,7 @@ export function separateCashierRecord(db:{googleOwner:boolean},actor:{uid:string
  return db.googleOwner&&actor.role==='OWNER'&&(user===undefined||(
   user?.uid===actor.uid&&user.branchId===actor.branchId&&user.role==='CASHIER'&&user.active===false));
 }
-function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string){
+function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string,settings?:string,cash=false){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
  const scopeArgs=[scope.organizationId,scope.outletId];
@@ -80,7 +81,14 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
    };
    const stage=(ref:Doc,data:object,replace:boolean)=>{
     const v=collection(ref.collectionPath).doc(ref.id);
-    if(googleSid){
+    if(googleSid&&cash){
+     const allowed=['shifts','posInventory',...['sales','heldBills','checkoutCommands','journals','movements','lots','blindShiftCounts'].map(n=>'posInventory/'+scope.outletId+'/'+n)];
+     if(!allowed.includes(v.collectionPath))throw Error('Cash register scope only');
+    }else if(googleSid&&settings){
+     const allowed=settings==='editCatalogue'?replace&&v.id==='opening_catalog':
+      settings==='saveMenuDisplay'&&(replace?v.id==='display_menu':/^display_menu_audit_[0-9]+$/.test(v.id));
+     if(!allowed||v.collectionPath!=='posInventory/'+scope.outletId+'/settings')throw Error('Settings scope only');
+    }else if(googleSid){
      const allowed=replace?v.collectionPath==='posInventory'&&v.id===scope.outletId:
       ['lots','movements','journals','purchaseReceipts'].some(name=>v.collectionPath==='posInventory/'+scope.outletId+'/'+name);
      if(!allowed)throw Error('Direct purchases only');
@@ -102,7 +110,7 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
     return result.rows.length!==0;
    };
    const tx:Tx={importMasters(uid,deadline,payload,proof){
-    if(!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
+    if(cash||settings||!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
     if(googleSid){
      if(pending.length)throw Error('Single purchase import required');
      pending.push({sql:"select pos_google.confirm_purchase_v1($1,$2,$3,$4,decode($5,'hex'))",args:[uid,googleSid,deadline,payload,proof]});
@@ -112,11 +120,11 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
    },openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
    const value=await fn(tx);if(readOnly&&pending.length)throw Error("Read only");if(googleSid&&pending.length){
     assertLocal();
-    if(!pending[0].sql.startsWith('select pos_google.confirm_purchase_v1'))throw Error('Signed confirmation required');
+    if(!cash&&!settings&&!pending[0].sql.startsWith('select pos_google.confirm_purchase_v1'))throw Error('Signed confirmation required');
    }
    for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
  }
- return {opening,googleOwner:!!googleSid||isAdminGrant(scope),collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
+ return {opening,cash,googleOwner:!!googleSid||isAdminGrant(scope),collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
 }

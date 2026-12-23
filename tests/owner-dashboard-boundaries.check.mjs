@@ -62,3 +62,69 @@ test('hosted release still overrides commercial and provider switches',()=>{
  assert.equal(env.POS_PAYTM_ORDERS_ENABLED,'0');
  for(const key of ['webBilling','desktopBilling','receiptWorker','exchangeWorker'])assert.equal(inventoryReleaseStatus(env)[key],false);
 });
+
+import {cashPreflight} from '../src/services/cashPreflight.ts';
+import {cashReleaseRequested} from '../supabase-runtime/inventory-release.mjs';
+import {reconcileInventoryBaseline} from '../src/services/posInventoryBaseline.ts';
+import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
+import {randomUUID} from 'node:crypto';
+test('Google cash release uses real commands, no printer, no digital payments, one FIFO deduction',async()=>{
+ const before={...process.env};
+ try{
+ Object.assign(process.env,{RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',POS_EXPRESS_CANDIDATE:'1',
+  PAANAGAM_SUPABASE_CANDIDATE:'1',POS_WEB_COMMERCIAL_APPROVED:'1',POS_CASH_RELEASE:'paanagam:branch_valayapatty:cash-v1'});
+ assert.ok(cashReleaseRequested(process.env));
+ assert.ok(!cashReleaseRequested({...process.env,POS_DESKTOP_SINGLE_WRITER:'1'}));
+ const branchId=scope.outletId,root='posInventory/'+branchId+'/',now=new Date().toISOString();
+ const ingredient={id:'i',name:'Milk',tamilName:'',unit:'ml',category:'dairy',perishable:false,reorderLevel:1,safetyStock:1};
+const product={id:'p',sku:'p',barcode:'',name:'Tea',tamilName:'',category:'Tea',pricePaise:1000,taxRatePercent:5,taxInclusive:false,recipeId:'r',packagingCostPaise:0,description:'',allergens:[],isVeg:true,available:true,department:'BEVERAGE',modifiers:[]};
+const recipe={id:'r',productId:'p',version:1,yieldPortions:1,approved:true,packagingCostPaise:0,energyAllocationPaise:0,ingredients:[{ingredientId:'i',qtyPerBatch:10,unit:'ml',prepLossPercent:0,cookLossPercent:0}]};
+const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',batchCode:'L1',initialQty:100,remainingQty:100,unitCostPaise:2,originalInvoiceTotalPaise:200,remainingInvoiceValuePaise:200,receivedAt:now,sourceType:'PURCHASE',status:'ACTIVE'};
+
+
+ const docs=new Map();
+ const put=(path,id,body)=>docs.set(path+':'+id,{collection_path:path,document_id:id,body});
+ put('branches',branchId,{active:true});
+ put('users',access.userId,{uid:access.userId,active:false,role:'CASHIER',branchId});
+ put('posInventory',branchId,{branchId,state:'RECONCILED_READ_ONLY',sourceRevision:'synthetic',preparedBy:'one',verifiedBy:'two',legacyWritesFrozen:true,...reconcileInventoryBaseline(branchId,[ingredient],[lot])});
+ put(root+'settings','gst',{mode:'DORMANT',registration:'UNREGISTERED',reviewReference:'test',validThrough:'2099-01-01',revision:'test'});
+ for(const [path,row] of [['products',product],['bomRecipes',recipe],['ingredients',ingredient],[root+'lots',lot]])put(path,row.id,row);
+ const pool={async connect(){return {release(){},async query(sql,args=[]){
+  if(/^(BEGIN|COMMIT|ROLLBACK)/.test(sql))return {rows:[]};
+  assert.deepEqual(args.slice(0,2),['paanagam',branchId]);
+  const [,,path,id,body]=args;
+  if(sql.startsWith('insert')){
+   if(!sql.includes('on conflict'))assert.ok(!docs.has(path+':'+id));
+   put(path,id,JSON.parse(body));return {rows:[]};
+  }
+  assert.match(sql,/^select /);
+  return {rows:[...docs.values()].filter(r=>Array.isArray(path)?path.includes(r.collection_path):
+   path===r.collection_path&&(typeof id==='number'||id===r.document_id))};
+ }}}};
+ assert.equal(await cashPreflight(pool),false);
+ put(root+'purchaseReceipts','receipt',{branchId,receivedAt:now,batches:[lot]});
+ assert.equal(await cashPreflight(pool),true);
+ const run=(op,input,shiftId)=>cashierCommand(pool,access,{op,input,shiftId},undefined,true);
+ await assert.rejects(cashierCommand(pool,access,{op:'open'}));
+ await assert.rejects(run('savePrinter',{}));
+ const {id:shiftId}=await run('open',{cash:0,petty:0,requestId:randomUUID()});
+ const state=await run('state');
+ assert.equal(state.printer,undefined);
+ const lines=[{productId:'p',qty:1,modifierIds:[],sizeVariant:'REGULAR'}];
+ const held=await run('hold',{orderType:'DINE_IN',lines},shiftId);
+ await run('retrieve',held,shiftId);
+ await assert.rejects(run('retrieve',held,shiftId));
+ const input={txId:randomUUID(),orderType:'DINE_IN',shiftId,lines,discountPercent:0,payments:[{method:'CASH',amountPaise:1000}]};
+ input.expectedQuoteFingerprint=checkoutQuoteFingerprint(input,state.products,state.revision);
+ await assert.rejects(run('checkout',{...input,payments:[{method:'UPI',amountPaise:1000}]}),/Invalid tender/);
+ await assert.rejects(run('checkout',{...input,receiptContact:{}}),/Invalid tender/);
+ const first=await run('checkout',input);
+ assert.match(first.sale.billNumber,/^PNG-/);
+ assert.equal(first.receiptQueued,false);
+ assert.equal((await run('checkout',input)).deduplicated,true);
+ assert.equal(docs.get(root+'lots:lot').body.remainingQty,90);
+ assert.equal(docs.get(root+'checkoutCommands:'+input.txId).body.financeMode,'COMMERCIAL_V1');
+ await run('close',{billCount:1,refundCount:0,countedPettyCashPaise:0,denominations:{500:0,200:0,100:0,50:0,20:0,10:1,coinsPaise:0}},shiftId);
+ assert.equal(docs.get('shifts:'+shiftId).body.status,'CLOSED');
+ }finally{for(const k of Object.keys(process.env))if(!(k in before))delete process.env[k];Object.assign(process.env,before)}
+});

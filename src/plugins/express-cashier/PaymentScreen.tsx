@@ -9,7 +9,7 @@ import type { Copy } from './text';
 export type PaymentRequest = { splits: PaymentSplit[]; phone: string | null; changePaise: number };
 
 export const PaymentScreen: React.FC<{
-  transactionId?:string; initialMethod?:PayMethod; initialReceived?:string;
+  cashOnly?:boolean; transactionId?:string; initialMethod?:PayMethod; initialReceived?:string;
   lines: CartLineInput[];
   language: Language;
   t: Copy;
@@ -22,7 +22,7 @@ export const PaymentScreen: React.FC<{
   onHold: () => void;
   onRetrieve: () => void;
   onPay: (request: PaymentRequest) => void;
-}> = ({ transactionId,initialMethod,initialReceived,lines, language, t, busy, error, heldCount, onQty, onOrderType, onBack, onHold, onRetrieve, onPay }) => {
+}> = ({ cashOnly=false,transactionId,initialMethod,initialReceived,lines, language, t, busy, error, heldCount, onQty, onOrderType, onBack, onHold, onRetrieve, onPay }) => {
   const [method, setMethod] = useState<PayMethod>(initialMethod??'CASH');
   const [received, setReceived] = useState(initialReceived??'');
   const [splitCash, setSplitCash] = useState('');
@@ -96,7 +96,7 @@ export const PaymentScreen: React.FC<{
 
         <section className="xc-tender">
           <div className="xc-methods">
-            {methods.map(([m, label]) => (
+            {methods.filter(([m])=>!cashOnly||m==='CASH').map(([m, label]) => (
               <button type="button" key={m} aria-pressed={method === m} onClick={() => {setMethod(m);}}>{label}</button>
             ))}
           </div>
@@ -125,9 +125,9 @@ export const PaymentScreen: React.FC<{
           )}
           {desktop&&bank&&<p className="xc-note">Paytm will verify this order online. Never enter a manual bank reference. {transactionId}</p>}
           {!desktop&&bank&&<p className="xc-note">{t.confirmUpi}</p>}
-          <label>{t.phone}<input inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+          {!cashOnly&&<><label>{t.phone}<input inputMode="tel" autoComplete="off" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
           <label className="xc-consent"><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />{t.consent}</label>
-          {phone && !willSend && <p className="xc-note">{t.noSend}</p>}
+          {phone && !willSend && <p className="xc-note">{t.noSend}</p>}</>}
           {error && <p className="xc-error" role="alert">{error}</p>}
         </section>
       </main>

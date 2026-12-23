@@ -1,3 +1,4 @@
+import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 import {createHash} from 'node:crypto';
 import type {Product,Recipe} from '../types/domain';
 export const approvedDigest='8c0d41ee9dca3b7e1a186c9d8e6bee81f58c8b572deaa33cb1b1eca7d228d5a9';
@@ -32,7 +33,7 @@ export function eligibleBom(row:Row,recipes:Recipe[]){
 type Admin={role:string;aal:string;organizationId:string;outletId:string;userId:string;ok:boolean};
 export type Book={tab?:string;gid?:string;organization?:string;outlet?:string;version:number;recipes:Row[];sugarNote:string;digest:string;updatedBy:string;updatedAt:string;gst:string;openingInventoryPaise:number;openingBalancePaise:number};
 export function updateBook(actor:Admin,current:Book|undefined,input:any,existing:Product[],now:string,recipes:Recipe[]=[]):Book{
- if(!actor.ok||actor.role!=='OWNER'||actor.aal!=='aal2'||actor.organizationId!=='paanagam'||actor.outletId!=='branch_valayapatty'||!actor.userId)throw Error('Owner required');
+ if(!actor.ok||actor.role!=='OWNER'||(actor.aal!=='aal2'&&!(googleSession(actor)&&current&&input?.source===undefined&&input?.importPrepared===undefined))||actor.organizationId!=='paanagam'||actor.outletId!=='branch_valayapatty'||!actor.userId)throw Error('Owner required');
  const audit={updatedBy:actor.userId,updatedAt:now};
  if(typeof input?.source==='string'){
   if(current)throw Error('Already imported');
@@ -60,11 +61,19 @@ export function updateBook(actor:Admin,current:Book|undefined,input:any,existing
  });
  return {...current,...audit,version:current.version+1,recipes:rows};
 }
+// Apply the owner's price decision to the recovered outlet catalogue only.
+// Preserve the archived document and defer to any subsequent explicit price edit.
+export function outletPrices(book:Book|undefined){
+ if(!book||book.organization!=='paanagam'||book.outlet!=='branch_valayapatty'||book.digest!==recoveredDigest||book.version<21)return book;
+ const changes=(book as Book&{ownerChangeHistory?:{product:string;action:string}[]}).ownerChangeHistory??[];
+ if(!Array.isArray(changes)||changes.length!==book.version-21||changes.some(c=>c.product==='hot_ginger'&&c.action==='price'))return book;
+ return {...book,recipes:book.recipes.map(r=>r.id==='hot_ginger'&&r.name==='Ginger Tea'&&r.pricePaise===2000?{...r,pricePaise:1700}:r)};
+}
 export function openingProducts(existing:Product[],book?:Book,recipes:Recipe[]=[]):Product[]{
  const products:Product[]=existing.map(p=>({...p,inventoryTracking:undefined,available:p.available===true&&Number.isSafeInteger(p.pricePaise)&&p.pricePaise>0}));
  if(!book)return products;
  validateSource(book);
- for(const r of book.recipes){
+ for(const r of outletPrices(book)!.recipes){
   if(products.some(p=>p.id===r.id||p.name.trim().toLowerCase()===r.name.toLowerCase()))throw Error('Catalogue collision');
   const price=r.pricePaise??0;
   const bom=eligibleBom(r,recipes);

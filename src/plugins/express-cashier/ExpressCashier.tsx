@@ -82,7 +82,7 @@ function TileName({name}: {name: string}) {
   return <span ref={ref} className="xc-tname">{name}</span>;
 }
 
-export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> = ({openExpenses,back}) => {
+export const ExpressCashier: React.FC<{cashOnly?:boolean;openExpenses?:()=>void;back?:()=>void}> = ({openExpenses,back,cashOnly=false}) => {
   const os = useBusinessOS();
   const { sessionUser, language, products, activeShift, branches, heldBills, selectedBranchId, isOnline, offlineOutbox } = os;
   const t = COPY[language];
@@ -231,6 +231,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
       } else if (action.type==='SET_AMOUNT_PAISE'&&lines.length){
         chooseAmount((action.paise/100).toFixed(2));choosePayment('CASH');setScreen('pay');
       } else if (action.type === 'PAYMENT' || action.type === 'PAY_CASH' || action.type === 'PAY_UPI' || action.type === 'PAY_SPLIT') {
+        if(cashOnly&&['PAY_UPI','PAY_SPLIT'].includes(action.type))return;
         choosePayment(action.type==='PAY_UPI'?'UPI':action.type==='PAY_SPLIT'?'SPLIT':'CASH');
         chooseAmount('');
         if (lines.length) setScreen('pay');
@@ -407,7 +408,7 @@ export const ExpressCashier: React.FC<{openExpenses?:()=>void;back?:()=>void}> =
           </footer>
         </>
       ) : (
-        <PaymentScreen transactionId={txId.current} initialMethod={paymentMode} initialReceived={amount}
+        <PaymentScreen cashOnly={cashOnly} transactionId={txId.current} initialMethod={paymentMode} initialReceived={amount}
           lines={lines}
           language={language}
           t={t}

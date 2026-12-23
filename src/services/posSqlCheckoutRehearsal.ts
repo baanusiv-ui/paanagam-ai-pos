@@ -1,3 +1,5 @@
+import {cashProduct} from './cashPreflight';
+import {separateCashierRecord} from './posSqlCheckoutStore';
 import {openingProducts} from './openingBook';
 // Exact checkout/reconciliation business logic derived from posSharedCheckoutRepository.
 // The original production and Firebase rehearsal routes are unchanged.
@@ -29,7 +31,7 @@ export class PosSqlCheckoutRehearsal{
  private async auth(tx:SqlTx,a:CheckoutActor){
   if(!id(a.uid)||!id(a.branchId)||a.branchId==='ALL')throw Error('Invalid actor scope.');
   const u=await tx.get(this.db.collection('users').doc(a.uid)),b=await tx.get(this.db.collection('branches').doc(a.branchId));
-  const p=u.data();if(!p||p.uid!==a.uid||p.active!==true||p.role!==a.role||p.branchId!==a.branchId||b.data()?.active!==true)throw Error('Staff authorization changed.');
+  const p=u.data();if(b.data()?.active!==true||(!(this.db.cash&&separateCashierRecord(this.db,a,p))&&(!p||p.uid!==a.uid||p.active!==true||p.role!==a.role||p.branchId!==a.branchId)))throw Error('Staff authorization changed.');
  }
  private gstSettings(branchId:string){
   return this.db.collection('posInventory').doc(branchId).collection('settings').doc('gst');
@@ -88,7 +90,10 @@ export class PosSqlCheckoutRehearsal{
    const billNumber='PNG-'+day.replace(/-/g,'')+'-'+input.txId;
    const book=this.db.opening?(await tx.get(root.collection('settings').doc('opening_catalog'))).data():undefined;
    const approvedRecipes=recipes.docs.map(d=>({...d.data(),id:d.id} as Recipe));
-   const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:openingProducts(products.docs.map(d=>({...d.data(),id:d.id} as Product)),book,approvedRecipes),recipes:approvedRecipes,finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
+   const catalogue=openingProducts(products.docs.map(d=>({...d.data(),id:d.id} as Product)),book,approvedRecipes);
+   if(this.db.cash&&input.lines.some(line=>!catalogue.some(p=>p.id===line.productId&&cashProduct(p,approvedRecipes))))
+    throw Error('Insufficient verified resale stock.');
+   const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:catalogue,recipes:approvedRecipes,finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
    if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');
