@@ -19,6 +19,7 @@ const statusHeaders=['POS Status','POS Reference','Error'];
 export function previewSheet(module:Module,source:string){
  if(source.length>150000)throw Error('Paste at most 150 KB.');
  // Plain TSV fallback; API rows are validated without delimiter conversion.
+ if(source.includes('"'))throw Error('Use plain unquoted TSV or pull directly from Google Sheets.');
  const lines=source.replace(/\r\n/g,'\n').split('\n').filter(row=>row.trim()).map(row=>row.split('\t'));
  return previewRows(module,lines);
 }
@@ -29,7 +30,10 @@ export function previewRows(module:Module,lines:unknown[][]){
  const expected=[...schema.headers];
  if(header.length!==expected.length&&header.length!==expected.length+3)throw Error('Use the exact workbook headers.');
  if(header.some((h,i)=>h!==[...expected,...statusHeaders][i]))throw Error('Use the exact workbook headers.');
- const seen=new Set<string>();
+ const seen=new Map<string,number>();
+ const keyFor=(row:unknown[])=>JSON.stringify(schema.keys.map(j=>normalized(String(row[j]??''))));
+ for(const row of lines.slice(1)){const k=keyFor(row);seen.set(k,(seen.get(k)??0)+1)}
+ const isoDate=(s:string)=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
  return lines.slice(1).map((line,i)=>{
   const raw=line,cells=raw.slice(0,expected.length).map(s=>String(s??'').trim());
   while(cells.length<expected.length)cells.push('');
@@ -42,8 +46,9 @@ export function previewRows(module:Module,lines:unknown[][]){
   for(const cell of cells)if(cell.length>1000||/[\r\n\t]/.test(cell)||/^[=+@]/.test(cell))errors.push('Unsupported cell content');
   const nonNegative=module==='Stock'?3:module==='Ingredients'?4:-1;
   if(nonNegative>=0&&cells[nonNegative]&&(!Number.isFinite(Number(cells[nonNegative]))||Number(cells[nonNegative])<0))errors.push('Invalid '+expected[nonNegative]);
-  const key=JSON.stringify(schema.keys.map(j=>normalized(cells[j])));
-  if(seen.has(key))errors.push('Duplicate within this paste');seen.add(key);
+  for(const j of module==='Purchases'?[2,9]:['Stock','Expenses','Investments'].includes(module)?[1]:[])if(cells[j]&&!isoDate(cells[j]))errors.push('Use a valid YYYY-MM-DD '+expected[j]);
+  if(module==='Purchases'&&isoDate(cells[2])&&isoDate(cells[9])&&cells[9]<cells[2])errors.push('Expiry before purchase date');
+  if((seen.get(keyFor(cells))??0)>1)errors.push('Duplicate within this paste');
   return {row:i+2,cells,errors};
  });
 }
@@ -54,7 +59,45 @@ export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
  const [busy,setBusy]=useState(false);
  const [preview,setPreview]=useState<ReturnType<typeof previewSheet>|null>(null);
  const [error,setError]=useState('');
- const clear=()=>{setPreview(null);setError('')};
+ const [referenceNotes,setReferenceNotes]=useState<Record<number,string>>({});
+ const clear=()=>{setPreview(null);setError('');setReferenceNotes({})};
+ function changeCell(row:number,column:number,value:string){
+  if(!preview)return;
+  const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
+  setReferenceNotes({});
+  try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
+  catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
+ }
+ async function checkReferences(){
+  if(!preview)return;
+  setBusy(true);setReferenceNotes({});setError('');
+  try{
+   const [catalogue,menu,stock]=await Promise.all([adminRequest(token,'catalogue'),adminRequest(token,'billingMenu'),adminRequest(token,'stock')]);
+   if(!Array.isArray(catalogue?.ingredients)||!Array.isArray(menu?.products)||!Array.isArray(stock?.suppliers))throw Error('POS reference lists unavailable');
+   const match=(list:{id:string;name:string}[],value:string)=>list.find(x=>x.id===value);
+   const notes:Record<number,string>={};
+   for(const r of preview){
+    const a=r.cells,findProduct=(id:string)=>match(menu.products,id),findIngredient=(id:string)=>match(catalogue.ingredients,id);
+    const note:string[]=[];
+    if(module==='Products'){
+     const p=findProduct(a[0])??menu.products.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
+     note.push(p?'Existing product · '+p.id+' · ₹'+(p.pricePaise/100).toFixed(2):'New product candidate · approval required');
+    }
+    if(module==='Ingredients'){
+     const i=findIngredient(a[0])??catalogue.ingredients.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
+     note.push(i?'Existing ingredient · '+i.id+' · '+i.unit:'New ingredient candidate · approval required');
+    }
+    if(module==='Recipes'){note.push(findProduct(a[0])?'Product ID found':'Unknown product ID',findIngredient(a[2])?'Ingredient ID found':'Unknown ingredient ID')}
+    if(module==='Purchases'){note.push(match(stock.suppliers,a[3])?'Supplier ID found':'Unknown supplier ID',findIngredient(a[4])?'Ingredient ID found':'Unknown ingredient ID')}
+    if(module==='Suppliers'){note.push(match(stock.suppliers,a[0])||stock.suppliers.some((x:{name:string})=>normalized(x.name)===normalized(a[1]))?'Existing supplier':'New supplier candidate')}
+    if(module==='Stock')note.push(findIngredient(a[2])?'Ingredient ID found':'Unknown ingredient ID');
+    if(!note.length)note.push('Finance reference not checked');
+    notes[r.row]=note.join(' · ');
+   }
+   setReferenceNotes(notes);
+  }catch(e){setError(e instanceof Error?e.message:'POS reference check unavailable')}
+  finally{setBusy(false)}
+ }
  async function pull(){
   clear();setBusy(true);
   try{
@@ -76,7 +119,8 @@ export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
   <button type="button" disabled={busy||!source.trim()} onClick={()=>{clear();try{setPreview(previewSheet(module,source))}catch(e){setError(e instanceof Error?e.message:'Preview unavailable')}}}>Validate draft</button>
   <button type="button" disabled={busy} onClick={()=>{setSource('');clear()}}>Clear</button>
   {error&&<p role="alert">{error}</p>}
-  {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Database matches, approvals and posting are not checked.</p>
-   <div style={{overflowX:'auto'}}><table><thead><tr><th>Row</th>{schemas[module].headers.map(h=><th key={h}>{h}</th>)}<th>Preview</th></tr></thead><tbody>{preview.map(r=><tr key={r.row}><td>{r.row}</td>{r.cells.map((v,i)=><td key={i}>{v}</td>)}<td>{r.errors.join('; ')||'Format OK'}</td></tr>)}</tbody></table></div></>}
+  {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; no posting or approval.</p>
+   <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
+   <div style={{overflowX:'auto'}}><table><thead><tr><th>Row</th>{schemas[module].headers.map(h=><th key={h}>{h}</th>)}<th>Preview</th><th>POS reference review</th></tr></thead><tbody>{preview.map((r,rowIndex)=><tr key={r.row}><td>{r.row}</td>{r.cells.map((v,i)=><td key={i}><input aria-label={schemas[module].headers[i]+' row '+r.row} disabled={busy} value={v} onChange={e=>changeCell(rowIndex,i,e.target.value)}/></td>)}<td>{r.errors.join('; ')||'Format OK'}</td><td>{referenceNotes[r.row]??'Not checked'}</td></tr>)}</tbody></table></div></>}
  </section>;
 }
