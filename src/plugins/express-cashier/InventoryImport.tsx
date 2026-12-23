@@ -22,13 +22,15 @@ export function InventoryImport({
   run,
   refresh,
   previewOnly = false,
+  purchaseOnly = false,
 }: {
   previewOnly?: boolean;
+  purchaseOnly?: boolean;
   run: (v?: unknown) => Promise<any>;
   refresh: () => unknown;
 }) {
   const [data, set] = useState<any>(),
-    [tab, pick] = useState(masterTab),
+    [tab, pick] = useState(purchaseOnly ? purchaseTab : masterTab),
     [draft, edit] = useState(empty),
     [preview, show] = useState<any>();
   const [error, warn] = useState(''),
@@ -50,7 +52,7 @@ export function InventoryImport({
         store.current = cache;
         if (saved) {
           edit(saved);
-          pick(saved.ingredients.length ? masterTab : purchaseTab);
+          pick(purchaseOnly ? purchaseTab : saved.ingredients.length ? masterTab : purchaseTab);
           report('Draft restored on this browser. Validate again before posting.');
         }
       } catch {
@@ -93,7 +95,7 @@ export function InventoryImport({
     lock(true);
     warn('');
     try {
-      if (confirm && previewOnly) return;
+      if (confirm && (previewOnly || (purchaseOnly && master))) return;
       const result = await run({ draft: inventoryStep(draft, active), confirm });
       if (result.error) {
         warn(result.error);
@@ -225,7 +227,7 @@ export function InventoryImport({
     <section>
       <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
         <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
-          {[masterTab, purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
+          {[...(purchaseOnly ? [] : [masterTab]), purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
             <button
               className={tab === t ? "xc-primary" : undefined}
               aria-pressed={tab === t}
