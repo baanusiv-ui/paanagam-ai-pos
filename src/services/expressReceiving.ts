@@ -1,4 +1,5 @@
 import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
+import {projectPurchaseFinance} from './purchaseFinanceModel';
 import {createHash} from 'node:crypto';
 import type {PurchaseOrder,Ingredient,PurchaseBatch,Supplier} from '../types/domain';
 import {planPurchaseReceipt,type ReceiptInput,type PurchaseReceiptPlan} from '../engines/purchaseReceiptEngine';
@@ -39,6 +40,9 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
    return latest?.updatedOrder??po;
   }).filter(po=>po.status!=='RECEIVED');
   if(!request)return {orders,
+   ...(actor.role==='OWNER'?{purchaseFinance:prior.filter(r=>r.branchId===branch).map(r=>
+     projectPurchaseFinance(r,source?.suppliers.find(s=>s.id===r.supplierId)?.name??r.supplierId))
+     .sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id))}:{}),
    receipts:actor.role==='INVENTORY_MANAGER'?undefined:prior.filter(r=>r.branchId===branch).map(r=>({
     id:r.id,date:r.invoiceDate,invoice:r.invoiceNumber,supplier:source?.suppliers.find(s=>s.id===r.supplierId)?.name??r.supplierId,
     total:r.totalPaise,lines:r.batches.length
