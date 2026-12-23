@@ -171,13 +171,13 @@ export function InventoryImport({
                     const next = rows.map((r) => [...r]);
                     next[i][j] = value;
                     if (purchase && j === 10)
-                      for (const r of next) if (r[0] === row[0] && r[2] === row[2]) r[j] = value;
+                      for (const r of next) if (r[0] === row[0] && r[1] === row[1] && r[2] === row[2]) r[j] = value;
                     if (purchase && (j === 6 || j === 8)) next[i][9] = '';
                     update(next);
                   }
                   return (
                     <label key={field}>
-                      {field.replaceAll('_', ' ')}
+                      {field === 'purchase_ref' ? 'Invoice number (optional)' : field.replaceAll('_', ' ')}
                       {options ? (
                         <select value={row[j]} onChange={(e) => write(e.target.value)}>
                           <option value="">Choose…</option>
@@ -298,7 +298,7 @@ export function InventoryImport({
             {(master || tab === purchaseTab) && (
               <>
                 <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
-                  : 'Choose registered ingredients or upload the Purchases sheet. Use actual invoice quantities and rates. Posting creates FIFO stock and accounting entries.'}</p>
+                  : 'Choose registered ingredients or upload the Purchases sheet. Enter actual quantities and rates. Without an invoice, leave the number blank. Lines for the same supplier and date are grouped. For a separate purchase that day, use #2, #3 etc. on each of its lines. Posting creates FIFO stock and accounting entries.'}</p>
                 {master&&!preview&&<details>
                   <summary>Owner ingredient list ({roster.rows.length}) · {roster.rows.filter(r=>r.item).length} linked</summary>
                   <p>Search before adding a new ingredient. Open Edit ingredient rows to enter the storage unit. Enter actual purchase units from the invoice. Approved recipes and posted purchases keep their existing IDs.</p>
@@ -352,7 +352,7 @@ export function InventoryImport({
                 {!master && !!totals.size && <section>
                   <strong>Draft total · {currency([...totals.values()].reduce((a,b)=>a+b,0))}</strong>
                   {[...totals].map(([label,value])=><p key={label}>{label} · {currency(value)}</p>)}
-                  {draft.purchases.some(r=>!r[10])&&<p>Select payment for each invoice before posting.</p>}
+                  {draft.purchases.some(r=>!r[10])&&<p>Select payment for each purchase before posting.</p>}
                   {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
                 </section>}
                 {!master && editor('purchases')}

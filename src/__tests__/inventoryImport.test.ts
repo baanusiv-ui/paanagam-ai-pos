@@ -96,3 +96,18 @@ it('rejects unsafe files, mismatches, duplicates and unauthorized roles', () => 
   for (const role of ['CASHIER', 'INVENTORY_MANAGER', 'BRANCH_MANAGER'])
     expect(permitsCommand(role, 'inventoryImport')).toBe(false);
 });
+
+it('groups purchases without invoices by supplier, day and sequence and rejects replays', () => {
+  const row = ['', ...line.slice(1)];
+  const [first] = plan([row]).receipts;
+  expect(first).toMatchObject({withoutInvoice:true, invoiceNumber:'NO INVOICE 2026-12-17 #1',
+    journal:{totalDebitPaise:400000,totalCreditPaise:400000}});
+  expect(first.batches[0].remainingQty).toBe(5000);
+  for (const ref of ['', ' #1 '])
+    expect(() => plan([[ref,...row.slice(1)]], [ingredient], [first])).toThrow(/already received/);
+  expect(() => plan([row,row])).toThrow(/duplicate/);
+  expect(() => plan([['#02',...row.slice(1)]])).toThrow(/reference/);
+  const other = plan([['#2',...row.slice(1)], ['', '2026-12-16', ...row.slice(2)], line],
+    [ingredient], [first]).receipts;
+  expect(new Set([first,...other].map(r=>r.id)).size).toBe(4);
+});

@@ -140,8 +140,10 @@ export function planImport(
       ing && storage && purchaseUnit && base(storage) === base(purchaseUnit),
       label + ' · unknown ingredient or incompatible unit',
     );
+    // # is outside the supplier invoice alphabet. Blank and #1 must share a claim.
+    const withoutInvoice = !ref || /^#[1-9][0-9]{0,5}$/.test(ref);
     check(
-      validDay(date) && date <= day && norm(name) && /^[a-z0-9][a-z0-9_./-]{0,79}$/i.test(ref),
+      validDay(date) && date <= day && norm(name) && (withoutInvoice || /^[a-z0-9][a-z0-9_./-]{0,79}$/i.test(ref)),
       label + ' · check supplier, date and reference',
     );
     check(accounts.has(payment), label + ' · choose payment');
@@ -185,15 +187,16 @@ export function planImport(
       }
       suppliers.push(supplier);
     }
-    const invoiceNumber = ref.toUpperCase(),
+    const invoiceNumber = withoutInvoice ? 'NO INVOICE ' + date + ' ' + (ref || '#1') : ref.toUpperCase(),
       year = +date.slice(0, 4) - Number(+date.slice(5, 7) < 4);
     const invoiceKey = JSON.stringify([supplier.id, year, invoiceNumber]);
-    check(!prior.some((r) => r.invoiceKey === invoiceKey), label + ' · invoice already received');
+    check(!prior.some((r) => r.invoiceKey === invoiceKey), label + (withoutInvoice ? ' · purchase already received. Check Import History before recording a separate purchase.' : ' · invoice already received'));
     const id = 'direct_' + hash(invoiceKey);
     const r = groups.get(id) ?? {
       id,
       branchId,
       invoiceKey,
+      ...(withoutInvoice ? { withoutInvoice: true } : {}),
       invoiceNumber,
       invoiceDate: date,
       supplierId: supplier.id,
@@ -358,7 +361,8 @@ export async function inventoryImport(
       [...master, ...added],
       [...lots, ...receipts.flatMap((r) => r.batches)],
     );
-    const invoices = receipts.map(({ supplier, invoiceNumber, invoiceDate, payment, totalPaise, lines }) => ({
+    const invoices = receipts.map(({ supplier, invoiceNumber, invoiceDate, payment, totalPaise, lines, withoutInvoice }) => ({
+      ...(withoutInvoice ? { withoutInvoice: true } : {}),
       supplier,
       invoiceNumber,
       invoiceDate,

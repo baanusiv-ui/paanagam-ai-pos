@@ -22,6 +22,9 @@ export function template() {
             ['2. Record Purchases for registered ingredients in a separate workbook.'],
             ['Use NEW or EXISTING. REVIEW rows are excluded.'],
             ['Use g, kg, ml, L or nos. Dates YYYY-MM-DD.'],
+            ['purchase_ref is optional. Enter the supplier invoice number when issued.'],
+            ['Without an invoice, leave it blank for the first purchase per supplier and date.'],
+            ['Use #2, #3 etc. for separate purchases that day. Repeat the same reference for all lines of a purchase.'],
             ['Payment CASH, UPI, BANK or CREDIT. No GST. Enter actual costs only.'],
           ];
     const path = 'xl/worksheets/sheet' + n + '.xml';
