@@ -227,16 +227,20 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
    const t=await token();
    if(attempt!==epoch.current)return;
    if(!t){setState('login');return;}
-   const assurance=await client.auth.mfa.getAuthenticatorAssuranceLevel(t);
-   if(assurance.data?.currentLevel==='aal2'){
-    const grant=await adminRequest(token,'session');
-    if(attempt===epoch.current&&grant?.role==='OWNER'&&grant.aal==='aal2')setState('admin');
-    return;
-   }
    const r=await fetch('/api/candidate/session',{headers:{Authorization:'Bearer '+t},cache:'no-store',credentials:'omit'});
    const a=await r.json();
    if(attempt!==epoch.current)return;
    if(!r.ok||a.ok!==true||a.authenticationMethod!=='google_session'||a.role!=='OWNER'||a.aal!=='aal1'||a.expressEnabled!==true){
+    // The ordinary endpoint rejects AAL2. Only the bound admin endpoint can accept it.
+    if(r.status===403&&client.auth.mfa){
+     const assurance=await client.auth.mfa.getAuthenticatorAssuranceLevel(t);
+     if(attempt!==epoch.current)return;
+     if(assurance.data?.currentLevel==='aal2'){
+      const grant=await adminRequest(token,'session').catch(()=>null);
+      if(attempt!==epoch.current)return;
+      if(grant?.role==='OWNER'&&grant.aal==='aal2'){setState('admin');return}
+     }
+    }
     await logout();return;
    }
    enableAdmin(a.adminReady===true);
