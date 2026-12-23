@@ -293,8 +293,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return ()=>{active=false;window.clearTimeout(timeout);gis.remove();};
  },[state,client,clientId,verify]);
  if(state==='admin')return <OwnerAdmin token={token} logout={logout}/>;
- if(state==='dashboard')return <>
-  {adminReady&&<details className="auth"><summary>Manage outlet · verify authenticator</summary>
+ if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout} adminGate={adminReady&&<details className="auth"><summary>Manage outlet · verify authenticator</summary>
   <form onSubmit={async e=>{
    e.preventDefault();if(checking)return;
    const form=e.currentTarget,code=String(new FormData(form).get('code'));form.reset();
@@ -308,8 +307,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
     await verify();
    }catch{adminMessage('Verification unavailable. Please retry.')}finally{lockAdmin(false)}
   }}><label>Authenticator code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required/></label>
-  <button disabled={checking}>Open administration</button><p role="status">{adminNote}</p></form></details>}
-  <OpeningRegister googleDashboard workspace token={token} logout={logout}/></>;
+  <button disabled={checking}>Open administration</button><p role="status">{adminNote}</p></form></details>}/>;
  return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner reports and direct purchases</p>
   {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
   {state==='checking'&&<p role="status">Checking access…</p>}

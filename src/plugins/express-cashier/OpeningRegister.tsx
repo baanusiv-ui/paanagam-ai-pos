@@ -35,7 +35,7 @@ class RegisterFailure extends Error{
 }
 const queuedReceipts=new WeakSet<object>();
 const pendingKey=(s:RegisterState)=>'express_pending_cash:'+s.sessionUser.uid+':'+s.sessionUser.branchId;
-export function OpeningRegister({googleDashboard=false,token,logout,openExpenses,workspace,back,register}:{googleDashboard?:boolean;workspace?:boolean;back?:()=>void;register?:()=>void;token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
+export function OpeningRegister({adminGate,googleDashboard=false,token,logout,openExpenses,workspace,back,register}:{adminGate?:React.ReactNode;googleDashboard?:boolean;workspace?:boolean;back?:()=>void;register?:()=>void;token:()=>Promise<string|null>;logout:()=>void;openExpenses?:()=>void}){
  const [postedFor,showCosts]=useState<string>();
  const [previewExcel,setPreviewExcel]=useState(false);
  const [setup,configure]=useState(false);
@@ -418,7 +418,7 @@ export function OpeningRegister({googleDashboard=false,token,logout,openExpenses
   // The outbox entry is committed with the sale. Never send from the browser.
   sendWhatsAppReceipt:async({sale})=>queuedReceipts.has(sale)?{ok:true,item:{status:'QUEUED'}}:{ok:false}
  }}>
- {googleDashboard?(state.overview?<Operations readOnly token={token} command={command} data={state.overview} refresh={reload} register={()=>{}}/>:<button onClick={logout}>Sign out</button>):workspace&&state.overview&&register?<Operations token={token} command={command} data={state.overview} refresh={reload} register={register} finance={openExpenses}/>:state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier back={back} openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
+ {googleDashboard?(state.overview?<Operations readOnly adminGate={adminGate} token={token} command={command} data={state.overview} refresh={reload} register={()=>{}}/>:<button onClick={logout}>Sign out</button>):workspace&&state.overview&&register?<Operations token={token} command={command} data={state.overview} refresh={reload} register={register} finance={openExpenses}/>:state.sessionUser.role==='INVENTORY_MANAGER'?<div className="xc-root"><Receiving close={logout}/></div>:<ExpressCashier back={back} openExpenses={openExpenses} key={`${state.sessionUser.uid}:${state.sessionUser.role}:${branch}`}/>}
  {postedFor&&state.sessionUser.role==='OWNER'&&postedFor.startsWith(state.sessionUser.uid+':')&&
    <PurchaseCostNotice key={postedFor} command={command} close={()=>showCosts(undefined)}/>}
  {printNotice&&<button className="xc-print-notice" role="status" onClick={()=>printStatus('')}>{printNotice} ×</button>}

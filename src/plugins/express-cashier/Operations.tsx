@@ -116,7 +116,7 @@ function StockReview({stock,command,refreshStock}:{stock:Stock;command:Manage;re
  rows.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}
  </>
 }
-export function Operations({readOnly=false,data,command,refresh,register,finance,token}:{readOnly?:boolean;data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
+export function Operations({adminGate,readOnly=false,data,command,refresh,register,finance,token}:{adminGate?:React.ReactNode;readOnly?:boolean;data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
  const os=useBusinessOS();
  const owner=os.sessionUser.role==='OWNER';
  const [tab,go]=useState('Dashboard');
@@ -176,7 +176,7 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   <header><strong>Paanagam · Valayapatty</strong><button onClick={()=>void refresh()}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
   <nav>{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts'].map(t=>
    <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
-  <main><h2>Owner dashboard</h2><h3>{tab}</h3>
+  <main><h2>Owner dashboard</h2>{adminGate}<h3>{tab}</h3>
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
  const matches=menu.products.filter(p=>p.name.trim().toLowerCase()===String(name).toLowerCase());
