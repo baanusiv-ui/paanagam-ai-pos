@@ -7,7 +7,7 @@ import {formatINR} from '../../utils/formatters';
 import {Dialog} from './dialogs';
 import {useBusinessOS} from './candidateContext';
 
-export type Stock={purchaseFinance?:import('../../services/purchaseFinanceModel').PurchaseFinanceRow[];receipts?:{id:string;date:string;invoice:string;supplier:string;total:number;lines:number}[];revision:number;pending:PurchaseOrder[];suppliers:{id:string;name:string}[];orders:PurchaseOrder[];stock:{id:string;name:string;unit:string;quantity:number}[]};
+export type Stock={commercialFinance?:import('../../services/unifiedCashFlow').CommercialFinance;purchaseFinance?:import('../../services/purchaseFinanceModel').PurchaseFinanceRow[];receipts?:{id:string;date:string;invoice:string;supplier:string;total:number;lines:number}[];revision:number;pending:PurchaseOrder[];suppliers:{id:string;name:string}[];orders:PurchaseOrder[];stock:{id:string;name:string;unit:string;quantity:number}[]};
 export function Receiving({close,ordersOnly=false}:{close:()=>void;ordersOnly?:boolean}){
  const os=useBusinessOS();
  const [data,load]=useState<Stock>();
