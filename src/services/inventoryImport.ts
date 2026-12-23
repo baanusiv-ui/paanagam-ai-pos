@@ -308,6 +308,7 @@ export async function inventoryImport(
   db: ReturnType<typeof createOpeningStore>,
   actor: { uid: string; role: string; branchId: string },
   input: any,
+  googleSid?: string,
 ) {
   db.assertActor(actor);
   const { branchId, uid } = actor;
@@ -317,10 +318,10 @@ export async function inventoryImport(
     const user = (await tx.get(db.collection('users').doc(uid))).data();
     const branch = (await tx.get(db.collection('branches').doc(branchId))).data();
     check(
-      user?.active === true &&
+      ((db.googleOwner && user === undefined) || (user?.active === true &&
         user.uid === uid &&
         user.branchId === branchId &&
-        user.role === 'OWNER' &&
+        user.role === 'OWNER')) &&
         branch?.active === true,
       'Inactive owner or branch',
     );
@@ -382,7 +383,7 @@ export async function inventoryImport(
     const sign = (s: string) => createHmac('sha256', Buffer.from(secret, 'hex')).update(s).digest('hex');
     const revision = procurement?.revision ?? 0;
     const token = sign(
-      'inventory-preview:' + hash([uid, branchId, revision, manifest.digest, input.draft, preview]),
+      (googleSid?'google-purchase-v1:paanagam:'+googleSid+':':'inventory-preview:') + hash([uid, branchId, revision, manifest.digest, input.draft, preview]),
     );
     if (!input.confirm) return { ...preview, token };
     check(input.confirm === token && history.length < 1000, 'Preview expired. Refresh inventory.');
@@ -394,6 +395,7 @@ export async function inventoryImport(
       before: manifest.digest,
       after: next.digest,
       ...preview,
+      ...(googleSid?{method:'google_session',previewDigest:hash(token)}:{}),
     };
     const payload = JSON.stringify({ added, suppliers, revision, audit }),
       deadline = Math.floor(Date.now() / 1000) + 25;
@@ -401,7 +403,8 @@ export async function inventoryImport(
       uid,
       deadline,
       payload,
-      sign(['inventory-v1', branchId, uid, deadline, payload].join(':')),
+      sign((googleSid?['google-purchase-v1','pos','paanagam',branchId,uid,googleSid,deadline,payload]:
+        ['inventory-v1',branchId,uid,deadline,payload]).join(':')),
     );
     for (const r of receipts) {
       for (const b of r.batches) tx.create(root.collection('lots').doc(b.id), b);

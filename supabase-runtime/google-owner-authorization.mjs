@@ -1,6 +1,15 @@
 // Owner-only adapter. Actual AAL is preserved; do not pass this result into
 // a legacy AAL2-only write route as if it were elevated. Staff and high-risk routes
 // retain their existing AAL2 requirements until individually reviewed.
+// Retain session evidence only on the server. A cloned request body cannot mint a grant.
+const grants=new WeakMap();
+export function googleSession(access){
+ const grant=grants.get(access);
+ if(!grant||grant.exp<=Math.floor(Date.now()/1000)||process.env.RENDER!=='true'||
+    process.env.POS_OWNER_AUTH_POLICY!=='google_only'||process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||
+    process.env.POS_EXPRESS_CANDIDATE!=='1')return undefined;
+ return grant.sid;
+}
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const issuer='https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1';
 const deny=()=>Object.freeze({ok:false,status:403});
@@ -26,7 +35,9 @@ export function createGoogleOwnerAuthorization({mode='required',requiredOwner,ve
    const uid=c.sub.toLowerCase(),sid=c.session_id.toLowerCase();
    // Broker checks current session, exact owner membership, verified Google subject and expiry.
    if(await lookup(uid,sid,c.exp)!=='OWNER')return deny();
-   return Object.freeze({ok:true,userId:uid,organizationId:'paanagam',outletId:'branch_valayapatty',role:'OWNER',aal:c.aal,authenticationMethod:'google_session'});
+   const access=Object.freeze({ok:true,userId:uid,organizationId:'paanagam',outletId:'branch_valayapatty',role:'OWNER',aal:c.aal,authenticationMethod:'google_session'});
+   grants.set(access,{sid,exp:c.exp});
+   return access;
   }catch{return unavailable();}
  };
 }

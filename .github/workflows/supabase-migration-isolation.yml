@@ -221,8 +221,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npm ci --ignore-scripts
       - run: npm ci --prefix supabase-runtime --ignore-scripts
       - name: Disposable PostgreSQL Google owner broker authorization
         env:
           GOOGLE_BROKER_PG_FIXTURE: '1'
-        run: node --test tests/google-*.check.mjs
+        run: node --import tsx --test tests/google-*.check.mjs

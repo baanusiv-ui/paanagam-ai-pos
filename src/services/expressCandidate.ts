@@ -1,3 +1,5 @@
+import {isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
+import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {physicalStock} from './physicalStock';
@@ -31,8 +33,18 @@ export function permitsCommand(role:string,op:string){
 }
 export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string;authenticationMethod?:string}, command:any,terminal?:{at:string;eventId:string}){
  const google=access.authenticationMethod==='google_session';
- if(google&&(command?.op!=='workspace'||terminal))throw Error('Operation not permitted');
- const db=google?googleDashboardStore(pool,access):createOpeningStore(pool,access);
+ const sid=googleSession(access);
+ const direct=google&&command?.op==='inventoryImport'&&isDirectPurchaseConfirmation(command.input);
+ if(google){
+  if(!sid||terminal||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
+  if(command.op==='inventoryImport'&&command.input!=null&&!direct){
+   const {draft}=command.input;
+   if(Object.keys(command.input).length!==1||!draft||Object.keys(draft).length!==2||
+      !Array.isArray(draft.ingredients)||draft.ingredients.length||!Array.isArray(draft.purchases)||
+      !draft.purchases.length||draft.purchases.length>500)throw Error('Only direct purchases are permitted');
+  }
+ }
+ const db=google?googleDashboardStore(pool,access,direct):createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const commercialAuthorized=terminal?process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1':process.env.POS_WEB_COMMERCIAL_APPROVED==='1';
@@ -41,11 +53,18 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const nested=(name:string)=>root.collection(name);
  const {op,input}=command;
  if(op==='physicalStock')return physicalStock(db,access,input);
- if(op==='inventoryImport'&&access.aal==='aal2'&&access.role==='OWNER'){
-  try{return await inventoryImport(db,actor,input)}
+ if(op==='inventoryImport'&&(google||access.aal==='aal2')&&access.role==='OWNER'){
+  try{return await inventoryImport(db,actor,input,sid)}
   catch(e){if(e instanceof ImportError)return {error:e.message};throw e}
  }
- if(op==='stock')return receiveStock(db,actor);
+ if(op==='stock'){
+  const result=await receiveStock(db,actor);
+  if(google&&'stock' in result){
+   const {stock,receipts,purchaseFinance,commercialFinance}=result;
+   return {stock,receipts,purchaseFinance,commercialFinance};
+  }
+  return result;
+ }
  if(op==='receive'&&input)return receiveStock(db,actor,input,terminal?.at);
  if(op==='reconcile')return pos.reconcileCheckout(actor,input);
  if(op==='checkout'){
@@ -166,7 +185,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(branch?.active!==true||(!mirrorMatches&&!(google&&user===undefined)))throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='movements'){
-   if(access.aal!=='aal2'||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
+   if((!google&&access.aal!=='aal2')||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
    return (await all(nested('movements'))).filter(m=>m.branchId===branchId)
     .sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).slice(0,50)
     .map(m=>({date:m.createdAt,ingredient:m.ingredientId,kind:m.movementType,quantity:m.qtyDeltaBase}));
@@ -179,7 +198,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return next;
   }
   if(op==='billingMenu'){
-   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   if(access.role!=='OWNER'||(!google&&access.aal!=='aal2'))throw Error('Owner required');
    return {display:readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data()),
     products:openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')))};
   }

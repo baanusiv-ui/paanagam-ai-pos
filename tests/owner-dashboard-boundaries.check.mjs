@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {allowsRegisterSession,googleDashboardStore} from '../src/services/posSqlCheckoutStore.ts';
 import {applyInventoryReleaseHold,inventoryReleaseStatus} from '../supabase-runtime/inventory-release.mjs';
-const access={ok:true,userId:'owner',organizationId:'paanagam',outletId:'branch_valayapatty',role:'OWNER',aal:'aal1',authenticationMethod:'google_session'};
+import {createGoogleOwnerAuthorization} from '../supabase-runtime/google-owner-authorization.mjs';
+const scope={organizationId:'paanagam',outletId:'branch_valayapatty'};
+const claims={iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',role:'authenticated',aud:'authenticated',is_anonymous:false,
+ aal:'aal1',exp:Math.floor(Date.now()/1000)+3600,sub:'11111111-1111-4111-8111-111111111111',session_id:'22222222-2222-4222-8222-222222222222'};
+const authorize=createGoogleOwnerAuthorization({mode:'google_only',requiredOwner:async()=>null,
+ verifyClaims:async()=>({data:{claims}}),lookup:async()=> 'OWNER'});
+const access=await authorize({...scope,authorization:'Bearer a.b.c'});
 const statements=[];
 const pool={async connect(){return {release(){},async query(sql,args=[]){
  statements.push(sql);
@@ -22,9 +28,10 @@ test('scoped owner dashboard is a read-only aggregate with no desktop or posting
  assert.match(statements[0],/READ ONLY$/);
  assert.equal(statements.at(-1),'COMMIT');
  assert.equal(allowsRegisterSession('OWNER','aal1'),false);
- for(const op of ['state','open','checkout','purchase','stock','physicalStock','inventoryImport','savePrinter','reviewClose','trialApprove','staff','recordRefund'])
+ for(const op of ['state','open','checkout','purchase','receive','physicalStock','savePrinter','reviewClose','trialApprove','staff','recordRefund'])
   await assert.rejects(cashierCommand(pool,access,{op}));
- for(const patch of [{outletId:'foreign'},{role:'CASHIER'},{authenticationMethod:undefined},{aal:'aal2'}])
+ await assert.rejects(cashierCommand(pool,access,{op:"inventoryImport",input:{draft:{ingredients:[["new"]],purchases:[]}}}));
+ for(const patch of [{},{outletId:'foreign'},{role:'CASHIER'},{authenticationMethod:undefined},{aal:'aal2'}])
   assert.throws(()=>googleDashboardStore(pool,{...access,...patch}));
  const db=googleDashboardStore(pool,access);
  await assert.rejects(db.runTransaction(async tx=>tx.set(db.collection('users').doc('owner'),{active:false})));

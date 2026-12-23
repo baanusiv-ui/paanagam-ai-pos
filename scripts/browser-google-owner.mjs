@@ -67,6 +67,12 @@ try{
    if(path.endsWith('/cashier')&&JSON.parse(opts.body).op==='workspace'){
     return Response.json({ok:true,result:{sessionUser:{uid:'fixture',role:'OWNER',branchId:'branch_valayapatty'},branches:[],products:[],sales:[],heldBills:[],overview:{revenue:100,cost:50,held:0,bills:0,refunds:0}}});
    }
+   if(path.endsWith('/finance')&&JSON.parse(opts.body).op==='list')return Response.json({ok:true,result:{rows:[]}});
+   if(path.endsWith('/cashier')){
+    const result=({stock:{stock:[],receipts:[],purchaseFinance:[]},billingMenu:{products:[]},movements:[],
+     inventoryImport:{master:[],lots:[],vendors:[],history:[]}})[JSON.parse(opts.body).op];
+    if(result)return Response.json({ok:true,result});
+   }
    window.unexpected=true;throw Error();
   };
  });
@@ -77,7 +83,15 @@ try{
  assert.equal(await page.getByRole('button').count(),1);
  await button.click();
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
- assert.equal(await page.getByText(/Record purchases|Finance|Staff|Inventory/).count(),0);
+ const click=name=>page.getByRole('button',{name,exact:true}).click();
+ await click('Inventory');
+ await page.getByText('Latest 50 stock movements').waitFor();
+ await click('Record purchases');
+ await page.getByText(/Confirm within five minutes/).waitFor();
+ await click('Finance');
+ await click('Reports');
+ assert.equal(await page.getByRole('button',{name:/Add entry|Print report|Staff|Reverse|Correct/}).count(),0);
+ await click('Owner dashboard');
  await page.evaluate(()=>window.renew());
  await page.waitForFunction(()=>window.calls.includes('renewed'));
  await page.getByRole('button',{name:'Sign out'}).click();

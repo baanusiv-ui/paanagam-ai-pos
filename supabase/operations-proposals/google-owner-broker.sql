@@ -173,4 +173,47 @@ create function pos_google.ready() returns boolean language sql stable security 
 $$;
 revoke all on function pos_google.ready() from public,anon,authenticated,service_role;
 grant execute on function pos_google.ready() to paanagam_pos_runtime;
+-- Keep this evidence independent of short-lived session cleanup.
+create table pos_google.purchase_evidence(
+ preview_digest text primary key, audit_id text unique not null, owner_id uuid not null,
+ session_id uuid not null, google_subject text not null, verified_at bigint not null,
+ confirmed_at bigint not null, audit jsonb not null
+);
+alter table pos_google.purchase_evidence enable row level security;
+alter table pos_google.purchase_evidence force row level security;
+revoke all on pos_google.purchase_evidence from public,anon,authenticated,service_role,paanagam_pos_runtime;
+create function pos_google.reject_evidence_change() returns trigger language plpgsql set search_path='' as $$
+begin raise exception 'Purchase evidence is immutable'; end $$;
+create trigger immutable_evidence before update or delete or truncate on pos_google.purchase_evidence
+ for each statement execute function pos_google.reject_evidence_change();
+revoke all on function pos_google.reject_evidence_change() from public,anon,authenticated,service_role,paanagam_pos_runtime;
+
+-- The existing import procedure still owns invoice claims and baseline locks.
+create function pos_google.confirm_purchase_v1(uid uuid,sid uuid,deadline bigint,payload text,proof bytea)
+returns void language plpgsql security definer set search_path='' as $$
+declare
+ stamp bigint:=floor(extract(epoch from clock_timestamp()))::bigint;
+ ev jsonb; a jsonb; b pos_google.google_owner_bindings_v1%rowtype; legacy bytea;
+begin
+ if pos_google.google_owner_proof_private_v1(
+  'google-purchase-v1:pos:paanagam:branch_valayapatty:'||uid||':'||sid||':'||deadline||':'||payload,
+  deadline,proof) is not true then raise exception 'Invalid purchase proof'; end if;
+ ev:=pos_google.google_owner_evidence_private_v1(uid,sid);
+ select * into b from pos_google.google_owner_bindings_v1
+ where session_id=sid and user_id=uid and google_subject=ev->>'googleSubject'
+ and verified_at between stamp-299 and stamp and expires_at>stamp for share;
+ if not found or (ev->>'createdAt')::bigint not between stamp-299 and stamp then
+  raise exception 'Recent Google verification required'; end if;
+ a:=payload::jsonb->'audit';
+ if (a->>'method'='google_session' and a->>'uid'=uid::text and a->>'branchId'='branch_valayapatty'
+  and a->>'previewDigest' ~ '^[0-9a-f]{64}$' and jsonb_array_length(a->'invoices')>0
+  and payload::jsonb->'added'='[]'::jsonb and a->'added'='[]'::jsonb) is not true
+ then raise exception 'Direct purchase only'; end if;
+ insert into pos_google.purchase_evidence values(a->>'previewDigest',a->>'id',uid,sid,b.google_subject,b.verified_at,stamp,a);
+ select extensions.hmac(convert_to('inventory-v1:branch_valayapatty:'||uid||':'||deadline||':'||payload,'UTF8'),material,'sha256')
+ into strict legacy from pos.owner_broker_key where singleton;
+ perform pos.inventory_import_v1(uid,deadline,payload,legacy);
+end $$;
+revoke all on function pos_google.confirm_purchase_v1(uuid,uuid,bigint,text,bytea) from public,anon,authenticated,service_role;
+grant execute on function pos_google.confirm_purchase_v1(uuid,uuid,bigint,text,bytea) to paanagam_pos_runtime;
 commit;

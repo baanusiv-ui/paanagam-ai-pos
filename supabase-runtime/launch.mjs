@@ -19,10 +19,10 @@ app.use((_req,res,next)=>{
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  app.use('/api/candidate/cashier',express.json({limit:'64kb'}),(req,res,next)=>{
-  if(req.method!=='POST'||req.body?.op!=='workspace')return res.status(403).json({ok:false});
+  if(req.method!=='POST'||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
   next();
  });
- app.use('/api/candidate/finance',(_req,res)=>res.status(403).json({ok:false}));
+ app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
 }
 if(ownerPreview)mountOwnerPreview(app,express);
 app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleOwnerClientId:runtime.clientId,googleLoginPreview:!googleOnly&&process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));

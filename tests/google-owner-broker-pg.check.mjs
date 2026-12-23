@@ -1,4 +1,8 @@
 // Dedicated disposable PostgreSQL fixture. No hosted project credentials.
+import {cashierCommand} from '../src/services/expressCandidate.ts';
+import {handleFinanceRequest} from '../src/services/ownerFinance.ts';
+import {reconcileInventoryBaseline} from '../src/services/posInventoryBaseline.ts';
+import {createGoogleOwnerAuthorization} from '../supabase-runtime/google-owner-authorization.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -26,6 +30,9 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await c.query("insert into auth.sessions values($1,$2,now(),null,'aal1')",[sid,uid]);
   await c.query("insert into auth.identities values($1,'google',$2,jsonb_build_object('sub',$2::text,'email','paanagamvpt@gmail.com','email_verified',true))",[uid,subject]);
   await c.query("insert into "+app+".auth_memberships values($1,'paanagam','branch_valayapatty','OWNER','active')",[uid]);
+  await c.query('create table pos.checkout_candidate_documents(organization_id text,outlet_id text,collection_path text,document_id text,body jsonb,updated_at timestamptz default now(),primary key(organization_id,outlet_id,collection_path,document_id)); grant select,insert,update on pos.checkout_candidate_documents to paanagam_pos_runtime');
+  for(const file of ['finance','inventory_import'])
+   await c.query(readFileSync(new URL('../supabase-runtime/'+file+'.sql',import.meta.url),'utf8'));
   await c.query(readFileSync(new URL('../supabase/operations-proposals/google-owner-broker.sql',import.meta.url),'utf8'));
   const digest=createHash('sha256').update('paanagamvpt@gmail.com').digest('hex');
   await c.query('insert into pos_google.approved_owner values($1,$2,$3)',[uid,subject,digest]);
@@ -65,6 +72,41 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   const finishes=await Promise.all([one.finish({app,id:ch.id,reservation,binding}),two.finish({app,id:ch.id,reservation,binding})]);
   assert.equal(finishes.filter(Boolean).length,1);
   assert.equal(await one.claim(args),null);assert.equal(await one.lookup(uid,sid,claims.exp),'OWNER');
+  Object.assign(process.env,{RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',POS_EXPRESS_CANDIDATE:'1',PAANAGAM_SUPABASE_CANDIDATE:'1',POS_OWNER_BROKER_KEY_HEX:key.toString('hex')});
+  const branch='branch_valayapatty',scope={organizationId:'paanagam',outletId:branch},authorization='Bearer a.b.c';
+  const authorize=createGoogleOwnerAuthorization({mode:'google_only',requiredOwner:async()=>null,verifyClaims:async()=>({data:{claims}}),lookup:one.lookup});
+  const access=await authorize({...scope,authorization});
+  assert.equal(access.aal,'aal1');
+  const query=(...args)=>a.query(...args);
+  const run=(op,input)=>cashierCommand({connect:async()=>({query,release(){}})},access,{op,input});
+  const report=op=>handleFinanceRequest({scope,authorize,query},authorization,{op});
+  assert.equal((await report('list')).status,200);
+  for(const op of ['create','reverse','audit','attachment'])assert.equal((await report(op)).status,403);
+  const master={id:'ing_coffee_powder',name:'Coffee Powder',unit:'g',active:true};
+  const manifest={state:'RECONCILED_READ_ONLY',branchId:branch,legacyWritesFrozen:true,sourceRevision:'fixture',preparedBy:'one',verifiedBy:'two',...reconcileInventoryBaseline(branch,[master],[])};
+  for(const [path,id,body] of [['branches',branch,{active:true}],['ingredients',master.id,master],['posInventory',branch,manifest]])
+   await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,path,id,body]);
+  const row=['INV-1',new Date().toISOString().slice(0,10),'Test','',master.id,master.name,'5','kg','800','4000','CREDIT',''];
+  const draft={ingredients:[],purchases:[row]};
+  const preview=await run('inventoryImport',{draft});
+  assert.ok(preview.token,preview.error);
+  const confirm=preview.token;
+  assert.ok((await run('inventoryImport',{draft:{...draft,purchases:[['INV-2',...row.slice(1)]]},confirm})).error);
+  await c.query("update auth.sessions set created_at=now()-interval '6 minutes'");
+  await assert.rejects(run('inventoryImport',{draft,confirm}),/Recent Google verification required/);
+  await c.query("update auth.sessions set created_at=now()");
+  const posted=await run('inventoryImport',{draft,confirm});
+  assert.ok(posted.posted,posted.error);
+  assert.ok((await run('inventoryImport',{draft,confirm})).error);
+  assert.ok((await run('inventoryImport',{draft})).error);
+  const stock=await run('stock');
+  assert.equal(stock.receipts.length,1);
+  assert.equal(stock.purchaseFinance.length,1);
+  assert.equal((await run('movements')).length,1);
+  assert.equal((await c.query('select * from pos_google.purchase_evidence')).rowCount,1);
+  await assert.rejects(a.query('delete from pos_google.purchase_evidence'),{code:'42501'});
+  await assert.rejects(c.query('update pos_google.purchase_evidence set audit=null'),/immutable/);
+
   await assert.rejects(a.query('select * from pos_google.google_owner_bindings_v1'),{code:'42501'});
   await assert.rejects(a.query('select * from auth.users'),{code:'42501'});
   await assert.rejects(a.query('select * from '+app+'.owner_broker_key'),{code:'42501'});

@@ -21,7 +21,8 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
  return db.runTransaction(async tx=>{
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
   const outlet=(await tx.get(db.collection('branches').doc(branch))).data();
-  if(user?.uid!==actor.uid||user.role!==actor.role||actor.role==='CASHIER'||user.active!==true||user.branchId!==branch||outlet?.active!==true)throw Error('Inactive owner or outlet');
+  if((db.googleOwner&&request)||actor.role==='CASHIER'||outlet?.active!==true||
+     (!(db.googleOwner&&user===undefined)&&(user?.uid!==actor.uid||user.role!==actor.role||user.active!==true||user.branchId!==branch)))throw Error('Inactive owner or outlet');
   const source=(await tx.get(db.collection('posProcurement').doc(branch))).data() as Procurement|undefined;
   const receipts=root.collection('purchaseReceipts');
   const list=async<T>(ref:ReturnType<Store['collection']>,limit:number):Promise<T[]>=>{

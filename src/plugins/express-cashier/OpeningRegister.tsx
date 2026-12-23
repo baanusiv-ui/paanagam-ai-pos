@@ -94,7 +94,7 @@ export function OpeningRegister({googleDashboard=false,token,logout,openExpenses
      result?.posted&&(input as {draft?:{purchases?:unknown[]}}|undefined)?.draft?.purchases?.length;
    if(posted){
     announcePurchase(op,result);
-    if(state?.sessionUser.role==='OWNER')showCosts(state.sessionUser.uid+':'+(result.posted??result.id));
+    if(!googleDashboard&&state?.sessionUser.role==='OWNER')showCosts(state.sessionUser.uid+':'+(result.posted??result.id));
    }
    return result;
   }

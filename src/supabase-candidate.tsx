@@ -276,7 +276,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return ()=>{active=false;gis.remove();};
  },[state,client,clientId,verify]);
  if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout}/>;
- return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Read-only owner dashboard</p>
+ return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner reports and direct purchases</p>
   {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
   {state==='checking'&&<p role="status">Checking access…</p>}
   {state==='error'&&<><p role="alert">Google sign-in unavailable or expired. Use an approved owner account.</p><button onClick={logout}>Retry</button></>}
@@ -289,7 +289,7 @@ void(async()=>{
   const response=await fetch('/api/candidate/config',{cache:'no-store',credentials:'omit'});
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
-    if(cfg.ownerPreview===true) showOwnerPreview();
+    if(cfg.ownerPreview===true) showOwnerPreview(true);
   if(cfg.googleOwnerClientId){
    if(cfg.ownerPreview!==true||("paanagamTerminal" in window))throw Error();
    // A saved MFA login must never select persistent storage for Google-only access.
