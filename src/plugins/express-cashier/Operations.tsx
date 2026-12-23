@@ -174,8 +174,8 @@ export function Operations({adminGate,readOnly=false,data,command,refresh,regist
  if(readOnly&&owner&&['Finance','Investments & Expenses'].includes(tab))return <OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
  if(readOnly)return <div className="xc-root ops">
   <header><strong>Paanagam · Valayapatty</strong><button onClick={()=>void refresh()}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
-  <nav>{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts'].map(t=>
-   <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
+  <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts'].map(t=>
+   <button key={t} style={{whiteSpace:'normal',flex:'0 0 auto',padding:'10px 14px'}} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
   <main><h2>Owner dashboard</h2>{adminGate}<h3>{tab}</h3>
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
