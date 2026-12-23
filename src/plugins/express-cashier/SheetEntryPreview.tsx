@@ -62,7 +62,7 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  const [error,setError]=useState('');
  const [referenceNotes,setReferenceNotes]=useState<Record<number,string>>({});
  const [payment,setPayment]=useState('');
- const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;totalPaise:number}[]}|null>(null);
+ const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;invoiceDate:string;payment:string;totalPaise:number;lines:{name:string;quantity:number;purchaseUnit:string;rate:number;netPaise:number;expiryDate?:string}[]}[]}|null>(null);
  const [postingResult,setPostingResult]=useState('');
  const clear=()=>{setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
@@ -111,7 +111,7 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    const draft=sheetPurchaseDraft(preview,master.master,master.vendors,payment);
    const result=await command('inventoryImport',{draft});
    if(result?.error)throw Error(result.error);
-   if(typeof result?.token!=='string'||!Number.isSafeInteger(result.totalPaise)||result.totalPaise<=0||!Array.isArray(result.invoices)||!result.invoices.length)throw Error('POS did not return an authoritative purchase preview.');
+   if(typeof result?.token!=='string'||!Number.isSafeInteger(result.totalPaise)||result.totalPaise<=0||!Array.isArray(result.invoices)||!result.invoices.length||result.invoices.some((i:any)=>!Array.isArray(i.lines)||!i.lines.length))throw Error('POS did not return an authoritative purchase preview.');
    setReceiptReview({draft,token:result.token,totalPaise:result.totalPaise,invoices:result.invoices});
   }catch(e){setError(e instanceof Error?e.message:'Purchase review unavailable')}
   finally{setBusy(false)}
@@ -158,7 +158,7 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
     <p>Import invoices sharing one actual payment method. POS generates lot IDs; external batch identifiers are not supported. Review exact invoice details before posting.</p>
     <label>Actual payment method <select value={payment} disabled={busy} onChange={e=>{setPayment(e.target.value);setReceiptReview(null)}}><option value="">Select payment</option>{['CASH','UPI','BANK','CREDIT'].map(v=><option key={v}>{v}</option>)}</select></label>
     <button type="button" disabled={busy||!payment||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewPurchases()}>Review purchases in POS</button>
-    {receiptReview&&<><p>Server-validated total: ₹{(receiptReview.totalPaise/100).toFixed(2)}</p><ul>{receiptReview.invoices.map((invoice,i)=><li key={i}>{invoice.supplier} · {invoice.invoiceNumber} · ₹{(invoice.totalPaise/100).toFixed(2)}</li>)}</ul><button type="button" disabled={busy} onClick={()=>void approvePurchases()}>Approve and post purchases</button></>}
+    {receiptReview&&<><p>Server-validated total: ₹{(receiptReview.totalPaise/100).toFixed(2)}</p><ul>{receiptReview.invoices.map((invoice,i)=><li key={i}>{invoice.supplier} · {invoice.invoiceNumber} · {invoice.invoiceDate} · {invoice.payment} · ₹{(invoice.totalPaise/100).toFixed(2)}<ul>{invoice.lines.map((line,j)=><li key={j}>{line.name} · {line.quantity} {line.purchaseUnit} × ₹{line.rate} = ₹{(line.netPaise/100).toFixed(2)}{line.expiryDate?' · Expiry '+line.expiryDate:''}</li>)}</ul></li>)}</ul><button type="button" disabled={busy} onClick={()=>void approvePurchases()}>Approve and post purchases</button></>}
    </section>}
    <div style={{overflowX:'auto'}}><table><thead><tr><th>Row</th>{schemas[module].headers.map(h=><th key={h}>{h}</th>)}<th>Preview</th><th>POS reference review</th></tr></thead><tbody>{preview.map((r,rowIndex)=><tr key={r.row}><td>{r.row}</td>{r.cells.map((v,i)=><td key={i}><input aria-label={schemas[module].headers[i]+' row '+r.row} disabled={busy} value={v} onChange={e=>changeCell(rowIndex,i,e.target.value)}/></td>)}<td>{r.errors.join('; ')||'Format OK'}</td><td>{referenceNotes[r.row]??'Not checked'}</td></tr>)}</tbody></table></div></>}
  </section>;
