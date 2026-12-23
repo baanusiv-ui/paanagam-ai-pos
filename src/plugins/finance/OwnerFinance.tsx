@@ -169,11 +169,12 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
     {rows !== null && tab === 'overview' && <section>
       <div className="fin-cards">
         <div><small>Total invested</small><strong><Money p={funds.investedPaise} /></strong></div>
-        <div><small>Manual ledger spending</small><strong><Money p={funds.spentPaise} /></strong></div>
+        <div><small>Total spent</small><strong><Money p={funds.spentPaise} /></strong></div>
         <div className={funds.overdrawn ? 'warn' : ''}><small>Available funds</small><strong><Money p={funds.availablePaise} /></strong></div>
       </div>
       {funds.overdrawn && <p role="alert" className="fin-warn">Recorded spending is higher than recorded capital. Add missing capital entries.</p>}
       {!all.length && <p className="notice">No transactions yet. Every balance starts at ₹0 and changes only when you enter a real transaction. Sales are not included in these funds.</p>}
+      <p>The totals above cover the manual owner-funds ledger; inventory purchases appear separately below.</p>
       <PurchaseFinancePanel rows={purchases}/>
       <button type="button" onClick={()=>{void reload();void reloadPurchases();}}>Refresh finance</button>
       <h2>Funds by payment method</h2>
