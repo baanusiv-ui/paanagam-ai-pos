@@ -1,3 +1,4 @@
+import {SheetEntryPreview} from './SheetEntryPreview';
 import {OwnerAdmin} from './OwnerAdmin';
 import {OwnerFinance} from '../finance/OwnerFinance';
 import {TrialReview} from './TrialReview';
@@ -182,10 +183,11 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   <OwnerAdmin module="Finance" token={token} logout={os.logout} navigate={go}/>:<OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
  if(readOnly)return <div className="xc-root ops owner-workspace">
   <header><strong>Paanagam · Valayapatty</strong>{tab!=='Dashboard'&&<button onClick={back}>Back</button>}<button onClick={()=>{bump(n=>n+1);void refresh()}}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
-  <nav aria-label="Owner modules">{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts'].map(t=>
+  <nav aria-label="Owner modules">{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts',...(ownerTools&&owner?['Smart Data Entry']:[])].map(t=>
    <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
   <main key={tab}><h2>Owner dashboard</h2><h3>{tab}</h3>
   {['Menu','Ingredients','Recipes / BOM','Food costing','FIFO','Purchase history','Staff'].includes(tab)&&<label>Search {tab} <input type="search" value={search} onChange={e=>filter(e.target.value)}/></label>}
+  {ownerTools&&owner&&tab==='Smart Data Entry'&&<SheetEntryPreview token={token}/>}
   {ownerTools&&owner&&['Menu','Suppliers','Settings'].includes(tab)&&<OwnerAdmin key={tab+epoch} module={tab==='Menu'?'Catalogue':tab} navigate={go} token={token} logout={os.logout}/>}
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.filter(p=>matches(p.name)).map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Classic Milk Tea',1500],['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
