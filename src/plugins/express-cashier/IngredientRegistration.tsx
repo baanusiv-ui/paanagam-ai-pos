@@ -2,7 +2,7 @@ import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
 type Candidate={id:string;name:string;fields:Record<string,string|number|boolean|null>};
 export function IngredientRegistration({candidates,token,busy,setBusy}:{candidates:Candidate[];token:()=>Promise<string|null>;busy:boolean;setBusy:(v:boolean)=>void}){
- const [metadata,setMetadata]=useState<Record<string,{perishable:string;shelfLifeDays:string;reorder:string}>>(()=>Object.fromEntries(candidates.map(c=>[c.id,{perishable:'',shelfLifeDays:'',reorder:String(c.fields.reorderLevel??'')}]))); 
+ const [metadata,setMetadata]=useState<Record<string,{perishable:string;shelfLifeDays:string;reorder:string}>>(()=>Object.fromEntries(candidates.map(c=>[c.id,{perishable:'',shelfLifeDays:'',reorder:String(c.fields.reorderLevel??'')}])));
  const [review,setReview]=useState<any>(null),[error,setError]=useState(''),[result,setResult]=useState('');
  function edit(id:string,key:'perishable'|'shelfLifeDays'|'reorder',value:string){
   setMetadata(old=>({...old,[id]:{...old[id],[key]:value}}));setReview(null);setResult('');setError('');
