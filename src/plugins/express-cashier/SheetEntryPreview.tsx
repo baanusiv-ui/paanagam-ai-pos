@@ -1,3 +1,4 @@
+import {planNewMasterRows} from '../../services/sheetMasterDraft';
 import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
 import {sheetPricePlan} from '../../services/sheetPricePlan';
@@ -66,13 +67,14 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  const [payment,setPayment]=useState('');
  const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;invoiceDate:string;payment:string;totalPaise:number;lines:{name:string;quantity:number;purchaseUnit:string;rate:number;netPaise:number;expiryDate?:string}[]}[]}|null>(null);
  const [postingResult,setPostingResult]=useState('');
+ const [newMasters,setNewMasters]=useState<ReturnType<typeof planNewMasterRows>|null>(null);
  const [pricePlan,setPricePlan]=useState<ReturnType<typeof sheetPricePlan>|null>(null);
  const [costing,setCosting]=useState<ReturnType<typeof sheetRecipeCosting>|null>(null);
- const clear=()=>{setPricePlan(null);setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
+ const clear=()=>{setNewMasters(null);setPricePlan(null);setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
   if(!preview)return;
   const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
-  setReferenceNotes({});setReceiptReview(null);setCosting(null);setPricePlan(null);
+  setReferenceNotes({});setReceiptReview(null);setCosting(null);setPricePlan(null);setNewMasters(null);
   try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
   catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
  }
@@ -107,6 +109,17 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    }
    setReferenceNotes(notes);
   }catch(e){setError(e instanceof Error?e.message:'POS reference check unavailable')}
+  finally{setBusy(false)}
+ }
+ async function reviewNewMasters(){
+  if(!preview||(module!=='Products'&&module!=='Ingredients'))return;
+  setBusy(true);setError('');setNewMasters(null);
+  try{
+   const result=await adminRequest(token,module==='Products'?'billingMenu':'catalogue');
+   const refs=module==='Products'?result?.products:result?.ingredients;
+   if(!Array.isArray(refs))throw Error('Current POS references unavailable.');
+   setNewMasters(planNewMasterRows(module,preview,refs));
+  }catch(e){setError(e instanceof Error?e.message:'New master review unavailable')}
   finally{setBusy(false)}
  }
  async function reviewPrices(){
@@ -201,6 +214,11 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
   {postingResult&&<p role="status">{postingResult}</p>}
   {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; not an authorization to post.</p>
    <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
+   {(module==='Products'||module==='Ingredients')&&<section>
+    <p>Mark genuinely new records NEW. Review identity and required fields before saving is enabled. This step does not create master records.</p>
+    <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewNewMasters()}>Validate new master candidates</button>
+    {newMasters&&<table><thead><tr><th>ID / Name</th><th>Draft fields</th><th>Required before release</th></tr></thead><tbody>{newMasters.map(m=><tr key={m.id}><td>{m.id} · {m.name}</td><td>{Object.entries(m.fields).map(([k,v])=>k+': '+String(v??'Pending')).join(' · ')}</td><td>{m.missing.join('; ')}</td></tr>)}</tbody></table>}
+   </section>}
    {module==='Products'&&<section>
     <p>To change an existing opening-catalogue price, enter its exact ID, name and category and mark Action as UPDATE_PRICE. REVIEW rows are not saved. New products and BOMs are not created here.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewPrices()}>Review price updates</button>
