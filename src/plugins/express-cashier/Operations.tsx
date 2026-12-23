@@ -133,7 +133,7 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   setStock(undefined);setFunds(undefined);setManualRows(undefined);
   if(readOnly&&!owner)return;
   void os.stock?.().then(s=>{if(valid)setStock(s)}).catch(()=>{});
-  if(owner&&!readOnly)void (async()=>{
+  if(owner)void (async()=>{
    const t=await token();
    if(!t||!valid)return;
    const r=await fetch('/api/candidate/finance',{method:'POST',credentials:'omit',cache:'no-store',signal:abort.signal,
@@ -158,14 +158,24 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   void command('billingMenu').then(v=>{if(valid)setMenu(v)}).catch(()=>{if(valid)menuFailed(true)});
   return ()=>{valid=false};
  },[readOnly,owner,data,epoch]);
- if(readOnly&&owner&&tab==='Finance')return <OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
+ if(readOnly&&owner&&['Finance','Investments & Expenses'].includes(tab))return <OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
  if(readOnly)return <div className="xc-root ops">
   <header><strong>Paanagam · Valayapatty</strong><button onClick={()=>void refresh()}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
-  <nav>{['Dashboard','Menu','Inventory','Purchase history','Record purchases','Finance'].map(t=>
+  <nav>{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts'].map(t=>
    <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
-  <main><h2>Owner dashboard</h2>
+  <main><h2>Owner dashboard</h2><h3>{tab}</h3>
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
-  {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
+  {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
+ const matches=menu.products.filter(p=>p.name.trim().toLowerCase()===String(name).toLowerCase());
+ return <p key={name}>{name}: approved {amount(Number(price))} · {matches.length===1?amount(matches[0].pricePaise)+(matches[0].pricePaise===price?' · Verified':' · Price mismatch'):matches.length?'Duplicate names — review':'Not found in billing menu'}</p>;
+ })}<p>Price editing requires a separately authorized catalogue release.</p></section>}
+ {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Master changes are not enabled.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
+ {tab==='Suppliers'&&(stock?<>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}{!stock.suppliers.length&&<p>No suppliers returned.</p>}</>:<p>Supplier data unavailable.</p>)}
+ {tab==='Reports'&&<section><p>Recorded revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p><p>Manual ledger spending {funds?amount(funds.spentPaise):'Unavailable'}</p><p>Inventory purchases {stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable'}</p><p>Trial figures are not commercial acceptance.</p></section>}
+ {tab==='Settings'&&<section><p>Google owner session · restricted administration</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printer and menu configuration changes remain held.</p></section>}
+ {['Recipes / BOM','Food costing','Staff'].includes(tab)&&<p>Module access pending a scoped owner administration release. No changes permitted in this preview.</p>}
+ {['Cashier','Shifts'].includes(tab)&&<p>Commercial register and shift operations remain on hold.</p>}
+ {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
    <h3>Latest 50 stock movements</h3>
    {moveError?'Movement history unavailable':moves?.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}</>}
   {tab==='Purchase history'&&stock?.receipts?.map(r=><p key={r.id}>{r.date} · {r.supplier} · {r.invoice} · {r.lines} lots · ₹{(r.total/100).toFixed(2)}</p>)}
@@ -177,7 +187,7 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   {tab==='Dashboard'&&<section><h3>{data.trialApproved?'Sales overview':'Trial overview'}</h3>
   <p>Revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p>
   <p>{data.bills} current bills · {data.refunds} refunds · {data.held} held orders</p>
-  <p>Direct purchases only. Billing, financial posting and administration are disabled.</p></section>}</main></div>;
+  <p>Direct purchases enabled. Other administration writes and commercial billing remain held.</p></section>}</main></div>;
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  const consolidated=manualRows&&stock?.purchaseFinance&&stock?.commercialFinance?consolidateCashFlow(manualRows,stock.purchaseFinance,stock.commercialFinance):undefined;
