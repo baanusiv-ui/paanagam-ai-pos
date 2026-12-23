@@ -12,6 +12,7 @@ import {PrinterSettings} from './PrinterSettings';
 import {OutletStaff} from './OutletStaff';
 import {formatINR as money} from '../../utils/formatters';
 import {summarize,type Summary} from '../../services/ownerFinanceModel';
+import {summarizePurchases} from '../../services/purchaseFinanceModel';
 
 export type Overview={
  trialApproved?:boolean;version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
@@ -163,7 +164,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  </section>}
  {['Dashboard','Reports'].includes(tab)&&<><h3>{data.trialApproved?'Commercial totals · ₹80 trial excluded':'Outlet totals · all recorded bills'}</h3><div className="ops-grid">
  {Object.entries({'Sales after refunds':amount(data.revenue),'Cost of goods':amount(data.cost),'Gross profit':amount(data.revenue-data.cost),
- 'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Recorded spending':funds?amount(funds.spentPaise):'Unavailable','Owner funds remaining':funds?amount(funds.availablePaise):'Unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
+ 'Zero stock':shortage?String(shortage.length):'Unavailable',...(owner?{'Manual ledger spending':funds?amount(funds.spentPaise):'Unavailable','Inventory purchases':stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable','Owner funds remaining':funds?amount(funds.availablePaise):'Unavailable'}:{})}).map(([k,v])=><article key={k}>{k}<h3>{v}</h3></article>)}</div>
  {owner&&<p>Owner funds exclude sales. Drawer cash is verified at blind close.</p>}
  {shortage?.length?<p>Check stock · {shortage.map(i=>i.name).join(', ')}</p>:null}</>}
  {tab==='Reports'&&<TrialReview owner={owner} command={command} refresh={refresh}/>}
