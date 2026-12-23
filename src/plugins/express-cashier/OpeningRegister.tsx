@@ -237,11 +237,11 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
   return ()=>{stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
  },[online,state?.sessionUser.uid,state?.sessionUser.branchId]);
  const canPreviewExcel=!state&&openingChecks?.ownerMirror&&openingChecks.outlet&&openingChecks.inventoryBaselinePresent;
- if(canPreviewExcel&&previewExcel)return <div className="xc-root"><Dialog wide label="Excel Import">
-  <button onClick={()=>setPreviewExcel(false)}>Close preview</button>
+ if(canPreviewExcel&&previewExcel)return <div className="xc-root"><Dialog wide label="Record purchases">
+  <button onClick={()=>setPreviewExcel(false)}>Close purchases</button>
   <p role="status">{error}</p>
-  <p>Owner preview only. Checkout and shift controls remain unavailable.</p>
-  <InventoryImport previewOnly refresh={()=>{}} run={input=>command('inventoryImport',input&&typeof input==='object'&&'draft' in input?{draft:input.draft}:undefined)}/>
+  <p>Record actual invoices for registered ingredients. Checkout and shift controls remain unavailable.</p>
+  <InventoryImport purchaseOnly refresh={()=>{}} run={input=>command('inventoryImport',input)}/>
  </Dialog></div>;
  if(!state&&setup&&openingChecks?.ownerMirror&&openingChecks.outlet)return <div className="xc-root"><OpeningCatalogue command={command} close={()=>{configure(false);void reload();}}/></div>;
  if(!state)return <main className="auth"><h1>{workspace?'Outlet dashboard':'Express Cashier'}</h1>{back&&<button onClick={back}>Back to dashboard</button>}{workspace&&openExpenses&&<button onClick={openExpenses}>Investments &amp; Expenses</button>}<p role="status">{error||'Loading register…'}</p>
@@ -254,7 +254,7 @@ export function OpeningRegister({token,logout,openExpenses,workspace,back,regist
  <p>Available products: {openingChecks.sellableProducts}</p>
  <p>Products meeting recipe policy: {openingChecks.approvedLinkedRecipes}</p>
  {openingChecks.ownerMirror&&openingChecks.outlet&&<button disabled={!online} onClick={()=>configure(true)}>Manage opening catalogue</button>}
- {canPreviewExcel&&<button disabled={!online} onClick={()=>setPreviewExcel(true)}>Excel Import</button>}
+ {canPreviewExcel&&<button disabled={!online} onClick={()=>setPreviewExcel(true)}>Record purchases / Excel Import</button>}
  <p>These checks are diagnostic only. Stock, costing and checkout validation remain required.</p>
  </section>}
  <button onClick={reload}>Retry</button><button onClick={logout}>Sign out</button></main>;
