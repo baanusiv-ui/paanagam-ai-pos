@@ -175,6 +175,10 @@ void (async () => {
     const response = await fetch('/api/candidate/config', { cache: 'no-store', credentials: 'omit' });
     const cfg = await response.json();
     if (!response.ok) throw Error('Configuration unavailable');
+    if(cfg.googleOwnerClientId){
+      root.render(<main className="auth"><h1>Expenses unavailable in owner preview</h1><a href="/supabase-candidate.html">Owner dashboard</a></main>);
+      return;
+    }
     if(cfg.ownerPreview===true) showOwnerPreview();
     const client = createCandidateBrowserClient(cfg.publishableKey, sessionStorage);
     root.render(<ExpensesPwa client={client} />);

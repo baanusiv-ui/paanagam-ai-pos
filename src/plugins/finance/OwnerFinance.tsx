@@ -52,7 +52,7 @@ async function toAttachment(file: File) {
   return { name: file.name.replace(/\.[^.]+$/, '') + (mime === 'image/jpeg' ? '.jpg' : mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.pdf'), mime, base64: btoa(bin) };
 }
 
-export function OwnerFinance({ token, logout, openRegister }: { token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
+export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { readOnly?:boolean; token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
   const [tab, setTab] = useState<'overview' | 'add' | 'history' | 'report'>('overview');
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
   const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
@@ -161,10 +161,10 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
   return <main className="auth fin">
     <header className="fin-head">
       <h1>Investments &amp; Expenses</h1>
-      <div className="fin-actions">{openRegister && <button type="button" onClick={openRegister}>Open register</button>}<button type="button" onClick={logout}>Sign out</button></div>
+      <div className="fin-actions">{openRegister && <button type="button" onClick={openRegister}>{readOnly?'Owner dashboard':'Open register'}</button>}<button type="button" onClick={logout}>Sign out</button></div>
     </header>
     <nav className="fin-tabs" aria-label="Finance sections">
-      {([['overview', 'Overview'], ['add', 'Add entry'], ['history', 'History'], ['report', 'Reports']] as const).map(([id, text]) =>
+      {([['overview', 'Overview'], ['add', 'Add entry'], ['history', 'History'], ['report', 'Reports']] as const).filter(([id])=>!readOnly||id!=='add').map(([id, text]) =>
         <button key={id} type="button" aria-current={tab === id} className={tab === id ? 'on' : ''} onClick={() => { setTab(id); setMessage(''); }}>{text}</button>)}
     </nav>
     <p role="status" className="fin-msg">{message}</p>
@@ -187,10 +187,10 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
       <div className="fin-cards">{PAYMENT_METHODS.map(m => <div key={m}><small>{m === 'UPI' ? 'UPI' : label(m)}</small><strong><Money p={funds.byMethod[m].balancePaise} /></strong><small>In {formatINR(funds.byMethod[m].inPaise)} · Out {formatINR(funds.byMethod[m].outPaise)}</small></div>)}</div>
       <h2>Spending by category</h2>
       {funds.byCategory.length ? <ul className="fin-list">{funds.byCategory.map(c => <li key={c.category}><span>{label(c.category)} <small>({c.count})</small></span><strong>{formatINR(c.totalPaise)}</strong></li>)}</ul> : <p>None yet.</p>}
-      <button type="button" onClick={() => setTab('add')}>Add entry</button>
+      {!readOnly&&<button type="button" onClick={() => setTab('add')}>Add entry</button>}
     </section>}
 
-    {rows !== null && tab === 'add' && <form onSubmit={e => { e.preventDefault(); void save(false); }}>
+    {rows !== null && !readOnly && tab === 'add' && <form onSubmit={e => { e.preventDefault(); void save(false); }}>
       <p>Inventory purchases flow into finance automatically. Do not record them again here.</p>
       <label>Entry type<select value={form.entryType} onChange={e => set('entryType', e.target.value as EntryType)}>{ENTRY_TYPES.map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}</select></label>
       {needsCategory && <label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{label(c)}</option>)}</select></label>}
@@ -233,25 +233,25 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
           {isRev && <div className="badge">Reversal of #{seqOf.get(r.reversesId ?? '') ?? '?'} — {r.reason}</div>}
           {!isRev && reversed.has(r.id) && <div className="badge">Reversed</div>}
           <div className="fin-row-actions">
-            {r.attachmentName && <button type="button" onClick={() => void openBill(r)}>View bill</button>}
-            {!gone && <><button type="button" onClick={() => { setReversing({ id: r.id, correct: false }); setReason(''); }}>Reverse</button>
+            {!readOnly && r.attachmentName && <button type="button" onClick={() => void openBill(r)}>View bill</button>}
+            {!readOnly && !gone && <><button type="button" onClick={() => { setReversing({ id: r.id, correct: false }); setReason(''); }}>Reverse</button>
               <button type="button" onClick={() => { setReversing({ id: r.id, correct: true }); setReason(''); }}>Correct</button></>}
           </div>
           {reversing?.id === r.id && <div className="fin-reverse"><label>Reason for {reversing.correct ? 'correction' : 'reversal'}<input autoFocus minLength={5} maxLength={300} value={reason} onChange={e => setReason(e.target.value)} /></label>
             <button type="button" disabled={busy} onClick={() => void reverse()}>Confirm</button><button type="button" onClick={() => setReversing(null)}>Cancel</button></div>}
         </li>;
       })}</ul>
-      <details onToggle={e => { if ((e.target as HTMLDetailsElement).open && !audit) void showAudit(); }}><summary>Audit history</summary>
+      {!readOnly&&<details onToggle={e => { if ((e.target as HTMLDetailsElement).open && !audit) void showAudit(); }}><summary>Audit history</summary>
         {audit ? (audit.length ? <ul className="fin-list">{audit.map(a => <li key={a.id}><span>{new Date(a.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} · {a.action === 'CREATE' ? 'Created #' + (seqOf.get(a.entryId ?? '') ?? '?') : 'Reversed #' + String(a.detail.reversesSeq ?? '?')}{a.action === 'REVERSE' ? ' — ' + String(a.detail.reason ?? '') : ''}</span><small>{formatINR(Number(a.detail.amountPaise ?? 0))}</small></li>)}</ul> : <p>No activity yet.</p>) : <p>Loading…</p>}
-      </details>
+      </details>}
     </section>}
 
     {rows !== null && tab === 'report' && <section className="fin-report">
       <div className="fin-filters no-print">
         <label>From<input type="date" value={period.from} onChange={e => setPeriod({ ...period, from: e.target.value })} /></label>
         <label>To<input type="date" value={period.to} onChange={e => setPeriod({ ...period, to: e.target.value })} /></label>
-        <button type="button" onClick={() => download(periodRows, `paanagam-finance-${period.from}-to-${period.to}.csv`)}>Download CSV</button>
-        <button type="button" onClick={() => window.print()}>Print report</button>
+        {!readOnly&&<><button type="button" onClick={() => download(periodRows, `paanagam-finance-${period.from}-to-${period.to}.csv`)}>Download CSV</button>
+        <button type="button" onClick={() => window.print()}>Print report</button></>}
       </div>
       <h2 className="print-only">Paanagam — Investments &amp; Expenses report</h2>
       <p>Period: {period.from || 'start'} to {period.to || 'today'} · Generated {new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>

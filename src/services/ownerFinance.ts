@@ -1,3 +1,4 @@
+import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // Server-side owner finance commands for the isolated Supabase runtime. Owner + verified TOTP (aal2) only.
 // The runtime role has no table access: every call is an HMAC-signed, short-lived invocation of
 // pos.finance_command_v1, which re-checks active OWNER membership inside the database.
@@ -33,8 +34,12 @@ export function buildPayload(op: Op, input: any): string {
   return JSON.stringify({ op: 'create', entry: parseEntryInput(input) });
 }
 
+function allowed(a:Access,op:unknown){
+ return canUseFinance(a)||(op==='list'&&!!googleSession(a));
+}
+
 export async function financeCommand(query: Query, a: Access, op: unknown, input?: unknown) {
-  if (!canUseFinance(a) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
+  if (!allowed(a,op) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
   const payload = buildPayload(op as Op, input);
   const key = process.env.POS_OWNER_BROKER_KEY_HEX;
   if (!key || !/^[a-f0-9]{64}$/.test(key)) throw new FinanceError('UNAVAILABLE', 503);
@@ -56,7 +61,7 @@ export async function financeCommand(query: Query, a: Access, op: unknown, input
 export async function handleFinanceRequest(runtime: { authorize: (r: any) => Promise<any>; query: Query; scope: object }, authorization: string | undefined, body: any) {
   try {
     const a = await runtime.authorize({ authorization, ...runtime.scope });
-    if (!canUseFinance(a)) return { status: 403, body: { ok: false } };
+    if (!allowed(a,body?.op)) return { status: 403, body: { ok: false } };
     const result = await financeCommand(runtime.query, a, body?.op, body?.input);
     return { status: 200, body: { ok: true, result } };
   } catch (e: any) {

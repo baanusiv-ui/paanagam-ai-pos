@@ -1,3 +1,4 @@
+import {OwnerFinance} from '../finance/OwnerFinance';
 import {TrialReview} from './TrialReview';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import type {MenuDisplay} from '../../services/menuDisplay';
@@ -115,7 +116,7 @@ function StockReview({stock,command,refreshStock}:{stock:Stock;command:Manage;re
  rows.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}
  </>
 }
-export function Operations({data,command,refresh,register,finance,token}:{data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
+export function Operations({readOnly=false,data,command,refresh,register,finance,token}:{readOnly?:boolean;data:Overview;command:Manage;refresh:()=>Promise<unknown>;register:()=>void;finance?:()=>void;token:()=>Promise<string|null>}){
  const os=useBusinessOS();
  const owner=os.sessionUser.role==='OWNER';
  const [tab,go]=useState('Dashboard');
@@ -130,8 +131,9 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
   let valid=true;
   const abort=new AbortController();
   setStock(undefined);setFunds(undefined);setManualRows(undefined);
+  if(readOnly&&!owner)return;
   void os.stock?.().then(s=>{if(valid)setStock(s)}).catch(()=>{});
-  if(owner)void (async()=>{
+  if(owner&&!readOnly)void (async()=>{
    const t=await token();
    if(!t||!valid)return;
    const r=await fetch('/api/candidate/finance',{method:'POST',credentials:'omit',cache:'no-store',signal:abort.signal,
@@ -140,12 +142,42 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
    if(valid&&r.ok&&body.ok){setFunds(summarize(body.result.rows));setManualRows(body.result.rows);}
   })().catch(()=>{});
   return ()=>{valid=false;abort.abort()};
- },[data,owner]);
+ },[data,owner,readOnly]);
  const active=data.active;
  const blocked=Boolean(data.issue||active&&!active.own);
  const [menu,setMenu]=useState<{display:MenuDisplay;products:Product[]}>();
  const [loadingMenu,loadMenu]=useState(false);
  const [menuError,menuFailed]=useState(false);
+ const [moves,setMoves]=useState<{date:string;ingredient:string;kind:string;quantity:number}[]>();
+ const [moveError,setMoveError]=useState(false);
+ useEffect(()=>{
+  if(!readOnly||!owner)return;
+  let valid=true;
+  setMoveError(false);menuFailed(false);setMoves(undefined);setMenu(undefined);
+  void command('movements').then(v=>{if(valid)setMoves(v)}).catch(()=>{if(valid)setMoveError(true)});
+  void command('billingMenu').then(v=>{if(valid)setMenu(v)}).catch(()=>{if(valid)menuFailed(true)});
+  return ()=>{valid=false};
+ },[readOnly,owner,data,epoch]);
+ if(readOnly&&owner&&tab==='Finance')return <OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
+ if(readOnly)return <div className="xc-root ops">
+  <header><strong>Paanagam · Valayapatty</strong><button onClick={()=>void refresh()}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
+  <nav>{['Dashboard','Menu','Inventory','Purchase history','Record purchases','Finance'].map(t=>
+   <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
+  <main><h2>Owner dashboard</h2>
+  {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
+  {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
+   <h3>Latest 50 stock movements</h3>
+   {moveError?'Movement history unavailable':moves?.map((m,i)=><p key={i}>{when(m.date)} · {stock.stock.find(s=>s.id===m.ingredient)?.name??m.ingredient} · {m.kind} · {m.quantity}</p>)}</>}
+  {tab==='Purchase history'&&stock?.receipts?.map(r=><p key={r.id}>{r.date} · {r.supplier} · {r.invoice} · {r.lines} lots · ₹{(r.total/100).toFixed(2)}</p>)}
+  {tab==='Purchase history'&&stock?.receipts?.length===0&&<p>No purchases recorded.</p>}
+  {['Inventory','Purchase history'].includes(tab)&&!stock&&<p>Stock unavailable. Refresh to retry.</p>}
+  {tab==='Record purchases'&&owner&&os.inventoryImport&&<>
+   <p>Confirm within five minutes of Google sign-in. If expired, sign out and sign in again.</p>
+   <InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>{bump(n=>n+1);return os.stock?.().then(setStock)}}/></>}
+  {tab==='Dashboard'&&<section><h3>{data.trialApproved?'Sales overview':'Trial overview'}</h3>
+  <p>Revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p>
+  <p>{data.bills} current bills · {data.refunds} refunds · {data.held} held orders</p>
+  <p>Direct purchases only. Billing, financial posting and administration are disabled.</p></section>}</main></div>;
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  const consolidated=manualRows&&stock?.purchaseFinance&&stock?.commercialFinance?consolidateCashFlow(manualRows,stock.purchaseFinance,stock.commercialFinance):undefined;

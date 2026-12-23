@@ -39,6 +39,8 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
    }
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
+   if(a.authenticationMethod==='google_session'&&(!hosted||!runtime.googleHttp||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op)))
+    return res.status(403).json({ok:false});
    access=a;
    if(hosted&&['open','hold','checkout'].includes(req.body?.op)&&process.env.POS_WEB_COMMERCIAL_APPROVED!=='1')
     return res.status(409).json({ok:false,code:'COMMERCIAL_HOLD'});
@@ -75,6 +77,8 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
    }
    return res.json({ok:true,result});
   }catch(error){
+   if(access?.authenticationMethod==='google_session'&&error?.message==='Recent Google verification required')
+    return res.json({ok:true,result:{error:'Sign out and continue with Google again. Confirm within five minutes of signing in.'}});
    if(!access)return res.status(409).json({ok:false});
    if(error?.message==='Commercial opening not reached'){
     return res.status(409).json({ok:false,code:'OPENING_SCHEDULED',commercialOpeningAt});

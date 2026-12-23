@@ -1,3 +1,4 @@
+import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // The test factory and the explicitly enabled owner candidate share transaction semantics.
 // Every query is scoped to the same organization and outlet. No runtime grant.
 type Row={body:any;document_id?:string;opening_mode?:string;opening_state?:string;historical_import_required?:boolean;owner_approval_reference?:string};
@@ -35,7 +36,15 @@ export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string})
  }
  return scopedStore(pool,scope,check,true);
 }
-function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean){
+// Only the direct purchase command may stage writes. Desktop and register gates are unchanged.
+export function googleDashboardStore(pool:Pool,scope:CheckoutScope & {aal:string;authenticationMethod?:string},direct=false){
+ const sid=googleSession(scope);
+ return scopedStore(pool,scope,()=>{
+  if(!sid||googleSession(scope)!==sid||scope.role!=='OWNER'||scope.aal!=='aal1'||
+   scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')throw Error('Operation not permitted');
+ },true,!direct,sid);
+}
+function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
  const scopeArgs=[scope.organizationId,scope.outletId];
@@ -49,7 +58,7 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
  async function runTransaction<T>(fn:(tx:Tx)=>Promise<T>):Promise<T>{
   assertLocal();const c=await pool.connect();let poisoned=false;
   try{
-   await c.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+   await c.query(readOnly?'BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY':'BEGIN ISOLATION LEVEL SERIALIZABLE');
    const pending:{sql:string;args:unknown[]}[]=[];
    const get=async(ref:Doc|Collection):Promise<DocSnap|QuerySnap>=>{
     if(ref.kind==='doc'){
@@ -63,6 +72,11 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
    };
    const stage=(ref:Doc,data:object,replace:boolean)=>{
     const v=collection(ref.collectionPath).doc(ref.id);
+    if(googleSid){
+     const allowed=replace?v.collectionPath==='posInventory'&&v.id===scope.outletId:
+      ['lots','movements','journals','purchaseReceipts'].some(name=>v.collectionPath==='posInventory/'+scope.outletId+'/'+name);
+     if(!allowed)throw Error('Direct purchases only');
+    }
     const sql='insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ($1,$2,$3,$4,$5::jsonb)'+(replace?' on conflict (organization_id,outlet_id,collection_path,document_id) do update set body=excluded.body,updated_at=now()':'');
     pending.push({sql,args:[...scopeArgs,v.collectionPath,v.id,encode(data)]});
    };
@@ -81,11 +95,20 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
    };
    const tx:Tx={importMasters(uid,deadline,payload,proof){
     if(!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
+    if(googleSid){
+     if(pending.length)throw Error('Single purchase import required');
+     pending.push({sql:"select pos_google.confirm_purchase_v1($1,$2,$3,$4,decode($5,'hex'))",args:[uid,googleSid,deadline,payload,proof]});
+     return;
+    }
     pending.push({sql:"select pos.inventory_import_v1($1,$2,$3,decode($4,'hex'))",args:[uid,deadline,payload,proof]});
    },openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
-   const value=await fn(tx);for(const p of pending)await c.query(p.sql,p.args);
+   const value=await fn(tx);if(readOnly&&pending.length)throw Error("Read only");if(googleSid&&pending.length){
+    assertLocal();
+    if(!pending[0].sql.startsWith('select pos_google.confirm_purchase_v1'))throw Error('Signed confirmation required');
+   }
+   for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
  }
- return {opening,collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
+ return {opening,googleOwner:!!googleSid,collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
 }

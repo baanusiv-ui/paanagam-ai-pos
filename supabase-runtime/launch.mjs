@@ -1,3 +1,4 @@
+import {mountGoogleOwnerHttp} from './google-owner-http.mjs';
 import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
@@ -7,20 +8,30 @@ import { applyInventoryReleaseHold, inventoryReleaseStatus, mountOwnerPreview } 
 const ownerPreview=process.env.RENDER==='true';
 if(ownerPreview) applyInventoryReleaseHold(process.env);
 const runtime=await createCandidateRuntime();
+const googleOnly=Boolean(runtime.googleHttp);
+const gis=googleOnly?' https://accounts.google.com':'';
 const app=express();
 app.disable('x-powered-by');
 app.use((_req,res,next)=>{
- res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"});
+ res.set({'Cache-Control':'no-store','Referrer-Policy':googleOnly?'strict-origin':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':`default-src 'self'; script-src 'self'${gis}; style-src 'self'${gis} 'unsafe-inline'; img-src 'self' data:; frame-src 'self'${gis}; connect-src 'self'${gis} https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`});
  next();
 });
+if(googleOnly){
+ mountGoogleOwnerHttp(app,express,runtime.googleHttp);
+ app.use('/api/candidate/cashier',express.json({limit:'64kb'}),(req,res,next)=>{
+  if(req.method!=='POST'||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
+  next();
+ });
+ app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
+}
 if(ownerPreview)mountOwnerPreview(app,express);
-app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleLoginPreview:process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
+app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleOwnerClientId:runtime.clientId,googleLoginPreview:!googleOnly&&process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
 app.get('/api/candidate/release',(_req,res)=>res.json({...inventoryReleaseStatus(process.env),ownerPreview}));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
   if(!r.ok)return res.status(r.status).json({ok:false,ownerEnrollment:r.ownerEnrollment,enroll:r.enroll,pending:r.pending});
-  return res.json({ok:true,role:r.role,aal:r.aal,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
+  return res.json({ok:true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
 const {mountFinance}=await import('./finance.mjs');
@@ -34,7 +45,7 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  }
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express,Date.now,true);
- if(process.env.POS_DESKTOP_ISOLATED_ACCEPTANCE!=='1')mountDesktop(app,runtime,express);
+ if(!googleOnly&&process.env.POS_DESKTOP_ISOLATED_ACCEPTANCE!=='1')mountDesktop(app,runtime,express);
  const {mountPublicIntegrations}=await import('./public-integrations.mjs');
  mountPublicIntegrations(app,runtime.pool,express);
  if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(!process.env.POS_META_APP_SECRET||!process.env.POS_META_VERIFY_TOKEN))throw Error('POS delivery verification required');
