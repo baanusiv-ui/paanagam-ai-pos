@@ -1,3 +1,4 @@
+import {createGoogleOwnerHttp,ownerOrigins,candidateCsp} from '../supabase-runtime/google-owner-http.mjs';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {build} from 'esbuild';
@@ -19,11 +20,34 @@ const bundle=await build({
 // Synthetic GIS and Supabase adapters. All network requests stay in this browser fixture.
 const browser=await chromium.launch({headless:true});
 try{
+ for(const origin of ownerOrigins){
  const page=await browser.newPage();
+ let cookieProof,attempts=0;
+ const handle=createGoogleOwnerHttp({mode:'google_only',origin:ownerOrigins[0],now:()=>Math.floor(Date.now()/1000)+2,
+  createChallenge:(app,secret,t)=>({secret,id:'a'.repeat(64),nonce:'b'.repeat(64),issuedAt:t,expiresAt:t+300}),
+  publicChallenge:c=>c,store:{budget:async()=>true,issue:async c=>{cookieProof=c.secret;}},
+  exchange:async input=>input.browserSecret===cookieProof&&input.credential==='fixture.id.signature'
+   ?{ok:true,accessToken:'access.test.fixture',refreshToken:'refresh'}:{ok:false}});
+
  page.setDefaultTimeout(8000);
- await page.route('**/*',route=>{
+ await page.route('**/*',async route=>{
   const url=route.request().url();
-  if(url==='http://127.0.0.1/')return route.fulfill({contentType:'text/html',body:'<div id="root"></div>'});
+  if(url.startsWith(origin+'/api/candidate/google-owner/')){
+   const req=route.request(),headers=await req.allHeaders(),operation=url.split('/').pop();
+   // Chromium adds Fetch Metadata after Playwright interception. Model only
+   // verified same-origin fetches here. Negative cases run against the handler.
+   assert.equal(new URL(req.frame().url()).origin,origin);
+   assert.equal(headers.origin,origin);
+   headers['sec-fetch-site']??='same-origin';
+   const response=await handle({operation,method:req.method(),headers,body:req.postDataJSON()});
+   if(response.status!==200)console.log('Fixture response',operation,response.status,response.body.code);
+   const out={...response.headers};
+   // First challenge deliberately loses its cookie. The next attempt must recover.
+   if(operation==='challenge'&&++attempts===1)delete out['Set-Cookie'];
+   return route.fulfill({status:response.status,headers:out,json:response.body});
+  }
+  if(url===origin+'/entry.js')return route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text});
+  if(url===origin+'/')return route.fulfill({headers:{'Content-Security-Policy':candidateCsp(true)},contentType:'text/html',body:'<div id="root"></div>'});
   if(url==='https://accounts.google.com/gsi/client')return route.fulfill({
    contentType:'application/javascript',body:`let options;
    window.google={accounts:{id:{
@@ -39,7 +63,7 @@ try{
    }}};`});
   return route.abort();
  });
- await page.goto('http://127.0.0.1/');
+ await page.goto(origin+'/');
  await page.evaluate(()=>{
   localStorage.setItem('paanagam-pos-private-browser-v1','yes');
   let token='password',listener;
@@ -51,14 +75,11 @@ try{
    async setSession(s){token=s.access_token;return {data:{session:s}}},
    async signOut({scope}){if(scope!=='local')throw Error();token=null;listener('SIGNED_OUT');return {}}
   }};
+  const network=window.fetch.bind(window);
   window.fetch=async(path,opts)=>{
    window.calls.push(path);
    if(path==='/api/candidate/config')return Response.json({ownerPreview:true,googleOwnerClientId:'fixture'});
-   if(path.endsWith('/challenge'))return Response.json({ok:true,nonce:'b'.repeat(64),id:'a'.repeat(64),expiresAt:Math.floor(Date.now()/1000)+299});
-   if(path.endsWith('/exchange')){
-    if(opts.credentials!=='same-origin'||JSON.parse(opts.body).credential!=='fixture.id.signature')throw Error();
-    return Response.json({ok:true,accessToken:'access.test.fixture',refreshToken:'refresh'});
-   }
+   if(path.startsWith('/api/candidate/google-owner/'))return network(path,opts);
    if(path.endsWith('/session')){
     window.calls.push(token);
     if(token==='password')return Response.json({ok:true,role:'OWNER',aal:'aal2',expressEnabled:true});
@@ -76,13 +97,20 @@ try{
    window.unexpected=true;throw Error();
   };
  });
- await page.addScriptTag({content:bundle.outputFiles[0].text});
+ await page.addScriptTag({url:origin+'/entry.js'});
  const button=page.getByRole('button',{name:'Continue with Google'});
  await button.waitFor();
  assert.equal(await page.locator('input').count(),0);
  assert.equal(await page.getByRole('button').count(),1);
  await button.click();
+ await page.getByText(/COOKIE_MISSING/).waitFor();
+ await page.getByRole('button',{name:'Retry'}).click();
+ await button.waitFor();
+ const cookies=await page.context().cookies(origin);
+ assert.ok(cookies.some(c=>c.name==='__Host-pos-google-owner'&&c.httpOnly&&c.secure&&c.sameSite==='Strict'&&c.domain===new URL(origin).hostname));
+ await button.click();
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
+ assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
  await click('Inventory');
  await page.getByText('Latest 50 stock movements').waitFor();
@@ -98,5 +126,11 @@ try{
  await button.waitFor();
  assert.equal(await page.getByRole('heading',{name:'Owner dashboard'}).count(),0);
  assert.equal(await page.evaluate(()=>window.disabled&&!window.unexpected),true);
- console.log('Google-only component, password rejection, workspace, renewal and sign-out passed');
+ await page.evaluate(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw Error('private failure');}});});
+ await page.addScriptTag({url:origin+'/entry.js'});
+ await page.getByText(/SESSION_STORAGE/).waitFor();
+ assert.equal(await page.getByText(/private failure/).count(),0);
+ await page.close();
+ }
+ console.log('Both origins, cookie recovery, Google-only component, password rejection, workspace, renewal and sign-out passed');
 }finally{await browser.close();}

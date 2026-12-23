@@ -23,7 +23,7 @@ SELECT pos_google.ready();
 -- COMMIT only after both checks, otherwise ROLLBACK.
 ```
 
-4. Verify the existing Google Web client ID exported by google-session-policy.mjs matches the approved Google Cloud client and Supabase Google provider. Keep provider nonce validation on. Authorized JavaScript origin must be `https://paanagam-pos-supabase-candidate.onrender.com`. Do not authorize wildcard origins. Confirm provider settings prevent unwanted account creation. The broker refuses an unknown identity before signInWithIdToken and checks the returned user again. No provider or global MFA configuration changes are included.
+4. Verify the existing Google Web client ID exported by google-session-policy.mjs matches the approved Google Cloud client and Supabase Google provider. Keep provider nonce validation on. Verify both exact Authorized JavaScript origins on the same pinned Google Web client, `https://paanagam-pos-supabase-candidate.onrender.com` and `https://pos.96degree.co.in`. Do not authorize wildcard origins. Confirm provider settings prevent unwanted account creation. The broker refuses an unknown identity before signInWithIdToken and checks the returned user again. No provider or global MFA configuration changes are included.
 5. After approval only, keep the existing isolated candidate configuration, broker key, verified TLS database role, `PAANAGAM_SUPABASE_CANDIDATE=1`, `POS_EXPRESS_CANDIDATE=1`, Render-supplied `RENDER=true`, Node 22+ and locked npm installs. Set `POS_GOOGLE_OWNER_ORIGIN=https://paanagam-pos-supabase-candidate.onrender.com`, `POS_OWNER_AUTH_POLICY=google_only` and leave the old PKCE preview off. No Google client secret belongs in this app. Startup requires both pins to pass readiness. The isolated lockfile pins google-auth-library 11.4.1.
 6. Confirm config reports ownerPreview and the expected public Google client ID. Release must show webBilling, desktopBilling, receiptWorker and exchangeWorker false. On Windows and Android verify only Continue with Google appears, both owners see dashboard, stock, purchase preview and reports, refresh works, sign-out removes access and foreign identities fail. Never perform a hosted transaction as a smoke test.
 
@@ -57,3 +57,16 @@ Restore `POS_OWNER_AUTH_POLICY=required`, leave the PKCE preview disabled and re
 Run `npm run lint`, `node scripts/build-isolated-pos.mjs` and the candidate Vite build. The browser CI job runs scripts/browser-google-owner.mjs and scripts/browser-owner-mfa.mjs. The isolation workflow runs tests/owner-dashboard-boundaries.check.mjs plus the PR #77 suites against an isolated PostgreSQL 17 service. Signature tests use a local ephemeral signer and the actual library. GIS and Supabase are simulated in Chromium. Provider configuration, live identity links and live device acceptance remain unverified.
 
 References: [Google ID verification](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token), [Google setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid), [Supabase Google sign-in](https://supabase.com/docs/guides/auth/social-login/auth-google).
+
+## Login diagnostics for both POS hosts
+
+Keep POS_GOOGLE_OWNER_ORIGIN set to the reviewed Render origin. The two exact HTTPS origins above are compiled into the server allowlist. The custom-domain proxy must preserve Origin, Sec-Fetch-Site, Cookie and Set-Cookie. No forwarded host is trusted for authorization. Each browser must finish sign-in on the same origin that issued its challenge. Reload open tabs after upgrading to request a new origin-bound challenge.
+
+- ORIGIN_DENIED or SITE_DENIED indicates the origin or same-origin fetch check failed. Check proxy behavior before changing any provider configuration.
+- GIS_LOAD, GIS_INIT or GIS_TIMEOUT indicates a script, initialization or startup failure. Check the pinned client and its authorized JavaScript origins. Keep CSP restrictions intact.
+- COOKIE_MISSING indicates the host-only cookie was absent or ambiguous. Retry on the same tab with site cookies allowed.
+- CHALLENGE_INVALID or CHALLENGE_EXPIRED requires a new challenge. The browser measures elapsed time, while the server and database enforce absolute expiration.
+- SESSION_STORAGE or SESSION_INSTALL requires working tab storage. SESSION_CHECK indicates a session check or sign-out problem.
+- EXCHANGE_DENIED deliberately hides account details. Server diagnostics record a fixed stage only, covering reservation, Google verification, owner check, provider exchange, signed session proof or binding. Never collect URLs with parameters, headers, raw exceptions, provider responses or credentials.
+
+After separately approved deployment, verify each origin independently in a fresh tab with an approved owner. Check dashboard access, refresh and sign-out. Confirm release holds without posting any test transaction. No SQL, key rotation or factor changes are required.

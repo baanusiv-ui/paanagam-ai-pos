@@ -1,4 +1,4 @@
-import {mountGoogleOwnerHttp} from './google-owner-http.mjs';
+import {mountGoogleOwnerHttp,candidateCsp} from './google-owner-http.mjs';
 import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
@@ -9,11 +9,11 @@ const ownerPreview=process.env.RENDER==='true';
 if(ownerPreview) applyInventoryReleaseHold(process.env);
 const runtime=await createCandidateRuntime();
 const googleOnly=Boolean(runtime.googleHttp);
-const gis=googleOnly?' https://accounts.google.com':'';
+const contentSecurityPolicy=candidateCsp(googleOnly);
 const app=express();
 app.disable('x-powered-by');
 app.use((_req,res,next)=>{
- res.set({'Cache-Control':'no-store','Referrer-Policy':googleOnly?'strict-origin':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':`default-src 'self'; script-src 'self'${gis}; style-src 'self'${gis} 'unsafe-inline'; img-src 'self' data:; frame-src 'self'${gis}; connect-src 'self'${gis} https://dmazzhiyljwxwthkzsuv.supabase.co; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`});
+ res.set({'Cache-Control':'no-store','Referrer-Policy':googleOnly?'strict-origin':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':contentSecurityPolicy});
  next();
 });
 if(googleOnly){

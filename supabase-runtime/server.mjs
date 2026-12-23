@@ -1,7 +1,7 @@
 import {OAuth2Client} from 'google-auth-library';
 import {createGoogleOwnerStore} from './google-owner-store.mjs';
 import {createGoogleOwnerAuthorization} from './google-owner-authorization.mjs';
-import {createGoogleOwnerHttp} from './google-owner-http.mjs';
+import {createGoogleOwnerHttp,ownerOrigins} from './google-owner-http.mjs';
 import {createGoogleChallenge,publicGoogleChallenge,createGoogleProofExchange,clientId} from './google-proof-exchange.mjs';
 import {staffAuthorization} from './staff.mjs';
 import {createHmac} from 'node:crypto';
@@ -35,7 +35,7 @@ export function googleOwnerPolicy(env){
  const mode=env.POS_OWNER_AUTH_POLICY??'required';
  if(mode==='required')return false;
  if(mode!=='google_only'||env.RENDER!=='true'||env.POS_EXPRESS_CANDIDATE!=='1'||
-    env.POS_GOOGLE_OWNER_ORIGIN!=='https://paanagam-pos-supabase-candidate.onrender.com')
+    !ownerOrigins.includes(env.POS_GOOGLE_OWNER_ORIGIN))
   throw Error('Invalid restricted Google owner settings');
  return true;
 }
@@ -93,6 +93,7 @@ export async function createCandidateRuntime(env=process.env){
    const store=createGoogleOwnerStore({query,verifyClaims,key});
    const mode='google_only';
    const exchange=createGoogleProofExchange({app:'pos',googleClient:new OAuth2Client(clientId),store,
+    report:stage=>console.warn('Google owner exchange failed',stage),
     createAuthClient:()=>createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})});
    const googleHttp=createGoogleOwnerHttp({mode,origin:env.POS_GOOGLE_OWNER_ORIGIN,store,exchange,
     createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});

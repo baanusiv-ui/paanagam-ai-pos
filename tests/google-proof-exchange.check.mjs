@@ -18,13 +18,14 @@ function fixture({googlePatch={},sessionPatch={},membershipPatch={},finish=true}
  const google={iss:'https://accounts.google.com',aud:clientId,email:'owner@example.invalid',email_verified:true,sub:subject,nonce:c.nonce,iat:now-1,exp:now+600,...googlePatch};
  const session={iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',role:'authenticated',is_anonymous:false,sub:userId,session_id:sessionId,aal:'aal1',exp:now+600,createdAt:now-1,revoked:false,...sessionPatch};
  const membership={status:'active',role:'OWNER',userId,organizationId:'paanagam',outletId:'branch_valayapatty',...membershipPatch};
- const exchange=createGoogleProofExchange({app,now:()=>now,
+ const reasons=[];
+ const exchange=createGoogleProofExchange({app,now:()=>now,report:stage=>reasons.push(stage),
  googleClient:{verifyIdToken:async args=>{assert.deepEqual(args,{idToken,audience:clientId});return {getPayload:()=>google};}},
  createAuthClient:async()=>({auth:{signInWithIdToken:async args=>{exchanges++;assert.deepEqual(args,{provider:'google',token:idToken,nonce:c.rawNonce});return {data:{session:{access_token:'access',refresh_token:'refresh'}}};},signOut:async()=>{signouts++;}}}),
  store:{approvedUid:async(s,h)=>s===subject&&h===sha('owner@example.invalid')?userId:null,claim:async args=>{if(reserved||args.app!==app||args.id!==c.id||args.browserHash!==c.browserHash)return null;reserved=true;return {reservation:'server-reservation',challenge:c};},
  loadVerifiedSession:async args=>{assert.deepEqual(args,{app,accessToken:'access'});return {session,membership,identity:{provider:'google',userId,subject}};},
  finish:async args=>{finishes++;assert.equal(args.binding.sessionId,sessionId);assert.equal(args.binding.app,app);assert.equal(args.reservation,'server-reservation');return finish;},abort:async()=>{aborts++;}}});
- return {exchange,request:{id:c.id,browserSecret,credential:idToken},counts:()=>({exchanges,aborts,signouts,finishes})};
+ return {exchange,reasons,request:{id:c.id,browserSecret,credential:idToken},counts:()=>({exchanges,aborts,signouts,finishes})};
 }
 test('server exchanges same Google token with raw nonce, binds session once',async()=>{
  const f=fixture();assert.deepEqual(await f.exchange(f.request),{ok:true,accessToken:'access',refreshToken:'refresh'});
@@ -39,5 +40,13 @@ test('wrong browser, Google claims or nonce never reach token exchange',async()=
 test('revoked session, foreign membership and failed atomic finish return no credentials',async()=>{
  for(const options of [{sessionPatch:{revoked:true}},{membershipPatch:{role:'CASHIER'}},{membershipPatch:{outletId:'elsewhere'}},{finish:false}]){
   const f=fixture(options);assert.deepEqual(await f.exchange(f.request),{ok:false});assert.equal(f.counts().aborts,1);assert.equal(f.counts().signouts,1);
+ }
+});
+
+test('exchange reports fixed stages without provider data or identifiers',async()=>{
+ for(const [options,code] of [[{googlePatch:{nonce:'sensitive'}},'GOOGLE_CLAIMS'],[{finish:false},'BINDING_COMMIT']]){
+  const f=fixture(options);
+  assert.deepEqual(await f.exchange(f.request),{ok:false});
+  assert.deepEqual(f.reasons,[code]);
  }
 });
