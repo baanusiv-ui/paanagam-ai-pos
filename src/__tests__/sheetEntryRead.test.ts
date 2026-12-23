@@ -9,7 +9,7 @@ describe('private Google workbook read boundary',()=>{
   expect(await pullSheet({module:'Products'},{})).toEqual({status:'not_configured'});
   const result=await pullSheet({module:'Products'},{POS_SHEETS_SERVICE_ACCOUNT_JSON:JSON.stringify({type:'service_account',client_email:'fixture@example.invalid',private_key:'fixture'})},((options:any)=>{
    expect(options.scopes).toEqual(['https://www.googleapis.com/auth/spreadsheets.readonly']);
-   return {getClient:async()=>({request:async request=>{
+   return {getClient:async()=>({request:async (request:{method:string;url:string})=>{
     expect(request.method).toBe('GET');
     expect(request.url).toContain('/15-V17ZEYT0LG7Vo9ZYZKWfWmPWcgtSZZBahWR-SnhMk/values/Products!A1%3AI502');
     return {data:{values:[['Product ID']]}};
