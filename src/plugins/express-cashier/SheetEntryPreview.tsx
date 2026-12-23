@@ -1,3 +1,4 @@
+import {DisabledProductSave} from './DisabledProductSave';
 import {planNewMasterRows} from '../../services/sheetMasterDraft';
 import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
@@ -215,12 +216,13 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
   {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; not an authorization to post.</p>
    <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
    {(module==='Products'||module==='Ingredients')&&<section>
-    <p>Mark genuinely new records NEW. Review identity and required fields before saving is enabled. This step does not create master records.</p>
+    <p>Mark genuinely new records NEW. Review identity and required fields. Product creation requires a separate server review and explicit owner approval.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewNewMasters()}>Validate new master candidates</button>
+    {newMasters&&module==='Products'&&<DisabledProductSave key={JSON.stringify(newMasters)} candidates={newMasters} token={token} busy={busy} setBusy={setBusy}/>}
     {newMasters&&<table><thead><tr><th>ID / Name</th><th>Draft fields</th><th>Required before release</th></tr></thead><tbody>{newMasters.map(m=><tr key={m.id}><td>{m.id} · {m.name}</td><td>{Object.entries(m.fields).map(([k,v])=>k+': '+String(v??'Pending')).join(' · ')}</td><td>{m.missing.join('; ')}</td></tr>)}</tbody></table>}
    </section>}
    {module==='Products'&&<section>
-    <p>To change an existing opening-catalogue price, enter its exact ID, name and category and mark Action as UPDATE_PRICE. REVIEW rows are not saved. New products and BOMs are not created here.</p>
+    <p>To change an existing opening-catalogue price, enter its exact ID, name and category and mark Action as UPDATE_PRICE. REVIEW rows are not saved. New products use the separate disabled-product creation review above. BOM activation is not available here.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewPrices()}>Review price updates</button>
     {pricePlan&&<><p>Catalogue revision {pricePlan.version}. Saves are individually audited, not an atomic batch; an error stops remaining updates.</p><ul>{pricePlan.changes.map(p=><li key={p.id}>{p.name} · {p.before===null?'Unset':'₹'+(p.before/100).toFixed(2)} → ₹{(p.after/100).toFixed(2)}</li>)}</ul><button type="button" disabled={busy} onClick={()=>void approvePrices()}>Approve and save reviewed prices</button></>}
    </section>}
