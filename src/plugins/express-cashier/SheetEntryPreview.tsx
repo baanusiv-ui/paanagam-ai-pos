@@ -86,8 +86,11 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
     const a=r.cells,findProduct=(id:string)=>match(menu.products,id),findIngredient=(id:string)=>match(catalogue.ingredients,id);
     const note:string[]=[];
     if(module==='Products'){
-     const p=findProduct(a[0])??menu.products.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
-     note.push(p?'Existing product · '+p.id+' · ₹'+(p.pricePaise/100).toFixed(2):'New product candidate · approval required');
+     const byId=menu.products.filter((x:{id:string})=>x.id===a[0]),byName=menu.products.filter((x:{name:string})=>normalized(x.name)===normalized(a[1]));
+     const p=byId[0]??byName[0];
+     if(byId.length>1||byName.length>1||(p&&a[0]&&p.id!==a[0])||(p&&normalized(p.name)!==normalized(a[1]))||(byId[0]&&byName[0]&&byId[0].id!==byName[0].id))note.push('Product identity conflict · correct the ID/name before approval');
+     else if(p)note.push('Existing product · '+p.id+' · Current ₹'+(p.pricePaise/100).toFixed(2)+' · Draft ₹'+Number(a[4]).toFixed(2)+(Math.round(Number(a[4])*100)===p.pricePaise?' · Price unchanged':' · Price change requires approval'));
+     else note.push('New product candidate · approval required');
     }
     if(module==='Ingredients'){
      const i=findIngredient(a[0])??catalogue.ingredients.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
