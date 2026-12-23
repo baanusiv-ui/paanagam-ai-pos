@@ -181,11 +181,11 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
  const matches=menu.products.filter(p=>p.name.trim().toLowerCase()===String(name).toLowerCase());
  return <p key={name}>{name}: approved {amount(Number(price))} · {matches.length===1?amount(matches[0].pricePaise)+(matches[0].pricePaise===price?' · Verified':' · Price mismatch'):matches.length?'Duplicate names — review':'Not found in billing menu'}</p>;
- })}<p>Price editing requires a separately authorized catalogue release.</p></section>}
- {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Master changes are not enabled.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
+ })}<p>Use Manage outlet and verify your authenticator to edit approved catalogue prices when available.</p></section>}
+ {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Use verified administration for master changes.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
  {tab==='Suppliers'&&(stock?.suppliers?<>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}{!stock.suppliers.length&&<p>No suppliers returned.</p>}</>:<p>Supplier data unavailable.</p>)}
  {tab==='Reports'&&<section><p>Recorded revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p><p>Manual ledger spending {funds?amount(funds.spentPaise):'Unavailable'}</p><p>Inventory purchases {stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable'}</p><p>Trial figures are not commercial acceptance.</p></section>}
- {tab==='Settings'&&<section><p>Google owner session · restricted administration</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printer and menu configuration changes remain held.</p></section>}
+ {tab==='Settings'&&<section><p>Google owner session · restricted administration</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled. Menu changes require verified administration.</p></section>}
  {section==='inventory'&&(!review?<p>{review===null?'Inventory review unavailable':'Loading inventory…'}</p>:
   tab==='FIFO'?<section><h3>Eligible lots · oldest received first</h3>
    {!review.fifo.length&&<p>No eligible lots.</p>}
@@ -216,7 +216,7 @@ export function Operations({readOnly=false,data,command,refresh,register,finance
   {tab==='Dashboard'&&<section><h3>{data.trialApproved?'Sales overview':'Trial overview'}</h3>
   <p>Revenue {amount(data.revenue)} · Cost {amount(data.cost)}</p>
   <p>{data.bills} current bills · {data.refunds} refunds · {data.held} held orders</p>
-  <p>Direct purchases enabled. Other administration writes and commercial billing remain held.</p></section>}</main></div>;
+  <p>Direct purchases enabled. Administration changes require additional verification. Commercial billing remains held.</p></section>}</main></div>;
  const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  const consolidated=manualRows&&stock?.purchaseFinance&&stock?.commercialFinance?consolidateCashFlow(manualRows,stock.purchaseFinance,stock.commercialFinance):undefined;

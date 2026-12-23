@@ -52,7 +52,7 @@ async function toAttachment(file: File) {
   return { name: file.name.replace(/\.[^.]+$/, '') + (mime === 'image/jpeg' ? '.jpg' : mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.pdf'), mime, base64: btoa(bin) };
 }
 
-export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { readOnly?:boolean; token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
+export function OwnerFinance({ token, logout, openRegister, readOnly=false, admin }: { admin?:(op:string,input?:unknown)=>Promise<any>; readOnly?:boolean; token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
   const [tab, setTab] = useState<'overview' | 'add' | 'history' | 'report'>('overview');
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
   const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
@@ -72,6 +72,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { 
   const inFlight = useRef(false);
 
   const api = useCallback(async (op: string, input?: unknown, endpoint='/api/candidate/finance') => {
+    if(admin)return admin(op,input);
     const t = await token();
     if (!t) throw Object.assign(Error('session'), { code: 'FORBIDDEN' });
     const r = await fetch(endpoint, { method: 'POST', cache: 'no-store', credentials: 'omit', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ op, input }) });
@@ -79,7 +80,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { 
     if (r.status === 403 && endpoint==='/api/candidate/finance') logout();
     if (!r.ok || !body.ok) throw Object.assign(Error('rejected'), { code: body.code ?? 'UNAVAILABLE' });
     return body.result;
-  }, [token, logout]);
+  }, [token, logout,admin]);
 
   const reload = useCallback(async () => {
     try { setRows((await api('list')).rows); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
@@ -161,7 +162,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { 
   return <main className="auth fin">
     <header className="fin-head">
       <h1>Investments &amp; Expenses</h1>
-      <div className="fin-actions">{openRegister && <button type="button" onClick={openRegister}>{readOnly?'Owner dashboard':'Open register'}</button>}<button type="button" onClick={logout}>Sign out</button></div>
+      <div className="fin-actions">{openRegister && <button type="button" onClick={openRegister}>{readOnly||admin?'Owner dashboard':'Open register'}</button>}<button type="button" onClick={logout}>Sign out</button></div>
     </header>
     <nav className="fin-tabs" aria-label="Finance sections">
       {([['overview', 'Overview'], ['add', 'Add entry'], ['history', 'History'], ['report', 'Reports']] as const).filter(([id])=>!readOnly||id!=='add').map(([id, text]) =>
@@ -251,7 +252,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false }: { 
         <label>From<input type="date" value={period.from} onChange={e => setPeriod({ ...period, from: e.target.value })} /></label>
         <label>To<input type="date" value={period.to} onChange={e => setPeriod({ ...period, to: e.target.value })} /></label>
         {!readOnly&&<><button type="button" onClick={() => download(periodRows, `paanagam-finance-${period.from}-to-${period.to}.csv`)}>Download CSV</button>
-        <button type="button" onClick={() => window.print()}>Print report</button></>}
+        {!admin&&<button type="button" onClick={() => window.print()}>Print report</button>}</>}
       </div>
       <h2 className="print-only">Paanagam — Investments &amp; Expenses report</h2>
       <p>Period: {period.from || 'start'} to {period.to || 'today'} · Generated {new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}</p>

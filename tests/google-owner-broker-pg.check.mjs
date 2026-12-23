@@ -1,3 +1,6 @@
+import {authorizeAdmin} from '../supabase-runtime/admin-grant.mjs';
+import {handleAdmin} from '../supabase-runtime/owner-admin.mjs';
+import {randomUUID} from 'node:crypto';
 // Dedicated disposable PostgreSQL fixture. No hosted project credentials.
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {handleFinanceRequest} from '../src/services/ownerFinance.ts';
@@ -118,6 +121,66 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    try{await assert.rejects(c.query('select pos_google.verify_google_owner_v1($1,$2,$3,$4)',[uid,sid,deadline,wrongAppProof]),{code:'42501'});}
    finally{await c.query('reset role');}
   }
+  // Exercise AAL2 on the same previously Google-bound session. No production identities.
+  const install=file=>c.query(readFileSync(new URL('../'+file+'.sql',import.meta.url),'utf8'));
+  const migration='supabase/operations-proposals/google-admin-aal2';
+  await assert.rejects(install(migration),/prerequisites/);
+  await c.query('rollback');
+  await c.query(`alter table auth.sessions add column factor_id uuid;
+   create table auth.mfa_factors(id uuid,user_id uuid,status text,factor_type text);
+   create function pos.resolve_active_membership(uuid,uuid,text,text,text) returns text language sql as $$
+   select m.role from pos.auth_memberships m join auth.sessions s on s.user_id=m.user_id
+    where m.user_id=$1 and s.id=$2 and m.organization_id=$3 and m.outlet_id=$4 and s.aal=$5 and m.status='active' $$;`);
+  await install('supabase-runtime/owner_mfa_v1');
+  await install('supabase-runtime/purchasing');
+  await install(migration);
+  const owner=async()=>({...scope,ok:true,role:'OWNER',userId:uid,aal:'aal2'});
+  const adminRuntime={scope,googleHttp:{},query,pool:{connect:async()=>({query,release(){}})},
+   authorizeAdmin:req=>authorizeAdmin({owner,query,key:key.toString('hex'),verifyClaims:async()=>({data:{claims:{...claims,aal:'aal2'}}})},req)};
+  const call=(op,input)=>handleAdmin(adminRuntime,authorization,{op,input});
+  assert.equal((await call('session')).status,403);
+  await c.query("update auth.sessions set aal='aal2',factor_id=gen_random_uuid()");
+  assert.equal((await call('session')).status,403);
+  await c.query("insert into auth.mfa_factors select factor_id,user_id,'verified','totp' from auth.sessions");
+  assert.equal((await call('session')).status,200);
+  const retired={uid,role:'CASHIER',branchId:branch,active:false};
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,'users',$2,$3)",[branch,uid,retired]);
+  const doAdmin=async(op,input)=>{
+   const response=await call(op,input);assert.equal(response.status,200,op);return response.result;
+  };
+  assert.ok(await doAdmin('catalogue'));
+  assert.ok(await doAdmin('billingMenu'));
+  assert.equal((await doAdmin('movements')).length,1);
+  const display={expectedVersion:0,rows:3,columns:4,hiddenProductIds:[],orderedProductIds:[],categories:{}};
+  assert.equal((await doAdmin('saveMenuDisplay',display)).version,1);
+  await assert.rejects(doAdmin('saveMenuDisplay',display));
+  await assert.rejects(doAdmin('editCatalogue',{id:'unknown',expectedVersion:1,pricePaise:1700,tracking:'FIFO'}));
+  const before=await doAdmin('stock');
+  await doAdmin('purchase',{op:'supplier',revision:before.revision,name:'Second supplier',phone:'',creditDays:0,gstin:''});
+  assert.ok((await doAdmin('stock')).suppliers.some(s=>s.name==='Second supplier'));
+  const addition={ingredients:[['','Ginger','g','NEW','','']],purchases:[]};
+  const check=await doAdmin('inventoryImport',{draft:addition});
+  assert.ok(check.token,check.error);
+  assert.ok((await doAdmin('inventoryImport',{draft:addition,confirm:check.token})).posted);
+  assert.ok((await doAdmin('stock')).stock.some(i=>i.name==='Ginger'&&i.quantity===0));
+  const cash=(op,input)=>doAdmin('finance',{op,input});
+  for(const entryType of ['OWNER_CAPITAL','DAILY'])await cash('create',{entryType,category:'RAW_MATERIALS',
+   amountPaise:1000,paymentMethod:'CASH',payee:'Fixture',description:'Synthetic transaction',occurredOn:new Date().toISOString().slice(0,10),idempotencyKey:randomUUID()});
+  const entries=(await cash('list')).rows;
+  assert.equal(entries.length,2);
+  await cash('reverse',{entryId:entries[0].id,reason:'Fixture correction',idempotencyKey:randomUUID()});
+  assert.equal((await cash('list')).rows.length,3);
+  assert.ok((await cash('audit')).rows.length);
+  assert.deepEqual((await c.query("select body from pos.checkout_candidate_documents where collection_path='users'")).rows[0].body,retired);
+  await c.query("update auth.mfa_factors set status='unverified'");
+  assert.equal((await call('stock')).status,403);
+  await c.query("update auth.mfa_factors set status='verified'; update pos_google.google_owner_bindings_v1 set expires_at=verified_at+1, verified_at=verified_at-10");
+  await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+1");
+  assert.equal((await call('session')).status,403);
+  await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+600; update auth.sessions set aal='aal1',factor_id=null");
+  await install(migration+'-rollback');
+  assert.equal((await c.query("select to_regprocedure('pos_google.owner_admin_v1(uuid,uuid,bigint,bytea)') as f")).rows[0].f,null);
+  assert.equal(await one.lookup(uid,sid,claims.exp),'OWNER');
   await c.query("update pos.auth_memberships set outlet_id='other'");
   assert.equal(await one.lookup(uid,sid,claims.exp),null);
   assert.equal(await one.approvedUid(subject,digest),null);

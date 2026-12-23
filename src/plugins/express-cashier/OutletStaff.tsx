@@ -3,7 +3,7 @@ import type {Manage} from './OpeningCatalogue';
 
 const roles={CASHIER:'Cashier',BRANCH_MANAGER:'Manager',INVENTORY_MANAGER:'Inventory'};
 type Staff={id:string;email:string;name:string;role:keyof typeof roles;state:string;claimed:boolean;expires?:string};
-export function OutletStaff({command}:{command:Manage}){
+export function OutletStaff({command,admin=false}:{admin?:boolean;command:Manage}){
  const [rows,set]=useState<Staff[]>([]);
  const [busy,lock]=useState(false);
  const [note,report]=useState('');
@@ -17,7 +17,7 @@ export function OutletStaff({command}:{command:Manage}){
    if(op!=='list'){
     const result=await command('staff',{op,id:staff?.id,...details});
     if(result.code&&staff)show({email:staff.email,code:result.code});
-    report(op==='add'?'Staff saved. Choose Invite Staff to issue a code.':'Staff record updated.');
+    report(op==='add'&&admin?'Draft saved. Activation remains disabled.':op==='add'?'Staff saved. Choose Invite Staff to issue a code.':'Staff record updated.');
    }
    set(await command('staff',{op:'list'}));
   }catch{report('Could not confirm staff changes. Refresh the roster and check for a duplicate email or expired session.');}
@@ -51,9 +51,9 @@ export function OutletStaff({command}:{command:Manage}){
     (!s.expires?'Draft':Date.parse(s.expires)<Date.now()?'Expired':s.claimed?(s.role==='BRANCH_MANAGER'?'Setting up MFA':'Claimed, signing in'):'Invitation issued'):
     s.state==='invited'?'Awaiting owner activation':s.state==='activated'?'Active':'Inactive'}</p>
    <div className="xc-actions">
-   {s.state==='reserved'&&<><button disabled={busy} onClick={()=>run('invite',s)}>Invite Staff</button>
+   {s.state==='reserved'&&<>{!admin&&<button disabled={busy} onClick={()=>run('invite',s)}>Invite Staff</button>}
    {s.expires&&<button disabled={busy} onClick={()=>run('cancel',s)}>Cancel invitation</button>}</>}
-   {['invited','revoked'].includes(s.state)&&<button disabled={busy} onClick={()=>run('activate',s)}>Activate</button>}
+   {!admin&&['invited','revoked'].includes(s.state)&&<button disabled={busy} onClick={()=>run('activate',s)}>Activate</button>}
    {s.state==='activated'&&<><button disabled={busy} onClick={()=>run('deactivate',s)}>Deactivate</button>
    <button disabled={busy} onClick={()=>run('revoke',s)}>Revoke POS sessions</button></>}
    </div>

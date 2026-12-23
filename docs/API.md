@@ -11,3 +11,11 @@ For each changed endpoint record method/path, auth and role/ownership, path/quer
 ### Google owner administration review
 
 The hosted cashier POST operation `ownerReview` requires the live Google owner grant and an active, matching outlet. Omit input for eligible FIFO lots and the scoped catalogue review, or supply only `{"section":"staff"}` for outlet register names, roles and active flags. No account identifiers or credentials are returned by staff review. These transactions are read-only. The stock response includes active supplier IDs and names. The signed direct purchase path remains separate. No new master, staff, ledger, register, payment or print writes are authorized.
+
+### Optional Google owner step-up
+
+The hosted Google-only process mounts POST `/api/candidate/owner-admin` only after it detects both POS MFA and the additive Google binding probe at startup. A regular Google session stays read-only except for existing signed purchase confirmation. An already enrolled owner can verify TOTP on the same Google session. Every admin request rechecks the online token, AAL2 owner resolver, live factor, active branch and private Google binding. Never turn an AAL1 claim into AAL2. No factor or identity enrollment is performed.
+
+The separate endpoint permits current catalogue prices and approved BOM links, inventory previews and confirmations, supplier creation, display settings, staff drafts/list/cancel/deactivate/revoke and the signed manual Finance commands. It excludes device controls, activation, invitation issuance, opening imports, payments, refunds, printing and all register commands. No automatic website publication.
+
+Before rollout review POS-only `supabase/operations-proposals/google-admin-aal2.sql`, confirm owner MFA, staff, signed purchasing, inventory and finance procedures and existing verified owner factors on the POS project. Verify an approved, current opening catalogue and baseline. Do not apply to campaign or PBOS. Apply only after hosted change approval, then restart the service with the validated application. Confirm an existing Google login and factor, rejected cashier operations and current catalogue prices. Roll back the application first, then apply `google-admin-aal2-rollback.sql` to remove only the new function. Keep the audit history and reconcile any accepted business changes separately.

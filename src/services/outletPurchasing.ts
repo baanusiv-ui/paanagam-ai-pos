@@ -1,3 +1,4 @@
+import {adminMirror,isAdminGrant} from '../../supabase-runtime/admin-grant.mjs';
 import {allowsRegisterSession} from './posSqlCheckoutStore';
 import {createHmac,randomUUID} from 'node:crypto';
 import {createPurchaseDraft,transitionPurchase,validateSupplier} from '../engines/procurementEngine';
@@ -12,14 +13,14 @@ export function canPurchase(a:Access,op:string){
   ['supplier','submit','approve','order','cancel'].includes(op);
 }
 export async function purchase(query:Query,a:Access,input:any){
- if(!canPurchase(a,input?.op)||!Number.isSafeInteger(input.revision))throw Error('Purchase access denied');
+ if((isAdminGrant(a)&&input?.op!=='supplier')||!canPurchase(a,input?.op)||!Number.isSafeInteger(input.revision))throw Error('Purchase access denied');
  const {rows}=await query(`select collection_path,document_id,body from pos.checkout_candidate_documents
   where organization_id=$1 and outlet_id=$2 and (collection_path='ingredients'
   or (collection_path in ('posProcurement','branches','posInventory') and document_id=$2)
   or (collection_path='users' and document_id=$3))`,[a.organizationId,branchId,a.userId]);
  const doc=(p:string)=>rows.find(r=>r.collection_path===p)?.body;
  const user=doc('users');
- if(user?.active!==true||user.uid!==a.userId||user.role!==a.role||user.branchId!==branchId||
+ if((!adminMirror(a,user)&&(user?.active!==true||user.uid!==a.userId||user.role!==a.role||user.branchId!==branchId))||
   doc('branches')?.active!==true||doc('posInventory')?.state!=='RECONCILED_READ_ONLY')throw Error('Inactive');
  const source=doc('posProcurement');
  const orders:PurchaseOrder[]=source?.purchaseOrders??[],suppliers:Supplier[]=source?.suppliers??[];

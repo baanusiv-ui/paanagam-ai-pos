@@ -1,3 +1,4 @@
+import {adminMirror,isAdminGrant,adminOperations} from '../../supabase-runtime/admin-grant.mjs';
 import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
 import {isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
@@ -33,6 +34,8 @@ export function permitsCommand(role:string,op:string){
  return role==='CASHIER'&&registerOps.includes(op);
 }
 export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string;authenticationMethod?:string}, command:any,terminal?:{at:string;eventId:string}){
+ const admin=isAdminGrant(access);
+ if((admin||access.authenticationMethod==='google_admin_aal2')&&(!admin||terminal||!adminOperations.includes(command?.op)))throw Error('Operation not permitted');
  const google=access.authenticationMethod==='google_session';
  const sid=googleSession(access);
  const direct=google&&command?.op==='inventoryImport'&&isDirectPurchaseConfirmation(command.input);
@@ -99,7 +102,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
   const bookRef=nested('settings').doc('opening_catalog');
   const book=(await tx.get(bookRef)).data();
-  const activeOwner=user?.uid===actor.uid&&user.active===true&&user.branchId===branchId&&user.role==='OWNER'&&branch?.active===true;
+  const activeOwner=branch?.active===true&&(adminMirror(access,user)||user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId);
   const baseline=(await tx.get(root)).data();
   const gst=async(day:string)=>registerGst((await tx.get(nested('settings').doc('gst'))).data(),baseline,day);
   if(op==='previewZero'||op==='approveZero'){
@@ -164,6 +167,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
    const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
+   if(admin)tx.create(nested('settings').doc('owner_catalogue_'+next.version),{actor:actor.uid,at:next.updatedAt,action:input.action??'price',product:input.id,before:book.version,after:next.version});
    tx.set(bookRef,next);
    return {version:next.version};
   }
@@ -183,7 +187,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   // Private active membership is authoritative for a Google summary. Never create a
   // register mirror or ignore a conflicting mirror when one already exists.
   const mirrorMatches=user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId;
-  if(branch?.active!==true||(!mirrorMatches&&!separateCashierRecord(db,actor,user)))throw Error('Inactive outlet membership');
+  if(branch?.active!==true||(!mirrorMatches&&!adminMirror(access,user)&&!separateCashierRecord(db,actor,user)))throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='ownerReview'){
    if(!google||!sid||(input!=null&&(input.section!=='staff'||Object.keys(input).length!==1))||actor.role!=='OWNER')throw Error('Operation not permitted');

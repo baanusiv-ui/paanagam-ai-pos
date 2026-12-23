@@ -1,3 +1,4 @@
+import {authorizeAdmin} from './admin-grant.mjs';
 import {OAuth2Client} from 'google-auth-library';
 import {createGoogleOwnerStore} from './google-owner-store.mjs';
 import {createGoogleOwnerAuthorization} from './google-owner-authorization.mjs';
@@ -90,6 +91,7 @@ export async function createCandidateRuntime(env=process.env){
   const scope={organizationId:'paanagam',outletId:'branch_valayapatty'};
   if(googleOwnerPolicy(env)){
    if(!(await query('select pos_google.ready() as ready')).rows[0]?.ready)throw Error('Owner identity approval incomplete');
+   const adminReady=installed.rows[0]?.ready===true&&(await query("select to_regprocedure('pos_google.owner_admin_v1(uuid,uuid,bigint,bytea)') is not null as ready")).rows[0]?.ready===true;
    const store=createGoogleOwnerStore({query,verifyClaims,key});
    const mode='google_only';
    const exchange=createGoogleProofExchange({app:'pos',googleClient:new OAuth2Client(clientId),store,
@@ -98,7 +100,9 @@ export async function createCandidateRuntime(env=process.env){
    const googleHttp=createGoogleOwnerHttp({mode,origin:env.POS_GOOGLE_OWNER_ORIGIN,store,exchange,
     createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});
    const authorize=createGoogleOwnerAuthorization({mode,requiredOwner:owner,verifyClaims,lookup:store.lookup});
-   return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId};
+   return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId,adminReady,
+    authorizeAdmin:request=>authorizeAdmin({owner,verifyClaims,query,key},request),
+    adminStaff:staffAuthorization({owner,verifyClaims,query,key})};
   }
   const authorize=env.RENDER==='true'?owner:staffAuthorization({owner,verifyClaims,query,key});
   return {pool,query,verifyClaims,authorize,publishable,scope};
