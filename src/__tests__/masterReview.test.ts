@@ -1,7 +1,7 @@
 import {planImport} from '../services/inventoryImport';
 import {expect,it} from 'vitest';
 import {purchaseTimeline,reviewMasters} from '../services/masterReview';
-import {eligibleBom,type Book} from '../services/openingBook';
+import {eligibleBom,outletPrices,recoveredDigest,type Book} from '../services/openingBook';
 import {getIngredientUnitCostInfoFIFO} from '../engines/fifoEngine';
 import {validateIngredientUnitConfig} from '../engines/unitConversionEngine';
 import {exportRecipeWorksheet,importRecipeWorksheet} from '../engines/recipePlanningEngine';
@@ -47,9 +47,9 @@ it('uses posted outlet purchases only and leaves master rates and FIFO untouched
   const catalogue={...book,recipes:[{...product,bom:eligibleBom(product,[recipe])}]};
   const batch:PurchaseBatch={...lot,branchId:scope.outletId,initialQty:100,status:'ACTIVE',originalInvoiceTotalPaise:700};
   const preview=(lots:PurchaseBatch[])=>reviewMasters(scope,catalogue,[recipe],[milk],lots).products[0];
-  expect(preview([])).toMatchObject({cost:313,purchaseCost:null,purchaseMargin:null});
+  expect(preview([])).toMatchObject({cost:313,purchaseCost:null,purchaseMargin:null,suggestedPricePaise:null});
   const newer={...batch,id:'new',receivedAt:'2026-12-02',unitCostPaise:8,originalInvoiceTotalPaise:800};
-  expect(preview([newer,batch])).toMatchObject({cost:313,purchaseCost:550,purchaseMargin:56});
+  expect(preview([newer,batch])).toMatchObject({cost:313,purchaseCost:550,purchaseMargin:56,ingredientPurchasePaise:500,suggestedPricePaise:1500});
   expect(preview([{...newer,receivedAt:batch.receivedAt},batch]).purchaseCost).toBeNull();
   for(const patch of [{branchId:'other'},{sourceType:'OPENING' as const},{status:'REJECTED' as const},
     {status:'QUARANTINED' as const},{originalInvoiceTotalPaise:1},{unitCostPaise:0}])
@@ -89,4 +89,14 @@ it('links a spelling variant to the existing BOM ID and costs only a verified po
   expect(result.products[0]).toMatchObject({purchaseCost:50,cost:null});
   expect(reviewMasters(scope,catalogue,[recipe],[ing],[]).products[0].purchaseCost).toBeNull();
   expect(reviewMasters(scope,catalogue,[{...recipe,approved:false}],[ing],lots).masters[0].boms).toEqual([]);
+});
+
+it('applies the approved Ginger Tea price only to the existing outlet item until an owner changes it',()=>{
+ const row={...product,id:'hot_ginger',name:'Ginger Tea',pricePaise:2000};
+ const original={...book,digest:recoveredDigest,version:21,recipes:[row]};
+ expect(outletPrices(original)?.recipes[0].pricePaise).toBe(1700);
+ expect(row.pricePaise).toBe(2000);
+ expect(outletPrices({...original,outlet:'other'})).toMatchObject({recipes:[row]});
+ const revised={...original,version:22,ownerChangeHistory:[{product:'hot_ginger',action:'price'}]};
+ expect(outletPrices(revised)?.recipes[0].pricePaise).toBe(2000);
 });

@@ -3,12 +3,22 @@ import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
 import {createCandidateRuntime} from './server.mjs';
-import { applyInventoryReleaseHold, inventoryReleaseStatus, mountOwnerPreview } from './inventory-release.mjs';
+import { cashOperation,cashReleaseRequested,applyInventoryReleaseHold, inventoryReleaseStatus, mountOwnerPreview } from './inventory-release.mjs';
 // Scope the hold to this hosted process. No persistent environment or database changes.
 const ownerPreview=process.env.RENDER==='true';
+const cashRequest=cashReleaseRequested(process.env);
 if(ownerPreview) applyInventoryReleaseHold(process.env);
 const runtime=await createCandidateRuntime();
 const googleOnly=Boolean(runtime.googleHttp);
+if(cashRequest&&googleOnly){
+ const {cashPreflight}=await import('../src/services/cashPreflight.ts');
+ try{
+  if(await cashPreflight(runtime.pool)){
+   runtime.cashRelease=true;
+   process.env.POS_WEB_COMMERCIAL_APPROVED='1';
+  }else console.warn('Cash preflight incomplete');
+ }catch{console.warn('Cash preflight unavailable')}
+}
 const contentSecurityPolicy=candidateCsp(googleOnly);
 const app=express();
 app.disable('x-powered-by');
@@ -19,21 +29,21 @@ app.use((_req,res,next)=>{
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  const {mountOwnerAdmin}=await import('./owner-admin.mjs');
- if(runtime.adminReady)mountOwnerAdmin(app,runtime,express);
+ mountOwnerAdmin(app,runtime,express);
  app.use('/api/candidate/cashier',express.json({limit:'64kb'}),(req,res,next)=>{
-  if(req.method!=='POST'||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
+  if(req.method!=='POST'||!(runtime.cashRelease&&cashOperation(req.body?.op))&&!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
   next();
  });
  app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
 }
-if(ownerPreview)mountOwnerPreview(app,express);
+if(ownerPreview)mountOwnerPreview(app,express,runtime.cashRelease===true);
 app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleOwnerClientId:runtime.clientId,googleLoginPreview:!googleOnly&&process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
 app.get('/api/candidate/release',(_req,res)=>res.json({...inventoryReleaseStatus(process.env),ownerPreview}));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
   if(!r.ok)return res.status(r.status).json({ok:false,ownerEnrollment:r.ownerEnrollment,enroll:r.enroll,pending:r.pending});
-  return res.json({ok:true,adminReady:runtime.adminReady===true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
+  return res.json({ok:true,cashRelease:runtime.cashRelease===true,ownerTools:googleOnly,adminReady:runtime.adminReady===true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
 const {mountFinance}=await import('./finance.mjs');

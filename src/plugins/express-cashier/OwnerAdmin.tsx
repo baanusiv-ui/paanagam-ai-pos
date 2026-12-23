@@ -19,8 +19,9 @@ export async function adminRequest(token:Token,op:string,input?:unknown){
  return v.result;
 }
 
-export function OwnerAdmin({token,logout}:{token:Token;logout:()=>void}){
- const [tab,select]=useState('Catalogue');
+export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()=>void;module?:string;navigate?:(tab:string)=>void}){
+ const [current,setCurrent]=useState('Catalogue');
+ const tab=module??current,select=navigate??setCurrent;
  const [menu,setMenu]=useState<{products:Product[];display:MenuDisplay}>();
  const [stock,setStock]=useState<Stock>();
  const [note,tell]=useState('');
@@ -37,13 +38,14 @@ export function OwnerAdmin({token,logout}:{token:Token;logout:()=>void}){
   }
   return ()=>{active=false};
  },[tab,command]);
- const back=()=>select('Catalogue');
+ const back=()=>select(module?'Dashboard':'Catalogue');
  if(tab==='Finance')return <OwnerFinance admin={finance} token={token} logout={logout} openRegister={back}/>;
- return <div className="xc-root ops">
+ return <div className={module?"owner-editor":"xc-root ops"}>{!module&&<>
   <header><strong>Owner administration · Valayapatty</strong><button onClick={logout}>Sign out</button></header>
   <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Catalogue','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>
    <button key={t} style={{whiteSpace:'normal',flex:'0 0 auto',padding:'10px 14px'}} disabled={busy} aria-pressed={t===tab} onClick={()=>select(t)}>{t}</button>)}</nav>
-  <main><h2>{tab}</h2><p>Billing, payment collection and printing are disabled. Sign out and continue with Google to return to reports.</p>
+  </>}
+  <div><h2>{tab}</h2>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
    {tab==='Inventory'&&<InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/>}
@@ -61,12 +63,12 @@ export function OwnerAdmin({token,logout}:{token:Token;logout:()=>void}){
     <label>Phone<input name="phone" type="tel"/></label>
     <label>GSTIN<input name="gstin" maxLength={15}/></label>
     <label>Credit days<input name="creditDays" type="number" min={0} max={365} defaultValue={0} required/></label>
-    <button disabled={busy}>Add supplier</button>
+    <button disabled={busy}>Add supplier</button><button type="reset" disabled={busy}>Cancel</button>
    </form>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}</>}
    {tab==='Settings'&&menu&&<MenuDisplaySettings language="en" products={menu.products} display={menu.display} close={back}
     save={async(expectedVersion,hiddenProductIds,orderedProductIds,layout)=>{
      await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds,...layout});return true;
     }}/>}
-  </main>
+  </div>
  </div>;
 }

@@ -203,9 +203,9 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  const [reason,setReason]=useState("SESSION_CHECK");
  const target=useRef<HTMLDivElement>(null);
  const [state,setState]=useState<'checking'|'login'|'dashboard'|'admin'|'error'>('checking');
- const [adminReady,enableAdmin]=useState(false);
- const [adminNote,adminMessage]=useState('');
- const [checking,lockAdmin]=useState(false);
+ const [cashEnabled,enableCash]=useState(false);
+ const [cashier,showCashier]=useState(false);
+ const [ownerTools,enableTools]=useState(false);
  const epoch=useRef(0);
  const token=useCallback(async()=>{
   const r=await client.auth.getSession();
@@ -213,6 +213,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  },[client]);
  const logout=useCallback(async()=>{
   setReason("SESSION_CHECK");
+  showCashier(false);
   epoch.current++;
   setState('checking');
   identity()?.disableAutoSelect();
@@ -243,7 +244,8 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
     }
     await logout();return;
    }
-   enableAdmin(a.adminReady===true);
+   enableCash(a.cashRelease===true);
+   enableTools(a.ownerTools===true);
    setState('dashboard');
   }catch{if(attempt===epoch.current)setState('error');}
  },[token,logout]);
@@ -297,22 +299,9 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return ()=>{active=false;window.clearTimeout(timeout);gis.remove();};
  },[state,client,clientId,verify]);
  if(state==='admin')return <OwnerAdmin token={token} logout={logout}/>;
- if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout} adminGate={adminReady&&<details className="auth"><summary>Manage outlet · verify authenticator</summary>
-  <form onSubmit={async e=>{
-   e.preventDefault();if(checking)return;
-   const form=e.currentTarget,code=String(new FormData(form).get('code'));form.reset();
-   lockAdmin(true);adminMessage('');
-   try{
-    const factors=await client.auth.mfa.listFactors();
-    const verified=factors.data?.totp?.filter((f:Factor)=>f.status==='verified')??[];
-    if(verified.length!==1){adminMessage('A single verified owner authenticator is required. No factors have been changed.');return}
-    const check=await client.auth.mfa.challengeAndVerify({factorId:verified[0].id,code});
-    if(check.error){adminMessage('Code not verified. Check your authenticator.');return}
-    await verify();
-   }catch{adminMessage('Verification unavailable. Please retry.')}finally{lockAdmin(false)}
-  }}><label>Authenticator code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required/></label>
-  <button disabled={checking}>Open administration</button><p role="status">{adminNote}</p></form></details>}/>;
- return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner reports and direct purchases</p>
+ if(state==='dashboard'&&cashEnabled&&cashier)return <OpeningRegister key="cash" cashOnly token={token} logout={logout} back={()=>showCashier(false)}/>;
+ if(state==='dashboard')return <OpeningRegister key="dashboard" register={cashEnabled?()=>showCashier(true):undefined} googleDashboard workspace token={token} logout={logout} ownerTools={ownerTools}/>;
+ return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner dashboard</p>
   {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
   {state==='checking'&&<p role="status">Checking access…</p>}
   {state==='error'&&<><p role="alert">Google sign-in could not finish ({reason}). {reason==='COOKIE_MISSING'?'Allow cookies for this site and retry.':reason==='RATE_LIMIT'?'Wait one minute before retrying.':'Retry with an approved owner account.'}</p><button onClick={logout}>Retry</button></>}

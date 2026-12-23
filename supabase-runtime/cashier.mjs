@@ -1,3 +1,4 @@
+import {cashOperation} from './inventory-release.mjs';
 import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
 import {purchase} from '../src/services/outletPurchasing.ts';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
@@ -39,7 +40,7 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
    }
    const a=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
    if(!a.ok)return res.status(a.status).json({ok:false});
-   if(a.authenticationMethod==='google_session'&&(!hosted||!runtime.googleHttp||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op)))
+   if(a.authenticationMethod==='google_session'&&(!hosted||!runtime.googleHttp||!(runtime.cashRelease&&cashOperation(req.body?.op))&&!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op)))
     return res.status(403).json({ok:false});
    access=a;
    if(hosted&&['open','hold','checkout'].includes(req.body?.op)&&process.env.POS_WEB_COMMERCIAL_APPROVED!=='1')
@@ -55,7 +56,7 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
    let result;
    for(let retry=0;;retry++){
     try{
-     result=await cashierCommand(runtime.pool,a,req.body);
+     result=await cashierCommand(runtime.pool,a,req.body,undefined,hosted&&runtime.cashRelease===true);
      break;
     }
     catch(e){

@@ -44,7 +44,7 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory,admin
  async function save(input:unknown){
   if(busy||!window.confirm('Approve this catalogue change for the current outlet?'))return;
   lock(true);
-  try{const result=await command('editCatalogue',input);await load();report(admin?'Saved for this outlet. Commercial billing remains disabled.':result?.websiteSync==='refreshed'?'Saved. Website menu refresh acknowledged. Reopen the register to refresh other terminals.':'Saved. Website refresh not confirmed; public menu will retry on its normal refresh. Reopen the register to refresh other terminals.');}
+  try{const result=await command('editCatalogue',input);await load();report(admin?'Saved for this outlet. Refresh open registers before checkout.':result?.websiteSync==='refreshed'?'Saved. Website menu refresh acknowledged. Reopen the register to refresh other terminals.':'Saved. Website refresh not confirmed; public menu will retry on its normal refresh. Reopen the register to refresh other terminals.');}
   catch{report('Change rejected. Verify the file, price and revision, then reopen.');}
   finally{lock(false);}
  }
@@ -79,6 +79,7 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory,admin
    <input name="price" aria-label={r.name+' INR'} type="number" min="0.01" step="0.01" placeholder="INR" defaultValue={r.pricePaise?r.pricePaise/100:''}/>
    <span>{r.tracking==='FIFO'?'FIFO':'Billing only'}</span>
    <button disabled={busy}>Save</button>
+   <button type="reset" disabled={busy}>Cancel</button>
   </form>)}</>}
   {book&&tab==='Recipes'&&<><p>Source note · Sugar {book.sugarNote}. No automatic conversion or BOM approval.</p>
   {products.map(r=>{

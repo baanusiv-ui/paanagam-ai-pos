@@ -1,3 +1,4 @@
+import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 import {adminMirror,isAdminGrant} from '../../supabase-runtime/admin-grant.mjs';
 import {allowsRegisterSession} from './posSqlCheckoutStore';
 import {createHmac,randomUUID} from 'node:crypto';
@@ -8,7 +9,7 @@ const branchId='branch_valayapatty';
 type Access={ok:boolean;role:UserRole;userId:string;aal:string;organizationId:string;outletId:string};
 type Query=(sql:string,args:string[])=>Promise<{rows:{collection_path:string;document_id:string;body:any}[]}>;
 export function canPurchase(a:Access,op:string){
- return a.ok===true&&allowsRegisterSession(a.role,a.aal)&&a.organizationId==='paanagam'&&a.outletId===branchId&&
+ return a.ok===true&&(allowsRegisterSession(a.role,a.aal)||(op==='supplier'&&!!googleSession(a)))&&a.organizationId==='paanagam'&&a.outletId===branchId&&
   (['OWNER','BRANCH_MANAGER'].includes(a.role)||a.role==='INVENTORY_MANAGER'&&op==='submit')&&
   ['supplier','submit','approve','order','cancel'].includes(op);
 }
@@ -20,7 +21,8 @@ export async function purchase(query:Query,a:Access,input:any){
   or (collection_path='users' and document_id=$3))`,[a.organizationId,branchId,a.userId]);
  const doc=(p:string)=>rows.find(r=>r.collection_path===p)?.body;
  const user=doc('users');
- if((!adminMirror(a,user)&&(user?.active!==true||user.uid!==a.userId||user.role!==a.role||user.branchId!==branchId))||
+ const retired=googleSession(a)&&(user===undefined||user?.active===false&&user.role==='CASHIER'&&user.uid===a.userId&&user.branchId===branchId);
+ if((!retired&&!adminMirror(a,user)&&(user?.active!==true||user.uid!==a.userId||user.role!==a.role||user.branchId!==branchId))||
   doc('branches')?.active!==true||doc('posInventory')?.state!=='RECONCILED_READ_ONLY')throw Error('Inactive');
  const source=doc('posProcurement');
  const orders:PurchaseOrder[]=source?.purchaseOrders??[],suppliers:Supplier[]=source?.suppliers??[];

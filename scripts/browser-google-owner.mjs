@@ -23,7 +23,23 @@ const verifyClaims=async token=>['access.test.fixture','renewed.test.fixture'].i
  iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',role:'authenticated',aud:'authenticated',is_anonymous:false,
  aal:'aal1',exp:Math.floor(Date.now()/1000)+3600,sub:uid,session_id:sid}}}:{error:true};
 const sign=parts=>createHmac('sha256',Buffer.from(key,'hex')).update(parts.join(':')).digest('hex');
+const procurement={revision:7,suppliers:[],purchaseOrders:[]};
 const query=async(sql,args)=>{
+ if(sql.startsWith('select collection_path,document_id,body')){
+  assert.deepEqual(args,['paanagam',outletId,uid]);
+  return {rows:[{collection_path:'posProcurement',body:procurement},
+   {collection_path:'branches',body:{active:true}},
+   {collection_path:'posInventory',body:{state:'RECONCILED_READ_ONLY'}}]};
+ }
+ if(sql.includes('pos.append_purchase_v1')){
+  const body=JSON.parse(args[2]);
+  assert.equal(body.op,'supplier');
+  assert.equal(body.revision,procurement.revision);
+  assert.equal(args[3],sign(['purchase-v1','pos','paanagam',outletId,uid,args[1],args[2]]));
+  procurement.suppliers.push(body.item);
+  procurement.revision++;
+  return {rows:[]};
+ }
  if(sql.includes('pos_google.verify_google_owner_v1')){
   assert.deepEqual(args.slice(0,2),[uid,sid]);
   assert.equal(args[3].toString('hex'),sign(['google-lookup-v1','pos',uid,sid,args[2]]));
@@ -40,12 +56,14 @@ const pool={async connect(){return {release(){},async query(sql,args){
  if(['BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY','COMMIT','ROLLBACK'].includes(sql))return {rows:[]};
  assert.match(sql,/^select .* from pos\.checkout_candidate_documents /);
  assert.deepEqual(args.slice(0,2),['paanagam',outletId]);
- const body=({branches:{active:true},users:{uid,branchId:outletId,active:false,role:'CASHIER'},
+ const body=({posProcurement:procurement,branches:{active:true},users:{uid,branchId:outletId,active:false,role:'CASHIER'},
   posInventory:{...reconcileInventoryBaseline(outletId,[],[]),branchId:outletId,state:'RECONCILED_READ_ONLY',
    legacyWritesFrozen:true,sourceRevision:'fixture',preparedBy:'one',verifiedBy:'two'}})[args[2]];
  return {rows:body?[{body}]:[]};
 }}}};
 const app=express(),runtime={authorize,query,pool,scope,googleHttp:true};
+const {mountOwnerAdmin}=await import('../supabase-runtime/owner-admin.mjs');
+mountOwnerAdmin(app,runtime,express);
 mountOwnerPreview(app,express);
 mountCashier(app,runtime,express,Date.now,true);
 mountFinance(app,runtime,express);
@@ -84,9 +102,9 @@ try{
   if(url===origin+'/api/candidate/session'){
    const access=await authorize({...scope,authorization:await route.request().headerValue('authorization')});
    const {ok,role,aal,authenticationMethod}=access;
-   return route.fulfill({status:ok?200:403,json:{ok,role,aal,authenticationMethod,expressEnabled:true}});
+   return route.fulfill({status:ok?200:403,json:{ok,role,aal,authenticationMethod,ownerTools:origin===ownerOrigins[0],expressEnabled:true}});
   }
-  if([origin+'/api/candidate/cashier',origin+'/api/candidate/finance'].includes(url)){
+  if([origin+'/api/candidate/cashier',origin+'/api/candidate/finance',origin+'/api/candidate/owner-admin'].includes(url)){
    const req=route.request(),op=req.postDataJSON().op;
    const result=await fetch('http://127.0.0.1:'+server.address().port+new URL(url).pathname,{
     method:'POST',headers:{authorization:await req.headerValue('authorization'),'content-type':'application/json'},body:req.postData()});
@@ -148,7 +166,7 @@ try{
     if(token==='password')return Response.json({ok:true,role:'OWNER',aal:'aal2',expressEnabled:true});
     return network(path,opts);
    }
-   if(path.endsWith('/cashier')||path.endsWith('/finance'))return network(path,opts);
+   if(path.endsWith('/cashier')||path.endsWith('/finance')||path.endsWith('/owner-admin'))return network(path,opts);
    window.unexpected=true;throw Error();
   };
  });
@@ -167,13 +185,26 @@ try{
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
  assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
+ assert.equal(await page.getByText(/verify authenticator/i).count(),0);
+ if(origin===ownerOrigins[0]){
+  await click('Suppliers');
+  await page.getByLabel('Supplier name').fill('Synthetic supplier');
+  await click('Add supplier');
+  await page.getByText('Supplier saved.').waitFor();
+  await page.getByText('Synthetic supplier',{exact:true}).waitFor();
+  assert.equal(procurement.revision,8);
+  await click('Menu');
+  await page.getByText('Approved opening catalogue required.').waitFor();
+  await click('Back');
+ }
  await click('Inventory');
  await page.getByText('Latest 50 stock movements').waitFor();
  await click('Record purchases');
  await page.getByText(/Confirm within five minutes/).waitFor();
  await click('Finance');
  await click('Reports');
- assert.equal(await page.getByRole('button',{name:/Add entry|Print report|Staff|Reverse|Correct/}).count(),0);
+ if(origin===ownerOrigins[0])await page.getByRole('button',{name:'Add entry',exact:true}).first().waitFor();
+ else assert.equal(await page.getByRole('button',{name:/Add entry|Print report|Staff|Reverse|Correct/}).count(),0);
  await page.waitForLoadState('networkidle');
  for(const op of ['workspace','stock','movements','billingMenu','inventoryImport','list'])assert.ok(completed.has(op),op);
  await click('Owner dashboard');

@@ -1,12 +1,13 @@
 import {adminMirror,isAdminGrant,adminOperations} from '../../supabase-runtime/admin-grant.mjs';
 import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
-import {isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
+import {cashProduct} from './cashPreflight';
+import {cashOperation,validateCashTender,isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {physicalStock} from './physicalStock';
 import {purchaseTimeline,reviewMasters} from './masterReview';
-import {eligibleBom,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
+import {eligibleBom,outletPrices,openingProducts,updateBook,importPreparedOpeningBook} from './openingBook';
 import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
@@ -33,14 +34,18 @@ export function permitsCommand(role:string,op:string){
  if(role==='BRANCH_MANAGER')return [...registerOps,'physicalStock','movements','workspace','trialPreview','trialReview','reviewClose','stock','receive','recordRefund'].includes(op);
  return role==='CASHIER'&&registerOps.includes(op);
 }
-export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string;authenticationMethod?:string}, command:any,terminal?:{at:string;eventId:string}){
+export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{name?:string;authenticationMethod?:string}, command:any,terminal?:{at:string;eventId:string},cashRelease=false){
  const admin=isAdminGrant(access);
  if((admin||access.authenticationMethod==='google_admin_aal2')&&(!admin||terminal||!adminOperations.includes(command?.op)))throw Error('Operation not permitted');
  const google=access.authenticationMethod==='google_session';
  const sid=googleSession(access);
  const direct=google&&command?.op==='inventoryImport'&&isDirectPurchaseConfirmation(command.input);
+ const cash=google&&cashRelease&&process.env.POS_WEB_COMMERCIAL_APPROVED==='1'&&cashOperation(command?.op);
+ if(cash&&command.op==='checkout')validateCashTender(command.input);
+ const ownerSettings=google&&['catalogue','editCatalogue','saveMenuDisplay'].includes(command?.op);
  if(google){
-  if(!sid||terminal||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
+  if(ownerSettings&&command.op==='editCatalogue'&&(!command.input||Object.keys(command.input).some(k=>!['expectedVersion','id','tracking','pricePaise','action','hash'].includes(k))))throw Error('Operation not permitted');
+  if(!sid||terminal||!cash&&!ownerSettings&&!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
   if(command.op==='inventoryImport'&&command.input!=null&&!direct){
    const {draft}=command.input;
    if(Object.keys(command.input).length!==1||!draft||Object.keys(draft).length!==2||
@@ -48,7 +53,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
       !draft.purchases.length||draft.purchases.length>500)throw Error('Only direct purchases are permitted');
   }
  }
- const db=google?googleDashboardStore(pool,access,direct):createOpeningStore(pool,access);
+ const db=google?googleDashboardStore(pool,access,direct,ownerSettings?command.op:undefined,cash):createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const commercialAuthorized=terminal?process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1':process.env.POS_WEB_COMMERCIAL_APPROVED==='1';
@@ -64,8 +69,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  if(op==='stock'){
   const result=await receiveStock(db,actor);
   if(google&&'stock' in result){
-   const {stock,suppliers,receipts,purchaseFinance,commercialFinance}=result;
-   return {stock,suppliers,receipts,purchaseFinance,commercialFinance};
+   const {stock,suppliers,revision,receipts,purchaseFinance,commercialFinance}=result;
+   return {stock,suppliers,revision,receipts,purchaseFinance,commercialFinance};
   }
   return result;
  }
@@ -102,7 +107,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const user=(await tx.get(db.collection('users').doc(actor.uid))).data();
   const bookRef=nested('settings').doc('opening_catalog');
   const book=(await tx.get(bookRef)).data();
-  const activeOwner=branch?.active===true&&(adminMirror(access,user)||user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId);
+  const activeOwner=branch?.active===true&&(separateCashierRecord(db,actor,user)||adminMirror(access,user)||user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId);
   const baseline=(await tx.get(root)).data();
   const gst=async(day:string)=>registerGst((await tx.get(nested('settings').doc('gst'))).data(),baseline,day);
   if(op==='previewZero'||op==='approveZero'){
@@ -136,7 +141,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(op==='catalogue'||op==='editCatalogue'){
    if(!activeOwner)throw Error('Inactive owner or outlet');
    const recipes=await all(db.collection('bomRecipes'));
-   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   if(access.role!=='OWNER'||(!ownerSettings&&access.aal!=='aal2'))throw Error('Owner required');
    const master=await all(db.collection('products'));
    const prepared=(await tx.get(nested('settings').doc('opening_catalog_prepared_v1'))).data();
    if(op==='catalogue'){
@@ -162,12 +167,12 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
       ?reviewMasters(access,book,recipes,ingredients,purchaseTimeline(branchId,
         lots.docs.map(d=>({...d.data(),id:d.id})),receipts.docs.map(d=>d.data())))
       :undefined;
-    return {book,review,freshOpening,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
+    return {book:outletPrices(book),review,freshOpening,preparedAvailable:!book&&!!prepared,hasBaseline:!!baseline,links:book?.recipes.map((r:import('./openingBook').Book['recipes'][number])=>({id:r.id,bom:eligibleBom(r,recipes)})),
     ingredients:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit})),
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
    const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
-   if(admin){
+   if(admin||ownerSettings){
     // The POS role can update the versioned opening book only. Retain its prior history atomically.
     const history=book.ownerChangeHistory??[];
     if(!Array.isArray(history))throw Error('Invalid catalogue history');
@@ -232,13 +237,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    return {display:readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data()),
     products:openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')))};
   }
+  if(op==='menuDisplay'&&cash)return readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
   if(op==='menuDisplay'){
    const display=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
    const raw=(await tx.get(printerRef)).data();
    try{return {...display,printer:printerSettings(raw)};}catch{return display;}
   }
   if(op==='saveMenuDisplay'){
-   if(access.role!=='OWNER'||access.aal!=='aal2')throw Error('Owner required');
+   if(access.role!=='OWNER'||(!ownerSettings&&access.aal!=='aal2'))throw Error('Owner required');
    const ref=nested('settings').doc('display_menu');
    const previous=readMenuDisplay((await tx.get(ref)).data());
    const next=changeMenuDisplay(previous,input,openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes'))),actor.uid,terminal?.at??new Date().toISOString());
@@ -330,13 +336,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const held=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt&&h.createdByUid===actor.uid);
   if(op==='state'){
    if(!policy)throw Error('GST configuration unavailable');
-   const products=openingProducts(await all(db.collection('products')),book,await all(db.collection('bomRecipes')));
+   const approved=await all(db.collection('bomRecipes'));
+   const products=openingProducts(await all(db.collection('products')),book,approved);
    const sales=active?(await all(nested('sales'))).filter(s=>s.shiftId===active.id):[];
    const menuDisplay=readMenuDisplay((await tx.get(nested('settings').doc('display_menu'))).data());
    const rawPrinter=(await tx.get(printerRef)).data();
    let printer;
    try{printer=printerSettings(rawPrinter);}catch{/* Invalid preferences must not block billing. */}
-   return {sessionUser:actor,printer,products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   return {sessionUser:actor,printer:cash?undefined:printer,products:cash?products.filter(p=>cashProduct(p,approved)):products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');

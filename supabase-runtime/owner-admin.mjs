@@ -1,4 +1,5 @@
-// A separate, deny-by-default route. The Google-only read path remains unchanged.
+import {googleSession} from './google-owner-authorization.mjs';
+// Verify each request independently. No staff administration or opening imports via Google.
 import {adminOperations,isAdminGrant} from './admin-grant.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
@@ -23,6 +24,16 @@ export function adminAllowed({op,input}={}){
 export async function handleAdmin(runtime,authorization,body){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
+ if(runtime.authorize&&['catalogue','editCatalogue','billingMenu','saveMenuDisplay','purchase','finance','stock'].includes(body.op)){
+  const owner=await runtime.authorize(request);
+  if(googleSession(owner)){
+   const {op,input}=body;
+   if(op==='finance')return {status:200,result:await financeCommand(runtime.query,owner,input.op,input.input,true)};
+   if(op==='purchase')return {status:200,result:await purchase(runtime.query,owner,input)};
+   return {status:200,result:await cashierCommand(runtime.pool,owner,{op,input})};
+  }
+ }
+ if(!runtime.authorizeAdmin)return {status:403};
  const a=await runtime.authorizeAdmin(request);
  if(!isAdminGrant(a))return {status:403};
  const {op,input}=body;

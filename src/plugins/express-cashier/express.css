@@ -159,3 +159,16 @@
 .stock-scroll tr>:nth-child(2){text-align:right;font-variant-numeric:tabular-nums}
 .stock-scroll .stock-low{color:#953e15;font-weight:700}
 .stock-scroll p{padding:0 14px}
+
+.ops.owner-workspace>nav button{white-space:normal;text-align:left;padding:10px 14px}
+.ops.owner-workspace>nav button[aria-pressed=true]{background:var(--green);color:white}
+.ops.owner-workspace>header{flex-wrap:wrap;white-space:normal}
+@media(min-width:760px){
+ .xc-root.ops.owner-workspace{display:grid;grid-template-columns:clamp(185px,21vw,250px) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .owner-workspace>header{grid-column:1/-1}
+ .ops.owner-workspace>nav{flex-direction:column;align-items:stretch;overflow:auto;background:#f2ede1;padding:12px}
+ .owner-workspace>nav button{flex-shrink:0}
+}
+@media(max-width:759px){
+ .ops.owner-workspace>nav{flex-wrap:wrap;overflow:auto;max-height:26vh}
+}

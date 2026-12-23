@@ -2,7 +2,7 @@ import {ingredientKey as key} from '../engines/ownerIngredients';
 import type {Ingredient, Recipe, PurchaseBatch} from '../types/domain';
 import {convertUnitQty, validateIngredientUnitConfig} from '../engines/unitConversionEngine';
 import {projectApprovedRecipeCosting} from './pos-approved-recipe-projection.mjs';
-import {eligibleBom, type Book} from './openingBook';
+import {eligibleBom,outletPrices, type Book} from './openingBook';
 
 type ReceiptStamp={branchId:string;receivedAt:string;batches:PurchaseBatch[]};
 
@@ -71,7 +71,7 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
       .map(l=>({date:l.receivedAt,rate:Number.isFinite(l.unitCostPaise)&&l.unitCostPaise>0?l.unitCostPaise:null}));
     return {id:i.id,name:i.name,unit:i.storageUnit||i.unit,issues,rate,history,purchase};
   });
-  const products=book.recipes.map(p=>{
+  const products=outletPrices(book)!.recipes.map(p=>{
     const bom=eligibleBom(p,recipes);
     const linked=bom&&bom.id===p.bom?.id&&bom.version===p.bom.version&&bom.hash===p.bom.hash;
     const row=rows.find(r=>r.productId===p.id);
@@ -83,7 +83,7 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
       const ingredient=masters.find(m=>m.id===line.id);
       return ingredient?.purchase?[]:[ingredient?.name??line.id];
     }))];
-    const result={id:p.id,inputs,missingPurchases,purchaseCost:null as number|null,purchaseMargin:null as number|null,cost:null as number|null,margin:null as number|null,
+    const result={id:p.id,inputs,missingPurchases,ingredientPurchasePaise:null as number|null,suggestedPricePaise:null as number|null,purchaseCost:null as number|null,purchaseMargin:null as number|null,cost:null as number|null,margin:null as number|null,
       status:p.tracking==='BILLING_ONLY'?'Billing only':row?.state==='ambiguous_recipe'?'Conflict':!linked?'Pending BOM':'Approved · incomplete'};
     if(!linked||!source||!Array.isArray(source.ingredients)||source.servingSizeLabel!=='Regular 90 ml'||source.expectedYieldQty!==90*source.yieldPortions||
       !row?.recipe||row.recipe.version!==bom.version||row.recipe.conditionalCosting||
@@ -102,6 +102,13 @@ export function reviewMasters(scope:{organizationId:string;outletId:string}, boo
         if(!purchase)purchaseSum=null;
         else if(purchaseSum!==null)purchaseSum+=qty*purchase.rate/retained;
       }catch{return result;}
+    }
+    if(purchaseSum!==null&&source.yieldPortions>0){
+      const perServing=Math.round(purchaseSum/source.yieldPortions);
+      if(perServing>0&&Number.isSafeInteger(perServing*3)){
+        result.ingredientPurchasePaise=perServing;
+        result.suggestedPricePaise=perServing*3;
+      }
     }
     if(purchaseSum!==null&&Number.isSafeInteger(source.energyAllocationPaise)&&source.energyAllocationPaise>=0){
       const serving=Math.round(purchaseSum/source.yieldPortions+source.energyAllocationPaise);
