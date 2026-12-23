@@ -412,7 +412,7 @@ export function OpeningRegister({cashOnly=false,ownerTools,googleDashboard=false
    }
    printConfirmed(receipt);
    if(receipt.receiptQueued===true)queuedReceipts.add(receipt.sale);
-   if(cashOnly&&localStorage.getItem(key)===JSON.stringify(order))localStorage.removeItem(key);
+   if(cashTender&&localStorage.getItem(key)===JSON.stringify(order))localStorage.removeItem(key);
    await reload();
    return {ok:true,sale:receipt.sale};
   },
