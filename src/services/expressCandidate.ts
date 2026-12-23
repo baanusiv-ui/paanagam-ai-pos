@@ -167,8 +167,17 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     staff:(await all(db.collection('users'))).filter(u=>u.branchId===branchId).map(u=>({name:u.name,role:u.role,active:u.active})).filter(u=>u.role)};
    }
    const next=input?.importPrepared===true?importPreparedOpeningBook(access,book,prepared,master,new Date().toISOString(),recipes):updateBook(access,book,input,master,terminal?.at??new Date().toISOString(),recipes);
-   if(admin)tx.create(nested('settings').doc('owner_catalogue_'+next.version),{actor:actor.uid,at:next.updatedAt,action:input.action??'price',product:input.id,before:book.version,after:next.version});
-   tx.set(bookRef,next);
+   if(admin){
+    // The POS role can update the versioned opening book only. Retain its prior history atomically.
+    const history=book.ownerChangeHistory??[];
+    if(!Array.isArray(history))throw Error('Invalid catalogue history');
+    const before=book.recipes.find((r:{id:string})=>r.id===input.id);
+    const after=next.recipes.find(r=>r.id===input.id);
+    if(!before||!after)throw Error('Missing catalogue item');
+    const change={actor:actor.uid,at:next.updatedAt,version:next.version,action:input.action??'price',product:input.id,
+     priorPrice:before.pricePaise,nextPrice:after.pricePaise,priorLink:before.bom??null,nextLink:after.bom??null};
+    tx.set(bookRef,{...next,ownerChangeHistory:[...history,change]});
+   }else tx.set(bookRef,next);
    return {version:next.version};
   }
   // Diagnostic only; never authorizes a sale or imports an opening document.
