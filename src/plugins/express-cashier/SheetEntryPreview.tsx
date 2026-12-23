@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
+import {sheetPurchaseDraft,type PurchaseDraft} from '../../services/sheetPurchaseDraft';
 
 const SHEET='https://docs.google.com/spreadsheets/d/15-V17ZEYT0LG7Vo9ZYZKWfWmPWcgtSZZBahWR-SnhMk/edit';
 const schemas={
@@ -53,18 +54,21 @@ export function previewRows(module:Module,lines:unknown[][]){
  });
 }
 
-export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
+export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null>;command:(op:string,input?:unknown)=>Promise<any>}){
  const [module,setModule]=useState<Module>('Products');
  const [source,setSource]=useState('');
  const [busy,setBusy]=useState(false);
  const [preview,setPreview]=useState<ReturnType<typeof previewSheet>|null>(null);
  const [error,setError]=useState('');
  const [referenceNotes,setReferenceNotes]=useState<Record<number,string>>({});
- const clear=()=>{setPreview(null);setError('');setReferenceNotes({})};
+ const [payment,setPayment]=useState('');
+ const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;invoiceDate:string;payment:string;totalPaise:number;lines:{name:string;quantity:number;purchaseUnit:string;rate:number;netPaise:number;expiryDate?:string}[]}[]}|null>(null);
+ const [postingResult,setPostingResult]=useState('');
+ const clear=()=>{setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
   if(!preview)return;
   const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
-  setReferenceNotes({});
+  setReferenceNotes({});setReceiptReview(null);
   try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
   catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
  }
@@ -98,6 +102,34 @@ export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
   }catch(e){setError(e instanceof Error?e.message:'POS reference check unavailable')}
   finally{setBusy(false)}
  }
+ async function reviewPurchases(){
+  if(module!=='Purchases'||!preview)return;
+  setBusy(true);setError('');setReceiptReview(null);setPostingResult('');
+  try{
+   const master=await command('inventoryImport');
+   if(!Array.isArray(master?.master)||!Array.isArray(master?.vendors))throw Error('Current POS purchase references unavailable.');
+   const draft=sheetPurchaseDraft(preview,master.master,master.vendors,payment);
+   const result=await command('inventoryImport',{draft});
+   if(result?.error)throw Error(result.error);
+   if(typeof result?.token!=='string'||!Number.isSafeInteger(result.totalPaise)||result.totalPaise<=0||!Array.isArray(result.invoices)||!result.invoices.length||result.invoices.some((i:any)=>!Array.isArray(i.lines)||!i.lines.length))throw Error('POS did not return an authoritative purchase preview.');
+   setReceiptReview({draft,token:result.token,totalPaise:result.totalPaise,invoices:result.invoices});
+  }catch(e){setError(e instanceof Error?e.message:'Purchase review unavailable')}
+  finally{setBusy(false)}
+ }
+ async function approvePurchases(){
+  if(!receiptReview||busy)return;
+  if(!window.confirm('Post these reviewed actual purchase invoices and their FIFO and finance entries?'))return;
+  const review=receiptReview;
+  setBusy(true);setError('');setReceiptReview(null);
+  try{
+   const result=await command('inventoryImport',{draft:review.draft,confirm:review.token});
+   if(result?.error)throw Error(result.error);
+   if(!result?.posted)throw Error('Posting not confirmed. Check Import History before retrying.');
+   setPreview(null);setSource('');setReferenceNotes({});setPayment('');
+   setPostingResult('Purchase posting confirmed. Review Import History and current stock.');
+  }catch(e){setError((e instanceof Error?e.message:'Posting outcome unknown')+' Check Import History before retrying.');}
+  finally{setBusy(false)}
+ }
  async function pull(){
   clear();setBusy(true);
   try{
@@ -110,7 +142,7 @@ export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
  }
  return <section aria-label="Spreadsheet entry preview">
   <h2>Smart Data Entry · Preview</h2>
-  <p>Read the selected tab directly when the private workbook connection is configured, or copy its header and rows. This preview cannot post or change POS records.</p>
+  <p>Read the selected tab directly when the private workbook connection is configured, or copy its header and rows. Purchases can be posted only after an authoritative POS review and explicit owner confirmation. Other modules remain draft-only.</p>
   <p><a href={SHEET} target="_blank" rel="noopener noreferrer">Open Paanagam POS Data Entry</a></p>
   <label>Module <select disabled={busy} value={module} onChange={e=>{setModule(e.target.value as Module);setSource('');clear()}}>{Object.keys(schemas).map(m=><option key={m}>{m}</option>)}</select></label>
   <button type="button" disabled={busy} onClick={()=>void pull()}>{busy?'Reading workbook…':'Pull from Google Sheets'}</button>
@@ -119,8 +151,15 @@ export function SheetEntryPreview({token}:{token:()=>Promise<string|null>}){
   <button type="button" disabled={busy||!source.trim()} onClick={()=>{clear();try{setPreview(previewSheet(module,source))}catch(e){setError(e instanceof Error?e.message:'Preview unavailable')}}}>Validate draft</button>
   <button type="button" disabled={busy} onClick={()=>{setSource('');clear()}}>Clear</button>
   {error&&<p role="alert">{error}</p>}
-  {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; no posting or approval.</p>
+  {postingResult&&<p role="status">{postingResult}</p>}
+  {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; not an authorization to post.</p>
    <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
+   {module==='Purchases'&&<section>
+    <p>Import invoices sharing one actual payment method. POS generates lot IDs; external batch identifiers are not supported. Review exact invoice details before posting.</p>
+    <label>Actual payment method <select value={payment} disabled={busy} onChange={e=>{setPayment(e.target.value);setReceiptReview(null)}}><option value="">Select payment</option>{['CASH','UPI','BANK','CREDIT'].map(v=><option key={v}>{v}</option>)}</select></label>
+    <button type="button" disabled={busy||!payment||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewPurchases()}>Review purchases in POS</button>
+    {receiptReview&&<><p>Server-validated total: ₹{(receiptReview.totalPaise/100).toFixed(2)}</p><ul>{receiptReview.invoices.map((invoice,i)=><li key={i}>{invoice.supplier} · {invoice.invoiceNumber} · {invoice.invoiceDate} · {invoice.payment} · ₹{(invoice.totalPaise/100).toFixed(2)}<ul>{invoice.lines.map((line,j)=><li key={j}>{line.name} · {line.quantity} {line.purchaseUnit} × ₹{line.rate} = ₹{(line.netPaise/100).toFixed(2)}{line.expiryDate?' · Expiry '+line.expiryDate:''}</li>)}</ul></li>)}</ul><button type="button" disabled={busy} onClick={()=>void approvePurchases()}>Approve and post purchases</button></>}
+   </section>}
    <div style={{overflowX:'auto'}}><table><thead><tr><th>Row</th>{schemas[module].headers.map(h=><th key={h}>{h}</th>)}<th>Preview</th><th>POS reference review</th></tr></thead><tbody>{preview.map((r,rowIndex)=><tr key={r.row}><td>{r.row}</td>{r.cells.map((v,i)=><td key={i}><input aria-label={schemas[module].headers[i]+' row '+r.row} disabled={busy} value={v} onChange={e=>changeCell(rowIndex,i,e.target.value)}/></td>)}<td>{r.errors.join('; ')||'Format OK'}</td><td>{referenceNotes[r.row]??'Not checked'}</td></tr>)}</tbody></table></div></>}
  </section>;
 }
