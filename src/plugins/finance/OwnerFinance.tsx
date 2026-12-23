@@ -6,6 +6,8 @@ import {
 import { formatINR } from '../../utils/formatters';
 import './finance.css';
 import {PurchaseFinancePanel} from './PurchaseFinancePanel';
+import {UnifiedCashFlowPanel} from './UnifiedCashFlowPanel';
+import type {CommercialFinance} from '../../services/unifiedCashFlow';
 import type {PurchaseFinanceRow} from '../../services/purchaseFinanceModel';
 
 const MESSAGES: Record<string, string> = {
@@ -54,6 +56,8 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
   const [tab, setTab] = useState<'overview' | 'add' | 'history' | 'report'>('overview');
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
   const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
+  const [commercial,setCommercial]=useState<CommercialFinance|null>();
+  const [ledgerLoaded,setLedgerLoaded]=useState(false);
   const [audit, setAudit] = useState<AuditRow[] | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,11 +82,11 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
   }, [token, logout]);
 
   const reload = useCallback(async () => {
-    try { setRows((await api('list')).rows); setMessage(''); } catch (e: any) { setMessage(say(e.code)); setRows(current => current ?? []); }
+    try { setRows((await api('list')).rows); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
   }, [api]);
   const reloadPurchases=useCallback(async()=>{
-    try{const result=await api('stock',undefined,'/api/candidate/cashier');setPurchases(Array.isArray(result.purchaseFinance)?result.purchaseFinance:null);}
-    catch{setPurchases(null);}
+    try{const result=await api('stock',undefined,'/api/candidate/cashier');setPurchases(Array.isArray(result.purchaseFinance)?result.purchaseFinance:null);setCommercial(result.commercialFinance??null);}
+    catch{setPurchases(null);setCommercial(null);}
   },[api]);
   useEffect(() => { void reload(); void reloadPurchases(); }, [reload,reloadPurchases]);
 
@@ -167,6 +171,8 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
     {rows === null && <p>Loading ledger…</p>}
 
     {rows !== null && tab === 'overview' && <section>
+      <UnifiedCashFlowPanel manual={ledgerLoaded?rows:null} purchases={purchases} commercial={commercial}/>
+      <h2>Manual owner-capital ledger</h2>
       <div className="fin-cards">
         <div><small>Total invested</small><strong><Money p={funds.investedPaise} /></strong></div>
         <div><small>Total spent</small><strong><Money p={funds.spentPaise} /></strong></div>
@@ -177,7 +183,7 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
       <p>The totals above cover the manual owner-funds ledger; inventory purchases appear separately below.</p>
       <PurchaseFinancePanel rows={purchases}/>
       <button type="button" onClick={()=>{void reload();void reloadPurchases();}}>Refresh finance</button>
-      <h2>Funds by payment method</h2>
+      <h2>Manual ledger by payment method</h2>
       <div className="fin-cards">{PAYMENT_METHODS.map(m => <div key={m}><small>{m === 'UPI' ? 'UPI' : label(m)}</small><strong><Money p={funds.byMethod[m].balancePaise} /></strong><small>In {formatINR(funds.byMethod[m].inPaise)} · Out {formatINR(funds.byMethod[m].outPaise)}</small></div>)}</div>
       <h2>Spending by category</h2>
       {funds.byCategory.length ? <ul className="fin-list">{funds.byCategory.map(c => <li key={c.category}><span>{label(c.category)} <small>({c.count})</small></span><strong>{formatINR(c.totalPaise)}</strong></li>)}</ul> : <p>None yet.</p>}
@@ -254,7 +260,8 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
         <div><small>Spent</small><strong>{formatINR(periodSummary.spentPaise)}</strong></div>
         <div><small>Net</small><strong><Money p={periodSummary.availablePaise} /></strong></div>
       </div>
-      <p>Funds available now (all dates): <strong><Money p={funds.availablePaise} /></strong></p>
+      <UnifiedCashFlowPanel manual={ledgerLoaded?rows:null} purchases={purchases} commercial={commercial} from={period.from} to={period.to}/>
+      <p>Manual ledger funds (all dates): <strong><Money p={funds.availablePaise} /></strong></p>
       <PurchaseFinancePanel rows={purchases} from={period.from} to={period.to}/>
       <h2>By category</h2>
       {periodSummary.byCategory.length ? <ul className="fin-list">{periodSummary.byCategory.map(c => <li key={c.category}><span>{label(c.category)} <small>({c.count})</small></span><strong>{formatINR(c.totalPaise)}</strong></li>)}</ul> : <p>No spending in this period.</p>}
