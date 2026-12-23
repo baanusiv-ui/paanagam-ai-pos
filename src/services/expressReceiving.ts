@@ -1,5 +1,6 @@
 import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
 import {projectPurchaseFinance} from './purchaseFinanceModel';
+import {projectCommercialFinance} from './unifiedCashFlow';
 import {createHash} from 'node:crypto';
 import type {PurchaseOrder,Ingredient,PurchaseBatch,Supplier} from '../types/domain';
 import {planPurchaseReceipt,type ReceiptInput,type PurchaseReceiptPlan} from '../engines/purchaseReceiptEngine';
@@ -39,8 +40,9 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
    if(latest&&latest.sequence!==history.length)throw Error('Receipt history incomplete');
    return latest?.updatedOrder??po;
   }).filter(po=>po.status!=='RECEIVED');
+  const commercialFinance=!request&&actor.role==='OWNER'?projectCommercialFinance(await list<Record<string,any>>(root.collection('sales'),1000),await list<Record<string,any>>(root.collection('checkoutCommands'),1000),await list<Record<string,any>>(root.collection('refundRecords'),1000),await list<Record<string,any>>(root.collection('journals'),1000)):undefined;
   if(!request)return {orders,
-   ...(actor.role==='OWNER'?{purchaseFinance:prior.filter(r=>r.branchId===branch).map(r=>
+   ...(actor.role==='OWNER'?{commercialFinance,purchaseFinance:prior.filter(r=>r.branchId===branch).map(r=>
      projectPurchaseFinance(r,source?.suppliers.find(s=>s.id===r.supplierId)?.name??r.supplierId))
      .sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id))}:{}),
    receipts:actor.role==='INVENTORY_MANAGER'?undefined:prior.filter(r=>r.branchId===branch).map(r=>({
