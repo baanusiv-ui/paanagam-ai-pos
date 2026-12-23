@@ -185,7 +185,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {inventoryView==='Physical count'&&(stock?<StockReview refreshStock={()=>void os.stock?.().then(setStock).catch(()=>setStock(undefined))} key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>)}
  {inventoryView==='Purchase orders'&&<Receiving ordersOnly close={()=>{viewInventory('Stock on hand');void os.stock?.().then(setStock).catch(()=>setStock(undefined))}}/>}
  </>}
- {tab==='Purchases'&&<Receiving ordersOnly close={back}/>}
+ {tab==='Purchases'&&(owner&&os.inventoryImport?<InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>:<Receiving ordersOnly close={back}/>)}
  {owner&&tab==='Settings'&&<><h3>Admin · POS Settings</h3>
  <button disabled={loadingMenu||!os.saveMenuDisplay} onClick={async()=>{
   loadMenu(true);menuFailed(false);
