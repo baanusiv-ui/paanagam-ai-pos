@@ -69,8 +69,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  if(op==='stock'){
   const result=await receiveStock(db,actor);
   if(google&&'stock' in result){
-   const {stock,suppliers,receipts,purchaseFinance,commercialFinance}=result;
-   return {stock,suppliers,receipts,purchaseFinance,commercialFinance};
+   const {stock,suppliers,revision,receipts,purchaseFinance,commercialFinance}=result;
+   return {stock,suppliers,revision,receipts,purchaseFinance,commercialFinance};
   }
   return result;
  }
