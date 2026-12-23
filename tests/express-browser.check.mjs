@@ -207,7 +207,10 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await consolePage.goto('http://127.0.0.1:'+server.address().port+'/?owner');
  const nav=consolePage.getByRole('navigation',{name:'Outlet modules'});
  await nav.waitFor();
- assert.equal(await nav.getByRole('button').count(),10);
+ assert.equal(await nav.getByRole('button').count(),11);
+ await nav.getByRole('button',{name:'Record purchases',exact:true}).click();
+ await consolePage.getByRole('button',{name:'2. Record purchases',pressed:true}).waitFor();
+ assert.equal(await consolePage.getByRole('button',{name:'1. Ingredient master'}).count(),0);
  for(const [name,dialog] of [['Catalogue','Owner catalogue'],['Purchases','Purchase orders']]){
   await nav.getByRole('button',{name,exact:true}).click();
   const modal=consolePage.getByRole('dialog',{name:dialog,exact:true});
@@ -274,12 +277,12 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
   return route.continue();
  });
  await page.goto('http://127.0.0.1:'+server.address().port);
- await page.getByRole('button',{name:'Excel Import',exact:true}).click();
+ await page.getByRole('button',{name:'Record purchases / Excel Import',exact:true}).click();
  await page.getByLabel('Upload Excel workbook').waitFor();
  assert.equal(await page.getByText(/Confirm and (add ingredients|record purchases)/).count(),0);
  assert.equal(await page.locator('.xc-pay-btn').count(),0);
  // The blocked owner can save a browser draft, never an approval or a shift change.
- await page.getByRole('button',{name:'2. Record purchases',exact:true}).click();
+ await page.getByRole('button',{name:'2. Record purchases',exact:true,pressed:true}).waitFor();
  await page.getByRole('button',{name:'+ Purchase line',exact:true}).click();
  const purchase=page.getByRole('group',{name:'Purchase · 2',exact:true});
  await purchase.getByLabel('supplier',{exact:true}).fill('Synthetic vendor');
@@ -287,7 +290,7 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  await purchase.getByLabel('expiry date').fill('2027-01-12');
  await page.getByText('Draft saved on this browser',{exact:true}).waitFor();
  await page.reload();
- await page.getByRole('button',{name:'Excel Import',exact:true}).click();
+ await page.getByRole('button',{name:'Record purchases / Excel Import',exact:true}).click();
  await page.getByText(/Draft restored on this browser/).waitFor();
  assert.equal(await purchase.getByLabel('payment method').inputValue(),'CREDIT');
  assert.equal(await purchase.getByLabel('expiry date').inputValue(),'2027-01-12');
@@ -295,7 +298,7 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  page.once('dialog',d=>d.accept());
  await page.getByRole('button',{name:'Clear this step',exact:true}).click();
  await page.getByText('Draft cleared',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Close preview'}).click();
+ await page.getByRole('button',{name:'Close purchases'}).click();
  await page.getByText(/existing shift requires manager review/i).waitFor();
  assert.ok(previewRequests.some(r=>r.op==='inventoryImport'));
  assert.ok(previewRequests.every(r=>['state','openingReadiness','inventoryImport'].includes(r.op)&&!r.input));
