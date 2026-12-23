@@ -9,7 +9,7 @@ import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { createHash, randomUUID } from 'node:crypto';
-import { createOpeningStore,googleDashboardStore } from './posSqlCheckoutStore';
+import { createOpeningStore,googleDashboardStore,separateCashierRecord } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind } from '../engines/shiftEngine';
 import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
@@ -182,7 +182,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   // Private active membership is authoritative for a Google summary. Never create a
   // register mirror or ignore a conflicting mirror when one already exists.
   const mirrorMatches=user?.uid===actor.uid&&user.role===actor.role&&user.active===true&&user.branchId===branchId;
-  if(branch?.active!==true||(!mirrorMatches&&!(google&&user===undefined)))throw Error('Inactive outlet membership');
+  if(branch?.active!==true||(!mirrorMatches&&!separateCashierRecord(db,actor,user)))throw Error('Inactive outlet membership');
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='movements'){
    if((!google&&access.aal!=='aal2')||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');

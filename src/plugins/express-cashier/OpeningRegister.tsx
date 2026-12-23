@@ -129,6 +129,13 @@ export function OpeningRegister({googleDashboard=false,token,logout,openExpenses
    body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
   if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
   if(op==='open'&&r.status>=500)throw Error('Unknown shift outcome');
+  if(!r.ok&&op==='workspace'){
+   const failure=await r.json().catch(()=>null);
+   const code=typeof failure?.code==='string'&&Object.hasOwn(registerMessages,failure.code)?failure.code:null;
+   const message=r.status===403||r.status===401?'Session expired or access denied. Sign in again.':
+    code==='REGISTER_MEMBERSHIP'?'Outlet or role mismatch. Contact the owner.':'Dashboard unavailable. Retry shortly.';
+   throw new RegisterFailure(message+' (HTTP '+r.status+(code?' '+code:'')+')');
+  }
   if(!r.ok&&(op==='state'||op==='open')){
 
    const failure=await r.json().catch(()=>null);

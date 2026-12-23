@@ -44,6 +44,13 @@ export function googleDashboardStore(pool:Pool,scope:CheckoutScope & {aal:string
    scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')throw Error('Operation not permitted');
  },true,!direct,sid);
 }
+// A retired cashier assignment is not an owner record. This exception only
+// applies after private Google authorization, never to register sessions.
+export function separateCashierRecord(db:{googleOwner:boolean},actor:{uid:string;branchId:string;role:string},
+ user:{uid?:string;branchId?:string;role?:string;active?:boolean}|undefined|null){
+ return db.googleOwner&&actor.role==='OWNER'&&(user===undefined||(
+  user?.uid===actor.uid&&user.branchId===actor.branchId&&user.role==='CASHIER'&&user.active===false));
+}
 function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');

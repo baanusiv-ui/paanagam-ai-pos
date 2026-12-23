@@ -88,7 +88,7 @@ export function mountCashier(app,runtime,express,clock=Date.now,hosted=false){
     console.warn('Checkout rejected',code);
     return res.status(409).json({ok:false,code});
    }
-   if(!['state','open'].includes(req.body?.op))return res.status(409).json({ok:false});
+   if(!['state','open','workspace'].includes(req.body?.op))return res.status(409).json({ok:false});
    const code=registerFailure(error);
    const status=code==='REGISTER_ACCESS'?403:409;
    console.warn('Register request rejected',req.body.op,code,status);
