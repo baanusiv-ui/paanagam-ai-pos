@@ -1,3 +1,4 @@
+import {SmartImportPreview} from './SmartImportPreview';
 import {ingredientKey} from '../../engines/ownerIngredients';
 import {watchPurchases} from './purchaseUpdates';
 import {OutletStaff} from './OutletStaff';
@@ -54,13 +55,14 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory,admin
    (p.tracking==='FIFO'&&data?.review?.products.find(x=>x.id===p.id)?.purchaseCost==null)))??[];
  return <Dialog wide label="Owner catalogue">
   <div className="xc-actions"><h2>Owner catalogue</h2>{openInventory&&<button disabled={busy} onClick={openInventory}>Inventory</button>}{openExpenses&&<button disabled={busy} onClick={openExpenses}>Investments &amp; Expenses</button>}<button disabled={busy} onClick={close}>Close</button></div>
-  <nav className="xc-actions">{(admin?['Products','Recipes','Ingredients']:['Products','Recipes','Ingredients','Staff','Opening','Device']).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+  <nav className="xc-actions">{(admin?['Products','Recipes','Ingredients','Smart Import']:['Products','Recipes','Ingredients','Staff','Opening','Device']).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{unavailable?'Owner catalogue unavailable. Check your connection and owner access.':message}</p>
   {['Products','Recipes','Ingredients'].includes(tab)&&<div className="xc-actions">
    <input aria-label="Search catalogue" placeholder="Name, category or ID" value={query} onChange={e=>search(e.target.value)}/>
    <label><input type="checkbox" checked={pending} onChange={e=>filter(e.target.checked)}/> Needs review</label>
    {book&&!data?.review&&<span>Cost review unavailable</span>}
   </div>}
+  {admin&&tab==='Smart Import'&&data&&<SmartImportPreview ingredients={data.ingredients}/>}
   {tab==='Recipes'&&<p>Costs update automatically from posted purchases plus energy. Packaging and separate labour are excluded.</p>}
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
   {admin&&data&&!book&&<p>Approved opening catalogue required.</p>}
