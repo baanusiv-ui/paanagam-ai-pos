@@ -1,3 +1,5 @@
+import {istDateKey} from '../utils/navigation';
+import type {Sale} from '../types/domain';
 import {
   BrandLoyaltyConfig,
   Customer,
@@ -265,4 +267,65 @@ export function composeOutboundWhatsAppMessage(params: {
   }
 
   return parts.join('\n\n');
+}
+
+// Private, independently verified POS evidence. Links cover the complete commercial
+// ledger through close, including explicit nulls for anonymous purchases.
+export type LoyaltyClose = {
+  memberIds: string[];
+  links: {saleId: string; customerId: string | null}[];
+  redemptions: (Pick<LoyaltyLedgerActivity,'id'|'date'|'type'|'points'|'balanceAfter'> & {
+    customerId: string; saleId?: string; status: 'POSTED'|'REVERSED'|'FAILED';
+  })[];
+};
+
+export function loyaltyAtClose(day:string, today:string, close:LoyaltyClose, sales:Sale[]) {
+  const date=(s:string)=>typeof s==='string' && /^\d{4}-\d\d-\d\d$/.test(s) &&
+    Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
+  if(!date(day)||!date(today)||day>=today)throw Error('Completed IST day required');
+  const invalid=():never=>{throw Error('Incomplete loyalty close evidence')};
+  const id=(s:string)=>typeof s==='string' && /^[a-zA-Z0-9_-]{1,128}$/.test(s) &&
+    !/^(anonymous|guest|unknown|walk[-_]?in|null|undefined)$/i.test(s);
+  if(!close||![close.memberIds,close.links,close.redemptions].every(Array.isArray))return invalid();
+  const members=new Set(close.memberIds);
+  if(members.size!==close.memberIds.length||close.memberIds.some(x=>!id(x)))return invalid();
+  const links=new Map<string,string|null>();
+  for(const l of close.links){
+    if(!l||!id(l.saleId)||links.has(l.saleId)||(l.customerId!==null&&!id(l.customerId)))return invalid();
+    links.set(l.saleId,l.customerId);
+  }
+  const verifiedLinks=new Map(links);
+  const prior=new Set<string>(),current=new Set<string>(),retained=new Map<string,string>();
+  for(const s of sales){
+    if(typeof s.createdAt!=='string'||!/T.*(Z|[+-]\d\d:\d\d)$/.test(s.createdAt))return invalid();
+    const sold=istDateKey(s.createdAt);
+    if(!sold)return invalid();
+    if(sold>day)continue;
+    if(!links.has(s.id)||links.get(s.id)!==(s.customerId??null))return invalid();
+    links.delete(s.id);
+    if(!s.customerId||s.branchId!=='branch_valayapatty'||s.offlinePendingSync||
+       s.paymentStatus!=='PAID'||s.kdsStatus==='CANCELLED'||s.cancellationReason||s.refundedAt||
+       !(s.totalPaise>0)||(s.sharedRefundSummary&&s.sharedRefundSummary.netPaise+s.sharedRefundSummary.taxPaise>=s.totalPaise)||('trial' in s&&s.trial)||('isTrial' in s&&s.isTrial))continue;
+    (sold===day?current:prior).add(s.customerId);
+    retained.set(s.id,s.customerId);
+  }
+  if(links.size)return invalid();
+  let redemptions=0;
+  const seen=new Set<string>();
+  for(const event of close.redemptions){
+    if(!event||!id(event.id)||seen.has(event.id)||!id(event.customerId)||event.type!=='REDEEM'||
+       !['POSTED','REVERSED','FAILED'].includes(event.status)||typeof event.date!=='string'||
+       !/T.*(Z|[+-]\d\d:\d\d)$/.test(event.date)||istDateKey(event.date)!==day)return invalid();
+    seen.add(event.id);
+    if(event.status!=='POSTED')continue;
+    if(!Number.isSafeInteger(event.points)||event.points>=0||
+       !Number.isSafeInteger(event.balanceAfter)||event.balanceAfter<0)return invalid();
+    if(event.saleId!==undefined){
+      if(verifiedLinks.get(event.saleId)!==event.customerId)return invalid();
+      if(!retained.has(event.saleId))continue;
+    }
+    redemptions++;
+  }
+  return {members:members.size,redemptions,customers:current.size,
+    returningCustomers:[...current].filter(customer=>prior.has(customer)).length};
 }

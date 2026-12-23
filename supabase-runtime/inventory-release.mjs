@@ -7,6 +7,7 @@ export function applyInventoryReleaseHold(env) {
   env.POS_WEB_COMMERCIAL_APPROVED = '0';
   env.POS_DESKTOP_COMMERCIAL_APPROVED = '0';
   env.POS_PBOS_EXCHANGE_REHEARSAL = '0';
+  env.POS_PBOS_LOYALTY_REHEARSAL = '0';
   env.POS_META_RECEIPTS_ENABLED = '0';
 }
 
