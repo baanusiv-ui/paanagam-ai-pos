@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
+import {sheetPricePlan} from '../../services/sheetPricePlan';
 import {sheetRecipeCosting} from '../../services/sheetRecipeCosting';
 import {sheetPurchaseDraft,type PurchaseDraft} from '../../services/sheetPurchaseDraft';
 
@@ -65,12 +66,13 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  const [payment,setPayment]=useState('');
  const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;invoiceDate:string;payment:string;totalPaise:number;lines:{name:string;quantity:number;purchaseUnit:string;rate:number;netPaise:number;expiryDate?:string}[]}[]}|null>(null);
  const [postingResult,setPostingResult]=useState('');
+ const [pricePlan,setPricePlan]=useState<ReturnType<typeof sheetPricePlan>|null>(null);
  const [costing,setCosting]=useState<ReturnType<typeof sheetRecipeCosting>|null>(null);
- const clear=()=>{setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
+ const clear=()=>{setPricePlan(null);setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
   if(!preview)return;
   const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
-  setReferenceNotes({});setReceiptReview(null);setCosting(null);
+  setReferenceNotes({});setReceiptReview(null);setCosting(null);setPricePlan(null);
   try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
   catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
  }
@@ -105,6 +107,36 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    }
    setReferenceNotes(notes);
   }catch(e){setError(e instanceof Error?e.message:'POS reference check unavailable')}
+  finally{setBusy(false)}
+ }
+ async function reviewPrices(){
+  if(module!=='Products'||!preview)return;
+  setBusy(true);setError('');setPricePlan(null);setPostingResult('');
+  try{
+   const catalogue=await adminRequest(token,'catalogue');
+   setPricePlan(sheetPricePlan(preview,catalogue.book));
+  }catch(e){setError(e instanceof Error?e.message:'Price review unavailable')}
+  finally{setBusy(false)}
+ }
+ async function approvePrices(){
+  if(module!=='Products'||!preview||!pricePlan||busy)return;
+  const plan=pricePlan;
+  if(!window.confirm('Save '+plan.changes.length+' reviewed selling-price changes? Each item is saved separately.'))return;
+  setBusy(true);setError('');setPricePlan(null);setPostingResult('');
+  let saved=0;
+  try{
+   const fresh=await adminRequest(token,'catalogue');
+   const checked=sheetPricePlan(preview,fresh.book);
+   if(JSON.stringify(checked)!==JSON.stringify(plan))throw Error('Catalogue changed. Review again.');
+   let version=plan.version;
+   for(const change of plan.changes){
+    const result=await adminRequest(token,'editCatalogue',{expectedVersion:version,id:change.id,tracking:change.tracking,pricePaise:change.after});
+    if(result?.version!==version+1)throw Error('Save outcome unconfirmed.');
+    version=result.version;saved++;
+   }
+   setPostingResult(saved+' price changes saved. Reopen Menu to verify.');
+   setReferenceNotes({});
+  }catch(e){setError(saved+' confirmed saved. '+(e instanceof Error?e.message:'Save outcome unknown')+' Refresh catalogue and review before retrying.')}
   finally{setBusy(false)}
  }
  async function reviewRecipeCosts(){
@@ -157,7 +189,7 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  }
  return <section aria-label="Spreadsheet entry preview">
   <h2>Smart Data Entry · Preview</h2>
-  <p>Read the selected tab directly when the private workbook connection is configured, or copy its header and rows. Purchases can be posted only after an authoritative POS review and explicit owner confirmation. Other modules remain draft-only.</p>
+  <p>Read the selected tab directly when the private workbook connection is configured, or copy its header and rows. Purchases can be posted only after an authoritative POS review and explicit owner confirmation. Existing opening-catalogue prices may also be saved after explicit review. Other modules remain draft-only.</p>
   <p><a href={SHEET} target="_blank" rel="noopener noreferrer">Open Paanagam POS Data Entry</a></p>
   <label>Module <select disabled={busy} value={module} onChange={e=>{setModule(e.target.value as Module);setSource('');clear()}}>{Object.keys(schemas).map(m=><option key={m}>{m}</option>)}</select></label>
   <button type="button" disabled={busy} onClick={()=>void pull()}>{busy?'Reading workbook…':'Pull from Google Sheets'}</button>
@@ -169,6 +201,11 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
   {postingResult&&<p role="status">{postingResult}</p>}
   {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; not an authorization to post.</p>
    <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
+   {module==='Products'&&<section>
+    <p>To change an existing opening-catalogue price, enter its exact ID, name and category and mark Action as UPDATE_PRICE. REVIEW rows are not saved. New products and BOMs are not created here.</p>
+    <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewPrices()}>Review price updates</button>
+    {pricePlan&&<><p>Catalogue revision {pricePlan.version}. Saves are individually audited, not an atomic batch; an error stops remaining updates.</p><ul>{pricePlan.changes.map(p=><li key={p.id}>{p.name} · {p.before===null?'Unset':'₹'+(p.before/100).toFixed(2)} → ₹{(p.after/100).toFixed(2)}</li>)}</ul><button type="button" disabled={busy} onClick={()=>void approvePrices()}>Approve and save reviewed prices</button></>}
+   </section>}
    {module==='Recipes'&&<section>
     <p>Draft ingredient cost based on verified posted purchases only. Enter actual gross ingredient quantities and whole-number yield portions. No loss factors, energy, labour, packaging or stock approval are inferred. Suggested price = ingredient cost × 3; owner decides the selling price.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewRecipeCosts()}>Calculate draft recipe costs</button>
