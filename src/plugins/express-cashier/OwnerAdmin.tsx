@@ -37,12 +37,12 @@ export function OwnerAdmin({token,logout}:{token:Token;logout:()=>void}){
   }
   return ()=>{active=false};
  },[tab,command]);
- const back=()=>select('Administration');
+ const back=()=>select('Catalogue');
  if(tab==='Finance')return <OwnerFinance admin={finance} token={token} logout={logout} openRegister={back}/>;
  return <div className="xc-root ops">
   <header><strong>Owner administration · Valayapatty</strong><button onClick={logout}>Sign out</button></header>
-  <nav>{['Catalogue','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>
-   <button key={t} disabled={busy} aria-pressed={t===tab} onClick={()=>select(t)}>{t}</button>)}</nav>
+  <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Catalogue','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>
+   <button key={t} style={{whiteSpace:'normal',flex:'0 0 auto',padding:'10px 14px'}} disabled={busy} aria-pressed={t===tab} onClick={()=>select(t)}>{t}</button>)}</nav>
   <main><h2>{tab}</h2><p>Billing, payment collection and printing are disabled. Sign out and continue with Google to return to reports.</p>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
