@@ -22,7 +22,8 @@ begin
  if ev is null then raise exception 'Owner session unavailable'; end if;
  select * into b from pos_google.google_owner_bindings_v1 where session_id=sid and user_id=uid
  and google_subject=ev->>'googleSubject' and verified_at between stamp-299 and stamp and expires_at>stamp for share;
- if not found then raise exception 'Recent Google verification required'; end if;
+ if not found or (ev->>'createdAt')::bigint not between stamp-299 and stamp then raise exception 'Recent Google verification required'; end if;
+ if not exists(select 1 from pos.checkout_candidate_documents d where d.organization_id='paanagam' and d.outlet_id='branch_valayapatty' and d.collection_path='branches' and d.document_id='branch_valayapatty' and d.body->'active'='true'::jsonb) then raise exception 'Inactive outlet'; end if;
  data:=payload::jsonb;
  if (jsonb_typeof(data)='object' and data-array['requestId','items']='{}'::jsonb
  and data->>'requestId' ~ '^[0-9a-f]{64}$' and jsonb_typeof(data->'items')='array') is not true
