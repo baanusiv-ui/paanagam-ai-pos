@@ -18,8 +18,10 @@ app.use((_req,res,next)=>{
 });
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
+ const {mountOwnerAdmin}=await import('./owner-admin.mjs');
+ if(runtime.adminReady)mountOwnerAdmin(app,runtime,express);
  app.use('/api/candidate/cashier',express.json({limit:'64kb'}),(req,res,next)=>{
-  if(req.method!=='POST'||!['workspace','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
+  if(req.method!=='POST'||!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(req.body?.op))return res.status(403).json({ok:false});
   next();
  });
  app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
@@ -31,7 +33,7 @@ app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
   if(!r.ok)return res.status(r.status).json({ok:false,ownerEnrollment:r.ownerEnrollment,enroll:r.enroll,pending:r.pending});
-  return res.json({ok:true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
+  return res.json({ok:true,adminReady:runtime.adminReady===true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
  }catch{return res.status(503).json({ok:false});}
 });
 const {mountFinance}=await import('./finance.mjs');

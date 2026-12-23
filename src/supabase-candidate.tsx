@@ -1,3 +1,4 @@
+import {OwnerAdmin,adminRequest} from './plugins/express-cashier/OwnerAdmin';
 import {createGoogleOwnerBrowser,googleReason} from '../supabase-runtime/google-owner-browser.mjs';
 import {showOwnerPreview} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
@@ -201,7 +202,10 @@ const identity=()=> (window as Window & {google?:{accounts:{id:GoogleId}}}).goog
 function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  const [reason,setReason]=useState("SESSION_CHECK");
  const target=useRef<HTMLDivElement>(null);
- const [state,setState]=useState<'checking'|'login'|'dashboard'|'error'>('checking');
+ const [state,setState]=useState<'checking'|'login'|'dashboard'|'admin'|'error'>('checking');
+ const [adminReady,enableAdmin]=useState(false);
+ const [adminNote,adminMessage]=useState('');
+ const [checking,lockAdmin]=useState(false);
  const epoch=useRef(0);
  const token=useCallback(async()=>{
   const r=await client.auth.getSession();
@@ -227,8 +231,19 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
    const a=await r.json();
    if(attempt!==epoch.current)return;
    if(!r.ok||a.ok!==true||a.authenticationMethod!=='google_session'||a.role!=='OWNER'||a.aal!=='aal1'||a.expressEnabled!==true){
+    // The ordinary endpoint rejects AAL2. Only the bound admin endpoint can accept it.
+    if(r.status===403&&client.auth.mfa){
+     const assurance=await client.auth.mfa.getAuthenticatorAssuranceLevel(t);
+     if(attempt!==epoch.current)return;
+     if(assurance.data?.currentLevel==='aal2'){
+      const grant=await adminRequest(token,'session').catch(()=>null);
+      if(attempt!==epoch.current)return;
+      if(grant?.role==='OWNER'&&grant.aal==='aal2'){setState('admin');return}
+     }
+    }
     await logout();return;
    }
+   enableAdmin(a.adminReady===true);
    setState('dashboard');
   }catch{if(attempt===epoch.current)setState('error');}
  },[token,logout]);
@@ -241,7 +256,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return ()=>{epoch.current++;subscription.unsubscribe();};
  },[client,verify]);
  useEffect(()=>{
-  if(state!=='dashboard')return;
+  if(state!=='dashboard'&&state!=='admin')return;
   const refresh=()=>void verify();
   const timer=setInterval(refresh,60000);
   window.addEventListener('pageshow',refresh);
@@ -281,7 +296,22 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   }
   return ()=>{active=false;window.clearTimeout(timeout);gis.remove();};
  },[state,client,clientId,verify]);
- if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout}/>;
+ if(state==='admin')return <OwnerAdmin token={token} logout={logout}/>;
+ if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout} adminGate={adminReady&&<details className="auth"><summary>Manage outlet · verify authenticator</summary>
+  <form onSubmit={async e=>{
+   e.preventDefault();if(checking)return;
+   const form=e.currentTarget,code=String(new FormData(form).get('code'));form.reset();
+   lockAdmin(true);adminMessage('');
+   try{
+    const factors=await client.auth.mfa.listFactors();
+    const verified=factors.data?.totp?.filter((f:Factor)=>f.status==='verified')??[];
+    if(verified.length!==1){adminMessage('A single verified owner authenticator is required. No factors have been changed.');return}
+    const check=await client.auth.mfa.challengeAndVerify({factorId:verified[0].id,code});
+    if(check.error){adminMessage('Code not verified. Check your authenticator.');return}
+    await verify();
+   }catch{adminMessage('Verification unavailable. Please retry.')}finally{lockAdmin(false)}
+  }}><label>Authenticator code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" required/></label>
+  <button disabled={checking}>Open administration</button><p role="status">{adminNote}</p></form></details>}/>;
  return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner reports and direct purchases</p>
   {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
   {state==='checking'&&<p role="status">Checking access…</p>}

@@ -9,7 +9,7 @@ import {Dialog} from './dialogs';
 
 type Summary={review?:ReturnType<typeof import('../../services/masterReview').reviewMasters>;hasBaseline:boolean;freshOpening?:FreshOpeningSummary;preparedAvailable?:boolean;book?:Book;links?:{id:string;bom?:{id:string;version:number;hash:string}}[];ingredients:{id:string;name:string;unit:string}[];staff:{name:string;role:string;active:boolean}[]};
 export type Manage=(op:string,input?:unknown)=>Promise<any>;
-export function OpeningCatalogue({command,close,openExpenses,openInventory}:{command:Manage;openInventory?:()=>void;close:()=>void;openExpenses?:()=>void}){
+export function OpeningCatalogue({command,close,openExpenses,openInventory,admin=false}:{admin?:boolean;command:Manage;openInventory?:()=>void;close:()=>void;openExpenses?:()=>void}){
  const [data,set]=useState<Summary>();
  const [unavailable,failed]=useState(false);
  const [query,search]=useState('');
@@ -44,7 +44,7 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
  async function save(input:unknown){
   if(busy||!window.confirm('Approve this catalogue change for the current outlet?'))return;
   lock(true);
-  try{const result=await command('editCatalogue',input);await load();report(result?.websiteSync==='refreshed'?'Saved. Website menu refresh acknowledged. Reopen the register to refresh other terminals.':'Saved. Website refresh not confirmed; public menu will retry on its normal refresh. Reopen the register to refresh other terminals.');}
+  try{const result=await command('editCatalogue',input);await load();report(admin?'Saved for this outlet. Commercial billing remains disabled.':result?.websiteSync==='refreshed'?'Saved. Website menu refresh acknowledged. Reopen the register to refresh other terminals.':'Saved. Website refresh not confirmed; public menu will retry on its normal refresh. Reopen the register to refresh other terminals.');}
   catch{report('Change rejected. Verify the file, price and revision, then reopen.');}
   finally{lock(false);}
  }
@@ -54,7 +54,7 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
    (p.tracking==='FIFO'&&data?.review?.products.find(x=>x.id===p.id)?.purchaseCost==null)))??[];
  return <Dialog wide label="Owner catalogue">
   <div className="xc-actions"><h2>Owner catalogue</h2>{openInventory&&<button disabled={busy} onClick={openInventory}>Inventory</button>}{openExpenses&&<button disabled={busy} onClick={openExpenses}>Investments &amp; Expenses</button>}<button disabled={busy} onClick={close}>Close</button></div>
-  <nav className="xc-actions">{['Products','Recipes','Ingredients','Staff','Opening','Device'].map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+  <nav className="xc-actions">{(admin?['Products','Recipes','Ingredients']:['Products','Recipes','Ingredients','Staff','Opening','Device']).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
   <p role="status">{unavailable?'Owner catalogue unavailable. Check your connection and owner access.':message}</p>
   {['Products','Recipes','Ingredients'].includes(tab)&&<div className="xc-actions">
    <input aria-label="Search catalogue" placeholder="Name, category or ID" value={query} onChange={e=>search(e.target.value)}/>
@@ -63,7 +63,8 @@ export function OpeningCatalogue({command,close,openExpenses,openInventory}:{com
   </div>}
   {tab==='Recipes'&&<p>Costs update automatically from posted purchases plus energy. Packaging and separate labour are excluded.</p>}
   {data&&tab==='Opening'&&(data.hasBaseline?<p>Opening already recorded. No reset is permitted.</p>:book?<ZeroOpening command={command} done={close} freshOpening={data.freshOpening}/>:<p>Import the approved catalogue first.</p>)}
-  {data&&!book&&tab==='Products'&&<section>
+  {admin&&data&&!book&&<p>Approved opening catalogue required.</p>}
+  {!admin&&data&&!book&&tab==='Products'&&<section>
    {data.preparedAvailable&&<><p>Owner-confirmed regular prices and approved BOM links are prepared. Import once using your verified owner session. No stock or balances are posted.</p><button disabled={busy} onClick={()=>save({importPrepared:true})}>Import confirmed catalogue and BOMs</button></>}
    <details><summary>Advanced catalogue recovery</summary><p>Import the approved HOT_BEVERAGES file only if the prepared catalogue is unavailable. Prices start disabled. No stock or balances are posted.</p>
    <input aria-label="Opening JSON" type="file" accept=".json" onChange={async e=>{const f=e.target.files?.[0];file('');if(f&&f.size<50000)file(await f.text());}}/>

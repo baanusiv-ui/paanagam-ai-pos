@@ -1,0 +1,48 @@
+// A separate, deny-by-default route. The Google-only read path remains unchanged.
+import {adminOperations,isAdminGrant} from './admin-grant.mjs';
+import {cashierCommand} from '../src/services/expressCandidate.ts';
+import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
+import {purchase} from '../src/services/outletPurchasing.ts';
+
+export function adminAllowed({op,input}={}){
+ if(op==='session')return input==null;
+ if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
+ if(op==='purchase')return input?.op==='supplier';
+ if(op==='finance')return FINANCE_OPS.includes(input?.op);
+ if(op==='editCatalogue')return !!input&&typeof input.id==='string'&&
+  Object.keys(input).every(k=>['expectedVersion','id','tracking','pricePaise','action','hash'].includes(k))&&
+  [undefined,'link','unlink'].includes(input.action);
+ if(op==='inventoryImport'&&input!=null){
+  const d=input.draft;
+  return Object.keys(input).every(k=>['draft','confirm'].includes(k))&&
+    Array.isArray(d?.ingredients)&&Array.isArray(d.purchases)&&d.ingredients.length+d.purchases.length>0&&
+    d.ingredients.length+d.purchases.length<=500&&!(d.ingredients.length&&d.purchases.length);
+ }
+ return adminOperations.includes(op)&&(op==='saveMenuDisplay'||input==null);
+}
+export async function handleAdmin(runtime,authorization,body){
+ if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
+ const request={...runtime.scope,authorization};
+ const a=await runtime.authorizeAdmin(request);
+ if(!isAdminGrant(a))return {status:403};
+ const {op,input}=body;
+ if(op==='session')return {status:200,result:{role:'OWNER',aal:'aal2'}};
+ if(op==='staff'){
+  const out=await runtime.adminStaff(request,input);
+  return out.ok&&Object.hasOwn(out,'result')?{status:200,result:out.result}:{status:403};
+ }
+ if(op==='finance')return {status:200,result:await financeCommand(runtime.query,a,input.op,input.input)};
+ if(op==='purchase')return {status:200,result:await purchase(runtime.query,a,input)};
+ return {status:200,result:await cashierCommand(runtime.pool,a,{op,input})};
+}
+export function mountOwnerAdmin(app,runtime,express){
+ app.post('/api/candidate/owner-admin',express.json({limit:'3mb'}),async(req,res)=>{
+  try{
+   const {status,result}=await handleAdmin(runtime,req.get('authorization'),req.body);
+   return res.status(status).json({ok:status===200,result});
+  }catch(e){
+   const code=['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY'].includes(e.code)?e.code:'ADMIN_REJECTED';
+   return res.status(409).json({ok:false,code});
+  }
+ });
+}

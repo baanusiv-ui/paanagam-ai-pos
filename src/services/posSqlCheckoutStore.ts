@@ -1,3 +1,4 @@
+import {isAdminGrant} from '../../supabase-runtime/admin-grant.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // The test factory and the explicitly enabled owner candidate share transaction semantics.
 // Every query is scoped to the same organization and outlet. No runtime grant.
@@ -117,5 +118,5 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
    await c.query('COMMIT');return value;
   }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
  }
- return {opening,googleOwner:!!googleSid,collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
+ return {opening,googleOwner:!!googleSid||isAdminGrant(scope),collection,runTransaction,assertActor(actor:{uid:string;role:string;branchId:string}){assertLocal();if(actor.uid!==scope.userId||actor.role!==scope.role||actor.branchId!==scope.outletId)throw Error('Verified actor scope mismatch.');}};
 }

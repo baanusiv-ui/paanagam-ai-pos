@@ -29,6 +29,11 @@ test('scoped owner dashboard is a read-only aggregate with no desktop or posting
   await assert.rejects(cashierCommand(pool,access,{op:'workspace'}),/Inactive outlet membership/);
  }
  mirror=retired;
+ assert.deepEqual(await cashierCommand(pool,access,{op:'ownerReview'}),{review:null,fifo:[]});
+ assert.deepEqual(await cashierCommand(pool,access,{op:'ownerReview',input:{section:'staff'}}),[{name:'Unnamed',role:'CASHIER',active:false}]);
+ await assert.rejects(cashierCommand(pool,access,{op:'ownerReview',input:{section:'staff',active:true}}));
+ await assert.rejects(cashierCommand(pool,{...access},{op:'ownerReview'}));
+ assert.ok(!statements.some(s=>/^(insert|update|delete)/i.test(s)));
  assert.equal((await cashierCommand(pool,access,{op:'workspace'})).sessionUser.role,'OWNER');
  await assert.rejects(cashierCommand(pool,access,{op:'open'}),/Operation not permitted/);
  mirror=undefined;
