@@ -143,7 +143,7 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  const [menu,setMenu]=useState<{display:MenuDisplay;products:Product[]}>();
  const [loadingMenu,loadMenu]=useState(false);
  const [menuError,menuFailed]=useState(false);
- const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases','Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
+ const tabs=owner?['Dashboard','Cashier','Shifts','Catalogue','Inventory','Purchases',...(os.inventoryImport?['Record purchases']:[]),'Finance','Reports','Staff','Settings']:['Dashboard','Cashier','Shifts','Inventory','Purchases','Reports'];
  const shortage=stock?.stock.filter(i=>i.quantity<=0);
  return <div className="xc-root ops">
  <header><strong>Paanagam · Valayapatty</strong>
@@ -185,7 +185,8 @@ export function Operations({data,command,refresh,register,finance,token}:{data:O
  {inventoryView==='Physical count'&&(stock?<StockReview refreshStock={()=>void os.stock?.().then(setStock).catch(()=>setStock(undefined))} key={epoch} stock={stock} command={command}/>:<p>Stock unavailable. Refresh to retry.</p>)}
  {inventoryView==='Purchase orders'&&<Receiving ordersOnly close={()=>{viewInventory('Stock on hand');void os.stock?.().then(setStock).catch(()=>setStock(undefined))}}/>}
  </>}
- {tab==='Purchases'&&(owner&&os.inventoryImport?<InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>:<Receiving ordersOnly close={back}/>)}
+ {tab==='Purchases'&&<Receiving ordersOnly close={back}/>}
+ {tab==='Record purchases'&&owner&&os.inventoryImport&&<InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>}
  {owner&&tab==='Settings'&&<><h3>Admin · POS Settings</h3>
  <button disabled={loadingMenu||!os.saveMenuDisplay} onClick={async()=>{
   loadMenu(true);menuFailed(false);
