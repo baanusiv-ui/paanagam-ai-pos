@@ -5,6 +5,8 @@ import {
 } from '../../services/ownerFinanceModel';
 import { formatINR } from '../../utils/formatters';
 import './finance.css';
+import {PurchaseFinancePanel} from './PurchaseFinancePanel';
+import type {PurchaseFinanceRow} from '../../services/purchaseFinanceModel';
 
 const MESSAGES: Record<string, string> = {
   DUPLICATE_INVOICE: 'This supplier invoice number is already recorded. Reverse the earlier entry first if it was wrong.',
@@ -51,6 +53,7 @@ async function toAttachment(file: File) {
 export function OwnerFinance({ token, logout, openRegister }: { token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
   const [tab, setTab] = useState<'overview' | 'add' | 'history' | 'report'>('overview');
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
+  const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
   const [audit, setAudit] = useState<AuditRow[] | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -64,12 +67,12 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
   const [reason, setReason] = useState('');
   const inFlight = useRef(false);
 
-  const api = useCallback(async (op: string, input?: unknown) => {
+  const api = useCallback(async (op: string, input?: unknown, endpoint='/api/candidate/finance') => {
     const t = await token();
     if (!t) throw Object.assign(Error('session'), { code: 'FORBIDDEN' });
-    const r = await fetch('/api/candidate/finance', { method: 'POST', cache: 'no-store', credentials: 'omit', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ op, input }) });
+    const r = await fetch(endpoint, { method: 'POST', cache: 'no-store', credentials: 'omit', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify({ op, input }) });
     const body = await r.json().catch(() => ({}));
-    if (r.status === 403) logout();
+    if (r.status === 403 && endpoint==='/api/candidate/finance') logout();
     if (!r.ok || !body.ok) throw Object.assign(Error('rejected'), { code: body.code ?? 'UNAVAILABLE' });
     return body.result;
   }, [token, logout]);
@@ -77,7 +80,11 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
   const reload = useCallback(async () => {
     try { setRows((await api('list')).rows); setMessage(''); } catch (e: any) { setMessage(say(e.code)); setRows(current => current ?? []); }
   }, [api]);
-  useEffect(() => { void reload(); }, [reload]);
+  const reloadPurchases=useCallback(async()=>{
+    try{const result=await api('stock',undefined,'/api/candidate/cashier');setPurchases(Array.isArray(result.purchaseFinance)?result.purchaseFinance:null);}
+    catch{setPurchases(null);}
+  },[api]);
+  useEffect(() => { void reload(); void reloadPurchases(); }, [reload,reloadPurchases]);
 
   const all = rows ?? [];
   const funds = useMemo(() => summarize(all), [all]);
@@ -162,11 +169,13 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
     {rows !== null && tab === 'overview' && <section>
       <div className="fin-cards">
         <div><small>Total invested</small><strong><Money p={funds.investedPaise} /></strong></div>
-        <div><small>Total spent</small><strong><Money p={funds.spentPaise} /></strong></div>
+        <div><small>Manual ledger spending</small><strong><Money p={funds.spentPaise} /></strong></div>
         <div className={funds.overdrawn ? 'warn' : ''}><small>Available funds</small><strong><Money p={funds.availablePaise} /></strong></div>
       </div>
       {funds.overdrawn && <p role="alert" className="fin-warn">Recorded spending is higher than recorded capital. Add missing capital entries.</p>}
       {!all.length && <p className="notice">No transactions yet. Every balance starts at ₹0 and changes only when you enter a real transaction. Sales are not included in these funds.</p>}
+      <PurchaseFinancePanel rows={purchases}/>
+      <button type="button" onClick={()=>{void reload();void reloadPurchases();}}>Refresh finance</button>
       <h2>Funds by payment method</h2>
       <div className="fin-cards">{PAYMENT_METHODS.map(m => <div key={m}><small>{m === 'UPI' ? 'UPI' : label(m)}</small><strong><Money p={funds.byMethod[m].balancePaise} /></strong><small>In {formatINR(funds.byMethod[m].inPaise)} · Out {formatINR(funds.byMethod[m].outPaise)}</small></div>)}</div>
       <h2>Spending by category</h2>
@@ -175,6 +184,7 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
     </section>}
 
     {rows !== null && tab === 'add' && <form onSubmit={e => { e.preventDefault(); void save(false); }}>
+      <p>Inventory purchases flow into finance automatically. Do not record them again here.</p>
       <label>Entry type<select value={form.entryType} onChange={e => set('entryType', e.target.value as EntryType)}>{ENTRY_TYPES.map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}</select></label>
       {needsCategory && <label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{label(c)}</option>)}</select></label>}
       <label>Amount (₹)<input required inputMode="decimal" placeholder="0.00" value={form.amount} onChange={e => set('amount', e.target.value)} /></label>
@@ -244,6 +254,7 @@ export function OwnerFinance({ token, logout, openRegister }: { token: () => Pro
         <div><small>Net</small><strong><Money p={periodSummary.availablePaise} /></strong></div>
       </div>
       <p>Funds available now (all dates): <strong><Money p={funds.availablePaise} /></strong></p>
+      <PurchaseFinancePanel rows={purchases} from={period.from} to={period.to}/>
       <h2>By category</h2>
       {periodSummary.byCategory.length ? <ul className="fin-list">{periodSummary.byCategory.map(c => <li key={c.category}><span>{label(c.category)} <small>({c.count})</small></span><strong>{formatINR(c.totalPaise)}</strong></li>)}</ul> : <p>No spending in this period.</p>}
       <h2>By type</h2>
