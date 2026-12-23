@@ -1,3 +1,4 @@
+import {pullSheet,validSheetModule} from './sheet-entry.mjs';
 import {googleSession} from './google-owner-authorization.mjs';
 // Verify each request independently. No staff administration or opening imports via Google.
 import {adminOperations,isAdminGrant} from './admin-grant.mjs';
@@ -6,6 +7,7 @@ import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
 import {purchase} from '../src/services/outletPurchasing.ts';
 
 export function adminAllowed({op,input}={}){
+ if(op==='sheetPull')return validSheetModule(input);
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
  if(op==='purchase')return input?.op==='supplier';
@@ -24,6 +26,11 @@ export function adminAllowed({op,input}={}){
 export async function handleAdmin(runtime,authorization,body){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
+ if(body.op==='sheetPull'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await pullSheet(body.input)};
+ }
  if(runtime.authorize&&['catalogue','editCatalogue','billingMenu','saveMenuDisplay','purchase','finance','stock'].includes(body.op)){
   const owner=await runtime.authorize(request);
   if(googleSession(owner)){
