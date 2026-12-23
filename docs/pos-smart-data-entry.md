@@ -14,5 +14,8 @@ Use ISO date text (YYYY-MM-DD), INR values without currency symbols, existing PO
 ## Purchase bridge
 Use existing supplier and ingredient IDs, exact invoice references, actual payment method and valid dates. Select one payment method per import. Line Reference is a worksheet duplicate check; the POS receipt engine enforces unique ingredients per invoice. External Batch values are rejected because the existing engine generates FIFO lot IDs. A server preview is required and shows all invoice lines. On uncertain posting outcome, check Import History before retrying. No automatic posting or writeback to the workbook occurs.
 
+## Draft product and recipe review
+Product rows compare IDs, names and current selling prices against POS references. Recipe rows are grouped by product and version; costing uses only verified posted purchase rates and compatible metric or count units, divided by a consistent whole-number yield. Enter gross ingredient quantities. No loss, density, energy, labour or packaging factors are inferred. Suggested price equals three times rounded ingredient cost per serving. Missing purchase evidence or ambiguous references withhold the suggestion. No product creation, recipe approval or selling-price writes occur through this draft review.
+
 ## Remaining release gate
 For the other modules, implement authoritative server-side validation and separate approved, idempotent commits, preserving the immutable opening catalogue and audited purchase/FIFO/finance transaction services. Never auto-approve recipes or create stock. Sync results to Sheets only after explicit authorization of a narrowly scoped write path. Verify authenticated integration end-to-end before any live posting.

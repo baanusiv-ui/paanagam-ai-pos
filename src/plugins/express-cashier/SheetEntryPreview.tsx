@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import {adminRequest} from './OwnerAdmin';
+import {sheetRecipeCosting} from '../../services/sheetRecipeCosting';
 import {sheetPurchaseDraft,type PurchaseDraft} from '../../services/sheetPurchaseDraft';
 
 const SHEET='https://docs.google.com/spreadsheets/d/15-V17ZEYT0LG7Vo9ZYZKWfWmPWcgtSZZBahWR-SnhMk/edit';
@@ -64,11 +65,12 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  const [payment,setPayment]=useState('');
  const [receiptReview,setReceiptReview]=useState<{draft:PurchaseDraft;token:string;totalPaise:number;invoices:{supplier:string;invoiceNumber:string;invoiceDate:string;payment:string;totalPaise:number;lines:{name:string;quantity:number;purchaseUnit:string;rate:number;netPaise:number;expiryDate?:string}[]}[]}|null>(null);
  const [postingResult,setPostingResult]=useState('');
- const clear=()=>{setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
+ const [costing,setCosting]=useState<ReturnType<typeof sheetRecipeCosting>|null>(null);
+ const clear=()=>{setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
   if(!preview)return;
   const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
-  setReferenceNotes({});setReceiptReview(null);
+  setReferenceNotes({});setReceiptReview(null);setCosting(null);
   try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
   catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
  }
@@ -84,8 +86,11 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
     const a=r.cells,findProduct=(id:string)=>match(menu.products,id),findIngredient=(id:string)=>match(catalogue.ingredients,id);
     const note:string[]=[];
     if(module==='Products'){
-     const p=findProduct(a[0])??menu.products.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
-     note.push(p?'Existing product · '+p.id+' · ₹'+(p.pricePaise/100).toFixed(2):'New product candidate · approval required');
+     const byId=menu.products.filter((x:{id:string})=>x.id===a[0]),byName=menu.products.filter((x:{name:string})=>normalized(x.name)===normalized(a[1]));
+     const p=byId[0]??byName[0];
+     if(byId.length>1||byName.length>1||(p&&a[0]&&p.id!==a[0])||(p&&normalized(p.name)!==normalized(a[1]))||(byId[0]&&byName[0]&&byId[0].id!==byName[0].id))note.push('Product identity conflict · correct the ID/name before approval');
+     else if(p)note.push('Existing product · '+p.id+' · Current ₹'+(p.pricePaise/100).toFixed(2)+' · Draft ₹'+Number(a[4]).toFixed(2)+(Math.round(Number(a[4])*100)===p.pricePaise?' · Price unchanged':' · Price change requires approval'));
+     else note.push('New product candidate · approval required');
     }
     if(module==='Ingredients'){
      const i=findIngredient(a[0])??catalogue.ingredients.find((x:{name:string})=>normalized(x.name)===normalized(a[1]));
@@ -100,6 +105,16 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    }
    setReferenceNotes(notes);
   }catch(e){setError(e instanceof Error?e.message:'POS reference check unavailable')}
+  finally{setBusy(false)}
+ }
+ async function reviewRecipeCosts(){
+  if(module!=='Recipes'||!preview)return;
+  setBusy(true);setError('');setCosting(null);
+  try{
+   const [catalogue,menu]=await Promise.all([adminRequest(token,'catalogue'),adminRequest(token,'billingMenu')]);
+   if(!Array.isArray(catalogue?.review?.masters)||!Array.isArray(menu?.products))throw Error('Verified POS costing data unavailable.');
+   setCosting(sheetRecipeCosting(preview,menu.products,catalogue.review.masters));
+  }catch(e){setError(e instanceof Error?e.message:'Recipe costing unavailable')}
   finally{setBusy(false)}
  }
  async function reviewPurchases(){
@@ -154,6 +169,11 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
   {postingResult&&<p role="status">{postingResult}</p>}
   {preview&&<><p role="status">{preview.filter(r=>r.errors.length===0).length} of {preview.length} rows pass basic format checks. Only draft format checks; not an authorization to post.</p>
    <button type="button" disabled={busy} onClick={()=>void checkReferences()}>Check POS references</button>
+   {module==='Recipes'&&<section>
+    <p>Draft ingredient cost based on verified posted purchases only. Enter actual gross ingredient quantities and whole-number yield portions. No loss factors, energy, labour, packaging or stock approval are inferred. Suggested price = ingredient cost × 3; owner decides the selling price.</p>
+    <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewRecipeCosts()}>Calculate draft recipe costs</button>
+    {costing&&<table><thead><tr><th>Product / version</th><th>Ingredient cost per portion</th><th>Suggested price</th><th>Current price</th><th>Review</th></tr></thead><tbody>{costing.map(r=><tr key={JSON.stringify([r.id,r.version])}><td>{r.name} / {r.version}</td><td>{r.ingredientCostPaise===null?'Pending':'₹'+(r.ingredientCostPaise/100).toFixed(2)}</td><td>{r.suggestedPricePaise===null?'Pending':'₹'+(r.suggestedPricePaise/100).toFixed(2)}</td><td>{r.currentPricePaise===null?'Unknown':'₹'+(r.currentPricePaise/100).toFixed(2)}</td><td>{r.issues.join('; ')||'Draft costing only'}</td></tr>)}</tbody></table>}
+   </section>}
    {module==='Purchases'&&<section>
     <p>Import invoices sharing one actual payment method. POS generates lot IDs; external batch identifiers are not supported. Review exact invoice details before posting.</p>
     <label>Actual payment method <select value={payment} disabled={busy} onChange={e=>{setPayment(e.target.value);setReceiptReview(null)}}><option value="">Select payment</option>{['CASH','UPI','BANK','CREDIT'].map(v=><option key={v}>{v}</option>)}</select></label>
