@@ -2,7 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { createBalancedJournalEntry, DEFAULT_CHART_OF_ACCOUNTS } from '../engines/accountingEngine';
 import { validateSupplier } from '../engines/procurementEngine';
 import { assertInventoryBaseline, reconcileInventoryBaseline } from './posInventoryBaseline';
-import type { createOpeningStore } from './posSqlCheckoutStore';
+import { separateCashierRecord, type createOpeningStore } from './posSqlCheckoutStore';
 import { ingredientKey as alias } from '../engines/ownerIngredients';
 import { istDateKey } from '../utils/navigation';
 
@@ -318,7 +318,7 @@ export async function inventoryImport(
     const user = (await tx.get(db.collection('users').doc(uid))).data();
     const branch = (await tx.get(db.collection('branches').doc(branchId))).data();
     check(
-      ((db.googleOwner && user === undefined) || (user?.active === true &&
+      (separateCashierRecord(db,actor,user) || (user?.active === true &&
         user.uid === uid &&
         user.branchId === branchId &&
         user.role === 'OWNER')) &&

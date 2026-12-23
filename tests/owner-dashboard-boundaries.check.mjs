@@ -10,17 +10,28 @@ const claims={iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',role:'authe
 const authorize=createGoogleOwnerAuthorization({mode:'google_only',requiredOwner:async()=>null,
  verifyClaims:async()=>({data:{claims}}),lookup:async()=> 'OWNER'});
 const access=await authorize({...scope,authorization:'Bearer a.b.c'});
+let mirror;
 const statements=[];
 const pool={async connect(){return {release(){},async query(sql,args=[]){
  statements.push(sql);
  if(sql.startsWith('select')){
   assert.deepEqual(args.slice(0,2),[access.organizationId,access.outletId]);
+  if(args[2]==='users'&&mirror)return {rows:[{body:mirror}]};
   if(args[2]==='branches')return {rows:[{body:{active:true}}]};
  }
  return {rows:[]};
 }}}};
 test('scoped owner dashboard is a read-only aggregate with no desktop or posting capability',async()=>{
  Object.assign(process.env,{RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',POS_EXPRESS_CANDIDATE:'1',PAANAGAM_SUPABASE_CANDIDATE:'1'});
+ const retired={role:'CASHIER',active:false,uid:access.userId,branchId:scope.outletId};
+ for(const patch of [{active:true},{role:'OWNER'},{role:'BRANCH_MANAGER'},{active:null},{uid:'other'},{branchId:'other'}]){
+  mirror={...retired,...patch};
+  await assert.rejects(cashierCommand(pool,access,{op:'workspace'}),/Inactive outlet membership/);
+ }
+ mirror=retired;
+ assert.equal((await cashierCommand(pool,access,{op:'workspace'})).sessionUser.role,'OWNER');
+ await assert.rejects(cashierCommand(pool,access,{op:'open'}),/Operation not permitted/);
+ mirror=undefined;
  const result=await cashierCommand(pool,access,{op:'workspace'});
  assert.equal(result.overview.held,0);
  assert.equal(result.printer,undefined);
