@@ -1,4 +1,4 @@
-import {createGoogleOwnerBrowser} from '../supabase-runtime/google-owner-browser.mjs';
+import {createGoogleOwnerBrowser,googleReason} from '../supabase-runtime/google-owner-browser.mjs';
 import {showOwnerPreview} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import {OwnerHome} from './plugins/finance/OwnerHome';
@@ -199,6 +199,7 @@ type GoogleId={
 };
 const identity=()=> (window as Window & {google?:{accounts:{id:GoogleId}}}).google?.accounts.id;
 function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
+ const [reason,setReason]=useState("SESSION_CHECK");
  const target=useRef<HTMLDivElement>(null);
  const [state,setState]=useState<'checking'|'login'|'dashboard'|'error'>('checking');
  const epoch=useRef(0);
@@ -207,6 +208,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return r.error?null:r.data.session?.access_token??null;
  },[client]);
  const logout=useCallback(async()=>{
+  setReason("SESSION_CHECK");
   epoch.current++;
   setState('checking');
   identity()?.disableAutoSelect();
@@ -248,8 +250,9 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  },[state,verify]);
  useEffect(()=>{
   if(state!=='login')return;
-  let active=true;
-  const fail=()=>{if(active)setState('error');};
+  let active=true,submitted=false;
+  const fail=(code:string)=>{if(active){setReason(code);setState('error');}};
+  const timeout=window.setTimeout(()=>fail('GIS_TIMEOUT'),20000);
   const gis=document.createElement('script');
   const start=async()=>{
    try{
@@ -259,27 +262,30 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
     const api=identity();
     if(!api)throw Error();
     api.initialize({client_id:clientId,nonce,auto_select:false,callback:async result=>{
-     if(!active)return;
-     try{await broker.acceptCredential(result.credential);if(active)await verify();}catch{fail();}
+     if(!active||submitted)return;
+     submitted=true;
+     try{await broker.acceptCredential(result?.credential);if(active)await verify();}
+     catch(error){fail(googleReason(error,'CALLBACK_INVALID'));}
     }});
     target.current.replaceChildren();
     api.renderButton(target.current,{type:'standard',text:'continue_with',theme:'outline',size:'large'});
-   }catch{fail();}
+    window.clearTimeout(timeout);
+   }catch(error){fail(googleReason(error,'GIS_INIT'));}
   };
   if(identity())void start();
   else{
    gis.src='https://accounts.google.com/gsi/client';
    gis.onload=()=>void start();
-   gis.onerror=fail;
+   gis.onerror=()=>fail('GIS_LOAD');
    document.head.append(gis);
   }
-  return ()=>{active=false;gis.remove();};
+  return ()=>{active=false;window.clearTimeout(timeout);gis.remove();};
  },[state,client,clientId,verify]);
  if(state==='dashboard')return <OpeningRegister googleDashboard workspace token={token} logout={logout}/>;
  return <main className="auth"><h1>Paanagam POS</h1><p>Valayapatty · Owner reports and direct purchases</p>
   {state==='login'&&<div ref={target} aria-label="Continue with Google"/>}
   {state==='checking'&&<p role="status">Checking access…</p>}
-  {state==='error'&&<><p role="alert">Google sign-in unavailable or expired. Use an approved owner account.</p><button onClick={logout}>Retry</button></>}
+  {state==='error'&&<><p role="alert">Google sign-in could not finish ({reason}). {reason==='COOKIE_MISSING'?'Allow cookies for this site and retry.':reason==='RATE_LIMIT'?'Wait one minute before retrying.':'Retry with an approved owner account.'}</p><button onClick={logout}>Retry</button></>}
  </main>;
 }
 registerPwa('/supabase-candidate.html');
@@ -293,7 +299,15 @@ void(async()=>{
   if(cfg.googleOwnerClientId){
    if(cfg.ownerPreview!==true||("paanagamTerminal" in window))throw Error();
    // A saved MFA login must never select persistent storage for Google-only access.
-   const client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage,true);
+   let client:Client;
+   try{
+    sessionStorage.setItem('pos-storage-check','1');
+    sessionStorage.removeItem('pos-storage-check');
+    client=createCandidateBrowserClient(cfg.publishableKey,sessionStorage,true);
+   }catch{
+    root.render(<main className="auth"><p role="alert">Allow session storage for this site and reload (SESSION_STORAGE).</p></main>);
+    return;
+   }
    root.render(<GoogleOwner client={client} clientId={cfg.googleOwnerClientId}/>);
    return;
   }
