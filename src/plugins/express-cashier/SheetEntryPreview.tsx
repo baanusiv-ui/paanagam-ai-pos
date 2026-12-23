@@ -1,3 +1,4 @@
+import {IngredientRegistration} from './IngredientRegistration';
 import {DisabledProductSave} from './DisabledProductSave';
 import {planNewMasterRows} from '../../services/sheetMasterDraft';
 import React,{useState} from 'react';
@@ -218,6 +219,7 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    {(module==='Products'||module==='Ingredients')&&<section>
     <p>Mark genuinely new records NEW. Review identity and required fields. Product creation requires a separate server review and explicit owner approval.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewNewMasters()}>Validate new master candidates</button>
+    {newMasters&&module==='Ingredients'&&<IngredientRegistration key={JSON.stringify(newMasters)} candidates={newMasters} token={token} busy={busy} setBusy={setBusy}/>}
     {newMasters&&module==='Products'&&<DisabledProductSave key={JSON.stringify(newMasters)} candidates={newMasters} token={token} busy={busy} setBusy={setBusy}/>}
     {newMasters&&<table><thead><tr><th>ID / Name</th><th>Draft fields</th><th>Required before release</th></tr></thead><tbody>{newMasters.map(m=><tr key={m.id}><td>{m.id} · {m.name}</td><td>{Object.entries(m.fields).map(([k,v])=>k+': '+String(v??'Pending')).join(' · ')}</td><td>{m.missing.join('; ')}</td></tr>)}</tbody></table>}
    </section>}
