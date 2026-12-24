@@ -1,3 +1,4 @@
+import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
 import {pullSheet,validSheetModule} from './sheet-entry.mjs';
 import {googleSession} from './google-owner-authorization.mjs';
 // Verify each request independently. No staff administration or opening imports via Google.
@@ -8,6 +9,7 @@ import {purchase} from '../src/services/outletPurchasing.ts';
 
 export function adminAllowed({op,input}={}){
  if(op==='sheetPull')return validSheetModule(input);
+ if(op==='recipeDraftSnapshot')return input==null;
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
  if(op==='purchase')return input?.op==='supplier';
@@ -23,12 +25,13 @@ export function adminAllowed({op,input}={}){
  }
  return adminOperations.includes(op)&&(op==='saveMenuDisplay'||input==null);
 }
-export async function handleAdmin(runtime,authorization,body){
+export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
- if(body.op==='sheetPull'){
+ if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  if(body.op==='recipeDraftSnapshot')return {status:200,result:recipeDraftSync?.get()??{status:'disabled'}};
   return {status:200,result:await pullSheet(body.input)};
  }
  if(runtime.authorize&&['catalogue','editCatalogue','billingMenu','saveMenuDisplay','purchase','finance','stock'].includes(body.op)){
@@ -54,9 +57,14 @@ export async function handleAdmin(runtime,authorization,body){
  return {status:200,result:await cashierCommand(runtime.pool,a,{op,input})};
 }
 export function mountOwnerAdmin(app,runtime,express){
+ const sync=process.env.POS_RECIPE_DRAFT_SYNC==='1'?createRecipeDraftSync():null;
+ if(sync){
+  const poll=async()=>{try{await sync.refresh()}finally{setTimeout(poll,60000).unref()}};
+  void poll();
+ }
  app.post('/api/candidate/owner-admin',express.json({limit:'3mb'}),async(req,res)=>{
   try{
-   const {status,result}=await handleAdmin(runtime,req.get('authorization'),req.body);
+   const {status,result}=await handleAdmin(runtime,req.get('authorization'),req.body,sync);
    return res.status(status).json({ok:status===200,result});
   }catch(e){
    const code=['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY'].includes(e.code)?e.code:'ADMIN_REJECTED';
