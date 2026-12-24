@@ -54,7 +54,7 @@ export function InventoryImport({
         store.current = cache;
         if (saved) {
           edit(saved);
-          pick(purchaseOnly ? purchaseTab : saved.ingredients.length ? masterTab : purchaseTab);
+          pick(purchaseOnly ? purchaseTab : previewOnly || saved.ingredients.length ? masterTab : purchaseTab);
           report('Draft restored on this browser. Validate again before posting.');
         }
       } catch {
@@ -111,7 +111,7 @@ export function InventoryImport({
       if (result.posted) {
         change(inventoryStep(draft, other));
         tell('Saved successfully · ' + result.posted.slice(0, 12));
-        if (master) pick(purchaseTab);
+        if (master && !previewOnly) pick(purchaseTab);
         try { await load(); await refresh(); } catch { warn('Purchase saved. Refresh to view the updated stock and history.'); }
       } else show(result);
     } catch {
@@ -233,7 +233,7 @@ export function InventoryImport({
     <section>
       <fieldset disabled={busy} style={{ minWidth: 0, border: 0, padding: 0 }}>
         <div className="xc-actions" style={{ flexWrap: 'wrap' }}>
-          {[...(purchaseOnly ? [] : [masterTab]), purchaseTab, ...(previewOnly ? [] : ['Suppliers','FIFO Stock','Import History'])].map((t) => (
+          {[...(purchaseOnly ? [] : [masterTab]), ...(previewOnly ? [] : [purchaseTab,'Suppliers','FIFO Stock','Import History'])].map((t) => (
             <button
               className={tab === t ? "xc-primary" : undefined}
               aria-pressed={tab === t}
