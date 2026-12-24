@@ -1,4 +1,4 @@
-import {premixPreview,validPremixPreview} from './premix-fifo-preview.mjs';
+import {premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
 import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
@@ -18,6 +18,7 @@ export function adminAllowed({op,input}={}){
  if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
  if(op==='bomVersionReview')return validBomVersionReview(input);
  if(op==='premixFifoPreview')return validPremixPreview(input);
+ if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
  if(op==='session')return input==null;
@@ -58,10 +59,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await bomVersionReview(runtime,owner,body.input)};
  }
- if(body.op==='premixFifoPreview'){
+ if(body.op==='premixFifoPreview'||body.op==='premixProductionAcceptance'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   if(process.env.POS_PREMIX_FIFO_PREVIEW!=='1')return {status:200,result:{status:'disabled'}};
+  if(body.op==='premixProductionAcceptance')return {status:200,result:await premixAcceptance(runtime,owner,body.input,recipeDraftSync)};
   return {status:200,result:await premixPreview(runtime,owner,body.input,recipeDraftSync)};
  }
  if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
