@@ -1,3 +1,4 @@
+import {RecipeDraftReview} from './RecipeDraftReview';
 import React,{useState,useCallback,useEffect} from 'react';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import {InventoryImport} from './InventoryImport';
@@ -27,6 +28,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  const [note,tell]=useState('');
  const [busy,lock]=useState(false);
  const command=useCallback((op:string,input?:unknown)=>adminRequest(token,op,input),[token]);
+ const loadDrafts=useCallback(()=>command('recipeDraftSnapshot'),[command]);
  const finance=useCallback((op:string,input?:unknown)=>op==='stock'?command('stock'):command('finance',{op,input}),[command]);
  useEffect(()=>{
   let active=true;
@@ -42,12 +44,13 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  if(tab==='Finance')return <OwnerFinance admin={finance} token={token} logout={logout} openRegister={back}/>;
  return <div className={module?"owner-editor":"xc-root ops"}>{!module&&<>
   <header><strong>Owner administration · Valayapatty</strong><button onClick={logout}>Sign out</button></header>
-  <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Catalogue','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>
+  <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Catalogue','Recipe drafts','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>
    <button key={t} style={{whiteSpace:'normal',flex:'0 0 auto',padding:'10px 14px'}} disabled={busy} aria-pressed={t===tab} onClick={()=>select(t)}>{t}</button>)}</nav>
   </>}
   <div><h2>{tab}</h2>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
+   {tab==='Recipe drafts'&&<RecipeDraftReview load={loadDrafts}/>}
    {tab==='Inventory'&&<InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/>}
    {tab==='Staff'&&<OutletStaff admin command={command}/>}
    {tab==='Suppliers'&&stock&&<><form onSubmit={async e=>{
