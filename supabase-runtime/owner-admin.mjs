@@ -1,3 +1,4 @@
+import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
 import {ingredientRegistration,validIngredientRequest} from './ingredient-registration.mjs';
 import {productCreate,validProductRequest} from './product-create.mjs';
 import {pullSheet,validSheetModule} from './sheet-entry.mjs';
@@ -11,6 +12,7 @@ import {purchase} from '../src/services/outletPurchasing.ts';
 export function adminAllowed({op,input}={}){
  if(op==='reviewDisabledProducts'||op==='saveDisabledProducts')return validProductRequest(input,op==='saveDisabledProducts');
  if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
+ if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
@@ -39,6 +41,11 @@ export async function handleAdmin(runtime,authorization,body){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await ingredientRegistration(runtime,owner,body.input,body.op==='saveIngredientRegistration')};
+ }
+ if(body.op==='reviewBomDrafts'||body.op==='saveBomDrafts'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await bomDraftSave(runtime,owner,body.input,body.op==='saveBomDrafts')};
  }
  if(body.op==='sheetPull'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
