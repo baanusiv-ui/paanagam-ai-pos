@@ -110,6 +110,77 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await assert.rejects(a.query('delete from pos_google.purchase_evidence'),{code:'42501'});
   await assert.rejects(c.query('update pos_google.purchase_evidence set audit=null'),/immutable/);
 
+  // Exercise all three candidate SQL scripts in this disposable PostgreSQL fixture.
+  for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate'])
+   await c.query(readFileSync(new URL('../docs/sql/'+file+'.sql',import.meta.url),'utf8'));
+  const masterRuntime={scope,googleHttp:{},authorize,query,pool:{connect:async()=>({query,release(){}})}};
+  const masterCall=async(op,input)=>{
+   const response=await handleAdmin(masterRuntime,authorization,{op,input});
+   assert.equal(response.status,200,op);return response.result;
+  };
+  const product={id:'prod_fixture_draft',name:'Fixture draft drink',tamilName:'',category:'Coffee',pricePaise:2000,department:'BEVERAGE',taxRatePercent:0,taxInclusive:false,allergens:[],isVeg:true,packagingCostPaise:0};
+  const ingredient={id:'ing_fixture_draft',name:'Fixture draft herb',unit:'g',category:'Raw materials',reorderLevel:10,perishable:true,shelfLifeDays:3};
+  const draftBom={productId:product.id,version:1,yieldPortions:1,lines:[{ingredientId:ingredient.id,quantity:2,unit:'g'}]};
+  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED'];
+  const oldFlags=flagsForMasters.map(k=>process.env[k]);
+  const inventorySnapshot=async()=> (await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory' and document_id=$1",[branch])).rows[0].body;
+  const transactionSnapshot=async()=> (await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents where collection_path in ('bomRecipes','shifts','posProcurement','posInventory/branch_valayapatty/lots','posInventory/branch_valayapatty/movements','posInventory/branch_valayapatty/journals','posInventory/branch_valayapatty/purchaseReceipts','posInventory/branch_valayapatty/sales') order by collection_path,document_id")).rows;
+  try{
+   for(const k of flagsForMasters)delete process.env[k];
+   assert.equal((await masterCall('reviewDisabledProducts',{items:[product]})).status,'not_configured');
+   assert.equal((await masterCall('reviewIngredientRegistration',{items:[ingredient]})).status,'not_configured');
+   assert.equal((await masterCall('reviewBomDrafts',{drafts:[draftBom]})).status,'not_configured');
+   for(const k of flagsForMasters)process.env[k]='1';
+   const beforeManifest=await inventorySnapshot(),beforeTransactions=await transactionSnapshot();
+   const reviewProduct=await masterCall('reviewDisabledProducts',{items:[product]});
+   assert.equal(reviewProduct.status,'review');
+   const productCommit={items:reviewProduct.items,requestId:reviewProduct.requestId,token:reviewProduct.token};
+   await assert.rejects(masterCall('saveDisabledProducts',{...productCommit,items:[{...product,pricePaise:2100}]}));
+   assert.equal((await masterCall('saveDisabledProducts',productCommit)).status,'saved');
+   assert.equal((await masterCall('saveDisabledProducts',productCommit)).status,'already_saved');
+   await assert.rejects(masterCall('reviewDisabledProducts',{items:[{...product,id:'prod_other_fixture'}]}));
+   const savedProduct=(await c.query("select body from pos.checkout_candidate_documents where collection_path='products' and document_id=$1",[product.id])).rows[0].body;
+   assert.equal(savedProduct.available,false);assert.equal(savedProduct.pricePaise,2000);
+   assert.equal(savedProduct.recipeId,undefined);
+   const reviewIngredient=await masterCall('reviewIngredientRegistration',{items:[ingredient]});
+   assert.equal(reviewIngredient.status,'review');
+   await assert.rejects(masterCall('saveIngredientRegistration',{items:[{...ingredient,reorderLevel:11}],token:reviewIngredient.token}));
+   assert.equal((await masterCall('saveIngredientRegistration',{items:reviewIngredient.items,token:reviewIngredient.token})).status,'saved');
+   await assert.rejects(masterCall('reviewIngredientRegistration',{items:[ingredient]}));
+   const afterManifest=await inventorySnapshot();
+   assert.notEqual(afterManifest.digest,beforeManifest.digest);
+   assert.deepEqual({...afterManifest,digest:beforeManifest.digest},beforeManifest);
+   const actualMaster=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
+   const actualLots=(await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory/branch_valayapatty/lots'")).rows.map(r=>r.body);
+   assert.equal(reconcileInventoryBaseline(branch,actualMaster,actualLots).digest,afterManifest.digest);
+   const savedIngredient=actualMaster.find(i=>i.id===ingredient.id);
+   assert.equal(savedIngredient.costStatus,'UNCOSTED');assert.equal(savedIngredient.shelfLifeDays,3);
+   const reviewBom=await masterCall('reviewBomDrafts',{drafts:[draftBom]});
+   assert.equal(reviewBom.status,'review');
+   const bomCommit={drafts:reviewBom.drafts,requestId:reviewBom.requestId,token:reviewBom.token};
+   await assert.rejects(masterCall('saveBomDrafts',{...bomCommit,drafts:[{...draftBom,yieldPortions:2}]}));
+   assert.equal((await masterCall('saveBomDrafts',bomCommit)).status,'saved');
+   assert.equal((await masterCall('saveBomDrafts',bomCommit)).status,'already_saved');
+   const stored=(await c.query('select draft from pos_google.bom_draft_versions_v1')).rows;
+   assert.deepEqual(stored,[{draft:draftBom}]);
+   assert.deepEqual(await transactionSnapshot(),beforeTransactions);
+   for(const table of ['product_create_evidence_v1','bom_draft_versions_v1'])
+    await assert.rejects(a.query('select * from pos_google.'+table),{code:'42501'});
+   const functions=['create_disabled_products_v1','register_ingredients_v1','save_bom_drafts_v1'];
+   for(const fn of functions){
+    const proofArgs=[uid,sid,stamp()+20,'{}',Buffer.alloc(32)];
+    await assert.rejects(a.query('select pos_google.'+fn+'($1,$2,$3,$4,$5)',proofArgs),/Invalid .* proof/);
+    for(const deniedRole of ['anon','authenticated','service_role','paanagam_pbos_runtime']){
+     await c.query('set role '+deniedRole);
+     try{await assert.rejects(c.query('select pos_google.'+fn+'($1,$2,$3,$4,$5)',proofArgs),{code:'42501'});}
+     finally{await c.query('reset role');}
+    }
+   }
+  }finally{
+   flagsForMasters.forEach((k,i)=>{if(oldFlags[i]===undefined)delete process.env[k];else process.env[k]=oldFlags[i];});
+  }
+
+
   await assert.rejects(a.query('select * from pos_google.google_owner_bindings_v1'),{code:'42501'});
   await assert.rejects(a.query('select * from auth.users'),{code:'42501'});
   await assert.rejects(a.query('select * from '+app+'.owner_broker_key'),{code:'42501'});
