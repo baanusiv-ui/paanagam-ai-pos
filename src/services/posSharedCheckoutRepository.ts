@@ -1,6 +1,6 @@
 import {validAcknowledgedBillNumber} from './sharedOfflineCheckout';
 import {createHash,randomUUID} from 'node:crypto';
-import type {Firestore,Transaction} from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from './backendTypes';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift,Sale,JournalEntry,ProductionBatch,Supplier} from '../types/domain';
 import {assertInventoryBaseline,reconcileInventoryBaseline,finishedInventoryDigest,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import type {InventoryBaselineManifest} from './posInventoryBaseline';

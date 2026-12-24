@@ -4,8 +4,7 @@ import { createIntelligenceExportVerifier, createSharedIntelligenceExportVerifie
 import { createFirestoreExportNonceClaim } from './src/services/intelligenceExportReplayStore';
 import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
-import { getAuth } from 'firebase-admin/auth';
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+// Supabase-only backend: Firebase Admin SDK removed.
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
@@ -85,24 +84,14 @@ function safeProviderError(err: unknown, fallback: string): string {
   return !IS_PRODUCTION && err instanceof Error ? err.message : fallback;
 }
 
-function loadFirebaseAppletMetadata(): { projectId: string; firestoreDatabaseId: string } {
-  try {
-    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
-    return {
-      projectId: parsed.projectId || 'cryptic-form-279508',
-      firestoreDatabaseId:
-        parsed.firestoreDatabaseId || 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
-    };
-  } catch {
-    return {
-      projectId: 'cryptic-form-279508',
-      firestoreDatabaseId: 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
-    };
-  }
+function loadBackendMetadata(): { projectId: string; firestoreDatabaseId: string } {
+  return {
+    projectId: 'supabase-only',
+    firestoreDatabaseId: 'supabase-postgres',
+  };
 }
 
-const FIREBASE_APP_META = loadFirebaseAppletMetadata();
+const FIREBASE_APP_META = loadBackendMetadata();
 const PRODUCTION_APP_URL = (process.env.PRODUCTION_APP_URL || '').trim().replace(/\/$/, '');
 const RUNTIME_APP_URL =
   PRODUCTION_APP_URL || (process.env.APP_URL || '').trim().replace(/\/$/, '');
@@ -365,13 +354,12 @@ function verifyScopedToken(token: string): ScopedAuthClaims | null {
   }
 }
 
-function posFirebaseAuth() {
-  const projectId = process.env.FIREBASE_AUTH_EMULATOR_HOST && !IS_PRODUCTION
-    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
-    : FIREBASE_APP_META.projectId;
-  const app = getApps().find(candidate => candidate.name === 'paanagam-pos-auth') ??
-    initializeApp({ projectId, credential: applicationDefault() }, 'paanagam-pos-auth');
-  return getAuth(app);
+function posFirebaseAuth(): { verifyIdToken: (token: string, checkRevoked?: boolean) => Promise<Record<string, unknown>> } {
+  return {
+    async verifyIdToken() {
+      throw new Error('Legacy Firebase ID token verification is retired. Use Supabase Auth (supabase-runtime/).');
+    },
+  };
 }
 
 const posStaffRoles = new Set([

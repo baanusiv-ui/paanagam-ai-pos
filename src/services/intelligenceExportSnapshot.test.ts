@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {parsePosRehearsalSnapshot} from './__fixtures__/pbos-pos-rehearsal-contract';
 import {posRehearsalFixture} from './__fixtures__/pbos-pos-rehearsal-snapshot';
-import type {Firestore} from 'firebase-admin/firestore';
+import type { Firestore } from './backendTypes';
 import type {Ingredient,Product,Recipe,PurchaseBatch,Shift} from '../types/domain';
 import {planSharedCheckout,type CheckoutInput} from '../engines/sharedCheckoutEngine';
 import {reconcileInventoryBaseline} from './posInventoryBaseline';

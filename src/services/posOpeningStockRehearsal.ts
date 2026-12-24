@@ -1,5 +1,5 @@
-import type {App} from 'firebase-admin/app';
-import {getFirestore,type Transaction} from 'firebase-admin/firestore';
+import type { App, Firestore, Transaction } from './backendTypes';
+const getFirestore = (_app: App, _dbId?: string): Firestore => { throw new Error('Firestore retired (Supabase-only).'); };
 import {createHash} from 'node:crypto';
 import type {Ingredient,Supplier,StockMovement} from '../types/domain';
 import {createBalancedJournalEntry} from '../engines/accountingEngine';

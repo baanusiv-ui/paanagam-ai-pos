@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import type {Firestore} from 'firebase-admin/firestore';
+import type { Firestore } from './backendTypes';
 import type {SharedNonceClaim} from './intelligenceExportAuth';
 
 // Backend-only collection; client rules default deny. Configure and verify
