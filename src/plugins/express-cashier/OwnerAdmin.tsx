@@ -33,6 +33,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  const [current,setCurrent]=useState('Catalogue');
  const tab=module??current,select=navigate??setCurrent;
  const [menu,setMenu]=useState<{products:Product[];display:MenuDisplay}>();
+ const [menuOpen,setMenuOpen]=useState(false);
  const [stock,setStock]=useState<Stock>();
  const [note,tell]=useState('');
  const [busy,lock]=useState(false);
@@ -41,7 +42,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  const finance=useCallback((op:string,input?:unknown)=>op==='stock'?command('stock'):command('finance',{op,input}),[command]);
  useEffect(()=>{
   let active=true;
-  setMenu(undefined);setStock(undefined);tell('');
+  setMenuOpen(false);setMenu(undefined);setStock(undefined);tell('');
   if(tab==='Settings'||tab==='Suppliers'){
    void command(tab==='Settings'?'billingMenu':'stock').then(v=>{
     if(active){if(tab==='Settings')setMenu(v);else setStock(v)}
@@ -77,7 +78,8 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
     <label>Credit days<input name="creditDays" type="number" min={0} max={365} defaultValue={0} required/></label>
     <button disabled={busy}>Add supplier</button><button type="reset" disabled={busy}>Cancel</button>
    </form>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}</>}
-   {tab==='Settings'&&menu&&<MenuDisplaySettings language="en" products={menu.products} display={menu.display} close={back}
+   {tab==='Settings'&&<button type="button" disabled={!menu} onClick={()=>setMenuOpen(true)}>Billing Menu Configuration</button>}
+   {tab==='Settings'&&menu&&menuOpen&&<MenuDisplaySettings language="en" products={menu.products} display={menu.display} close={()=>setMenuOpen(false)}
     save={async(expectedVersion,hiddenProductIds,orderedProductIds,layout)=>{
      await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds,...layout});return true;
     }}/>}
