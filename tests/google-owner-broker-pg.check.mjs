@@ -114,6 +114,16 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate'])
    await c.query(readFileSync(new URL('../docs/sql/'+file+'.sql',import.meta.url),'utf8'));
   const masterRuntime={scope,googleHttp:{},authorize,query,pool:{connect:async()=>({query,release(){}})}};
+  // Consolidated draft snapshot is read-only and uses the same verified owner grant.
+  const draftSnapshot={status:'ok',revision:'fixture',tabs:{Products:[['fixture']]}};
+  const draftCache={get:()=>draftSnapshot};
+  const readDraft=await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot'},draftCache);
+  assert.equal(readDraft.status,200);
+  assert.deepEqual(readDraft.result,draftSnapshot);
+  assert.equal((await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot'})).result.status,'disabled');
+  assert.equal((await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot',input:{fileId:'other'}},draftCache)).status,403);
+  assert.equal((await handleAdmin({...masterRuntime,authorize:async()=>({ok:false})},authorization,{op:'recipeDraftSnapshot'},draftCache)).status,403);
+  assert.equal((await handleAdmin({...masterRuntime,authorize:async()=>({ok:true,role:'OWNER',organizationId:'paanagam',outletId:branch})},authorization,{op:'recipeDraftSnapshot'},draftCache)).status,403);
   const masterCall=async(op,input)=>{
    const response=await handleAdmin(masterRuntime,authorization,{op,input});
    assert.equal(response.status,200,op);return response.result;
