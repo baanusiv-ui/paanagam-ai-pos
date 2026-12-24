@@ -1,3 +1,4 @@
+import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
 import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
 import {ingredientRegistration,validIngredientRequest} from './ingredient-registration.mjs';
@@ -14,6 +15,7 @@ export function adminAllowed({op,input}={}){
  if(op==='reviewDisabledProducts'||op==='saveDisabledProducts')return validProductRequest(input,op==='saveDisabledProducts');
  if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
  if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
+ if(op==='bomVersionReview')return validBomVersionReview(input);
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
  if(op==='session')return input==null;
@@ -48,6 +50,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await bomDraftSave(runtime,owner,body.input,body.op==='saveBomDrafts')};
+ }
+ if(body.op==='bomVersionReview'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await bomVersionReview(runtime,owner,body.input)};
  }
  if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
