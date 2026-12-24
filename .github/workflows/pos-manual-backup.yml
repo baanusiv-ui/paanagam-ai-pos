@@ -70,58 +70,85 @@ jobs:
             else echo "::error::$1"; fi
             exit 1
           }
-          # A dedicated read-only backup account is subject to RLS. Export only the
-          # reviewed application tables, never the owner signing key or auth tokens.
+          # Export only the reviewed RLS-visible tables. A single repeatable-read
+          # transaction captures column definitions, rows, and manifest consistently.
           role=$(pgsrc -c 'select current_user' 2>"$work/error") || fail 'Backup role check failed.'
           [[ "$role" == paanagam_pos_backup ]] || fail 'Expected dedicated read-only backup role.'
           tables=(pos.auth_memberships pos.checkout_candidate_documents pos.finance_attachments pos.finance_audit pos.finance_entries pos.inventory_invoice_claims pos.migration_documents pos.migration_snapshots pos.opening_scope pos.staff_events pos.staff_invitations pos_pbos_exchange.candidate_snapshots)
-          counts_sql=""; table_args=()
+          mkdir "$work/csv"
+          manifest_sql=""
           for t in "${tables[@]}"; do
-            table_args+=("--table=$t")
-            if [[ -n "$counts_sql" ]]; then counts_sql+=" union all "; fi
-            counts_sql+="select '$t' as table_name,count(*) as row_count from $t"
+            if [[ -n "$manifest_sql" ]]; then manifest_sql+=" union all "; fi
+            manifest_sql+="select '$t' as table_name,count(*) as row_count,encode(sha256(convert_to(coalesce(string_agg(h,'' order by h collate \"C\"),''),'UTF8')),'hex') as content_hash from (select encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') as h from $t r) s"
           done
-          counts_sql+=" order by 1"
-          before=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Production read-only preflight failed.'
-          [[ "$(printf '%s\n' "$before" | wc -l)" -eq 12 ]] || fail 'Unexpected backup scope.'
-          echo 'Read-only backup role and 12-table scope verified.'
-          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGCONNECT_TIMEOUT -v "$work/supabase-ca.crt:/run/supabase-ca.crt:ro" -v "$work:/backup" postgres:17 sh -c 'exec pg_dump --dbname="$PGDATABASE" "$@"' sh --format=custom --strict-names --enable-row-security --inserts --data-only "${table_args[@]}" --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Scoped logical backup failed.'
-          test -s "$work/pos.dump"
-          docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --list /backup/pos.dump >"$work/toc" 2>"$work/error" || fail 'Backup archive index validation failed.'
-          grep -E '^[0-9]+; .* TABLE DATA (pos|pos_pbos_exchange) ' "$work/toc" >"$work/restore.list"
-          test "$(wc -l <"$work/restore.list")" -eq 12
-          for t in "${tables[@]}"; do
-            grep -Fq " TABLE DATA ${t/./ } " "$work/restore.list" || fail 'Expected table missing from archive.'
-          done
-          # Create simple data-only rehearsal tables with source column order and types.
-          printf 'CREATE SCHEMA pos;\nCREATE SCHEMA pos_pbos_exchange;\n' >"$work/rehearsal.sql"
-          for t in "${tables[@]}"; do
-            pgsrc -c "select format('CREATE TABLE %I.%I (%s);',n.nspname,c.relname,string_agg(format('%I %s',a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)),', ' order by a.attnum)) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace join pg_catalog.pg_attribute a on a.attrelid=c.oid where n.nspname='${t%%.*}' and c.relname='${t#*.}' and a.attnum>0 and not a.attisdropped group by n.nspname,c.relname" >>"$work/rehearsal.sql" 2>"$work/error" || fail 'Table definition export failed.'
-          done
+          manifest_sql+=" order by 1"
+          settings="SET LOCAL TIME ZONE 'UTC'; SET LOCAL DateStyle TO 'ISO, YMD'; SET LOCAL bytea_output TO 'hex'; SET LOCAL IntervalStyle TO 'postgres';"
+          {
+            printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n%s\nSET LOCAL row_security=on;\n' "$settings"
+            printf '\\o /backup/rehearsal.sql\n'
+            printf "SELECT 'CREATE SCHEMA pos;';\nSELECT 'CREATE SCHEMA pos_pbos_exchange;';\n"
+            for t in "${tables[@]}"; do
+              printf "select format('CREATE TABLE %%I.%%I (%%s);',n.nspname,c.relname,string_agg(format('%%I %%s',a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)),', ' order by a.attnum)) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace join pg_catalog.pg_attribute a on a.attrelid=c.oid where n.nspname='%s' and c.relname='%s' and a.attnum>0 and not a.attisdropped group by n.nspname,c.relname;\n" "${t%%.*}" "${t#*.}"
+            done
+            printf '\\o\n'
+            for t in "${tables[@]}"; do
+              printf "\\\\copy %s TO '/backup/csv/%s.csv' WITH (FORMAT csv, ENCODING 'UTF8')\n" "$t" "$t"
+            done
+            printf '\\o /backup/source.manifest\n%s;\n\\o\nROLLBACK;\n' "$manifest_sql"
+          } >"$work/export.sql"
+          docker run --rm -i --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGCONNECT_TIMEOUT -v "$work:/backup" -v "$work/supabase-ca.crt:/run/supabase-ca.crt:ro" postgres:17 sh -c 'umask 077; exec psql --dbname="$PGDATABASE" -qXAt -v ON_ERROR_STOP=1 -f /backup/export.sql' >"$work/export.log" 2>"$work/error" || fail 'Consistent read-only export failed.'
           test "$(grep -c '^CREATE TABLE ' "$work/rehearsal.sql")" -eq 12
-          after=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Post-backup production read failed.'
-          [[ "$before" == "$after" ]] || fail 'Production counts changed during backup; repeat during a quiet period.'
+          test "$(wc -l <"$work/source.manifest")" -eq 12
+          for t in "${tables[@]}"; do
+            test -f "$work/csv/$t.csv"
+            grep -Fq "$t|" "$work/source.manifest" || fail 'Missing source table manifest.'
+          done
+          echo 'Read-only snapshot and all 12 table exports verified.'
           docker run -d --network none --name "$local_db" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
           for i in $(seq 1 40); do
             if docker exec "$local_db" pg_isready -U postgres -h /var/run/postgresql >/dev/null 2>&1 && docker exec "$local_db" psql -U postgres -XAtc 'select 1' >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          docker exec -i "$local_db" psql -U postgres -X -v ON_ERROR_STOP=1 <"$work/rehearsal.sql" >/dev/null 2>"$work/error" || fail 'Disposable table initialization failed.'
-          docker cp "$work/restore.list" "$local_db:/tmp/restore.list"
-          docker exec -i "$local_db" pg_restore --exit-on-error --data-only --no-owner --no-privileges --use-list=/tmp/restore.list -U postgres -d postgres <"$work/pos.dump" >/dev/null 2>"$work/error" || fail 'Scoped table restore rehearsal failed.'
-          restored=$(docker exec "$local_db" psql -U postgres -XAt -v ON_ERROR_STOP=1 -c "$counts_sql" 2>"$work/error") || fail 'Restored table count verification failed.'
-          [[ "$restored" == "$before" ]] || fail 'Restored counts do not match production.'
-          echo 'All 12 scoped application table counts match.'
-          # Include both the data archive and the rehearsal definitions, encrypted together.
-          tar -C "$work" -cf "$work/pos-backup.tar" pos.dump rehearsal.sql restore.list
+          docker exec -i "$local_db" psql -U postgres -qX -v ON_ERROR_STOP=1 <"$work/rehearsal.sql" >/dev/null 2>"$work/error" || fail 'Disposable table initialization failed.'
+          docker cp "$work/csv" "$local_db:/tmp/pos-csv"
+          {
+            printf 'BEGIN;\n%s\n' "$settings"
+            for t in "${tables[@]}"; do
+              printf "\\\\copy %s FROM '/tmp/pos-csv/%s.csv' WITH (FORMAT csv, ENCODING 'UTF8')\n" "$t" "$t"
+            done
+            printf 'COMMIT;\n'
+          } >"$work/restore.sql"
+          docker exec -i "$local_db" psql -U postgres -qX -v ON_ERROR_STOP=1 <"$work/restore.sql" >/dev/null 2>"$work/error" || fail 'Scoped table restore rehearsal failed.'
+          printf 'BEGIN READ ONLY;\n%s\n%s;\nROLLBACK;\n' "$settings" "$manifest_sql" | docker exec -i "$local_db" psql -U postgres -qXAt -v ON_ERROR_STOP=1 >"$work/restored.manifest" 2>"$work/error" || fail 'Restored manifest verification failed.'
+          if ! cmp -s "$work/source.manifest" "$work/restored.manifest"; then
+            # Report only table names and mismatch types, never data, hashes, or counts.
+            python3 - "$work/source.manifest" "$work/restored.manifest" <<'PY'
+          import sys
+          def load(path):
+              with open(path) as stream:
+                  return {row[0]: row[1:] for line in stream if (row := line.rstrip('\n').split('|')) and len(row) == 3}
+          source, restored = map(load, sys.argv[1:])
+          for name in sorted(set(source) | set(restored)):
+              if name not in source or name not in restored:
+                  print(f'::error::Manifest table missing: {name}')
+              elif source[name][0] != restored[name][0]:
+                  print(f'::error::Row count mismatch: {name}')
+              elif source[name][1] != restored[name][1]:
+                  print(f'::error::Content fingerprint mismatch: {name}')
+          PY
+            fail 'Restored snapshot manifest does not match.'
+          fi
+          echo 'All 12 scoped application table counts match; content fingerprints match.'
+          # Encrypt the exact verified source exports, restore instructions, and manifest.
+          tar -C "$work" -cf "$work/pos-backup.tar" csv rehearsal.sql restore.sql source.manifest
           unset PGDATABASE POS_BACKUP_DATABASE_URL
           # Only encrypted payload and non-sensitive verification metadata are uploaded.
           gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --passphrase-fd 3 --output "$out/pos-backup.tar.gpg" "$work/pos-backup.tar" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Archive encryption failed.'
           gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --decrypt --passphrase-fd 3 --output "$work/roundtrip.tar" "$out/pos-backup.tar.gpg" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Encrypted archive roundtrip failed.'
-          cmp -s "$work/pos-backup.tar" "$work/roundtrip.dump" || fail 'Encrypted archive roundtrip mismatch.'
+          cmp -s "$work/pos-backup.tar" "$work/roundtrip.tar" || fail 'Encrypted archive roundtrip mismatch.'
           unset POS_BACKUP_PASSPHRASE
           (cd "$out" && sha256sum pos-backup.tar.gpg > SHA256SUMS && sha256sum -c SHA256SUMS)
-          printf 'UTC backup time: %s\nScope: 12 RLS-visible POS and POS exchange application tables\nRestore counts: all 12 matched\nAES-256 encrypted roundtrip: verified\nRehearsal: data-only restore in disposable PostgreSQL 17; not a full project restore.\nSigning key, Google broker schema, managed auth, storage and PBOS excluded.\n' "$(date -u +%FT%TZ)" >"$out/verification.txt"
+          printf 'UTC backup time: %s\nScope: 12 RLS-visible POS and POS exchange application tables\nRestore counts and content fingerprints: all 12 matched\nAES-256 encrypted roundtrip: verified\nFormat: encrypted tar of CSV exports, rehearsal DDL, restore commands and source manifest.\nRehearsal: data-only restore in disposable PostgreSQL 17; not a full project restore.\nSigning key, Google broker schema, managed auth, storage and PBOS excluded.\n' "$(date -u +%FT%TZ)" >"$out/verification.txt"
           echo 'Encrypted backup ready for private artifact upload.'
       - name: Upload encrypted backup only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
