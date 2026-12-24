@@ -185,6 +185,7 @@ try{
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
  await page.waitForFunction(expected=>document.getElementById('pos-owner-mode-notice')?.textContent===expected,origin===ownerOrigins[0]?'Owner administration · Commercial billing disabled':'Owner preview · Read only · No billing or posting');
  assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
+ assert.ok((await page.title()).startsWith(origin===ownerOrigins[0]?'Owner administration · ':'Owner preview · '));
  assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
  assert.equal(await page.getByText(/verify authenticator/i).count(),0);
