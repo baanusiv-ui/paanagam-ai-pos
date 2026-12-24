@@ -183,6 +183,8 @@ try{
  assert.ok(cookies.some(c=>c.name==='__Host-pos-google-owner'&&c.httpOnly&&c.secure&&c.sameSite==='Strict'&&c.domain===new URL(origin).hostname));
  await button.click();
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
+ await page.waitForFunction(expected=>document.getElementById('pos-owner-mode-notice')?.textContent===expected,origin===ownerOrigins[0]?'Owner administration · Commercial billing disabled':'Owner preview · Read only · No billing or posting');
+ assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
  assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
  assert.equal(await page.getByText(/verify authenticator/i).count(),0);
@@ -213,6 +215,8 @@ try{
  await page.getByRole('button',{name:'Sign out'}).click();
  await button.waitFor();
  assert.equal(await page.getByRole('heading',{name:'Owner dashboard'}).count(),0);
+ await page.waitForFunction(()=>document.getElementById('pos-owner-mode-notice')?.textContent==='Owner preview · Read only · No billing or posting');
+ assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
  assert.equal(await page.evaluate(()=>window.disabled&&!window.unexpected),true);
  await page.evaluate(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw Error('private failure');}});});
  await page.addScriptTag({url:origin+'/entry.js'});
