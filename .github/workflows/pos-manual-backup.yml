@@ -81,7 +81,7 @@ jobs:
             if [[ -n "$manifest_sql" ]]; then manifest_sql+=" union all "; fi
             manifest_sql+="select '$t' as table_name,count(*) as row_count,encode(sha256(convert_to(coalesce(string_agg(h,'' order by h collate \"C\"),''),'UTF8')),'hex') as content_hash from (select encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') as h from $t r) s"
           done
-          manifest_sql+=" order by 1"
+          manifest_sql="select * from ($manifest_sql) as manifest order by table_name collate \"C\""
           settings="SET LOCAL TIME ZONE 'UTC'; SET LOCAL DateStyle TO 'ISO, YMD'; SET LOCAL bytea_output TO 'hex'; SET LOCAL IntervalStyle TO 'postgres';"
           {
             printf 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n%s\nSET LOCAL row_security=on;\n' "$settings"
@@ -120,23 +120,74 @@ jobs:
           } >"$work/restore.sql"
           docker exec -i "$local_db" psql -U postgres -qX -v ON_ERROR_STOP=1 <"$work/restore.sql" >/dev/null 2>"$work/error" || fail 'Scoped table restore rehearsal failed.'
           printf 'BEGIN READ ONLY;\n%s\n%s;\nROLLBACK;\n' "$settings" "$manifest_sql" | docker exec -i "$local_db" psql -U postgres -qXAt -v ON_ERROR_STOP=1 >"$work/restored.manifest" 2>"$work/error" || fail 'Restored manifest verification failed.'
-          if ! cmp -s "$work/source.manifest" "$work/restored.manifest"; then
-            # Report only table names and mismatch types, never data, hashes, or counts.
-            python3 - "$work/source.manifest" "$work/restored.manifest" <<'PY'
+          # Compare strict, keyed records rather than locale-sensitive file order.
+          # Reject malformed, duplicate, missing, or unexpected records, and any
+          # count or SHA-256 difference. Never print production data or hashes.
+          if ! python3 - "$work/source.manifest" "$work/restored.manifest" "${tables[@]}" <<'PY'
+          import re
           import sys
-          def load(path):
-              with open(path) as stream:
-                  return {row[0]: row[1:] for line in stream if (row := line.rstrip('\n').split('|')) and len(row) == 3}
-          source, restored = map(load, sys.argv[1:])
-          for name in sorted(set(source) | set(restored)):
-              if name not in source or name not in restored:
-                  print(f'::error::Manifest table missing: {name}')
-              elif source[name][0] != restored[name][0]:
-                  print(f'::error::Row count mismatch: {name}')
-              elif source[name][1] != restored[name][1]:
-                  print(f'::error::Content fingerprint mismatch: {name}')
+          from pathlib import Path
+
+          expected = set(sys.argv[3:])
+          if len(expected) != 12 or len(sys.argv[3:]) != 12:
+              sys.exit("::error::Unexpected manifest scope configuration.")
+
+          def parse(raw, label):
+              records = {}
+              for line in raw.splitlines():
+                  fields = line.split("|")
+                  if len(fields) != 3:
+                      raise ValueError(f"{label}: malformed manifest record.")
+                  name, count, digest = fields
+                  if name not in expected:
+                      raise ValueError(f"{label}: unexpected table record.")
+                  if name in records:
+                      raise ValueError(f"{label}: duplicate record for {name}.")
+                  if not re.fullmatch(r"0|[1-9][0-9]*", count):
+                      raise ValueError(f"{label}: invalid row count for {name}.")
+                  if not re.fullmatch(r"[0-9a-f]{64}", digest):
+                      raise ValueError(f"{label}: invalid SHA-256 for {name}.")
+                  records[name] = (int(count), digest)
+              missing = expected - records.keys()
+              if missing:
+                  raise ValueError(f"{label}: missing records for {', '.join(sorted(missing))}.")
+              return records
+
+          # Regression checks: order and CRLF are harmless, but missing,
+          # duplicate, malformed, altered count or hash records must fail.
+          fixture = [f"{name}|1|{'a'*64}" for name in sorted(expected)]
+          baseline = parse("\n".join(fixture), "fixture")
+          assert baseline == parse("\r\n".join(reversed(fixture))+"\r\n", "reordered fixture")
+          assert baseline != parse("\n".join([fixture[0].replace("|1|", "|2|")]+fixture[1:]), "changed count")
+          assert baseline != parse("\n".join([fixture[0][:-1]+"b"]+fixture[1:]), "changed hash")
+          for invalid in [fixture[:-1], fixture+[fixture[0]], [fixture[0][:-1]]+fixture[1:]]:
+              try:
+                  parse("\n".join(invalid), "invalid fixture")
+              except ValueError:
+                  continue
+              raise AssertionError("Invalid manifest accepted")
+          print("Manifest comparator regression checks passed.")
+          try:
+              source = parse(Path(sys.argv[1]).read_text(encoding="utf-8"), "source")
+              restored = parse(Path(sys.argv[2]).read_text(encoding="utf-8"), "restored")
+          except (ValueError, OSError) as exc:
+              print(f"::error::{exc}")
+              sys.exit(1)
+          failed = False
+          for name in sorted(expected):
+              if source[name][0] != restored[name][0]:
+                  print(f"::error::Row count mismatch: {name}")
+                  failed = True
+              if source[name][1] != restored[name][1]:
+                  print(f"::error::Content fingerprint mismatch: {name}")
+                  failed = True
+              if source[name] == restored[name]:
+                  print(f"Verified count and SHA-256: {name}")
+          sys.exit(1 if failed else 0)
           PY
-            fail 'Restored snapshot manifest does not match.'
+          then
+            echo '::error::Restored snapshot manifest does not match.'
+            exit 1
           fi
           echo 'All 12 scoped application table counts match; content fingerprints match.'
           # Encrypt the exact verified source exports, restore instructions, and manifest.
