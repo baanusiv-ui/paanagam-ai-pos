@@ -1,6 +1,6 @@
 import {RegistrationQueuePaste} from './RegistrationQueuePaste';
 import {SheetEntryPreview} from './SheetEntryPreview';
-import {OwnerAdmin} from './OwnerAdmin';
+import {OwnerAdmin,adminRequest} from './OwnerAdmin';
 import {OwnerFinance} from '../finance/OwnerFinance';
 import {TrialReview} from './TrialReview';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
@@ -123,6 +123,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  const os=useBusinessOS();
  const owner=os.sessionUser.role==='OWNER';
  const [tab,setTab]=useState('Dashboard');
+ const [waStatus,setWaStatus]=useState('');
  const [search,filter]=useState('');
  const [openGroup,setOpenGroup]=useState<string>('dashboard');
  const [mobileNavOpen,setMobileNavOpen]=useState(false);
@@ -268,7 +269,11 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Use verified administration for master changes.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
  {!ownerTools&&tab==='Suppliers'&&(stock?.suppliers?<>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}{!stock.suppliers.length&&<p>No suppliers returned.</p>}</>:<p>Supplier data unavailable.</p>)}
  {tab==='Reports'&&<section><p>Net commercial sales {net===null?'Unavailable':amount(net)} · Excluded bills {salesFlow?.excludedBills??'Unavailable'}</p><p>Available funds {totals&&!totals.reviewRequired?amount(totals.availablePaise):'Review required'}</p><p>Manual ledger spending {funds?amount(funds.spentPaise):'Unavailable'}</p><p>Inventory purchases {stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable'}</p><p>Trial figures are not commercial acceptance.</p></section>}
- {tab==='Settings'&&<section><p>Google owner session</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled.</p></section>}
+ {tab==='Settings'&&<section><p>Google owner session</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled.</p>{ownerTools&&owner&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8}}>
+   <button type="button" onClick={()=>{void adminRequest(token,'receiptReadiness').then(r=>setWaStatus(JSON.stringify(r,null,2))).catch(()=>setWaStatus('Receipt readiness check unavailable.'))}}>Check Meta readiness</button>
+   <button type="button" onClick={()=>{void adminRequest(token,'sendDemoReceipt',{recipient:'+917871797171'}).then(r=>setWaStatus(JSON.stringify(r,null,2))).catch(()=>setWaStatus('DEMO-001 test send unavailable.'))}}>Send DEMO-001 test (₹35)</button>
+   {waStatus&&<pre style={{width:'100%',overflow:'auto',background:'#f2ede1',padding:10,borderRadius:8,fontSize:12}}>{waStatus}</pre>}
+  </div>}</section>}
  {section==='inventory'&&(!review?<p>{review===null?'Inventory review unavailable':'Loading inventory…'}</p>:
   tab==='FIFO'?<section><h3>Eligible lots · oldest received first</h3>
    {!review.fifo.length&&<p>No eligible lots.</p>}

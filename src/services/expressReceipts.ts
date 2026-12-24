@@ -147,3 +147,52 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
   return result.state;
  }finally{db.release();}
 }
+
+const AUTHORIZED_DEMO_RECIPIENT='+917871797171';
+const DEMO_DOC_ID='DEMO-001';
+
+// Single-use owner-triggered diagnostic send. Uses direct Meta Cloud API ONLY.
+// Creates NO sale, NO inventory movement, and NO finance posting.
+export async function sendAuthorizedDemoReceipt(
+ pool:Pool,
+ env:NodeJS.ProcessEnv,
+ input:{recipient?:string}={recipient:AUTHORIZED_DEMO_RECIPIENT},
+ request:typeof fetch=fetch
+):Promise<{status:string;providerId?:string;transport?:Route;recipient?:string;template?:string;fields?:string[]}>{
+ const recipient=String(input?.recipient??'').trim();
+ if(recipient!==AUTHORIZED_DEMO_RECIPIENT)return {status:'UNAUTHORIZED_RECIPIENT'};
+ const token=(env.POS_META_ACCESS_TOKEN||env.WHATSAPP_ACCESS_TOKEN)?.trim();
+ const version=(env.POS_META_GRAPH_VERSION||env.META_GRAPH_API_VERSION)?.trim();
+ if(!token||!version||!/^v[1-9][0-9]\.0$/.test(version)||env.POS_META_PHONE_ID!==phone||env.POS_META_WABA_ID!==account){
+  return {status:'DISABLED'};
+ }
+ const call=directCall(token,version,request);
+ const readiness=await preflight(call);
+ if(readiness!=='READY')return {status:readiness};
+ const db=await pool.connect();
+ try{
+  const claim=async(path:string,state:string,providerId?:string)=>{
+   await db.query(
+    "insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) values ('paanagam',$1,$2,$3,$4)",
+    [branch,root+path,DEMO_DOC_ID,{id:DEMO_DOC_ID,state,providerId,transport:'META_CLOUD_API',recipient,at:new Date().toISOString()}]
+   );
+  };
+  try{await claim('receiptDemoClaims','CLAIMED');}
+  catch(e:any){if(e?.code==='23505')return {status:'ALREADY_SENT'};throw e;}
+  const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date()).replaceAll('/','-');
+  const fields=[DEMO_DOC_ID,date,'35.00','ரொக்கம்','செலுத்தப்பட்டது'];
+  const payload={
+   messaging_product:'whatsapp',
+   to:recipient.slice(1),
+   type:'template',
+   template:{
+    name:POS_TAMIL_RECEIPT_TEMPLATE,
+    language:{code:'ta'},
+    components:[{type:'body',parameters:fields.map(text=>({type:'text',text}))}],
+   },
+  };
+  const result=await sendReceipt(call,payload);
+  await claim('receiptDemoResults',result.state,result.providerId);
+  return {status:result.state,providerId:result.providerId,transport:'META_CLOUD_API',recipient,template:POS_TAMIL_RECEIPT_TEMPLATE,fields};
+ }finally{db.release();}
+}

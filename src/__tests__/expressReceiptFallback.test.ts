@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {dispatchNextReceipt,receiptReadiness} from '../services/expressReceipts';
+import {dispatchNextReceipt,receiptReadiness,sendAuthorizedDemoReceipt} from '../services/expressReceipts';
 import {POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_HEADER,POS_TAMIL_RECEIPT_BODY} from '../services/posTamilReceiptTemplate';
 
 const phone='1538899789298059',waba='1153607770460877',branch='branch_valayapatty',root='posInventory/'+branch+'/',id='test-receipt-1';
@@ -113,5 +113,51 @@ describe('POS receipt provisioning without sends',()=>{
   const f=fixture(scenario);
   expect(await f.inspect()).toMatchObject({direct:expected,fallback:'READY'});
   expect(f.requests.some(x=>x.includes(':POST:'))).toBe(false);
+ });
+});
+
+describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
+ it('sends DEMO-001 once via direct Meta only and rejects duplicates and unauthorized recipients',async()=>{
+  const claims=new Set<string>(),requests:string[]=[];
+  let sentBody:any=null;
+  const pool={connect:async()=>({query:async(sql:string,args?:unknown[])=>{
+   if(String(args?.[1]??'').includes('receiptDemoClaims')){
+    const id=String(args?.[2]);
+    if(claims.has(id))throw Object.assign(Error('duplicate'),{code:'23505'});
+    claims.add(id);
+    return {rows:[]};
+   }
+   return {rows:[]};
+  },release(){}})};
+  const req:typeof fetch=async(input,init)=>{
+   const url=String(input);
+   requests.push(url);
+   if(url.includes('/message_templates'))return new Response(JSON.stringify({data:[approved]}),{status:200});
+   if(url.includes('/phone_numbers'))return new Response(JSON.stringify({data:[sender]}),{status:200});
+   sentBody=JSON.parse(String(init?.body));
+   return new Response(JSON.stringify({messages:[{id:'wamid.demo001'}]}),{status:200});
+  };
+  const testEnv:NodeJS.ProcessEnv={
+   WHATSAPP_ACCESS_TOKEN:'secret-never-leaked',
+   POS_META_GRAPH_VERSION:'v22.0',
+   POS_META_PHONE_ID:phone,
+   POS_META_WABA_ID:waba,
+  };
+  const bad=await sendAuthorizedDemoReceipt(pool,testEnv,{recipient:'+919876543210'},req);
+  expect(bad).toEqual({status:'UNAUTHORIZED_RECIPIENT'});
+  expect(requests).toEqual([]);
+
+  const first=await sendAuthorizedDemoReceipt(pool,testEnv,{recipient:'+917871797171'},req);
+  expect(first).toMatchObject({status:'ACCEPTED',providerId:'wamid.demo001',transport:'META_CLOUD_API',recipient:'+917871797171',template:POS_TAMIL_RECEIPT_TEMPLATE});
+  expect(first.fields?.[0]).toBe('DEMO-001');
+  expect(first.fields?.[2]).toBe('35.00');
+  expect(first.fields?.[3]).toBe('ரொக்கம்');
+  expect(first.fields?.[4]).toBe('செலுத்தப்பட்டது');
+  expect(sentBody?.to).toBe('917871797171');
+  expect(requests.some(u=>u.includes('composio'))).toBe(false);
+  expect(JSON.stringify(first)).not.toContain('secret-never-leaked');
+
+  const second=await sendAuthorizedDemoReceipt(pool,testEnv,{recipient:'+917871797171'},req);
+  expect(second).toEqual({status:'ALREADY_SENT'});
  });
 });
