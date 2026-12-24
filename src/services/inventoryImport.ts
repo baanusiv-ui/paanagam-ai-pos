@@ -212,7 +212,7 @@ export function planImport(
     };
     check(r.invoiceDate === date, label + ' · invoice dates must match. Use the actual date for all lines on this invoice.');
     check(r.payment === payment, label + ' · payment methods differ on this invoice. Match the actual payment method (' + r.payment + ') or use the actual separate receipt.');
-    check(!r.lines.some((l: any) => l.ingredientId === ing.id), label + ' · ingredient already listed on this invoice. Combine only quantities from the same actual purchase.');
+    check(!r.lines.some((l: any) => l.ingredientId === ing.id), label + ' · duplicate ingredient line — already listed on this invoice. Combine only quantities from the same actual purchase.');
     const batchId = 'lot_' + hash([id, ing.id]),
       unitCostPaise = netPaise / qty;
     check(

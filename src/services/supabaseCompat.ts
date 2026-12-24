@@ -74,7 +74,7 @@ export function where(field: string, op: string, value: unknown) {
 
 export function onSnapshot(
   _ref: unknown,
-  _onNext: (snapshot: { docs: never[]; exists: () => boolean; data: () => undefined }) => void,
+  _onNext: (snapshot: { empty: boolean; docs: { id: string; data: () => any }[]; exists: () => boolean; data: () => any }) => void,
   _onError?: (error: Error) => void
 ): () => void {
   return () => undefined;

@@ -3,17 +3,19 @@
 
 export interface BackendApp {
   name: string;
+  options: { projectId?: string; [key: string]: unknown };
 }
 
 export interface DocumentSnapshot {
   id: string;
   exists: boolean;
-  data(): Record<string, unknown> | undefined;
+  data(): any;
+  get(fieldPath: string): any;
   ref: DocumentReference;
 }
 
 export interface QueryDocumentSnapshot extends DocumentSnapshot {
-  data(): Record<string, unknown>;
+  data(): any;
 }
 
 export interface QuerySnapshot {
@@ -27,9 +29,9 @@ export interface DocumentReference {
   id: string;
   path: string;
   get(): Promise<DocumentSnapshot>;
-  set(data: Record<string, unknown>, options?: { merge?: boolean }): Promise<unknown>;
-  update(data: Record<string, unknown>): Promise<unknown>;
-  create(data: Record<string, unknown>): Promise<unknown>;
+  set(data: any, options?: { merge?: boolean }): Promise<unknown>;
+  update(data: any): Promise<unknown>;
+  create(data: any): Promise<unknown>;
   delete(): Promise<unknown>;
   collection(name: string): CollectionReference;
 }
@@ -44,22 +46,27 @@ export interface Query {
 export interface CollectionReference extends Query {
   id: string;
   doc(id?: string): DocumentReference;
-  add(data: Record<string, unknown>): Promise<DocumentReference>;
+  add(data: any): Promise<DocumentReference>;
 }
 
 export interface Transaction {
   get(ref: DocumentReference | Query): Promise<DocumentSnapshot & QuerySnapshot>;
-  set(ref: DocumentReference, data: Record<string, unknown>, options?: { merge?: boolean }): Transaction;
-  update(ref: DocumentReference, data: Record<string, unknown>): Transaction;
-  create(ref: DocumentReference, data: Record<string, unknown>): Transaction;
+  get(ref: DocumentReference | Query, options?: unknown): Promise<DocumentSnapshot & QuerySnapshot>;
+  getAll(...refs: DocumentReference[]): Promise<DocumentSnapshot[]>;
+  set(ref: DocumentReference, data: any, options?: { merge?: boolean }): Transaction;
+  update(ref: DocumentReference, data: any): Transaction;
+  create(ref: DocumentReference, data: any): Transaction;
   delete(ref: DocumentReference): Transaction;
 }
 
 export interface BackendDatabase {
+  databaseId: string;
   collection(name: string): CollectionReference;
   doc(path: string): DocumentReference;
-  runTransaction<T>(fn: (tx: Transaction) => Promise<T>): Promise<T>;
+  runTransaction<T>(fn: (tx: Transaction) => Promise<T>, options?: unknown): Promise<T>;
   getAll(...refs: DocumentReference[]): Promise<DocumentSnapshot[]>;
+  recursiveDelete(ref: DocumentReference | CollectionReference): Promise<void>;
+  terminate(): Promise<void>;
 }
 
 export type { BackendDatabase as Firestore, BackendApp as App };

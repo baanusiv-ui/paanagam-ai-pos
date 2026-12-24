@@ -354,10 +354,16 @@ function verifyScopedToken(token: string): ScopedAuthClaims | null {
   }
 }
 
-function posFirebaseAuth(): { verifyIdToken: (token: string, checkRevoked?: boolean) => Promise<Record<string, unknown>> } {
+function posFirebaseAuth(): {
+  verifyIdToken: (token: string, checkRevoked?: boolean) => Promise<any>;
+  getUser: (uid: string) => Promise<any>;
+} {
   return {
     async verifyIdToken() {
       throw new Error('Legacy Firebase ID token verification is retired. Use Supabase Auth (supabase-runtime/).');
+    },
+    async getUser() {
+      throw new Error('Legacy Firebase user lookup is retired. Use Supabase Auth (supabase-runtime/).');
     },
   };
 }
