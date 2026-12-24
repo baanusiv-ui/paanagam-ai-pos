@@ -111,9 +111,19 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await assert.rejects(c.query('update pos_google.purchase_evidence set audit=null'),/immutable/);
 
   // Exercise all three candidate SQL scripts in this disposable PostgreSQL fixture.
-  for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate'])
+  for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate','pos-bom-version-review-candidate'])
    await c.query(readFileSync(new URL('../docs/sql/'+file+'.sql',import.meta.url),'utf8'));
   const masterRuntime={scope,googleHttp:{},authorize,query,pool:{connect:async()=>({query,release(){}})}};
+  // Consolidated draft snapshot is read-only and uses the same verified owner grant.
+  const draftSnapshot={status:'ok',revision:'fixture',tabs:{Products:[['fixture']]}};
+  const draftCache={get:()=>draftSnapshot};
+  const readDraft=await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot'},draftCache);
+  assert.equal(readDraft.status,200);
+  assert.deepEqual(readDraft.result,draftSnapshot);
+  assert.equal((await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot'})).result.status,'disabled');
+  assert.equal((await handleAdmin(masterRuntime,authorization,{op:'recipeDraftSnapshot',input:{fileId:'other'}},draftCache)).status,403);
+  assert.equal((await handleAdmin({...masterRuntime,authorize:async()=>({ok:false})},authorization,{op:'recipeDraftSnapshot'},draftCache)).status,403);
+  assert.equal((await handleAdmin({...masterRuntime,authorize:async()=>({ok:true,role:'OWNER',organizationId:'paanagam',outletId:branch})},authorization,{op:'recipeDraftSnapshot'},draftCache)).status,403);
   const masterCall=async(op,input)=>{
    const response=await handleAdmin(masterRuntime,authorization,{op,input});
    assert.equal(response.status,200,op);return response.result;
@@ -121,7 +131,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   const product={id:'prod_fixture_draft',name:'Fixture draft drink',tamilName:'',category:'Coffee',pricePaise:2000,department:'BEVERAGE',taxRatePercent:0,taxInclusive:false,allergens:[],isVeg:true,packagingCostPaise:0};
   const ingredient={id:'ing_fixture_draft',name:'Fixture draft herb',unit:'g',category:'Raw materials',reorderLevel:10,perishable:true,shelfLifeDays:3};
   const draftBom={productId:product.id,version:1,yieldPortions:1,lines:[{ingredientId:ingredient.id,quantity:2,unit:'g'}]};
-  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED'];
+  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED','POS_MASTER_BOM_VERSION_REVIEW_APPROVED'];
   const oldFlags=flagsForMasters.map(k=>process.env[k]);
   const inventorySnapshot=async()=> (await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory' and document_id=$1",[branch])).rows[0].body;
   const transactionSnapshot=async()=> (await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents where collection_path in ('bomRecipes','shifts','posProcurement','posInventory/branch_valayapatty/lots','posInventory/branch_valayapatty/movements','posInventory/branch_valayapatty/journals','posInventory/branch_valayapatty/purchaseReceipts','posInventory/branch_valayapatty/sales') order by collection_path,document_id")).rows;
@@ -163,6 +173,20 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    assert.equal((await masterCall('saveBomDrafts',bomCommit)).status,'already_saved');
    const stored=(await c.query('select draft from pos_google.bom_draft_versions_v1')).rows;
    assert.deepEqual(stored,[{draft:draftBom}]);
+   const readVersion={productId:product.id,version:1,decision:'READ'};
+   const pending=await masterCall('bomVersionReview',readVersion);
+   assert.equal(pending.decision,'PENDING');
+   assert.deepEqual(pending.draft,draftBom);
+   const approve={...readVersion,decision:'APPROVE',expectedReview:pending.reviewId,requestNonce:'a'.repeat(32)};
+   assert.equal((await masterCall('bomVersionReview',approve)).status,'recorded');
+   assert.equal((await masterCall('bomVersionReview',approve)).status,'already_recorded');
+   const approved=await masterCall('bomVersionReview',readVersion);
+   assert.equal(approved.decision,'APPROVE');
+   await assert.rejects(masterCall('bomVersionReview',{...approve,requestNonce:'b'.repeat(32)}));
+   assert.equal((await masterCall('bomVersionReview',{...readVersion,decision:'REVOKE',expectedReview:approved.reviewId,requestNonce:'c'.repeat(32)})).status,'recorded');
+   assert.equal((await masterCall('bomVersionReview',readVersion)).decision,'REVOKE');
+   await assert.rejects(a.query('select * from pos_google.bom_review_events_v1'),{code:'42501'});
+
    assert.deepEqual(await transactionSnapshot(),beforeTransactions);
    for(const table of ['product_create_evidence_v1','bom_draft_versions_v1'])
     await assert.rejects(a.query('select * from pos_google.'+table),{code:'42501'});
