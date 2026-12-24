@@ -396,7 +396,14 @@ export async function inventoryImport(
       ...preview,
       ...(googleSid?{method:'google_session',previewDigest:hash(token)}:{}),
     };
-    const payload = JSON.stringify({ added, suppliers, revision, audit }),
+    const records = googleSid ? {
+      lots: receipts.flatMap((r) => r.batches),
+      movements: receipts.flatMap((r) => r.movements),
+      journals: receipts.map((r) => r.journal),
+      purchaseReceipts: receipts,
+      manifest: { ...manifest, ...next },
+    } : undefined;
+    const payload = JSON.stringify({ added, suppliers, revision, audit, ...(records ? { records } : {}) }),
       deadline = Math.floor(Date.now() / 1000) + 25;
     tx.importMasters(
       uid,
@@ -405,13 +412,15 @@ export async function inventoryImport(
       sign((googleSid?['google-purchase-v1','pos','paanagam',branchId,uid,googleSid,deadline,payload]:
         ['inventory-v1',branchId,uid,deadline,payload]).join(':')),
     );
-    for (const r of receipts) {
-      for (const b of r.batches) tx.create(root.collection('lots').doc(b.id), b);
-      for (const m of r.movements) tx.create(root.collection('movements').doc(m.id), m);
-      tx.create(root.collection('journals').doc(r.journal.id), r.journal);
-      tx.create(root.collection('purchaseReceipts').doc(r.id), r);
+    if (!googleSid) {
+      for (const r of receipts) {
+        for (const b of r.batches) tx.create(root.collection('lots').doc(b.id), b);
+        for (const m of r.movements) tx.create(root.collection('movements').doc(m.id), m);
+        tx.create(root.collection('journals').doc(r.journal.id), r.journal);
+        tx.create(root.collection('purchaseReceipts').doc(r.id), r);
+      }
+      tx.set(root, { ...manifest, ...next });
     }
-    tx.set(root, { ...manifest, ...next });
     return { posted: audit.id };
   });
 }
