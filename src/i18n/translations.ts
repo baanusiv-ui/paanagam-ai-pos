@@ -9,16 +9,13 @@ export interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   { id: 'dashboard', en: 'Dashboard', ta: 'முகப்பு', items: ['executive_dashboard'] },
-  { id: 'sales', en: 'Sales & Billing', ta: 'விற்பனை & பில்லிங்', items: ['pos_billing', 'orders_kitchen', 'shift_cash'] },
+  { id: 'billing', en: 'Billing', ta: 'பில்லிங்', items: ['pos_billing', 'orders_kitchen', 'shift_cash'] },
+  { id: 'menu_recipes', en: 'Menu & Recipes', ta: 'மெனு & செய்முறை', items: ['menu_engineering', 'recipes_production', 'production'] },
   { id: 'inventory', en: 'Inventory', ta: 'சரக்கு இருப்பு', items: ['inventory'] },
   { id: 'purchases', en: 'Purchases', ta: 'கொள்முதல்', items: ['procurement', 'suppliers'] },
-  { id: 'recipes', en: 'Menu & Recipes', ta: 'மெனு & செய்முறை', items: ['menu_engineering', 'recipes_production'] },
-  { id: 'production', en: 'Production', ta: 'தயாரிப்பு', items: ['production'] },
-  { id: 'customers', en: 'Customers', ta: 'வாடிக்கையாளர்கள்', items: ['customers_loyalty'] },
   { id: 'finance', en: 'Finance', ta: 'நிதி', items: ['daily_expenses', 'petty_cash', 'finance_accounting', 'investment_assets', 'bank_reconciliation'] },
-  { id: 'operations', en: 'Operations', ta: 'செயல்பாடுகள்', items: ['employees_attendance'] },
   { id: 'reports', en: 'Reports', ta: 'அறிக்கைகள்', items: ['reports'] },
-  { id: 'settings', en: 'Settings & Integrations', ta: 'அமைப்புகள் & இணைப்புகள்', items: ['branch_management', 'franchise_management', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin', 'ai_advisor', 'marketing_intelligence', 'google_analytics'] },
+  { id: 'administration', en: 'Administration', ta: 'நிர்வாகம்', items: ['customers_loyalty', 'employees_attendance', 'branch_management', 'franchise_management', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin', 'ai_advisor', 'marketing_intelligence', 'google_analytics'] },
 ];
 
 export const MODULE_LABELS: Record<ModuleId, { en: string; ta: string }> = {

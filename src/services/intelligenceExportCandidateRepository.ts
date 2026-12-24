@@ -1,4 +1,4 @@
-import type { Firestore, QuerySnapshot } from 'firebase-admin/firestore';
+import type { Firestore, QuerySnapshot } from './backendTypes';
 import type { Ingredient, JournalEntry, PurchaseBatch, Sale, StockMovement, ProductionBatch } from '../types/domain';
 import type { LedgerRefund } from '../engines/sharedLedgerReport';
 import type { InventoryBaselineManifest } from './posInventoryBaseline';

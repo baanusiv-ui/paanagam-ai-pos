@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore } from './backendTypes';
 import { IntelligenceExportCandidateRepository } from './intelligenceExportCandidateRepository';
 
 const day='2026-12-20',branch='branch_valayapatty';

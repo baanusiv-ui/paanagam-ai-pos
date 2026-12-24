@@ -185,23 +185,35 @@ try{
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
  assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
+ const openGroup=async(group,sub)=>{
+  const nav=page.getByRole('navigation',{name:'Owner modules'});
+  const groupBtn=nav.getByRole('button',{name:group,exact:true});
+  const expanded=await groupBtn.getAttribute('aria-expanded');
+  if(expanded==='false')await groupBtn.click();
+  if(sub)await nav.getByRole('button',{name:sub,exact:true}).click();
+ };
+ const navGroups=await page.getByRole('navigation',{name:'Owner modules'}).locator('.nav-group').count();
+ assert.equal(navGroups,8,'Expected exactly 8 canonical navigation groups in Supabase dashboard');
  assert.equal(await page.getByText(/verify authenticator/i).count(),0);
  if(origin===ownerOrigins[0]){
-  await click('Suppliers');
+  await openGroup('Purchases','Suppliers');
+  await page.getByRole('navigation',{name:'Breadcrumb'}).getByText('Purchases').waitFor();
   await page.getByLabel('Supplier name').fill('Synthetic supplier');
   await click('Add supplier');
   await page.getByText('Supplier saved.').waitFor();
   await page.getByText('Synthetic supplier',{exact:true}).waitFor();
   assert.equal(procurement.revision,8);
-  await click('Menu');
+  await openGroup('Menu & Recipes','Menu');
   await page.getByText('Approved opening catalogue required.').waitFor();
   await click('Back');
  }
- await click('Inventory');
+ await openGroup('Inventory','Stock');
  await page.getByText('Latest 50 stock movements').waitFor();
- await click('Record purchases');
- await page.getByText(/Confirm within five minutes/).waitFor();
- await click('Finance');
+ await openGroup('Purchases','Record purchases');
+ // Ordinary verified Google owner sessions use the single-save purchase workflow.
+ await page.getByText(/Enter or upload purchases, then Save purchase/).waitFor();
+ await page.getByText(/Use a valid Google owner session/).waitFor();
+ await openGroup('Finance','Accounts');
  await click('Reports');
  if(origin===ownerOrigins[0])await page.getByRole('button',{name:'Add entry',exact:true}).first().waitFor();
  else assert.equal(await page.getByRole('button',{name:/Add entry|Print report|Staff|Reverse|Correct/}).count(),0);

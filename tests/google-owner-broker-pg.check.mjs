@@ -97,8 +97,10 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   assert.ok((await run('inventoryImport',{draft:{...draft,purchases:[['INV-2',...row.slice(1)]]},confirm})).error);
   await c.query("update auth.sessions set created_at=now()-interval '6 minutes'");
   await assert.rejects(run('inventoryImport',{draft,confirm}),/Recent Google verification required/);
-  await c.query("update auth.sessions set created_at=now()");
+  // Install the exact candidate SQL, then prove the existing live owner session can post after five minutes.
+  await c.query(readFileSync(new URL('../docs/sql/pos-purchase-normal-owner-session-candidate.sql',import.meta.url),'utf8'));
   const posted=await run('inventoryImport',{draft,confirm});
+  await c.query("update auth.sessions set created_at=now()");
   assert.ok(posted.posted,posted.error);
   assert.ok((await run('inventoryImport',{draft,confirm})).error);
   assert.ok((await run('inventoryImport',{draft})).error);
