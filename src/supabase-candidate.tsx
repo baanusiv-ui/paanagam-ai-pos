@@ -1,6 +1,6 @@
 import {OwnerAdmin,adminRequest} from './plugins/express-cashier/OwnerAdmin';
 import {createGoogleOwnerBrowser,googleReason} from '../supabase-runtime/google-owner-browser.mjs';
-import {showOwnerPreview} from './ownerPreview';
+import {showOwnerPreview,showVerifiedOwnerAdministration} from './ownerPreview';
 import {OpeningRegister} from './plugins/express-cashier/OpeningRegister';
 import {OwnerHome} from './plugins/finance/OwnerHome';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
@@ -206,6 +206,11 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  const [cashEnabled,enableCash]=useState(false);
  const [cashier,showCashier]=useState(false);
  const [ownerTools,enableTools]=useState(false);
+ useEffect(()=>{
+  if(state==='admin'||(state==='dashboard'&&ownerTools))showVerifiedOwnerAdministration(state==='dashboard'&&cashEnabled);
+  else showOwnerPreview(false);
+  return ()=>showOwnerPreview(false);
+ },[state,ownerTools,cashEnabled]);
  const epoch=useRef(0);
  const token=useCallback(async()=>{
   const r=await client.auth.getSession();
@@ -314,7 +319,7 @@ void(async()=>{
   const response=await fetch('/api/candidate/config',{cache:'no-store',credentials:'omit'});
   const cfg=await response.json();
   if(!response.ok)throw Error('Configuration unavailable');
-    if(cfg.ownerPreview===true) showOwnerPreview(true);
+    if(cfg.ownerPreview===true) showOwnerPreview(!cfg.googleOwnerClientId);
   if(cfg.googleOwnerClientId){
    if(cfg.ownerPreview!==true||("paanagamTerminal" in window))throw Error();
    // A saved MFA login must never select persistent storage for Google-only access.
