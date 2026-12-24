@@ -175,7 +175,7 @@ export async function sendAuthorizedDemoReceipt(
    'select pos.claim_demo_receipt_v1($1,$2) as status',
    [recipient,new Date().toISOString()]
   );
-  if(claimRow.rows[0]?.status!=='CLAIMED')return {status:'ALREADY_SENT'};
+  if(claimRow.rows[0]?.status!=='CLAIMED')return {status:'ALREADY_CLAIMED_DO_NOT_RESEND'};
   const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date()).replaceAll('/','-');
   const fields=[DEMO_DOC_ID,date,'35.00','ரொக்கம்','செலுத்தப்பட்டது'];
   const payload={
@@ -189,10 +189,15 @@ export async function sendAuthorizedDemoReceipt(
    },
   };
   const result=await sendReceipt(call,payload);
+  try{
   await db.query(
    'select pos.record_demo_receipt_result_v1($1,$2,$3,$4)',
    [result.state,result.providerId??null,recipient,new Date().toISOString()]
   );
+  }catch{
+   // The external send already happened. Never imply it is safe to resend.
+   return {status:result.state+'_RECORDING_PENDING',providerId:result.providerId,transport:'META_CLOUD_API',recipient,template:POS_TAMIL_RECEIPT_TEMPLATE,fields};
+  }
   return {status:result.state,providerId:result.providerId,transport:'META_CLOUD_API',recipient,template:POS_TAMIL_RECEIPT_TEMPLATE,fields};
  }finally{db.release();}
 }
