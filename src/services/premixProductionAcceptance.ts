@@ -26,7 +26,7 @@ export function rehearsePremixProduction(p:{snapshot:Snapshot;input:PremixAccept
   try{if(convertUnitQty({qty:line.qtyPerBatch,fromUnit:from,toUnit:'g'})!==match.quantity)return {status:'blocked',issues:['Approved ingredient quantity differs from workbook']};}
   catch{return {status:'blocked',issues:['Approved ingredient unit differs from workbook']};}
  }
- if(products.some(x=>x.available===true&&(x.id===preview.outputId||x.semiFinishedRecipeId===recipe.id)))return {status:'blocked',issues:['Premix must not be independently sellable']};
+ if(products.some(x=>x.available===true&&(x.id===preview.outputId||x.recipeId===recipe.id||x.resaleIngredientId===preview.outputId)))return {status:'blocked',issues:['Premix must not be independently sellable']};
  const plan=planSharedProduction({id:'premix-acceptance',input:{recipeId:recipe.id,expectedRecipeVersion:recipe.version,plannedQty:preview.theoreticalGrams,actualQty:input.actualYieldGrams,expiryDate:input.expiryDate,notes:'Read-only acceptance rehearsal'},actor,ingredients,batches,products,recipes,day:getReferenceDateDay(at),now:at});
  const lot=plan.batches.find(x=>x.id==='output-premix-acceptance');
  if(!lot||lot.ingredientId!==preview.outputId||lot.sourceType!=='PRODUCTION'||lot.remainingQty!==input.actualYieldGrams||plan.journal.totalDebitPaise!==plan.journal.totalCreditPaise||plan.record.rawMaterialCostPaise!==preview.batchCostPaise)return {status:'blocked',issues:['Production allocation or ledger differs from FIFO preview']};
