@@ -200,7 +200,9 @@ try{
  await click('Inventory');
  await page.getByText('Latest 50 stock movements').waitFor();
  await click('Record purchases');
- await page.getByText(/Confirm within five minutes/).waitFor();
+ // Ordinary verified Google owner sessions use the single-save purchase workflow.
+ await page.getByText(/Enter or upload purchases, then Save purchase/).waitFor();
+ await page.getByText(/Use a valid Google owner session/).waitFor();
  await click('Finance');
  await click('Reports');
  if(origin===ownerOrigins[0])await page.getByRole('button',{name:'Add entry',exact:true}).first().waitFor();
