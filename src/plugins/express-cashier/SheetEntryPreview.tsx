@@ -1,3 +1,4 @@
+import {sheetBomDraft,type BomDraft} from '../../services/sheetBomDraft';
 import {IngredientRegistration} from './IngredientRegistration';
 import {DisabledProductSave} from './DisabledProductSave';
 import {planNewMasterRows} from '../../services/sheetMasterDraft';
@@ -71,12 +72,13 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
  const [postingResult,setPostingResult]=useState('');
  const [newMasters,setNewMasters]=useState<ReturnType<typeof planNewMasterRows>|null>(null);
  const [pricePlan,setPricePlan]=useState<ReturnType<typeof sheetPricePlan>|null>(null);
+ const [bomReview,setBomReview]=useState<{drafts:BomDraft[];requestId:string;token:string}|null>(null);
  const [costing,setCosting]=useState<ReturnType<typeof sheetRecipeCosting>|null>(null);
- const clear=()=>{setNewMasters(null);setPricePlan(null);setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
+ const clear=()=>{setBomReview(null);setNewMasters(null);setPricePlan(null);setCosting(null);setPreview(null);setError('');setReferenceNotes({});setReceiptReview(null);setPayment('');setPostingResult('')};
  function changeCell(row:number,column:number,value:string){
   if(!preview)return;
   const rows=preview.map((r,i)=>r.cells.map((cell,j)=>i===row&&j===column?value:cell));
-  setReferenceNotes({});setReceiptReview(null);setCosting(null);setPricePlan(null);setNewMasters(null);
+  setReferenceNotes({});setReceiptReview(null);setCosting(null);setPricePlan(null);setNewMasters(null);setBomReview(null);
   try{setPreview(previewRows(module,[[...schemas[module].headers],...rows]));setError('')}
   catch(e){setError(e instanceof Error?e.message:'Invalid draft')}
  }
@@ -152,6 +154,27 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    setPostingResult(saved+' price changes saved. Reopen Menu to verify.');
    setReferenceNotes({});
   }catch(e){setError(saved+' confirmed saved. '+(e instanceof Error?e.message:'Save outcome unknown')+' Refresh catalogue and review before retrying.')}
+  finally{setBusy(false)}
+ }
+ async function reviewBomDrafts(){
+  if(module!=='Recipes'||!preview)return;
+  setBusy(true);setError('');setBomReview(null);setPostingResult('');
+  try{
+   const response=await adminRequest(token,'reviewBomDrafts',{drafts:sheetBomDraft(preview)});
+   if(response?.status==='not_configured')throw Error('Restricted BOM draft saving is not configured.');
+   if(response?.status!=='review'||!Array.isArray(response.drafts)||!response.requestId||!response.token)throw Error('BOM review unavailable.');
+   setBomReview(response);
+  }catch(e){setError(e instanceof Error?e.message:'BOM review unavailable')}
+  finally{setBusy(false)}
+ }
+ async function saveBomDrafts(){
+  if(!bomReview||busy||!window.confirm('Save these immutable BOM draft versions? Existing approved recipes and billing will not change.'))return;
+  setBusy(true);setError('');setPostingResult('');
+  try{
+   const response=await adminRequest(token,'saveBomDrafts',{drafts:bomReview.drafts,requestId:bomReview.requestId,token:bomReview.token});
+   if(!['saved','already_saved'].includes(response?.status)||response.requestId!==bomReview.requestId||response.count!==bomReview.drafts.length)throw Error('BOM save unconfirmed.');
+   setPostingResult(response.count+' BOM draft versions saved. Separate recipe approval is required.');setBomReview(null);
+  }catch(e){setError(e instanceof Error?e.message:'BOM save unconfirmed')}
   finally{setBusy(false)}
  }
  async function reviewRecipeCosts(){
@@ -231,6 +254,9 @@ export function SheetEntryPreview({token,command}:{token:()=>Promise<string|null
    {module==='Recipes'&&<section>
     <p>Draft ingredient cost based on verified posted purchases only. Enter actual gross ingredient quantities and whole-number yield portions. No loss factors, energy, labour, packaging or stock approval are inferred. Suggested price = ingredient cost × 3; owner decides the selling price.</p>
     <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewRecipeCosts()}>Calculate draft recipe costs</button>
+    <p>For draft saving, mark all ingredient lines of a complete new version NEW. A saved draft does not replace an approved BOM.</p>
+    <button type="button" disabled={busy||preview.some(r=>r.errors.length>0)} onClick={()=>void reviewBomDrafts()}>Server review for BOM draft</button>
+    {bomReview&&<><ul>{bomReview.drafts.map(d=><li key={d.productId}>{d.productId} · Version {d.version} · Yield {d.yieldPortions}<ul>{d.lines.map(l=><li key={l.ingredientId}>{l.ingredientId} · {l.quantity} {l.unit}</li>)}</ul></li>)}</ul><button type="button" disabled={busy} onClick={()=>void saveBomDrafts()}>Confirm and save BOM drafts</button></>}
     {costing&&<table><thead><tr><th>Product / version</th><th>Ingredient cost per portion</th><th>Suggested price</th><th>Current price</th><th>Review</th></tr></thead><tbody>{costing.map(r=><tr key={JSON.stringify([r.id,r.version])}><td>{r.name} / {r.version}</td><td>{r.ingredientCostPaise===null?'Pending':'₹'+(r.ingredientCostPaise/100).toFixed(2)}</td><td>{r.suggestedPricePaise===null?'Pending':'₹'+(r.suggestedPricePaise/100).toFixed(2)}</td><td>{r.currentPricePaise===null?'Unknown':'₹'+(r.currentPricePaise/100).toFixed(2)}</td><td>{r.issues.join('; ')||'Draft costing only'}</td></tr>)}</tbody></table>}
    </section>}
    {module==='Purchases'&&<section>
