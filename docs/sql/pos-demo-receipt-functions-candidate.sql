@@ -68,8 +68,12 @@ begin
     raise exception 'Unauthorized demo receipt recipient';
   end if;
 
-  if p_state not in ('ACCEPTED', 'REJECTED', 'REVIEW') then
+  if p_state is null or p_state not in ('ACCEPTED', 'REJECTED', 'REVIEW') then
     raise exception 'Invalid demo receipt state';
+  end if;
+
+  if p_state = 'ACCEPTED' and p_provider_id is null then
+    raise exception 'Accepted demo receipt requires provider message ID';
   end if;
 
   if p_provider_id is not null and p_provider_id !~ '^wamid\.[^\s]{1,506}$' then
