@@ -36,14 +36,14 @@ export function IngredientRegistration({candidates,token,busy,setBusy}:{candidat
  }
  return <section aria-label="Ingredient registration">
   <h3>Register ingredients at zero stock</h3>
-  <p>Confirm storage units, reorder levels and perishability. Supplier and purchase costs must come from real receipts. No stock or finance entry is created.</p>
+  <p>Confirm storage units, reorder levels and perishability. Packaging uses nos; Premix uses g and is created inactive until its approved production recipe is linked. Supplier and purchase costs must come from real receipts. No stock or finance entry is created.</p>
   {candidates.map(c=><fieldset key={c.id} disabled={busy}><legend>{c.name} · {c.id} · {String(c.fields.unit)}</legend>
    <label>Reorder level <input inputMode="decimal" value={metadata[c.id].reorder} onChange={e=>edit(c.id,'reorder',e.target.value)}/></label>
    <label>Perishable <select value={metadata[c.id].perishable} onChange={e=>edit(c.id,'perishable',e.target.value)}><option value="">Select</option><option value="yes">Yes</option><option value="no">No</option></select></label>
    {metadata[c.id].perishable==='yes'&&<label>Shelf life days <input inputMode="numeric" value={metadata[c.id].shelfLifeDays} onChange={e=>edit(c.id,'shelfLifeDays',e.target.value)}/></label>}
   </fieldset>)}
   <button type="button" disabled={busy||!!result} onClick={()=>void validate()}>Server review for registration</button>
-  {review&&<><ul>{review.added.map((i:any)=><li key={i.id}>{i.name} · {i.storageUnit} · {i.category} · reorder {i.reorderLevel} · {i.perishable?'perishable, '+i.shelfLifeDays+' days':'non-perishable'} · uncosted · zero stock</li>)}</ul><button type="button" disabled={busy} onClick={()=>void save()}>Approve ingredient registration</button></>}
+  {review&&<><ul>{review.added.map((i:any)=><li key={i.id}>{i.name} · {i.storageUnit} · {i.category} · {i.defaultClassification} · {i.active===false?'inactive, recipe link required':'active'} · reorder {i.reorderLevel} · {i.perishable?'perishable, '+i.shelfLifeDays+' days':'non-perishable'} · uncosted · zero stock</li>)}</ul><button type="button" disabled={busy} onClick={()=>void save()}>Approve ingredient registration</button></>}
   {error&&<p role="alert">{error}</p>}{result&&<p role="status">{result}</p>}
  </section>;
 }
