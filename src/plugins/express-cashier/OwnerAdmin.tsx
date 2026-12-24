@@ -18,7 +18,10 @@ export async function adminRequest(token:Token,op:string,input?:unknown){
  const r=await fetch('/api/candidate/owner-admin',{method:'POST',cache:'no-store',credentials:'omit',
   headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({op,input})});
  const v=await r.json();
- if(!r.ok||!v.ok)throw Object.assign(Error('Owner action unavailable'),{code:v.code});
+ if(!r.ok||!v.ok){
+  const messages:Record<string,string>={GOOGLE_REVERIFY_REQUIRED:'Google verification expired. Sign out and sign in with Google again, then review and save.',INGREDIENT_REVIEW_EXPIRED:'Inventory or review changed. Review again before saving.',INGREDIENT_ALREADY_EXISTS:'An ingredient already exists. Check the ingredient master before retrying.'};
+  throw Object.assign(Error(Object.hasOwn(messages,v.code)?messages[v.code]:'Owner action unavailable'),{code:v.code});
+ }
  return v.result;
 }
 
