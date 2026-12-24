@@ -26,6 +26,8 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  }
  const expected=semi?(recipe.expectedYieldQty??recipe.batchSizeQty??0):recipe.yieldPortions;
  if(!positive(expected)||semi&&(!recipe.batchSizeUnit||normalizeUnit(recipe.batchSizeUnit)!==normalizeUnit(ingredient!.storageUnit||ingredient!.unit)))throw Error('Verified production yield unit required.');
+ const outputUnit=semi?normalizeUnit(ingredient!.storageUnit||ingredient!.unit):'nos';
+ if(outputUnit==='nos'&&(!Number.isSafeInteger(expected)||!Number.isSafeInteger(input.plannedQty)||!Number.isSafeInteger(input.actualQty)))throw Error('Whole counted production yield required.');
  const portionCount=input.plannedQty/expected*recipe.yieldPortions;
  const batchNumber='PROD-'+day.replace(/-/g,'')+'-'+id;
  const r=explodeAndConsumeBomForOrder({recipe,portionCount,orderType:'DINE_IN',sizeVariant:'REGULAR',recipes,ingredients,batches,branchId:actor.branchId,referenceId:batchNumber,idempotencyPrefix:'PROD:'+id,actorUid:actor.uid,referenceDateIso:day,stockedSemiFinishedOnly:true});
@@ -35,7 +37,7 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  const overhead=Math.round(((recipe.labourAllocationPaise??0)+(recipe.electricityFuelAllocationPaise??recipe.energyAllocationPaise))*portionCount);
  const total=raw+overhead,wasteQty=Number((input.plannedQty-input.actualQty).toFixed(6)),waste=Math.round(total*wasteQty/input.plannedQty),net=total-waste;
  if(!money(overhead)||!money(total)||!money(waste)||!money(net)||net<=0)throw Error('Invalid production valuation.');
- const outputId='output-'+id,unitCost=net/input.actualQty,outputKey=semi?ingredient!.id:product!.id,unit=semi?normalizeUnit(ingredient!.storageUnit||ingredient!.unit):'nos';
+ const outputId='output-'+id,unitCost=net/input.actualQty,outputKey=semi?ingredient!.id:product!.id,unit=outputUnit;
  const record:ProductionBatch={id,recipeVersion:recipe.version,batchNumber,branchId:actor.branchId,targetType:semi?'SEMI_FINISHED':'FINISHED_PRODUCT',...(product?{productId:product.id}:{}),semiFinishedRecipeId:recipe.id,semiFinishedIngredientId:outputKey,plannedQtyBase:input.plannedQty,actualYieldQtyBase:input.actualQty,wastageQtyBase:wasteQty,unit,rawMaterialCostPaise:raw,overheadCostPaise:overhead,actualTotalCostPaise:total,unitCostPaise:unitCost,wastageCostPaise:waste,expiryDate:input.expiryDate,status:'COMPLETED',notes:input.notes.trim(),createdByUid:actor.uid,createdByName:actor.name,createdAt:now};
  const output:PurchaseBatch|undefined=semi?{id:outputId,branchId:actor.branchId,ingredientId:outputKey,supplierId:'INTERNAL_KITCHEN',batchCode:batchNumber,initialQty:input.actualQty,remainingQty:input.actualQty,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000),originalInvoiceTotalPaise:net,remainingInvoiceValuePaise:net,receivedAt:now,expiryDate:input.expiryDate,sourceType:'PRODUCTION',status:'ACTIVE',productionBatchId:id,idempotencyKey:'PROD_OUTPUT:'+id}:undefined;
  const finished:ValuedFinishedLot|undefined=!semi?{id:outputId,branchId:actor.branchId,productId:outputKey,recipeId:recipe.id,batchNumber,initialQty:input.actualQty,qtyAvailable:input.actualQty,unitCostPaise:unitCost,expiryDate:input.expiryDate,status:'ACTIVE',productionBatchId:id,producedAt:now,originalValuePaise:net,remainingValuePaise:net}:undefined;
