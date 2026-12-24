@@ -171,14 +171,11 @@ export async function sendAuthorizedDemoReceipt(
  if(readiness!=='READY')return {status:readiness};
  const db=await pool.connect();
  try{
-  const claim=async(path:string,state:string,providerId?:string)=>{
-   await db.query(
-    "insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) values ('paanagam',$1,$2,$3,$4)",
-    [branch,root+path,DEMO_DOC_ID,{id:DEMO_DOC_ID,state,providerId,transport:'META_CLOUD_API',recipient,at:new Date().toISOString()}]
-   );
-  };
-  try{await claim('receiptDemoClaims','CLAIMED');}
-  catch(e:any){if(e?.code==='23505')return {status:'ALREADY_SENT'};throw e;}
+  const claimRow=await db.query(
+   'select pos.claim_demo_receipt_v1($1,$2) as status',
+   [recipient,new Date().toISOString()]
+  );
+  if(claimRow.rows[0]?.status!=='CLAIMED')return {status:'ALREADY_SENT'};
   const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',day:'2-digit',month:'2-digit',year:'numeric'}).format(new Date()).replaceAll('/','-');
   const fields=[DEMO_DOC_ID,date,'35.00','ரொக்கம்','செலுத்தப்பட்டது'];
   const payload={
@@ -192,7 +189,10 @@ export async function sendAuthorizedDemoReceipt(
    },
   };
   const result=await sendReceipt(call,payload);
-  await claim('receiptDemoResults',result.state,result.providerId);
+  await db.query(
+   'select pos.record_demo_receipt_result_v1($1,$2,$3,$4)',
+   [result.state,result.providerId??null,recipient,new Date().toISOString()]
+  );
   return {status:result.state,providerId:result.providerId,transport:'META_CLOUD_API',recipient,template:POS_TAMIL_RECEIPT_TEMPLATE,fields};
  }finally{db.release();}
 }
