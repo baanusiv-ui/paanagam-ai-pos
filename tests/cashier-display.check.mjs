@@ -135,7 +135,12 @@ try {
  assert.equal(await page.evaluate(()=>window.requests),afterMenu+1);
  assert.equal(await page.evaluate(()=>JSON.stringify(localStorage)),saved);
  // Keep input locked until a hold is acknowledged. Two rapid claims may consume only one bill.
- await page.evaluate(()=>{window.claims=[];document.querySelector('.xc-footer button').click()});
+ // Fullscreen activation can precede the remounted cashier's cart-restoration effect.
+ // Wait for the real restored cart and enabled Hold control, not just fullscreen.
+ await page.waitForFunction(()=>{const register=document.querySelector('.xc-register');const hold=register?.querySelector('.xc-footer button');return !!register?.querySelector('.xc-badge')&&!!hold&&!hold.disabled&&!register.hasAttribute('inert');});
+ await page.evaluate(()=>{window.claims=[];window.finishHold=undefined});
+ await page.locator('.xc-footer button').first().tap();
+ await page.waitForFunction(()=>typeof window.finishHold==='function');
  await page.waitForSelector('.xc-register[inert]');
  assert.equal(await page.locator('.xc-badge').count(),1);
  await page.evaluate(()=>window.finishHold(true));

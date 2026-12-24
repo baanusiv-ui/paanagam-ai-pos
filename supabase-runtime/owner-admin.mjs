@@ -1,3 +1,6 @@
+import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
+import {ingredientRegistration,validIngredientRequest} from './ingredient-registration.mjs';
+import {productCreate,validProductRequest} from './product-create.mjs';
 import {pullSheet,validSheetModule} from './sheet-entry.mjs';
 import {googleSession} from './google-owner-authorization.mjs';
 // Verify each request independently. No staff administration or opening imports via Google.
@@ -7,6 +10,9 @@ import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
 import {purchase} from '../src/services/outletPurchasing.ts';
 
 export function adminAllowed({op,input}={}){
+ if(op==='reviewDisabledProducts'||op==='saveDisabledProducts')return validProductRequest(input,op==='saveDisabledProducts');
+ if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
+ if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
@@ -26,6 +32,21 @@ export function adminAllowed({op,input}={}){
 export async function handleAdmin(runtime,authorization,body){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
+ if(body.op==='reviewDisabledProducts'||body.op==='saveDisabledProducts'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await productCreate(runtime,owner,body.input,body.op==='saveDisabledProducts')};
+ }
+ if(body.op==='reviewIngredientRegistration'||body.op==='saveIngredientRegistration'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await ingredientRegistration(runtime,owner,body.input,body.op==='saveIngredientRegistration')};
+ }
+ if(body.op==='reviewBomDrafts'||body.op==='saveBomDrafts'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await bomDraftSave(runtime,owner,body.input,body.op==='saveBomDrafts')};
+ }
  if(body.op==='sheetPull'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
