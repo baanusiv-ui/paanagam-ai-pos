@@ -1,3 +1,4 @@
+import {BomVersionReview} from './BomVersionReview';
 import {RecipeDraftReview} from './RecipeDraftReview';
 import React,{useState,useCallback,useEffect} from 'react';
 import {OpeningCatalogue} from './OpeningCatalogue';
@@ -50,7 +51,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
   <div><h2>{tab}</h2>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
-   {tab==='Recipe drafts'&&<RecipeDraftReview load={loadDrafts}/>}
+   {tab==='Recipe drafts'&&<><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/></>}
    {tab==='Inventory'&&<InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/>}
    {tab==='Staff'&&<OutletStaff admin command={command}/>}
    {tab==='Suppliers'&&stock&&<><form onSubmit={async e=>{
