@@ -19,7 +19,7 @@ export function validateIngredientItems(input){
    typeof x.perishable!=='boolean'||(x.perishable?(!Number.isSafeInteger(x.shelfLifeDays)||x.shelfLifeDays<1||x.shelfLifeDays>3650):x.shelfLifeDays!==null))
    throw Error('Invalid ingredient metadata');
   const classification=classificationFor(x.category);
-  if(classification==='PACKAGING'&&(x.unit!=='nos'||x.perishable)||classification==='SEMI_FINISHED'&&x.unit!=='g')throw Error('Invalid classified ingredient unit or storage metadata');
+  if(classification==='PACKAGING'&&(x.unit!=='nos'||x.perishable)||classification==='SEMI_FINISHED'&&!['g','nos'].includes(x.unit)||x.unit==='nos'&&!Number.isSafeInteger(x.reorderLevel))throw Error('Invalid classified ingredient unit or storage metadata');
   seen.add(x.id);return Object.fromEntries(keys.map(k=>[k,x[k]]));
  });
 }
@@ -48,6 +48,8 @@ export async function ingredientRegistration(runtime,owner,input,commit){
  if(!sid||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')throw Error('Owner required');
  if(process.env.POS_MASTER_INGREDIENT_CREATE_APPROVED!=='1'||!/^[a-f0-9]{64}$/.test(key??''))return {status:'not_configured'};
  const items=validateIngredientItems(input.items);
+ const counted=items.some(i=>classificationFor(i.category)==='SEMI_FINISHED'&&i.unit==='nos');
+ if(counted&&process.env.POS_MASTER_COUNTED_SEMI_FINISHED_APPROVED!=='1')return {status:'not_configured'};
  const classified=items.some(i=>classificationFor(i.category)!=='RAW_MATERIAL');
  if(classified&&process.env.POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED!=='1')return {status:'not_configured'};
  const db=googleDashboardStore(runtime.pool,owner);
@@ -75,7 +77,7 @@ export async function ingredientRegistration(runtime,owner,input,commit){
  if(expiry<=now||expiry>now+180||!timingSafeEqual(Buffer.from(proof,'hex'),Buffer.from(expected,'hex')))throw Error('Inventory changed or review expired');
  const payload=JSON.stringify({...plan,audit:{...plan.audit,at:new Date().toISOString(),previewDigest:digest(input.token)}});
  const deadline=now+20,signature=productProof(key,'google-ingredient-create-v1',owner.userId,sid,deadline,payload);
- const fn=classified?'register_classified_ingredients_v2':'register_ingredients_v1';
+ const fn=counted?'register_classified_ingredients_v3':classified?'register_classified_ingredients_v2':'register_ingredients_v1';
  const r=await runtime.query("select pos_google."+fn+"($1,$2,$3,$4,decode($5,'hex')) as result",[owner.userId,sid,deadline,payload,signature]);
  const result=r.rows[0]?.result;
  if(result?.status!=='saved'||result.id!==plan.audit.id||result.count!==items.length)throw Error('Registration unconfirmed. Check Import History before retrying.');
