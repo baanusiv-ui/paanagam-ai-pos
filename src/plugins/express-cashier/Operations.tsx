@@ -225,7 +225,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   {tab==='Purchase history'&&stock?.receipts?.length===0&&<p>No purchases recorded.</p>}
   {['Inventory','Purchase history'].includes(tab)&&!stock&&<p>Stock unavailable. Refresh to retry.</p>}
   {tab==='Record purchases'&&owner&&os.inventoryImport&&<>
-   <p>Confirm within five minutes of Google sign-in. If expired, sign out and sign in again.</p>
+   <p>Enter or upload purchases, then Save purchase. Stock and accounting update together. Use a valid Google owner session.</p>
    <InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>{bump(n=>n+1);return os.stock?.().then(setStock)}}/></>}
   {tab==='Dashboard'&&<section><h3>Commercial sales</h3>
   <p>{net===null?'Unavailable':amount(net)} · Trial bills excluded</p>

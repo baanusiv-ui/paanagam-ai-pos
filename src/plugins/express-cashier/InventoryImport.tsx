@@ -1,3 +1,4 @@
+import {savePurchase} from './purchaseSave';
 import {ingredientKey,ownerRoster} from '../../engines/ownerIngredients';
 import { inventoryDraftStore, inventoryStep } from './inventoryDraft';
 import React, { useEffect, useRef, useState } from 'react';
@@ -40,6 +41,7 @@ export function InventoryImport({
   const [filter,setFilter]=useState('');
   const [recovery, report] = useState('');
   const saving = useRef(false);
+  const submitting = useRef(false);
   const revision = useRef(0);
   async function load(restore = false) {
     const d = await run();
@@ -92,11 +94,15 @@ export function InventoryImport({
   const active = master ? 'ingredients' : 'purchases';
   const other = master ? 'purchases' : 'ingredients';
   async function submit(confirm?: string) {
+    if(submitting.current)return;
+    submitting.current=true;
     lock(true);
     warn('');
+    tell('');
     try {
       if (confirm && (previewOnly || (purchaseOnly && master))) return;
-      const result = await run({ draft: inventoryStep(draft, active), confirm });
+      const step=inventoryStep(draft, active);
+      const result = !master&&!previewOnly&&!confirm ? await savePurchase(run,step) : await run({ draft: step, confirm });
       if (result.error) {
         warn(result.error);
         show(undefined);
@@ -104,14 +110,14 @@ export function InventoryImport({
       }
       if (result.posted) {
         change(inventoryStep(draft, other));
-        tell('Posted · ' + result.posted.slice(0, 12));
-        await load();
+        tell('Saved successfully · ' + result.posted.slice(0, 12));
         if (master) pick(purchaseTab);
-        await refresh();
+        try { await load(); await refresh(); } catch { warn('Purchase saved. Refresh to view the updated stock and history.'); }
       } else show(result);
     } catch {
-      warn('Check Import History and refresh inventory before retrying.');
+      warn('Save could not be verified. Check Purchase history before retrying. Your draft is retained.');
     } finally {
+      submitting.current=false;
       lock(false);
     }
   }
@@ -298,7 +304,7 @@ export function InventoryImport({
             {(master || tab === purchaseTab) && (
               <>
                 <p>{master ? 'Bulk upload the Ingredients sheet. New items start at zero stock. Existing balances stay unchanged.'
-                  : 'Choose registered ingredients or upload the Purchases sheet. Enter actual quantities and rates. Without an invoice, leave the number blank. Lines for the same supplier and date are grouped. For a separate purchase that day, use #2, #3 etc. on each of its lines. Posting creates FIFO stock and accounting entries.'}</p>
+                  : 'Choose registered ingredients or upload the Purchases sheet. Enter actual quantities and rates. Without an invoice, leave the number blank. Lines for the same supplier and date are grouped. For a separate purchase that day, use #2, #3 etc. on each of its lines. Save purchase checks the details and posts FIFO stock and accounting entries in one action.'}</p>
                 {master&&!preview&&<details>
                   <summary>Owner ingredient list ({roster.rows.length}) · {roster.rows.filter(r=>r.item).length} linked</summary>
                   <p>Search before adding a new ingredient. Open Edit ingredient rows to enter the storage unit. Enter actual purchase units from the invoice. Approved recipes and posted purchases keep their existing IDs.</p>
@@ -360,7 +366,9 @@ export function InventoryImport({
                   <p role="status"><strong>{draft.ingredients.length} draft rows · not posted</strong> · {draft.ingredients.length - review.length} to validate · {review.length} excluded</p>
                 )}
                 {!preview && draft[active].length > 0 && (
-                  <button className="xc-primary" onClick={() => submit()}>Validate and preview</button>
+                  <button className="xc-primary" onClick={() => submit()}>
+                    {master || previewOnly ? 'Validate and preview' : 'Save purchase'}
+                  </button>
                 )}
                 {preview && (
                   <article>
