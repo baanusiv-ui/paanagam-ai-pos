@@ -174,7 +174,7 @@ export const AuthGate: React.FC = () => {
             className="w-9 h-9 shrink-0 rounded-lg object-cover border border-[#D99B26]/40"
           />
           <span className="font-display text-lg font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-            Paanagam Business OS
+            Paanagam Café · POS
           </span>
         </div>
         <div className="flex items-center gap-3 shrink-0">
@@ -210,25 +210,24 @@ export const AuthGate: React.FC = () => {
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold mt-1">
                 {language === 'ta'
-                  ? 'பாரம்பரிய சுவையும் நவீன வணிக நிர்வாகமும்'
-                  : 'Tamil Cultural Heritage Meets Enterprise Cafe Intelligence'}
+                  ? 'உங்கள் கஃபே. ஒரே நிர்வாக தளம்.'
+                  : 'Your café. One simple workspace.'}
               </h1>
             </div>
           </div>
           <div className="p-6 space-y-4">
             <div className="grid grid-cols-2 gap-4 text-sm">
               <div className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422]">
-                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Flagship Location</p>
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Your outlet</p>
                 <p className="font-semibold mt-0.5">Valayapatty, Namakkal</p>
               </div>
               <div className="p-3.5 rounded-xl bg-[#FAF6F0] dark:bg-[#261E1D] border border-[#E6DDD0] dark:border-[#2E2422]">
-                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Financial & Time Standard</p>
+                <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2]">Currency & time</p>
                 <p className="font-semibold mt-0.5 font-mono-tabular">INR (₹) · IST (UTC+5:30)</p>
               </div>
             </div>
             <p className="text-xs text-[#6B5D57] dark:text-[#B6A9A2] leading-relaxed">
-              Offline-first POS, blind shift closing, fixed ₹2,000 petty cash imprest, FIFO batch costing,
-              balanced double-entry ledger, and optional disabled-by-default WhatsApp Business receipt delivery.
+              Billing, purchases, inventory, recipes and daily finance — together in one workspace.
             </p>
           </div>
         </div>
@@ -245,12 +244,12 @@ export const AuthGate: React.FC = () => {
                   onClick={() => { setLoginScreen(screen); setError(''); }}
                   className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6B1D2F] ${loginScreen === screen ? 'bg-[#6B1D2F] text-white' : 'text-[#6B1D2F] dark:text-[#EAB344]'}`}
                 >
-                  {screen === 'cashier' ? (language === 'ta' ? 'காசாளர்' : 'Cashier') : (language === 'ta' ? 'நிர்வாகம் / பணியாளர்' : 'Admin / Staff')}
+                  {screen === 'cashier' ? (language === 'ta' ? 'காசாளர்' : 'Cashier') : (language === 'ta' ? 'நிர்வாகம் / பணியாளர்' : 'Owner / Staff')}
                 </button>
               ))}
             </div>
             <h2 className="text-2xl font-bold text-[#6B1D2F] dark:text-[#EAB344]">
-              {loginScreen === 'cashier' ? (language === 'ta' ? 'காசாளர் உள்நுழைவு' : 'Cashier Login') : (language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Role-Based Access Gate')}
+              {loginScreen === 'cashier' ? (language === 'ta' ? 'காசாளர் உள்நுழைவு' : 'Cashier Login') : (language === 'ta' ? 'பங்கு அடிப்படையிலான உள்நுழைவு' : 'Owner / Staff sign-in')}
             </h2>
             <p className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">
               {loginScreen === 'cashier'
@@ -266,16 +265,16 @@ export const AuthGate: React.FC = () => {
             type="button"
             onClick={handleGoogle}
             disabled={googleLoading || layoutOnlyPreview}
-            className="min-h-12 w-full py-3 px-4 rounded-xl border border-[#6B1D2F] dark:border-[#EAB344] text-[#6B1D2F] dark:text-[#EAB344] font-semibold text-sm hover:bg-[#6B1D2F]/5 transition flex items-center justify-center gap-2 disabled:opacity-60"
+            className="min-h-12 w-full py-3 px-4 rounded-xl bg-[#6B1D2F] text-white dark:bg-[#EAB344] dark:text-[#231917] font-semibold text-sm hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#D99B26] transition flex items-center justify-center gap-2 disabled:opacity-60"
           >
             <ShieldCheck className="w-4 h-4" />
             {layoutOnlyPreview
               ? (language === 'ta' ? 'முன்னோட்டத்தில் உள்நுழைவு இல்லை' : 'Staff login unavailable in isolated preview')
               : googleLoading
-                ? (language === 'ta' ? 'இணைக்கிறது...' : 'Connecting to Firebase Auth...')
+                ? (language === 'ta' ? 'இணைக்கிறது...' : 'Signing in with Google...')
                 : loginScreen === 'cashier'
-                  ? (language === 'ta' ? 'Google மூலம் காசாளர் உள்நுழைவு' : 'Cashier sign-in with Google')
-                  : (language === 'ta' ? 'Google மூலம் பணியாளர் உள்நுழைவு' : 'Staff Login with Google (Firebase Auth)')}
+                  ? (language === 'ta' ? 'Google மூலம் காசாளர் உள்நுழைவு' : 'Continue with Google')
+                  : (language === 'ta' ? 'Google மூலம் பணியாளர் உள்நுழைவு' : 'Continue with Google')}
           </button>
 
           {layoutOnlyPreview && <p role="status" className="text-sm text-[#6B5D57] dark:text-[#B6A9A2]">This layout preview intentionally uses a synthetic Firebase key and has no staff-session backend. Use the <a className="underline font-semibold" href="https://paanagampos-1000670241728.asia-southeast1.run.app/">existing POS service</a> for authorized staff access. No production transactions are enabled in this preview.</p>}
