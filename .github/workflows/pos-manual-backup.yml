@@ -70,20 +70,35 @@ jobs:
             else echo "::error::$1"; fi
             exit 1
           }
-          counts_sql="select (select count(*) from pos.checkout_candidate_documents)||','||(select count(*) from pos.finance_entries)"
+          # A dedicated read-only backup account is subject to RLS. Export only the
+          # reviewed application tables, never the owner signing key or auth tokens.
+          role=$(pgsrc -c 'select current_user' 2>"$work/error") || fail 'Backup role check failed.'
+          [[ "$role" == paanagam_pos_backup ]] || fail 'Expected dedicated read-only backup role.'
+          tables=(pos.auth_memberships pos.checkout_candidate_documents pos.finance_attachments pos.finance_audit pos.finance_entries pos.inventory_invoice_claims pos.migration_documents pos.migration_snapshots pos.opening_scope pos.staff_events pos.staff_invitations pos_pbos_exchange.candidate_snapshots)
+          counts_sql=""; table_args=()
+          for t in "${tables[@]}"; do
+            table_args+=("--table=$t")
+            if [[ -n "$counts_sql" ]]; then counts_sql+=" union all "; fi
+            counts_sql+="select '$t' as table_name,count(*) as row_count from $t"
+          done
+          counts_sql+=" order by 1"
           before=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Production read-only preflight failed.'
-          [[ "$before" =~ ^[0-9]+,[0-9]+$ ]] || fail 'Unexpected production count response.'
-          echo 'Production connection and critical table reads verified.'
-          # The custom archive includes schema definitions, ACLs and data for the affected application schemas.
-          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGCONNECT_TIMEOUT -v "$work/supabase-ca.crt:/run/supabase-ca.crt:ro" -v "$work:/backup" postgres:17 sh -c 'exec pg_dump --dbname="$PGDATABASE" "$@"' sh --format=custom --strict-names --schema=pos --schema=pos_pbos_exchange --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Logical backup failed.'
+          [[ "$(printf '%s\n' "$before" | wc -l)" -eq 12 ]] || fail 'Unexpected backup scope.'
+          echo 'Read-only backup role and 12-table scope verified.'
+          docker run --rm --network host --user "$(id -u):$(id -g)" -e PGDATABASE -e PGCONNECT_TIMEOUT -v "$work/supabase-ca.crt:/run/supabase-ca.crt:ro" -v "$work:/backup" postgres:17 sh -c 'exec pg_dump --dbname="$PGDATABASE" "$@"' sh --format=custom --strict-names --enable-row-security --inserts --data-only "${table_args[@]}" --lock-wait-timeout=5s --file=/backup/pos.dump 2>"$work/error" || fail 'Scoped logical backup failed.'
           test -s "$work/pos.dump"
           docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --list /backup/pos.dump >"$work/toc" 2>"$work/error" || fail 'Backup archive index validation failed.'
-          grep -q 'TABLE DATA pos checkout_candidate_documents ' "$work/toc"
-          grep -q 'TABLE DATA pos finance_entries ' "$work/toc"
-          docker run --rm -v "$work:/backup:ro" postgres:17 pg_restore --file=/dev/null /backup/pos.dump 2>"$work/error" || fail 'Archive stream validation failed.'
-          # Recreate only the two critical tables' column definitions, without live roles or triggers.
-          pgsrc -c "select format('CREATE TABLE pos.%I (%s);',c.relname,string_agg(format('%I %s',a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)),', ' order by a.attnum)) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace join pg_catalog.pg_attribute a on a.attrelid=c.oid where n.nspname='pos' and c.relname in ('checkout_candidate_documents','finance_entries') and a.attnum>0 and not a.attisdropped group by c.relname order by c.relname" >"$work/rehearsal.sql" 2>"$work/error" || fail 'Critical table definition export failed.'
-          test "$(grep -c '^CREATE TABLE pos\.' "$work/rehearsal.sql")" -eq 2
+          grep -E '^[0-9]+; .* TABLE DATA (pos|pos_pbos_exchange) ' "$work/toc" >"$work/restore.list"
+          test "$(wc -l <"$work/restore.list")" -eq 12
+          for t in "${tables[@]}"; do
+            grep -Fq " TABLE DATA ${t/./ } " "$work/restore.list" || fail 'Expected table missing from archive.'
+          done
+          # Create simple data-only rehearsal tables with source column order and types.
+          printf 'CREATE SCHEMA pos;\nCREATE SCHEMA pos_pbos_exchange;\n' >"$work/rehearsal.sql"
+          for t in "${tables[@]}"; do
+            pgsrc -c "select format('CREATE TABLE %I.%I (%s);',n.nspname,c.relname,string_agg(format('%I %s',a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod)),', ' order by a.attnum)) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace join pg_catalog.pg_attribute a on a.attrelid=c.oid where n.nspname='${t%%.*}' and c.relname='${t#*.}' and a.attnum>0 and not a.attisdropped group by n.nspname,c.relname" >>"$work/rehearsal.sql" 2>"$work/error" || fail 'Table definition export failed.'
+          done
+          test "$(grep -c '^CREATE TABLE ' "$work/rehearsal.sql")" -eq 12
           after=$(pgsrc -c "$counts_sql" 2>"$work/error") || fail 'Post-backup production read failed.'
           [[ "$before" == "$after" ]] || fail 'Production counts changed during backup; repeat during a quiet period.'
           docker run -d --network none --name "$local_db" -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17 >/dev/null
@@ -91,20 +106,22 @@ jobs:
             if docker exec "$local_db" pg_isready -U postgres -h /var/run/postgresql >/dev/null 2>&1 && docker exec "$local_db" psql -U postgres -XAtc 'select 1' >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          docker exec "$local_db" psql -U postgres -X -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA pos' >/dev/null 2>"$work/error" || fail 'Disposable restore database initialization failed.'
           docker exec -i "$local_db" psql -U postgres -X -v ON_ERROR_STOP=1 <"$work/rehearsal.sql" >/dev/null 2>"$work/error" || fail 'Disposable table initialization failed.'
-          docker exec -i "$local_db" pg_restore --exit-on-error --data-only --no-owner --no-privileges --schema=pos --table=checkout_candidate_documents --table=finance_entries -U postgres -d postgres <"$work/pos.dump" > /dev/null 2>"$work/error" || fail 'Critical table restore rehearsal failed.'
+          docker cp "$work/restore.list" "$local_db:/tmp/restore.list"
+          docker exec -i "$local_db" pg_restore --exit-on-error --data-only --no-owner --no-privileges --use-list=/tmp/restore.list -U postgres -d postgres <"$work/pos.dump" >/dev/null 2>"$work/error" || fail 'Scoped table restore rehearsal failed.'
           restored=$(docker exec "$local_db" psql -U postgres -XAt -v ON_ERROR_STOP=1 -c "$counts_sql" 2>"$work/error") || fail 'Restored table count verification failed.'
           [[ "$restored" == "$before" ]] || fail 'Restored counts do not match production.'
-          echo 'Critical POS and finance data restore counts match.'
+          echo 'All 12 scoped application table counts match.'
+          # Include both the data archive and the rehearsal definitions, encrypted together.
+          tar -C "$work" -cf "$work/pos-backup.tar" pos.dump rehearsal.sql restore.list
           unset PGDATABASE POS_BACKUP_DATABASE_URL
           # Only encrypted payload and non-sensitive verification metadata are uploaded.
-          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --passphrase-fd 3 --output "$out/pos.dump.gpg" "$work/pos.dump" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Archive encryption failed.'
-          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --decrypt --passphrase-fd 3 --output "$work/roundtrip.dump" "$out/pos.dump.gpg" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Encrypted archive roundtrip failed.'
-          cmp -s "$work/pos.dump" "$work/roundtrip.dump" || fail 'Encrypted archive roundtrip mismatch.'
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --passphrase-fd 3 --output "$out/pos-backup.tar.gpg" "$work/pos-backup.tar" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Archive encryption failed.'
+          gpg --batch --yes --pinentry-mode loopback --no-symkey-cache --decrypt --passphrase-fd 3 --output "$work/roundtrip.tar" "$out/pos-backup.tar.gpg" 3<<<"$POS_BACKUP_PASSPHRASE" 2>"$work/error" || fail 'Encrypted archive roundtrip failed.'
+          cmp -s "$work/pos-backup.tar" "$work/roundtrip.dump" || fail 'Encrypted archive roundtrip mismatch.'
           unset POS_BACKUP_PASSPHRASE
-          (cd "$out" && sha256sum pos.dump.gpg > SHA256SUMS && sha256sum -c SHA256SUMS)
-          printf 'UTC backup time: %s\nSchemas: pos, pos_pbos_exchange\nCritical source and restored row counts (POS documents, finance entries): %s\nArchive stream: verified\nAES-256 encrypted roundtrip: verified\nRehearsal: data-only restore of two critical tables in disposable PostgreSQL 17; not a full project restore.\nManaged auth, storage files, PBOS and other schemas excluded.\n' "$(date -u +%FT%TZ)" "$restored" >"$out/verification.txt"
+          (cd "$out" && sha256sum pos-backup.tar.gpg > SHA256SUMS && sha256sum -c SHA256SUMS)
+          printf 'UTC backup time: %s\nScope: 12 RLS-visible POS and POS exchange application tables\nRestore counts: all 12 matched\nAES-256 encrypted roundtrip: verified\nRehearsal: data-only restore in disposable PostgreSQL 17; not a full project restore.\nSigning key, Google broker schema, managed auth, storage and PBOS excluded.\n' "$(date -u +%FT%TZ)" >"$out/verification.txt"
           echo 'Encrypted backup ready for private artifact upload.'
       - name: Upload encrypted backup only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
