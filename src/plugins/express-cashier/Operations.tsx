@@ -1,3 +1,4 @@
+import {RegistrationQueuePaste} from './RegistrationQueuePaste';
 import {SheetEntryPreview} from './SheetEntryPreview';
 import {OwnerAdmin} from './OwnerAdmin';
 import {OwnerFinance} from '../finance/OwnerFinance';
@@ -187,7 +188,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
    <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
   <main key={tab}><h2>Owner dashboard</h2><h3>{tab}</h3>
   {['Menu','Ingredients','Recipes / BOM','Food costing','FIFO','Purchase history','Staff'].includes(tab)&&<label>Search {tab} <input type="search" value={search} onChange={e=>filter(e.target.value)}/></label>}
-  {ownerTools&&owner&&tab==='Smart Data Entry'&&<SheetEntryPreview token={token} command={command}/>}
+  {ownerTools&&owner&&tab==='Smart Data Entry'&&<><RegistrationQueuePaste token={token}/><SheetEntryPreview token={token} command={command}/></>}
   {ownerTools&&owner&&['Menu','Suppliers','Settings','Recipe drafts'].includes(tab)&&<OwnerAdmin key={tab+epoch} module={tab==='Menu'?'Catalogue':tab} navigate={go} token={token} logout={os.logout}/>}
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.filter(p=>matches(p.name)).map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Classic Milk Tea',1500],['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
