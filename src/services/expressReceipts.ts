@@ -57,8 +57,8 @@ async function preflight(call:GraphCall):Promise<Preflight>{
 // Provisioning can check both credentials even when all delivery switches are off.
 // This path has no database access, recipient, message body or dispatch capability.
 export async function receiptReadiness(env:NodeJS.ProcessEnv,request:typeof fetch=fetch){
- const version=env.POS_META_GRAPH_VERSION?.trim();
- const token=env.POS_META_ACCESS_TOKEN?.trim();
+ const version=(env.POS_META_GRAPH_VERSION||env.META_GRAPH_API_VERSION)?.trim();
+ const token=(env.POS_META_ACCESS_TOKEN||env.WHATSAPP_ACCESS_TOKEN)?.trim();
  const configured=env.POS_META_PHONE_ID===phone && env.POS_META_WABA_ID===account;
  const settings={
   sender:configured?'MATCH':'MISSING_OR_MISMATCH',
@@ -99,7 +99,7 @@ async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
 
 // Claim commits before the external POST. Never replay a claim after a crash or uncertain response.
 export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,request=fetch){
- const token=env.POS_META_ACCESS_TOKEN,version=env.POS_META_GRAPH_VERSION;
+ const token=(env.POS_META_ACCESS_TOKEN||env.WHATSAPP_ACCESS_TOKEN)?.trim(),version=(env.POS_META_GRAPH_VERSION||env.META_GRAPH_API_VERSION)?.trim();
  if(env.POS_META_RECEIPTS_ENABLED!=='1'||!version||!/^v[1-9][0-9]\.0$/.test(version)
   ||env.POS_META_PHONE_ID!==phone||env.POS_META_WABA_ID!==account)return 'DISABLED';
  const fallback=env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED==='1'?fallbackCall(env,version,request):null;

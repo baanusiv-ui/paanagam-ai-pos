@@ -89,9 +89,20 @@ describe('POS receipt provisioning without sends',()=>{
   expect(JSON.stringify(result)).not.toMatch(/test-direct|test-fallback|ca_test|test-pos|wamid/);
  });
  it('never silently makes the backup transport primary',async()=>{
-  const f=fixture('accepted',{POS_META_ACCESS_TOKEN:undefined});
+  const f=fixture('accepted',{POS_META_ACCESS_TOKEN:undefined,WHATSAPP_ACCESS_TOKEN:undefined});
   expect(await f.run()).toBe('DISABLED');
   expect(f.requests).toEqual([]);
+ });
+ it('accepts existing WHATSAPP_ACCESS_TOKEN for direct Meta Cloud API without Composio',async()=>{
+  const f=fixture('accepted',{
+   POS_META_ACCESS_TOKEN:undefined,
+   WHATSAPP_ACCESS_TOKEN:'test-whatsapp-secret',
+   POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'0',
+  });
+  expect(await f.run()).toBe('ACCEPTED');
+  expect(f.requests).toEqual(['META:GET:message_templates','META:GET:phone_numbers','META:POST:messages']);
+  expect(f.requests.some(x=>x.startsWith('COMPOSIO:'))).toBe(false);
+  expect(f.records[1]).toMatchObject({state:'ACCEPTED',providerId:'wamid.test',transport:'META_CLOUD_API'});
  });
  it('skips all requests on mismatched config',async()=>{
   const f=fixture('accepted',{POS_META_PHONE_ID:'other'});
