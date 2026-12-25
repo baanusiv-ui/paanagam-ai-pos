@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createGoogleOwnerAuthorization } from '../../supabase-runtime/google-owner-authorization.mjs';
 import { enrichFinanceRows, signedAmountPaise, summarize, type FinanceRow } from '../services/ownerFinanceModel';
 import { buildRecipeCostingSnapshot, recipeCostingReview } from '../../supabase-runtime/recipe-costing.mjs';
 import { isPreviewReadOnlyAllowed } from '../../supabase-runtime/cors.mjs';
-import { permitsCommand } from '../services/expressCandidate';
+import { cashierCommand, permitsCommand } from '../services/expressCandidate';
 import { changeMenuDisplay, displayedProducts, readMenuDisplay } from '../services/menuDisplay';
 import { outletPrices, recoveredDigest, type Book } from '../services/openingBook';
 import { fiveRecoveryPrices } from '../services/productCatalogue';
@@ -62,6 +63,7 @@ const makeProduct = (id: string, name: string, pricePaise: number, recipeId?: st
 });
 
 describe('PR #134 final review corrections', () => {
+  afterEach(() => vi.unstubAllEnvs());
   it('verifies finance reversal signs against supabase-runtime/finance.sql row semantics (both OUT and IN)', () => {
     const outEntry: FinanceRow = {
       id: '11111111-1111-4111-8111-111111111111',
@@ -204,6 +206,8 @@ describe('PR #134 final review corrections', () => {
 
     const coffee = snapshot.items.find((i: any) => i.productId === 'hot_filter_coffee')!;
     expect(coffee.bomLinked).toBe(false);
+    expect(coffee.isFullyCosted).toBe(false);
+    expect(coffee.suggestedSellingPricePaise).toBeNull();
     expect(coffee.currentSellingPricePaise).toBe(2000);
     expect(coffee.validationIssues).toContain('BOM_NOT_LINKED_TO_CATALOGUE');
 
@@ -272,5 +276,150 @@ describe('PR #134 final review corrections', () => {
     expect(permitsCommand('CASHIER', 'saveMenuDisplay')).toBe(false);
     expect(permitsCommand('INVENTORY_MANAGER', 'stock')).toBe(true);
     expect(permitsCommand('INVENTORY_MANAGER', 'checkout')).toBe(false);
+  });
+
+  it('returns reconciled active shift, opening cash, commercial bills, version, and closed history for authenticated Google owner workspace', async () => {
+    const ownerUid = '11111111-1111-4111-8111-111111111111';
+    const cashierUid = '22222222-2222-4222-8222-222222222222';
+    const activeShiftId = '33333333-3333-4333-8333-333333333333';
+    const closedShiftId = '44444444-4444-4444-8444-444444444444';
+    const sessionId = '55555555-5555-4555-8555-555555555555';
+
+    const docs = new Map<string, Array<{ document_id: string; body: Record<string, unknown> }>>([
+      ['branches', [{ document_id: 'branch_valayapatty', body: { id: 'branch_valayapatty', active: true, pettyCashFloatPaise: 20000 } }]],
+      ['users', [
+        { document_id: ownerUid, body: { uid: ownerUid, name: 'Owner', role: 'OWNER', active: true, branchId: 'branch_valayapatty' } },
+        { document_id: cashierUid, body: { uid: cashierUid, name: 'Morning Cashier', role: 'CASHIER', active: true, branchId: 'branch_valayapatty' } },
+      ]],
+      ['shifts', [
+        {
+          document_id: activeShiftId,
+          body: {
+            id: activeShiftId,
+            branchId: 'branch_valayapatty',
+            cashierUid,
+            cashierName: 'Morning Cashier',
+            deviceId: 'express',
+            status: 'OPEN',
+            openedAt: '2026-12-25T03:00:00Z',
+            openingCashPaise: 50000,
+            openingPettyCashPaise: 20000,
+          },
+        },
+        {
+          document_id: closedShiftId,
+          body: {
+            id: closedShiftId,
+            branchId: 'branch_valayapatty',
+            cashierUid,
+            cashierName: 'Morning Cashier',
+            deviceId: 'express',
+            status: 'CLOSED',
+            openedAt: '2026-12-24T03:00:00Z',
+            closedAt: '2026-12-24T15:00:00Z',
+            cashVariancePaise: -500,
+            pettyCashVariancePaise: 0,
+            reviewedByUid: ownerUid,
+          },
+        },
+      ]],
+      ['posInventory/branch_valayapatty/sales', [
+        {
+          document_id: 'sale_1',
+          body: {
+            id: 'sale_1',
+            branchId: 'branch_valayapatty',
+            shiftId: activeShiftId,
+            cashierUid,
+            paymentStatus: 'PAID',
+            totalPaise: 3700, // Ginger Tea ₹17 + Filter Coffee ₹20
+            cogsPaise: 1200,
+          },
+        },
+      ]],
+      ['posInventory/branch_valayapatty/heldBills', []],
+      ['posInventory/branch_valayapatty/blindShiftCounts', [
+        { document_id: closedShiftId, body: { id: closedShiftId } },
+      ]],
+    ]);
+
+    const pool = {
+      connect: async () => ({
+        release: () => {},
+        query: async (sql: string, args?: unknown[]) => {
+          if (sql.startsWith('BEGIN') || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+          if (sql.includes('document_id=$4')) {
+            const list = docs.get(String(args?.[2])) ?? [];
+            const found = list.find(d => d.document_id === String(args?.[3]));
+            return { rows: found ? [{ body: found.body }] : [] };
+          }
+          if (sql.includes('order by document_id limit $4')) {
+            const list = docs.get(String(args?.[2])) ?? [];
+            return { rows: list };
+          }
+          return { rows: [] };
+        },
+      }),
+    };
+
+    vi.stubEnv('RENDER', 'true');
+    vi.stubEnv('POS_OWNER_AUTH_POLICY', 'google_only');
+    vi.stubEnv('PAANAGAM_SUPABASE_CANDIDATE', '1');
+    vi.stubEnv('POS_EXPRESS_CANDIDATE', '1');
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const authorize = (createGoogleOwnerAuthorization as any)({
+      mode: 'google_only',
+      requiredOwner: async () => ({ ok: false, status: 403 }),
+      verifyClaims: async () => ({
+        data: {
+          claims: {
+            iss: 'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',
+            aud: 'authenticated',
+            role: 'authenticated',
+            is_anonymous: false,
+            aal: 'aal1',
+            sub: ownerUid,
+            session_id: sessionId,
+            exp: nowSec + 300,
+          },
+        },
+      }),
+      lookup: async () => 'OWNER',
+      now: () => nowSec,
+    });
+    const access = await authorize({
+      organizationId: 'paanagam',
+      outletId: 'branch_valayapatty',
+      authorization: 'Bearer aaa.bbb.ccc',
+    });
+
+    const result = (await cashierCommand(
+      pool as any,
+      access as any,
+      { op: 'workspace' },
+    )) as any;
+
+    expect(result.overview.version).toMatch(/^[a-f0-9]{64}$/);
+    expect(result.overview.bills).toBe(1);
+    expect(result.overview.commercialBills).toBe(1);
+    expect(result.overview.totalBills).toBe(1);
+    expect(result.overview.revenue).toBe(3700);
+    expect(result.overview.cost).toBe(1200);
+    expect(result.overview.refunds).toBe(0);
+    expect(result.overview.totalRefunds).toBe(0);
+    expect(result.overview.active).toEqual({
+      id: activeShiftId,
+      opened: '2026-12-25T03:00:00Z',
+      name: 'Morning Cashier',
+      own: false,
+      cashier: true,
+      openingCashPaise: 50000,
+      openingPettyCashPaise: 20000,
+    });
+    expect(result.overview.active.cashierUid).toBeUndefined();
+    expect(result.overview.history).toEqual([
+      { closed: '2026-12-24T15:00:00Z', variance: -500, petty: 0, counted: true, reviewed: true },
+    ]);
   });
 });

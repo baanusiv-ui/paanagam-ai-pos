@@ -68,6 +68,8 @@ export function buildRecipeCostingSnapshot({
         ? bookRow.bom?.id === recipe.id && bookRow.bom?.version === recipe.version
         : product.recipeId === recipe.id),
     );
+    const isFullyCosted = bomLinked && cost.isFullyCosted;
+    const suggestedSellingPricePaise = isFullyCosted ? cost.suggestedSellingPricePaise : null;
     return {
       recipeId: recipe.id,
       productId: recipe.productId,
@@ -79,10 +81,10 @@ export function buildRecipeCostingSnapshot({
       ingredientCostPerServingPaise: cost.ingredientCostPerServingPaise,
       totalProductionCostPerServingPaise: cost.totalProductionCostPerServingPaise,
       foodCostPercent: cost.foodCostPercent,
-      isFullyCosted: cost.isFullyCosted,
+      isFullyCosted,
       uncostedIngredientIds: cost.uncostedIngredientIds,
       validationIssues: bomLinked ? cost.validationIssues : [...cost.validationIssues, 'BOM_NOT_LINKED_TO_CATALOGUE'],
-      suggestedSellingPricePaise: cost.suggestedSellingPricePaise,
+      suggestedSellingPricePaise,
       suggestedSellingPriceMultiplier: cost.suggestedSellingPriceMultiplier,
       suggestedSellingPriceRequiresOwnerApproval: cost.suggestedSellingPriceRequiresOwnerApproval,
     };
