@@ -76,7 +76,7 @@ begin
     raise exception 'Accepted demo receipt requires provider message ID';
   end if;
 
-  if p_provider_id is not null and p_provider_id !~ '^wamid\.[^\s]{1,506}$' then
+  if p_provider_id is not null and (length(p_provider_id)>512 or p_provider_id !~ '^wamid\.[^[:space:]]+$') then
     raise exception 'Invalid provider message ID';
   end if;
 
