@@ -61,39 +61,57 @@ async function preparePurchaseAmendment(pool:Args[0],scope:Args[1],input:unknown
   const unitCost=input.correctedTotalPaise/lot.initialQty;
   const canPost=process.env.POS_PURCHASE_AMENDMENT_APPROVED==='1'&&!!sid&&!!secret&&/^[a-f0-9]{64}$/.test(secret)&&
     /^direct_[a-f0-9]{64}$/.test(receipt.id)&&/^lot_[a-f0-9]{64}$/.test(lot.id)&&!!account&&
-    lot.remainingQty===lot.initialQty&&lot.remainingInvoiceValuePaise===receipt.totalPaise&&
+    lot.remainingQty>=0&&lot.remainingQty<=lot.initialQty&&
+    Number.isSafeInteger(lot.remainingInvoiceValuePaise)&&lot.remainingInvoiceValuePaise!>=0&&lot.remainingInvoiceValuePaise!<=receipt.totalPaise&&
+    (lot.remainingQty>0||lot.remainingInvoiceValuePaise===0)&&
     Number.isFinite(unitCost)&&unitCost>=0.0001&&Number.isFinite(receipt.lines[0].quantity)&&receipt.lines[0].quantity>0&&
     receipt.journal?.referenceId===receipt.id&&Array.isArray(receipt.journal?.lines)&&receipt.journal.lines.length===2&&
     receipt.journal.lines.some((l:any)=>l.accountCode==='1200'&&l.debitPaise===receipt.totalPaise&&l.creditPaise===0)&&
     receipt.journal.lines.some((l:any)=>l.accountCode===account&&l.creditPaise===receipt.totalPaise&&l.debitPaise===0);
   let candidate: {payload:string;token:string}|undefined;
   if(canPost&&secret&&sid){
-   const afterLot={...plan.updatedBatch,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000)};
-   const afterManifest={...baseline,...reconcileInventoryBaseline(actor.branchId,master,lots.map(b=>b.id===lot.id?afterLot:b))};
-   const corrected=input.correctedTotalPaise;
-   const afterReceipt={...receipt,totalPaise:corrected,netPaise:corrected,batches:[afterLot],
-    lines:[{...receipt.lines[0],netPaise:corrected,rate:corrected/100/receipt.lines[0].quantity}],
-    journal:{...receipt.journal,totalDebitPaise:corrected,totalCreditPaise:corrected,
-     lines:receipt.journal.lines.map((l:any)=>({...l,debitPaise:l.debitPaise?corrected:0,creditPaise:l.creditPaise?corrected:0}))}};
-   const delta=plan.totalAdjustmentPaise;
-   const now=new Date().toISOString();
-   const journal={...createBalancedJournalEntry({id:'je_amend_'+receipt.id,branchId:actor.branchId,referenceId:receipt.id,
-    narration:'Verified purchase price correction: '+input.reason,postedBy:actor.uid,
-    lines:[{accountCode:account,accountName:DEFAULT_CHART_OF_ACCOUNTS.find(a=>a.code===account)!.name,debitPaise:delta,creditPaise:0},
-     {accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:delta}]}),date:now,createdAt:now};
-   const base={receiptId:receipt.id,lotId:lot.id,originalPaise:input.expectedTotalPaise,correctedPaise:corrected,reason:input.reason,
-    beforeReceipt:receipt,beforeLot:lot,beforeManifest:baseline,afterReceipt,afterLot,afterManifest};
-   const token=createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['purchase-amendment-review-v1',actor.uid,sid,base])).digest('hex');
-   candidate={token,payload:JSON.stringify({...base,journal})};
+   const built=buildPurchaseAmendmentCandidate({actorUid:actor.uid,branchId:actor.branchId,account,sid,secret,reason:input.reason,
+    receipt,lot,baseline,master,lots,plan,corrected:input.correctedTotalPaise,original:input.expectedTotalPaise,now:new Date().toISOString()});
+   candidate=built;
   }
   return {candidate,status:'preview_only',receiptId:receipt.id,payment:receipt.payment??'REVIEW',
     ingredientId:lot.ingredientId,originalQty:plan.originalQty,remainingQty:plan.remainingQty,
+    consumedQty:plan.consumedQty,
     unit:master.find(i=>i.id===lot.ingredientId)?.storageUnit??master.find(i=>i.id===lot.ingredientId)?.unit??'',
     originalTotalPaise:plan.originalTotalPaise,correctedTotalPaise:plan.correctedTotalPaise,
     inventoryReductionPaise:plan.inventoryReductionPaise,consumedCostReductionPaise:plan.consumedCostReductionPaise,
     totalAdjustmentPaise:plan.totalAdjustmentPaise,canPost:!!candidate,
-    message:candidate?'Save requires matching independent payment evidence already verified by the database reviewer. No change made yet.':'Review only. Payment evidence, consumed stock disposition or posting approval remains required. No change made.'};
+    message:candidate?'Save requires matching independent payment'+(plan.consumedQty>0?' and FIFO consumption':'')+' evidence already verified by the database reviewer. No change made yet.':'Review only. Payment evidence, consumed stock disposition or posting approval remains required. No change made.'};
  });
+}
+
+export function buildPurchaseAmendmentCandidate(params:{
+ actorUid:string;branchId:string;account:string;sid:string;secret:string;reason:string;
+ receipt:any;lot:PurchaseBatch;baseline:any;master:Ingredient[];lots:PurchaseBatch[];
+ plan:ReturnType<typeof planPurchaseAmendment>;corrected:number;original:number;now:string;
+}){
+ const {actorUid,branchId,account,sid,secret,reason,receipt,lot,baseline,master,lots,plan,corrected,original,now}=params;
+ const unitCost=corrected/lot.initialQty;
+ const afterLot={...plan.updatedBatch,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000)};
+ const afterManifest={...baseline,...reconcileInventoryBaseline(branchId,master,lots.map(b=>b.id===lot.id?afterLot:b))};
+ const afterReceipt={...receipt,totalPaise:corrected,netPaise:corrected,batches:[afterLot],
+  lines:[{...receipt.lines[0],netPaise:corrected,rate:corrected/100/receipt.lines[0].quantity}],
+  journal:{...receipt.journal,totalDebitPaise:corrected,totalCreditPaise:corrected,
+   lines:receipt.journal.lines.map((l:any)=>({...l,debitPaise:l.debitPaise?corrected:0,creditPaise:l.creditPaise?corrected:0}))}};
+ const delta=plan.totalAdjustmentPaise;
+ const invDelta=plan.inventoryReductionPaise;
+ const cogsDelta=plan.consumedCostReductionPaise;
+ const journal={...createBalancedJournalEntry({id:'je_amend_'+receipt.id,branchId,referenceId:receipt.id,
+  narration:'Verified purchase price correction: '+reason,postedBy:actorUid,
+  lines:[
+   {accountCode:account,accountName:DEFAULT_CHART_OF_ACCOUNTS.find(a=>a.code===account)!.name,debitPaise:delta,creditPaise:0},
+   ...(invDelta>0?[{accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:invDelta}]:[]),
+   ...(cogsDelta>0?[{accountCode:'5000',accountName:'Cost of Goods Sold (FIFO)',debitPaise:0,creditPaise:cogsDelta}]:[]),
+  ]}),date:now,createdAt:now};
+ const base={receiptId:receipt.id,lotId:lot.id,originalPaise:original,correctedPaise:corrected,reason,
+  beforeReceipt:receipt,beforeLot:lot,beforeManifest:baseline,afterReceipt,afterLot,afterManifest};
+ const token=createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['purchase-amendment-review-v1',actorUid,sid,base])).digest('hex');
+ return {token,payload:JSON.stringify({...base,journal})};
 }
 
 export async function reviewPurchaseHistoryAmendment(pool:Args[0],scope:Args[1],input:unknown){
