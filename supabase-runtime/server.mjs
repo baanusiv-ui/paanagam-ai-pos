@@ -97,7 +97,8 @@ export async function createCandidateRuntime(env=process.env){
    const exchange=createGoogleProofExchange({app:'pos',googleClient:new OAuth2Client(clientId),store,
     report:stage=>console.warn('Google owner exchange failed',stage),
     createAuthClient:()=>createClient(URL,publishable,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})});
-   const googleHttp=createGoogleOwnerHttp({mode,origin:env.POS_GOOGLE_OWNER_ORIGIN,store,exchange,
+   const googleHttp=createGoogleOwnerHttp({mode,origin:env.POS_GOOGLE_OWNER_ORIGIN,
+    previewAuthEnabled:env.POS_AISTUDIO_PREVIEW_AUTH_ENABLED==='1',store,exchange,
     createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});
    const authorize=createGoogleOwnerAuthorization({mode,requiredOwner:owner,verifyClaims,lookup:store.lookup});
    return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId,adminReady,

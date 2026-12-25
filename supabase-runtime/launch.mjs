@@ -1,4 +1,5 @@
 import {mountGoogleOwnerHttp,candidateCsp} from './google-owner-http.mjs';
+import {applyPosCors,isPreviewOwnerOrigin,isPreviewReadOnlyAllowed} from './cors.mjs';
 import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
@@ -25,6 +26,20 @@ app.disable('x-powered-by');
 app.use((_req,res,next)=>{
  res.set({'Cache-Control':'no-store','Referrer-Policy':googleOnly?'strict-origin':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':contentSecurityPolicy});
  next();
+});
+app.use('/api/candidate',applyPosCors);
+// Restrict AI Studio preview origins to strictly read-only owner access (no billing/posting).
+// Never pre-parse bodies for production origins or google-owner routes (they enforce their own limits).
+app.use('/api/candidate',(req,res,next)=>{
+ if(!isPreviewOwnerOrigin(req.get('origin')))return next();
+ if(req.method==='OPTIONS'||req.method==='GET'||req.path==='/google-owner/challenge'||req.path==='/google-owner/exchange'){
+  return isPreviewReadOnlyAllowed(req.method,req.path,undefined)?next():res.status(403).json({ok:false,code:'PREVIEW_READ_ONLY'});
+ }
+ return express.json({limit:'64kb'})(req,res,err=>{
+  if(err)return res.status(400).json({ok:false});
+  if(isPreviewReadOnlyAllowed(req.method,req.path,req.body))return next();
+  return res.status(403).json({ok:false,code:'PREVIEW_READ_ONLY'});
+ });
 });
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);

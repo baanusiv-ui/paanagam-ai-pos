@@ -44,17 +44,27 @@ const ALLOWED_WEB_ORIGINS = new Set([
   'https://96degree.co.in',
   'https://www.96degree.co.in',
   'https://pos.96degree.co.in',
+  'https://paanagam-pos-supabase-candidate.onrender.com',
+  'https://ais-dev-pdjbx44yuet7q2ha7drzd6-628429809448.asia-east1.run.app',
+  'https://ais-pre-pdjbx44yuet7q2ha7drzd6-628429809448.asia-east1.run.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = String(req.headers.origin || '').trim();
-  if (origin && ALLOWED_WEB_ORIGINS.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  if (origin) {
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-signature, x-timestamp, x-nonce, x-key-id, x-tenant-scope');
+    if (ALLOWED_WEB_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-signature, x-timestamp, x-nonce, x-key-id, x-tenant-scope');
+      res.setHeader('Access-Control-Max-Age', '600');
+    } else if (req.method === 'OPTIONS') {
+      res.status(403).end();
+      return;
+    }
   }
   if (req.method === 'OPTIONS') {
     res.status(204).end();
