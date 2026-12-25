@@ -1,4 +1,5 @@
 import {mountGoogleOwnerHttp,candidateCsp} from './google-owner-http.mjs';
+import {applyPosCors} from './cors.mjs';
 import {mountDesktop} from './desktop-sync.mjs';
 import express from 'express';
 import {resolve} from 'node:path';
@@ -26,6 +27,7 @@ app.use((_req,res,next)=>{
  res.set({'Cache-Control':'no-store','Referrer-Policy':googleOnly?'strict-origin':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','Content-Security-Policy':contentSecurityPolicy});
  next();
 });
+app.use('/api/candidate',applyPosCors);
 if(googleOnly){
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  const {mountOwnerAdmin}=await import('./owner-admin.mjs');
