@@ -174,6 +174,7 @@ describe('AI Studio preview Google owner authentication', () => {
     expect(isPreviewReadOnlyAllowed('POST', '/finance', { op: 'list' })).toBe(true);
     expect(isPreviewReadOnlyAllowed('POST', '/cashier', { op: 'stock' })).toBe(true);
     expect(isPreviewReadOnlyAllowed('POST', '/owner-admin', { op: 'catalogue' })).toBe(true);
+    expect(isPreviewReadOnlyAllowed('POST', '/owner-admin', { op: 'recipeCosting' })).toBe(true);
 
     // Denied writes, billing, posting, and staff/WhatsApp actions
     expect(isPreviewReadOnlyAllowed('POST', '/finance', { op: 'create' })).toBe(false);

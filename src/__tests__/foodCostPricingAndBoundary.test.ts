@@ -4,9 +4,12 @@ import {
   calculateSuggestedSellingPricePaise,
 } from '../engines/bomEngine';
 import { NAVIGABLE_MODULES } from '../utils/navigation';
+import { canAccessModule, getAllowedModules } from '../utils/rbac';
 import { fiveRecoveryPrices } from '../services/productCatalogue';
 import { outletPrices, recoveredDigest, type Book } from '../services/openingBook';
-import type { Ingredient, PurchaseBatch, Recipe } from '../types/domain';
+import { validRecipeCostingRequest } from '../../supabase-runtime/recipe-costing.mjs';
+import { adminAllowed } from '../../supabase-runtime/owner-admin.mjs';
+import type { Ingredient, PurchaseBatch, Recipe, UserRole } from '../types/domain';
 
 describe('Owner-approved 3x food cost pricing rule', () => {
   it('computes exact actual per-serving ingredient cost × 3 and rejects invalid input', () => {
@@ -173,5 +176,61 @@ describe('POS / PBOS module boundary and protected prices', () => {
     };
     const priced = outletPrices(book);
     expect(priced?.recipes[0]?.pricePaise).toBe(1700);
+  });
+
+  it('excludes PBOS-owned and multi-outlet SaaS modules from RBAC across all roles', () => {
+    const excluded = [
+      'ai_advisor',
+      'marketing_intelligence',
+      'google_analytics',
+      'cctv_vision',
+      'workforce_intelligence',
+      'energy_management',
+      'equipment_maintenance',
+      'branch_management',
+      'franchise_management',
+    ] as const;
+    const roles: UserRole[] = [
+      'SUPER_ADMIN',
+      'OWNER',
+      'ADMIN',
+      'FRANCHISE_OWNER',
+      'BRANCH_MANAGER',
+      'ACCOUNTANT',
+      'INVENTORY_MANAGER',
+      'PURCHASE_MANAGER',
+      'MARKETING_MANAGER',
+      'CASHIER',
+      'KITCHEN_STAFF',
+      'HOUSEKEEPING_STAFF',
+      'MAINTENANCE_STAFF',
+      'AUDITOR',
+      'CUSTOMER',
+    ];
+    for (const role of roles) {
+      const allowed = getAllowedModules(role);
+      for (const mod of excluded) {
+        expect(canAccessModule(role, mod)).toBe(false);
+        expect(allowed).not.toContain(mod);
+      }
+    }
+    // Operational staff, food safety, and transactional loyalty remain accessible.
+    expect(canAccessModule('OWNER', 'employees_attendance')).toBe(true);
+    expect(canAccessModule('OWNER', 'orders_kitchen')).toBe(true);
+    expect(canAccessModule('OWNER', 'customers_loyalty')).toBe(true);
+    expect(canAccessModule('MAINTENANCE_STAFF', 'employees_attendance')).toBe(true);
+  });
+
+  it('validates read-only recipeCosting requests in owner-admin', () => {
+    expect(validRecipeCostingRequest(undefined)).toBe(true);
+    expect(validRecipeCostingRequest(null)).toBe(true);
+    expect(validRecipeCostingRequest({})).toBe(true);
+    expect(validRecipeCostingRequest({ productId: 'hot_ginger' })).toBe(true);
+    expect(validRecipeCostingRequest({ recipeId: 'rec_filter_coffee' })).toBe(true);
+    expect(validRecipeCostingRequest({ productId: 'hot_ginger', pricePaise: 9999 })).toBe(false);
+    expect(validRecipeCostingRequest({ productId: '../bad' })).toBe(false);
+    expect(adminAllowed({ op: 'recipeCosting', input: null })).toBe(true);
+    expect(adminAllowed({ op: 'recipeCosting', input: { productId: 'hot_ginger' } })).toBe(true);
+    expect(adminAllowed({ op: 'recipeCosting', input: { mutate: true } })).toBe(false);
   });
 });

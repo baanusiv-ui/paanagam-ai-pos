@@ -1,3 +1,4 @@
+import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
 import {premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
@@ -23,6 +24,7 @@ export function adminAllowed({op,input}={}){
  if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
+ if(op==='recipeCosting')return validRecipeCostingRequest(input);
  if(op==='receiptReadiness')return input==null;
  if(op==='sendDemoReceipt')return !!input&&typeof input==='object'&&Object.keys(input).length===1&&input.recipient==='+917871797171';
  if(op==='purchaseAmendmentPreview')return validPurchaseAmendmentRequest(input);
@@ -82,6 +84,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   if(body.op==='receiptReadiness')return {status:200,result:await receiptReadiness(process.env)};
   return {status:200,result:await sendAuthorizedDemoReceipt(runtime.pool,process.env,body.input)};
+ }
+ if(body.op==='recipeCosting'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await recipeCostingReview(runtime,owner,body.input)};
  }
  if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
   const owner=runtime.authorize?await runtime.authorize(request):null;

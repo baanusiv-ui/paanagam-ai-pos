@@ -204,12 +204,15 @@ paths:
       description: |
         Supports catalogue, menu display, stock, staff management, suppliers,
         ingredient/product/BOM draft review and save, premix FIFO preview,
+        `recipeCosting` (read-only live FIFO costing returning
+        `suggestedSellingPricePaise = ingredientCostPerServingPaise * 3` with
+        `suggestedSellingPriceRequiresOwnerApproval: true`; never mutates prices),
         demo WhatsApp receipt diagnostic, `purchaseAmendmentPreview`, and
         `purchaseAmendmentSave` (gated behind `POS_PURCHASE_AMENDMENT_APPROVED=1`
         and `pos_google.confirm_purchase_amendment_v1`).
 
         AI Studio preview origins are restricted to read-only ops:
-        `session`, `catalogue`, `billingMenu`, `stock`, `recipeDraftSnapshot`.
+        `session`, `catalogue`, `billingMenu`, `stock`, `recipeDraftSnapshot`, `recipeCosting`.
       requestBody:
         required: true
         content:
