@@ -123,7 +123,7 @@ describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
   POS_META_PHONE_ID:phone,
   POS_META_WABA_ID:waba,
  };
- function demoPool(){
+ function demoPool(failRecording=false){
   let claimed=false;
   const queries:string[]=[];
   const recorded:unknown[][]=[];
@@ -140,6 +140,7 @@ describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
     }
     if(sql.includes('pos.record_demo_receipt_result_v1')){
      if(!claimed)throw Error('Demo receipt must be claimed before recording a result');
+     if(failRecording)throw Error('Result recording failed');
      recorded.push(args??[]);
      return {rows:[]};
     }
@@ -169,7 +170,7 @@ describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
    sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req),
   ]);
   const statuses=[a.status,b.status].sort();
-  expect(statuses).toEqual(['ACCEPTED','ALREADY_SENT']);
+  expect(statuses).toEqual(['ACCEPTED','ALREADY_CLAIMED_DO_NOT_RESEND']);
   const accepted=a.status==='ACCEPTED'?a:b;
   expect(accepted).toMatchObject({status:'ACCEPTED',providerId:'wamid.demo001',transport:'META_CLOUD_API',recipient:'+917871797171',template:POS_TAMIL_RECEIPT_TEMPLATE});
   expect(accepted.fields?.[0]).toBe('DEMO-001');
@@ -202,7 +203,22 @@ describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
   expect(db.recorded[0]?.[0]).toBe('REVIEW');
   expect(db.recorded[0]?.[1]).toBeNull();
   const retry=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req);
-  expect(retry).toEqual({status:'ALREADY_SENT'});
+  expect(retry).toEqual({status:'ALREADY_CLAIMED_DO_NOT_RESEND'});
   expect(requests.filter(u=>u.endsWith('/messages'))).toHaveLength(1);
+ });
+ it('preserves Meta acceptance when recording fails and never resends',async()=>{
+  const db=demoPool(true);
+  let sends=0;
+  const req:typeof fetch=async(input)=>{
+   const url=String(input);
+   if(url.includes('/message_templates'))return new Response(JSON.stringify({data:[approved]}),{status:200});
+   if(url.includes('/phone_numbers'))return new Response(JSON.stringify({data:[sender]}),{status:200});
+   sends++;
+   return new Response(JSON.stringify({messages:[{id:'wamid.demo001'}]}),{status:200});
+  };
+  const result=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req);
+  expect(result).toMatchObject({status:'ACCEPTED_RECORDING_PENDING',providerId:'wamid.demo001'});
+  expect(await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req)).toEqual({status:'ALREADY_CLAIMED_DO_NOT_RESEND'});
+  expect(sends).toBe(1);
  });
 });
