@@ -41,10 +41,29 @@ describe('Purchase Price Amendment Engine & Water Correction', () => {
     expect(result.totalAdjustmentPaise).toBe(47500); // ₹475 reduction
     expect(result.inventoryReductionPaise).toBe(47381); // 19.95 * 23.75 = 473.81
     expect(result.consumedCostReductionPaise).toBe(119); // 0.05 * 23.75 = 1.19
-    expect(result.updatedBatch.remainingInvoiceValuePaise).toBeCloseTo(2494, 0); // 19.95 * 1.25 = 24.9375 -> 2494
+    expect(result.updatedBatch.remainingInvoiceValuePaise).toBe(2494); // 19.95 * 1.25 = 24.9375 -> 2494
     expect(computeTrialBalance([result.journal]).balanced).toBe(true);
     expect(result.journal.totalDebitPaise).toBe(47500);
     expect(result.journal.totalCreditPaise).toBe(47500);
+  });
+
+  it('preserves whole-paise valuation and uses the canonical FIFO COGS account', () => {
+    const input = { receiptId: 'r', ingredientId: batch.ingredientId,
+      originalQty: 20000, remainingQty: 19950, originalTotalPaise: 50000,
+      correctedTotalPaise: 2500, reason: 'Correct 20 litre water can' };
+    const lot = { ...batch, initialQty: 20000, remainingQty: 19950, unitCostPaise: 2.5 };
+    const result = planPurchaseAmendment({ id: 'ml', batch: lot, input,
+      actor: { uid: 'owner_1', role: 'OWNER', branchId: lot.branchId }, now: '2026-12-24T12:00:00Z' });
+    expect(result.correctedUnitCostPaise).toBe(0.125);
+    expect(result.updatedBatch.remainingInvoiceValuePaise).toBe(2494);
+    expect(result.inventoryReductionPaise + result.consumedCostReductionPaise).toBe(47500);
+    expect(result.journal.lines.some(line => line.accountCode === '5000')).toBe(true);
+    expect(result.journal.lines.some(line => line.accountCode === '5100')).toBe(false);
+    for (const invalid of [{ remainingQty: 19951 }, { ingredientId: 'wrong' }, { originalTotalPaise: 50001 }, { correctedTotalPaise: 1.5 }]) {
+      expect(() => planPurchaseAmendment({ id: 'invalid', batch: lot,
+        input: { ...input, ...invalid },
+        actor: { uid: 'owner_1', role: 'OWNER', branchId: lot.branchId }, now: '2026-12-24T12:00:00Z' })).toThrow();
+    }
   });
 
   it('blocks unauthorized users and invalid price increases', () => {
