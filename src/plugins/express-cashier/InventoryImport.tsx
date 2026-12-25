@@ -39,6 +39,7 @@ export function InventoryImport({
     [message, tell] = useState('');
   const store = useRef<Awaited<ReturnType<typeof inventoryDraftStore>> | undefined>(undefined);
   const [filter,setFilter]=useState('');
+  const [purchaseSearch,setPurchaseSearch]=useState('');
   const [recovery, report] = useState('');
   const saving = useRef(false);
   const submitting = useRef(false);
@@ -148,8 +149,9 @@ export function InventoryImport({
                   if (!purchase && j >= 4) return null;
                   if (purchase && j === 4) return null;
                   if (purchase && j === 5) return (
-                    <label key={field}>Registered ingredient
-                      <select value={data.master.find((m:any) => m.active !== false &&
+                    <label key={field} style={{gridColumn: "1 / -1", minWidth: 0}}>Registered ingredient
+                      <input aria-label={`Search ingredient for purchase ${i + 1}`} placeholder="Search ingredients…" value={purchaseSearch} onChange={e=>setPurchaseSearch(e.target.value)} style={{width:"100%",boxSizing:"border-box"}}/>
+                      <select style={{width:"100%",boxSizing:"border-box"}} value={data.master.find((m:any) => m.active !== false &&
                         (!row[4] || m.id === row[4]) && ingredientKey(m.name) === ingredientKey(row[5]))?.id || ''}
                         onChange={e => {
                           const item = data.master.find((m:any) => m.id === e.target.value);
@@ -162,7 +164,7 @@ export function InventoryImport({
                           update(next);
                         }}>
                         <option value="">{row[5] || 'Choose ingredient…'}</option>
-                        {data.master.filter((m:any) => m.active !== false).map((m:any) =>
+                        {data.master.filter((m:any) => m.active !== false && (m.id === row[4] || ingredientKey(m.name).includes(ingredientKey(purchaseSearch)))).sort((a:any,b:any)=>String(a.name).localeCompare(String(b.name))).map((m:any) =>
                           <option key={m.id} value={m.id}>{m.name} ({m.storageUnit || m.unit})</option>)}
                       </select>
                     </label>
