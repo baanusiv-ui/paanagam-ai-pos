@@ -332,10 +332,22 @@ describe('PR #134 final review corrections', () => {
             shiftId: activeShiftId,
             cashierUid,
             paymentStatus: 'PAID',
-            totalPaise: 3700, // Ginger Tea ₹17 + Filter Coffee ₹20
-            cogsPaise: 1200,
+            totalPaise: 1500,
+            cogsPaise: 603,
+            createdAt: '2026-12-25T00:32:24.000Z',
+            billNumber: 'B1',
+            offlinePendingSync: false,
+            paymentSplits: [{ method: 'CASH', amountPaise: 1500 }],
           },
         },
+        { document_id: 'trial_1', body: { id: 'trial_1', branchId: 'branch_valayapatty', shiftId: closedShiftId, cashierUid, createdAt: '2026-12-18T00:09:15.924Z', paymentStatus: 'PAID', totalPaise: 6000, cogsPaise: 1000 } },
+        { document_id: 'trial_2', body: { id: 'trial_2', branchId: 'branch_valayapatty', shiftId: closedShiftId, cashierUid, createdAt: '2026-12-18T00:11:46.427Z', paymentStatus: 'PAID', totalPaise: 2000, cogsPaise: 500 } },
+      ]],
+      ['posInventory/branch_valayapatty/checkoutCommands', [
+        { document_id: 'ack_1', body: { saleId: 'sale_1', actorUid: cashierUid, createdAt: '2026-12-25T00:32:24.000Z', financeMode: 'COMMERCIAL_V1' } },
+      ]],
+      ['posInventory/branch_valayapatty/journals', [
+        { document_id: 'je_sale_sale_1', body: { id: 'je_sale_sale_1', referenceId: 'B1', totalDebitPaise: 1500, totalCreditPaise: 1500, lines: [{ accountCode: '1010', debitPaise: 1500, creditPaise: 0 }, { accountCode: '4000', debitPaise: 0, creditPaise: 1500 }] } },
       ]],
       ['posInventory/branch_valayapatty/heldBills', []],
       ['posInventory/branch_valayapatty/blindShiftCounts', [
@@ -403,9 +415,12 @@ describe('PR #134 final review corrections', () => {
     expect(result.overview.version).toMatch(/^[a-f0-9]{64}$/);
     expect(result.overview.bills).toBe(1);
     expect(result.overview.commercialBills).toBe(1);
-    expect(result.overview.totalBills).toBe(1);
-    expect(result.overview.revenue).toBe(3700);
-    expect(result.overview.cost).toBe(1200);
+    expect(result.overview.totalBills).toBe(3);
+    expect(result.overview.excludedBills).toBe(2);
+    expect(result.overview.unverifiedBills).toBe(0);
+    expect(result.overview.commercialReviewRequired).toBe(false);
+    expect(result.overview.revenue).toBe(1500);
+    expect(result.overview.cost).toBe(603);
     expect(result.overview.refunds).toBe(0);
     expect(result.overview.totalRefunds).toBe(0);
     expect(result.overview.active).toEqual({
