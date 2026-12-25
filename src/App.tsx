@@ -402,9 +402,9 @@ export default function App() {
         </button>
       </div>
 
-      {/* Branch Scope + Global Quick Search */}
+      {/* Global Quick Search */}
       <div className="px-3 pt-3 pb-2.5 border-b border-[#E6DDD0]/60 dark:border-[#2E2422] space-y-2">
-        
+
 
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-[#6B5D57] absolute left-2.5 top-2.5" />
