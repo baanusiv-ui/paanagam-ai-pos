@@ -148,6 +148,23 @@ export function parseEntryInput(raw: any, today: string = istToday()): EntryInpu
 }
 
 export const isReversed = (rows: FinanceRow[]) => new Set(rows.filter(r => r.kind === 'REVERSAL' && r.reversesId).map(r => r.reversesId as string));
+/** Signed cash-flow impact in integer paise: reversals negate the original entry direction. */
+export function signedAmountPaise(row: Pick<FinanceRow, 'kind' | 'direction' | 'amountPaise'>): number {
+  const base = row.direction === 'IN' ? row.amountPaise : -row.amountPaise;
+  return row.kind === 'REVERSAL' ? -base : base;
+}
+export type EnrichedFinanceRow = FinanceRow & {
+  status: 'ACTIVE' | 'REVERSED' | 'REVERSAL';
+  signedAmountPaise: number;
+};
+export function enrichFinanceRows(rows: FinanceRow[]): EnrichedFinanceRow[] {
+  const reversed = isReversed(rows);
+  return rows.map(r => ({
+    ...r,
+    status: r.kind === 'REVERSAL' ? 'REVERSAL' : reversed.has(r.id) ? 'REVERSED' : 'ACTIVE',
+    signedAmountPaise: signedAmountPaise(r),
+  }));
+}
 /** Entries that still count: ENTRY rows that have not been reversed. */
 export function effectiveRows(rows: FinanceRow[]): FinanceRow[] {
   const reversed = isReversed(rows);
