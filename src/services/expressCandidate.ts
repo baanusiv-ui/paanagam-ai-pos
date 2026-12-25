@@ -3,7 +3,8 @@ import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainin
 import {cashProduct} from './cashPreflight';
 import {cashOperation,validateCashTender,isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
-import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
+import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence} from './trialReview';
+import {projectCommercialFinance} from './unifiedCashFlow';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {physicalStock} from './physicalStock';
 import {purchaseTimeline,reviewMasters} from './masterReview';
@@ -291,11 +292,14 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     if(original?.role!=='CASHIER'||original.branchId!==branchId||original.uid!==active.cashierUid)throw Error('Shift requires review');
    }else{
     const approval=(await tx.get(settings.doc(approvalDocumentId))).data();
-    const commercial=approval?commercialRows(sales,await all(nested('journals')),await all(nested('refundRecords')),approval,(await tx.get(settings.doc(reviewDocumentId))).data()).sales:sales;
-    const total=commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
-     revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
-     cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
-    }),{revenue:0,cost:0});
+    const projection=projectCommercialFinance(sales,await all(nested('checkoutCommands')),await all(nested('refundRecords')),await all(nested('journals')));
+    const verifiedIds=new Set(projection.flows.filter(f=>f.kind==='SALE').map(f=>f.id));
+    const commercial=sales.filter(s=>verifiedIds.has(s.id));
+    const total={
+     revenue:projection.flows.reduce((n,f)=>n+f.cashPaise+f.clearingPaise,0),
+     cost:commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((n,s)=>n+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0),0),
+     excludedBills:projection.excludedBills,unverifiedBills:projection.unverifiedBills,commercialReviewRequired:projection.reviewRequired
+    };
     const raw=(await tx.get(printerRef)).data();
     let printer;
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
