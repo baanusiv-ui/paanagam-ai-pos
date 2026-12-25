@@ -10,7 +10,8 @@ import {partitionStockMovements} from './intelligenceExportReadiness';
 import {compareRawStockMovements} from './intelligenceExportStockMovement';
 import {compareFinishedStock} from './intelligenceExportFinishedCoverage';
 import {assessAllocationOrder} from './intelligenceExportAllocationOrder';
-import {publishNextPosCandidateSnapshot} from './pos-pbos-exchange';
+import {loyaltyAtClose,type LoyaltyClose} from '../engines/loyaltyEngine';
+import {publishLoyaltyDay,publishNextPosCandidateSnapshot} from './pos-pbos-exchange';
 import {verifiedPurchaseIds} from './masterReview';
 import {projectGrossItemEconomics,projectBomReadiness} from './pos-economics-projection';
 import {projectCandidateHours} from './pos-candidate-hours';
@@ -59,6 +60,28 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
      verifiedPurchaseIds(branchId,rawLots,await list<Parameters<typeof verifiedPurchaseIds>[2][number]>(root+'/purchaseReceipts',1000)))}
    : null;
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics);
-  await c.query('COMMIT');return result;
+  if(process.env.POS_PBOS_LOYALTY_REHEARSAL!=='1'){
+   await c.query('COMMIT');return result;
+  }
+  // Re-evaluate earlier closes too. A late full refund can change subsequent repeat counts.
+  const closes=await c.query(`select distinct on (business_day) to_char(business_day,'YYYY-MM-DD') as day,evidence
+   from pos.loyalty_close_evidence where organization_id=$1 and outlet_id=$2
+   and business_day<least($3::date,(now() at time zone 'Asia/Kolkata')::date)
+   order by business_day,source_revision desc limit 1001`,[org,branchId,day]);
+  if(closes.rows.length>1000)throw Error('Loyalty close reconciliation capacity exceeded');
+  const seenRewards=new Set<string>();
+  let published=0;
+  for(const row of closes.rows){
+   const evidence=row.evidence as LoyaltyClose;
+   const counts=loyaltyAtClose(String(row.day),day,evidence,sales);
+   for(const event of evidence.redemptions){
+    if(seenRewards.has(event.id))throw Error('Conflicting loyalty activity dates');
+    seenRewards.add(event.id);
+   }
+   const out=await publishLoyaltyDay((sql,args)=>c.query(sql,args),String(row.day),counts);
+   if(out.state==='published')published++;
+  }
+  await c.query('COMMIT');
+  return {...result,loyalty:{verifiedDays:closes.rows.length,published}};
  }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
 }
