@@ -5,6 +5,14 @@
 ## Route inventory (not exhaustive)
 `server.ts`: GET /api/health; POST /api/auth/session; protected `/api/integrations/whatsapp/receipts`, `/api/integrations/whatsapp/messages` (GET), `/api/integrations/whatsapp/retry` (POST); `/api/intelligence/*` integration routes. Discover the exact public menu route and field allowlist in source before changes.
 
+## OpenAPI contract & AI Studio compatibility
+
+- Authoritative OpenAPI 3.1 contract: [docs/openapi.pos-backend.yaml](openapi.pos-backend.yaml).
+- `GET /api/candidate/config` returns non-secret public settings plus additive `capabilities` flags (`googleOnly`, `cashRelease`, `purchaseAmendmentEnabled`, `websiteMenuSyncEnabled`, `metaReceiptsEnabled`, `pbosExchangeEnabled`).
+- `GET /api/candidate/session` includes `previewReadOnly` (and forces `cashRelease: false` for AI Studio preview origins).
+- All `/api/*` errors (including malformed JSON `400 INVALID_JSON`, oversized bodies `413 PAYLOAD_TOO_LARGE`, `404 NOT_FOUND`, `403 FORBIDDEN`, and `500 INTERNAL_ERROR`) return structured JSON and never Express HTML error pages.
+- Strict exact-origin CORS is enforced by `supabase-runtime/cors.mjs`; AI Studio preview origins are opt-in (`POS_AISTUDIO_PREVIEW_AUTH_ENABLED=1`) and strictly read-only (`403 PREVIEW_READ_ONLY` on any mutation including `purchaseAmendmentPreview`/`purchaseAmendmentSave`).
+
 ## Contract rule
 For each changed endpoint record method/path, auth and role/ownership, path/query/body types, response and errors, data writes, rate limits, idempotency, retry and tests. Treat handlers and integration tests as existing contract evidence. No undocumented breaking changes, inferred schemas or real external requests during tests.
 

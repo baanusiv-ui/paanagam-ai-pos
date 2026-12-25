@@ -52,13 +52,38 @@ if(googleOnly){
  app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
 }
 if(ownerPreview)mountOwnerPreview(app,express,runtime.cashRelease===true);
-app.get('/api/candidate/config',(_req,res)=>res.json({ownerPreview,publishableKey:runtime.publishable,googleOwnerClientId:runtime.clientId,googleLoginPreview:!googleOnly&&process.env.POS_GOOGLE_LOGIN_PREVIEW==='1'}));
+app.get('/api/candidate/config',(_req,res)=>res.json({
+ ownerPreview,
+ publishableKey:runtime.publishable,
+ googleOwnerClientId:runtime.clientId,
+ googleLoginPreview:!googleOnly&&process.env.POS_GOOGLE_LOGIN_PREVIEW==='1',
+ previewAuthEnabled:process.env.POS_AISTUDIO_PREVIEW_AUTH_ENABLED==='1',
+ capabilities:{
+  googleOnly,
+  cashRelease:runtime.cashRelease===true,
+  purchaseAmendmentEnabled:process.env.POS_PURCHASE_AMENDMENT_APPROVED==='1',
+  websiteMenuSyncEnabled:typeof process.env.POS_MENU_SYNC_TOKEN==='string'&&process.env.POS_MENU_SYNC_TOKEN.length>=32,
+  metaReceiptsEnabled:process.env.POS_META_RECEIPTS_ENABLED==='1',
+  pbosExchangeEnabled:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',
+ },
+}));
 app.get('/api/candidate/release',(_req,res)=>res.json({...inventoryReleaseStatus(process.env),ownerPreview}));
 app.get('/api/candidate/session',async(req,res)=>{
  try{
   const r=await runtime.authorize({authorization:req.get('authorization'),...runtime.scope});
   if(!r.ok)return res.status(r.status).json({ok:false,ownerEnrollment:r.ownerEnrollment,enroll:r.enroll,pending:r.pending});
-  return res.json({ok:true,cashRelease:runtime.cashRelease===true,ownerTools:googleOnly,adminReady:runtime.adminReady===true,role:r.role,aal:r.aal,authenticationMethod:r.authenticationMethod,expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1'});
+  const previewReadOnly=isPreviewOwnerOrigin(req.get('origin'));
+  return res.json({
+   ok:true,
+   cashRelease:previewReadOnly?false:runtime.cashRelease===true,
+   ownerTools:googleOnly,
+   adminReady:runtime.adminReady===true,
+   previewReadOnly,
+   role:r.role,
+   aal:r.aal,
+   authenticationMethod:r.authenticationMethod,
+   expressEnabled:process.env.POS_EXPRESS_CANDIDATE==='1',
+  });
  }catch{return res.status(503).json({ok:false});}
 });
 const {mountFinance}=await import('./finance.mjs');
@@ -94,8 +119,18 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  }
 }
 // Auth administration is isolated from this runtime.
-app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false}));
-app.use('/api',(_req,res)=>res.status(404).json({ok:false}));
+app.use('/api/pos/user-management',(_req,res)=>res.status(403).json({ok:false,code:'FORBIDDEN'}));
+app.use('/api',(_req,res)=>res.status(404).json({ok:false,code:'NOT_FOUND'}));
+// Ensure /api/* errors always return structured JSON, never Express HTML error pages.
+app.use('/api',(err,_req,res,_next)=>{
+ if(err?.type==='entity.parse.failed'||err instanceof SyntaxError){
+  return res.status(400).json({ok:false,code:'INVALID_JSON'});
+ }
+ if(err?.type==='entity.too.large'){
+  return res.status(413).json({ok:false,code:'PAYLOAD_TOO_LARGE'});
+ }
+ return res.status(500).json({ok:false,code:'INTERNAL_ERROR'});
+});
 app.use(express.static(resolve('dist-supabase-candidate'),{index:false,fallthrough:true}));
 app.get('/',(_req,res)=>res.redirect('/supabase-candidate.html'));
 app.get(['/expenses','/expenses/'],(_req,res)=>res.sendFile(resolve('dist-supabase-candidate/expenses.html')));

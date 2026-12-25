@@ -1,0 +1,245 @@
+openapi: 3.1.0
+info:
+  title: Paanagam POS Backend API (Supabase-Only Runtime)
+  version: 1.0.0
+  description: |
+    Authoritative API contract for `baanusiv-ui/paanagam-ai-pos` Render backend
+    (`supabase-runtime/launch.mjs`). Designed for same-origin Cloudflare proxy
+    (`https://pos.96degree.co.in`) and strict exact-origin AI Studio preview
+    clients (`POS_AISTUDIO_PREVIEW_AUTH_ENABLED=1`, strictly read-only).
+
+    - **No wildcard CORS.** Exact origins only: `https://pos.96degree.co.in`,
+      `https://paanagam-pos-supabase-candidate.onrender.com`, and the two exact
+      approved AI Studio preview origins.
+    - **`ownerOrigins`** remains production-only (`pos.96degree.co.in` and
+      `paanagam-pos-supabase-candidate.onrender.com`). Preview auth uses an
+      isolated `Partitioned; SameSite=None; Secure; HttpOnly` cookie bound to
+      exact `Origin` and enforces `403 PREVIEW_READ_ONLY` on all mutations.
+    - **Structured JSON errors**: `/api/*` never returns HTML error pages.
+servers:
+  - url: https://pos.96degree.co.in
+    description: Production same-origin Cloudflare Pages proxy
+  - url: https://paanagam-pos-supabase-candidate.onrender.com
+    description: Render backend service (free plan, manual deploy)
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Supabase Auth access token verified online via Auth + `pos_google` broker.
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        code:
+          type: string
+          examples:
+            - ORIGIN_DENIED
+            - SITE_DENIED
+            - COOKIE_MISSING
+            - EXCHANGE_DENIED
+            - RATE_LIMIT
+            - PREVIEW_READ_ONLY
+            - INVALID_JSON
+            - PAYLOAD_TOO_LARGE
+            - NOT_FOUND
+            - FORBIDDEN
+            - ADMIN_REJECTED
+            - INTERNAL_ERROR
+    CapabilityFlags:
+      type: object
+      properties:
+        googleOnly: { type: boolean }
+        cashRelease: { type: boolean }
+        purchaseAmendmentEnabled: { type: boolean }
+        websiteMenuSyncEnabled: { type: boolean }
+        metaReceiptsEnabled: { type: boolean }
+        pbosExchangeEnabled: { type: boolean }
+    CommandEnvelope:
+      type: object
+      required: [op]
+      properties:
+        op: { type: string }
+        input: {}
+paths:
+  /api/candidate/config:
+    get:
+      summary: Runtime public configuration and server-side capability flags
+      security: []
+      responses:
+        "200":
+          description: Public configuration (no secrets)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ownerPreview: { type: boolean }
+                  publishableKey: { type: string }
+                  googleOwnerClientId: { type: string }
+                  googleLoginPreview: { type: boolean }
+                  previewAuthEnabled: { type: boolean }
+                  capabilities: { $ref: "#/components/schemas/CapabilityFlags" }
+  /api/candidate/release:
+    get:
+      summary: Commercial billing and inventory release gate status
+      security: []
+      responses:
+        "200":
+          description: Current release gate flags
+  /api/candidate/session:
+    get:
+      summary: Verify current authenticated session, role, AAL, and preview mode
+      responses:
+        "200":
+          description: Verified session details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+                  cashRelease: { type: boolean }
+                  ownerTools: { type: boolean }
+                  adminReady: { type: boolean }
+                  previewReadOnly: { type: boolean }
+                  role: { type: string, enum: [OWNER, BRANCH_MANAGER, CASHIER] }
+                  aal: { type: string, enum: [aal1, aal2] }
+                  authenticationMethod: { type: string }
+                  expressEnabled: { type: boolean }
+        "403":
+          description: Unauthenticated or unauthorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "503":
+          description: Broker or auth backend unavailable
+  /api/candidate/google-owner/challenge:
+    post:
+      summary: Issue cookie-bound single-use Google Sign-In nonce challenge
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              maxProperties: 0
+      responses:
+        "200":
+          description: Challenge issued with HttpOnly CSRF binding cookie
+        "403":
+          description: ORIGIN_DENIED or SITE_DENIED
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+        "429":
+          description: RATE_LIMIT
+  /api/candidate/google-owner/exchange:
+    post:
+      summary: Exchange verified Google ID token + challenge cookie for Supabase owner session
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, credential]
+              additionalProperties: false
+              properties:
+                id: { type: string, pattern: "^[a-f0-9]{64}$" }
+                credential: { type: string, maxLength: 16384 }
+      responses:
+        "200":
+          description: Verified owner session tokens (cookie cleared)
+        "403":
+          description: ORIGIN_DENIED, SITE_DENIED, COOKIE_MISSING, or EXCHANGE_DENIED
+        "429":
+          description: RATE_LIMIT
+  /api/candidate/cashier:
+    post:
+      summary: Outlet operational command endpoint
+      description: |
+        Read-only ops (`workspace`, `ownerReview`, `billingMenu`, `stock`, `movements`)
+        are permitted from AI Studio preview origins. All mutations (`inventoryImport`,
+        checkout/shift/refund ops when `cashRelease` is enabled) return `403 PREVIEW_READ_ONLY`
+        from preview origins.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommandEnvelope" }
+      responses:
+        "200":
+          description: Operation result
+        "403":
+          description: Unauthorized, gated, or PREVIEW_READ_ONLY
+  /api/candidate/finance:
+    post:
+      summary: Owner finance command endpoint
+      description: |
+        Preview origins are restricted to `op: "list"`. Mutations (`create`, `reverse`,
+        `attachment`, `audit`) require verified production owner sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommandEnvelope" }
+      responses:
+        "200":
+          description: Finance result
+        "403":
+          description: Unauthorized or PREVIEW_READ_ONLY
+  /api/candidate/owner-admin:
+    post:
+      summary: Guarded owner administration endpoint
+      description: |
+        Supports catalogue, menu display, stock, staff management, suppliers,
+        ingredient/product/BOM draft review and save, premix FIFO preview,
+        demo WhatsApp receipt diagnostic, `purchaseAmendmentPreview`, and
+        `purchaseAmendmentSave` (gated behind `POS_PURCHASE_AMENDMENT_APPROVED=1`
+        and `pos_google.confirm_purchase_amendment_v1`).
+
+        AI Studio preview origins are restricted to read-only ops:
+        `session`, `catalogue`, `billingMenu`, `stock`, `recipeDraftSnapshot`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommandEnvelope" }
+      responses:
+        "200":
+          description: Admin command result
+        "403":
+          description: Unauthorized or PREVIEW_READ_ONLY
+        "409":
+          description: Domain validation or concurrency conflict
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ErrorResponse" }
+  /api/v1/web-handshake:
+    get:
+      summary: Public website integration handshake (when POS_PUBLIC_MENU_ENABLED=1)
+      security: []
+      responses:
+        "200":
+          description: Public outlet identity
+        "403":
+          description: Unapproved origin
+  /api/v1/public-menu:
+    get:
+      summary: Public allowlisted menu feed for 96degree.co.in (when POS_PUBLIC_MENU_ENABLED=1)
+      security: []
+      responses:
+        "200":
+          description: Public menu items
+        "403":
+          description: Unapproved origin
