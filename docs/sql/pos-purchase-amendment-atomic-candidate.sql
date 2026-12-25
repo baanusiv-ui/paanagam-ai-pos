@@ -79,9 +79,9 @@ begin
  if (newreceipt - array['totalPaise','netPaise','lines','batches','journal']) is distinct from (receipt - array['totalPaise','netPaise','lines','batches','journal'])
  or ((newreceipt->>'totalPaise')::bigint=corrected and (newreceipt->>'netPaise')::bigint=corrected
  and newreceipt->'batches'=jsonb_build_array(newlot)
- and jsonb_array_length(newreceipt->'lines')=1 and (newreceipt->'lines'->0 - array['rate','netPaise'])=(receipt->'lines'->0 - array['rate','netPaise'])
+ and jsonb_array_length(newreceipt->'lines')=1 and ((newreceipt->'lines'->0) - array['rate','netPaise'])=((receipt->'lines'->0) - array['rate','netPaise'])
  and (newreceipt->'lines'->0->>'netPaise')::bigint=corrected and abs((newreceipt->'lines'->0->>'rate')::numeric-(corrected/100.0)/(receipt->'lines'->0->>'quantity')::numeric)<0.000000001
- and (newreceipt->'journal' - array['lines','totalDebitPaise','totalCreditPaise'])=(oldjournal - array['lines','totalDebitPaise','totalCreditPaise'])
+ and ((newreceipt->'journal') - array['lines','totalDebitPaise','totalCreditPaise'])=(oldjournal - array['lines','totalDebitPaise','totalCreditPaise'])
  and (newreceipt->'journal'->>'totalDebitPaise')::bigint=corrected and (newreceipt->'journal'->>'totalCreditPaise')::bigint=corrected
  and jsonb_array_length(newreceipt->'journal'->'lines')=2
  and exists(select 1 from jsonb_array_elements(newreceipt->'journal'->'lines') l where l->>'accountCode'='1200' and (l->>'debitPaise')::bigint=corrected and (l->>'creditPaise')::bigint=0)
