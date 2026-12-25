@@ -111,3 +111,23 @@ it('groups purchases without invoices by supplier, day and sequence and rejects 
     [ingredient], [first]).receipts;
   expect(new Set([first,...other].map(r=>r.id)).size).toBe(4);
 });
+
+it('records one water can as 20,000 ml at ₹25 without changing the payment or FIFO value', () => {
+  const master = [{id:'ing_water',name:'Water',storageUnit:'ml'}];
+  const row = ['WATER-20L','2026-12-17','Supplier','','ing_water','Water','1','Can (20 L)','25','25','CASH',''];
+  const run = (purchase: string[], ingredients = master) =>
+    planImport({ingredients:[],purchases:[purchase]},ingredients,[],[],'b','u',now);
+  const [receipt] = run(row).receipts;
+  expect(receipt.totalPaise).toBe(2500);
+  expect(receipt.batches[0]).toMatchObject({initialQty:20000,remainingQty:20000,
+    unitCostPaise:0.125,originalInvoiceTotalPaise:2500,remainingInvoiceValuePaise:2500});
+  expect(receipt.journal.lines[1].accountCode).toBe('1010');
+  expect(receipt.journal.totalDebitPaise).toBe(2500);
+  expect(receipt.journal.totalCreditPaise).toBe(2500);
+  const used = consumeIngredientFIFO(receipt.batches,'b','ing_water',100,'test',false,now);
+  expect(used.totalCostPaise + (used.updatedBatches[0].remainingInvoiceValuePaise ?? Number.NaN)).toBe(2500);
+  const wrong = [...row]; wrong[9]='500';
+  expect(() => run(wrong)).toThrow(/quantity, rate and amount/);
+  const milk = [...row]; milk[4]='ing_milk'; milk[5]='Milk';
+  expect(() => run(milk,[{id:'ing_milk',name:'Milk',storageUnit:'ml'}])).toThrow(/incompatible unit/);
+});

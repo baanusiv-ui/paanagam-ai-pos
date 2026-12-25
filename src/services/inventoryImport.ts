@@ -31,8 +31,8 @@ const units = new Map([
   ['pieces', 'nos'],
 ]);
 const unit = (s: string) => units.get(s.toLowerCase());
-const base = (s: string) => (s === 'kg' ? 'g' : s === 'l' ? 'ml' : s);
-const scale = (s: string) => (['kg', 'l'].includes(s) ? 1000 : 1);
+const base = (s: string) => (s === 'kg' ? 'g' : ['l','can20'].includes(s) ? 'ml' : s);
+const scale = (s: string) => (s === 'can20' ? 20000 : ['kg', 'l'].includes(s) ? 1000 : 1);
 const accounts = new Map([
   ['CASH', '1010'],
   ['BANK', '1030'],
@@ -134,7 +134,7 @@ export function planImport(
   ).entries()) {
     const label = 'Purchase ' + (i + 1) + ' (' + (item || 'ingredient') + ', Excel row ' + (i + 2) + ')',
       ing = match(key, item, label),
-      purchaseUnit = unit(u),
+      purchaseUnit = ['can','can (20 l)','can20'].includes(u.toLowerCase()) && ing?.id === 'ing_water' ? 'can20' : unit(u),
       storage = ing && unit(ing.storageUnit || ing.unit);
     check(
       ing && storage && purchaseUnit && base(storage) === base(purchaseUnit),

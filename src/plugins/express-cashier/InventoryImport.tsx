@@ -156,7 +156,7 @@ export function InventoryImport({
                           const next = rows.map(r => [...r]);
                           next[i][4] = item?.id || '';
                           next[i][5] = item?.name || '';
-                          next[i][7] = item?.storageUnit || item?.unit || '';
+                          next[i][7] = item?.id === 'ing_water' ? 'Can (20 L)' : item?.storageUnit || item?.unit || '';
                           next[i][9] = '';
                           next[i][11] = '';
                           update(next);
@@ -170,7 +170,9 @@ export function InventoryImport({
                   const options =
                     field === 'payment_method'
                       ? ['CASH', 'UPI', 'BANK', 'CREDIT']
-                      : field === 'status'
+                      : field === 'purchase_unit' && row[4] === 'ing_water'
+                        ? ['Can (20 L)', 'l', 'ml']
+                        : field === 'status'
                         ? ['NEW', 'EXISTING']
                         : undefined;
                   function write(value: string) {
