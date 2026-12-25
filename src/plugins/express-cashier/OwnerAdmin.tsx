@@ -4,6 +4,7 @@ import {RecipeDraftReview} from './RecipeDraftReview';
 import React,{useState,useCallback,useEffect} from 'react';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import {InventoryImport} from './InventoryImport';
+import {PurchaseAmendmentReview} from './PurchaseAmendmentReview';
 import {OwnerFinance} from '../finance/OwnerFinance';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import {OutletStaff} from './OutletStaff';
@@ -61,7 +62,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
    {tab==='Recipe drafts'&&<><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/><PremixFifoReview command={command}/></>}
-   {tab==='Inventory'&&<InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/>}
+   {tab==='Inventory'&&<><InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/><PurchaseAmendmentReview command={command}/></>}
    {tab==='Staff'&&<OutletStaff admin command={command}/>}
    {tab==='Suppliers'&&stock&&<><form onSubmit={async e=>{
     e.preventDefault();if(busy)return;
