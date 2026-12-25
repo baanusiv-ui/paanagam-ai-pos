@@ -45,7 +45,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const ownerSettings=google&&['catalogue','editCatalogue','saveMenuDisplay'].includes(command?.op);
  if(google){
   if(ownerSettings&&command.op==='editCatalogue'&&(!command.input||Object.keys(command.input).some(k=>!['expectedVersion','id','tracking','pricePaise','action','hash'].includes(k))))throw Error('Operation not permitted');
-  if(!sid||terminal||!cash&&!ownerSettings&&!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
+  if(!sid||terminal||!cash&&!ownerSettings&&!['workspace','ownerReview','billingMenu','menuDisplay','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
   if(command.op==='inventoryImport'&&command.input!=null&&!direct){
    const {draft}=command.input;
    if(Object.keys(command.input).length!==1||!draft||Object.keys(draft).length!==2||
@@ -296,18 +296,27 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
      revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
      cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
     }),{revenue:0,cost:0});
-    if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
-     overview:{...total,held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
-      trialApproved:!!approval,history:[],issue:'',version:'',receiptWorker:false,exchangeWorker:false}};
     const raw=(await tx.get(printerRef)).data();
     let printer;
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
+    const commercialBills=commercial.filter(s=>s.paymentStatus!=='REFUNDED').length;
+    const totalRefunds=commercial.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0);
+    const closedHistory=shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
+     .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
+    const activeSummary=active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER',
+     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise};
+    if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
+     overview:{...total,held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,
+      refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
+      trialApproved:!!approval,history:closedHistory,issue,version,
+      active:activeSummary,
+      receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',
+      exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'}};
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
-     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
-      active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
-      history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
-       .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};
+     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
+      active:activeSummary,
+      history:closedHistory}};
    }
   }
   if(live.length>1||live.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');

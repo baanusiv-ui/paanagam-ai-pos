@@ -22,6 +22,7 @@ const PREVIEW_READ_ONLY_CASHIER_OPS = new Set([
   'workspace',
   'ownerReview',
   'billingMenu',
+  'menuDisplay',
   'stock',
   'movements',
 ]);

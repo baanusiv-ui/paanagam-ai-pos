@@ -3,7 +3,7 @@ import {googleSession} from '../../supabase-runtime/google-owner-authorization.m
 // The runtime role has no table access: every call is an HMAC-signed, short-lived invocation of
 // pos.finance_command_v1, which re-checks active OWNER membership inside the database.
 import { createHmac } from 'node:crypto';
-import { FinanceInputError, isUuid, parseEntryInput } from './ownerFinanceModel';
+import { FinanceInputError, enrichFinanceRows, isUuid, parseEntryInput, summarize } from './ownerFinanceModel';
 
 const branchId = 'branch_valayapatty';
 type Access = { ok: boolean; role: string; userId: string; aal: string; organizationId: string; outletId: string };
@@ -49,7 +49,11 @@ export async function financeCommand(query: Query, a: Access, op: unknown, input
     .update(['finance-v1', 'pos', 'paanagam', branchId, a.userId, deadline, payload].join(':')).digest('hex');
   try {
     const { rows } = await query("select pos.finance_command_v1($1,$2,$3,decode($4,'hex')) as result", [a.userId, String(deadline), payload, proof]);
-    return rows[0]?.result;
+    const result = rows[0]?.result;
+    if (op === 'list' && result && Array.isArray(result.rows)) {
+      return { ...result, rows: enrichFinanceRows(result.rows), summary: summarize(result.rows) };
+    }
+    return result;
   } catch (e: any) {
     const code = SAFE_CODES.find(c => typeof e?.message === 'string' && e.message.includes(c));
     if (code) throw new FinanceError(code, 409);

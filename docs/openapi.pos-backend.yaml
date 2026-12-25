@@ -168,10 +168,19 @@ paths:
     post:
       summary: Outlet operational command endpoint
       description: |
-        Read-only ops (`workspace`, `ownerReview`, `billingMenu`, `stock`, `movements`)
+        Read-only ops (`workspace`, `ownerReview`, `billingMenu`, `menuDisplay`, `stock`, `movements`)
         are permitted from AI Studio preview origins. All mutations (`inventoryImport`,
         checkout/shift/refund ops when `cashRelease` is enabled) return `403 PREVIEW_READ_ONLY`
         from preview origins.
+
+        `workspace` returns reconciled `overview` including `version`, `issue`,
+        `held`, `bills` (current shift), `commercialBills` (verified non-refunded commercial sales),
+        `totalBills`, `refunds`, `totalRefunds`, `revenue`, `cost`, `receiptWorker`, `exchangeWorker`,
+        narrowly authorized `active` shift metadata (`id`, `opened`, `name`, `own`, `cashier`,
+        `openingCashPaise`, `openingPettyCashPaise` — no foreign UIDs), and closed shift `history`.
+
+        `menuDisplay` returns the configurable cashier grid (`rows`, `columns`, `orderedProductIds`,
+        `hiddenProductIds`, `categories`, `version`).
       requestBody:
         required: true
         content:
@@ -186,8 +195,11 @@ paths:
     post:
       summary: Owner finance command endpoint
       description: |
-        Preview origins are restricted to `op: "list"`. Mutations (`create`, `reverse`,
-        `attachment`, `audit`) require verified production owner sessions.
+        Preview origins are restricted to `op: "list"`. `list` enriches every row with
+        `status` (`ACTIVE` | `REVERSED` | `REVERSAL`) and `signedAmountPaise` (reversals
+        negate original entry direction), plus a top-level `summary` object.
+        Mutations (`create`, `reverse`, `attachment`, `audit`) require verified production
+        owner sessions.
       requestBody:
         required: true
         content:
@@ -204,8 +216,10 @@ paths:
       description: |
         Supports catalogue, menu display, stock, staff management, suppliers,
         ingredient/product/BOM draft review and save, premix FIFO preview,
-        `recipeCosting` (read-only live FIFO costing returning
-        `suggestedSellingPricePaise = ingredientCostPerServingPaise * 3` with
+        `recipeCosting` (read-only live FIFO costing joined with the authoritative
+        opening catalogue — preserving Ginger Tea ₹17 & Filter Coffee ₹20 — returning
+        `bomLinked`, `inventoryTracking`, `openingCatalogueVersion`,
+        `suggestedSellingPricePaise = ingredientCostPerServingPaise * 3`, and
         `suggestedSellingPriceRequiresOwnerApproval: true`; never mutates prices),
         demo WhatsApp receipt diagnostic, `purchaseAmendmentPreview`, and
         `purchaseAmendmentSave` (gated behind `POS_PURCHASE_AMENDMENT_APPROVED=1`
