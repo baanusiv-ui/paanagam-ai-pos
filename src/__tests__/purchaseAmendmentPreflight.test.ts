@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { PurchaseBatch } from '../types/domain';
-import { previewUnconsumedCreditAmendment } from '../services/purchaseAmendmentPreflight';
+import { previewUnconsumedCreditAmendment, previewUnconsumedPaidRecordingError } from '../services/purchaseAmendmentPreflight';
 
 describe('purchase amendment server preflight candidate', () => {
   const lot: PurchaseBatch = { id:'lot', branchId:'b', supplierId:'s',
@@ -30,5 +30,24 @@ describe('purchase amendment server preflight candidate', () => {
       {receipt:{...receipt,batches:[{id:'other',ingredientId:'ing_water'}]}},
       {actor:{...input.actor,role:'BRANCH_MANAGER'}}, {actor:{...input.actor,branchId:'other'}}
     ]) expect(() => previewUnconsumedCreditAmendment({...input,...patch})).toThrow();
+  });
+  it('previews only verified original payment recording errors using the actual payment account', () => {
+    for (const payment of ['CASH','UPI','BANK']) {
+      const code = payment === 'CASH' ? '1010' : '1030';
+      const paid = {...receipt, payment, journal:{referenceId:receipt.id,lines:[
+        {accountCode:'1200',debitPaise:50000,creditPaise:0},
+        {accountCode:code,debitPaise:0,creditPaise:50000},
+      ]}};
+      const evidence = {receiptId:receipt.id,branchId:'b',payment,actualPaidPaise:2500,
+        reference:'verified-payment-record',verifiedBy:'reviewer',kind:'ORIGINAL_PAYMENT_RECORDING_ERROR' as const};
+      const params = {...input,receipt:paid,evidence};
+      const plan = previewUnconsumedPaidRecordingError(params);
+      expect(plan.journal.lines[0]).toMatchObject({accountCode:code,debitPaise:47500});
+      expect(plan.journal.totalDebitPaise).toBe(plan.journal.totalCreditPaise);
+      expect(plan.updatedBatch.remainingQty).toBe(20000);
+      expect(() => previewUnconsumedPaidRecordingError({...params,evidence:{...evidence,verifiedBy:'owner'}})).toThrow();
+      expect(() => previewUnconsumedPaidRecordingError({...params,evidence:{...evidence,actualPaidPaise:50000}})).toThrow();
+      expect(() => previewUnconsumedPaidRecordingError({...params,receipt:{...paid,journal:{...paid.journal,referenceId:'other'}}})).toThrow();
+    }
   });
 });
