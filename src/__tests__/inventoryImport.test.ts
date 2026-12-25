@@ -125,7 +125,7 @@ it('records one water can as 20,000 ml at ₹25 without changing the payment or 
   expect(receipt.journal.totalDebitPaise).toBe(2500);
   expect(receipt.journal.totalCreditPaise).toBe(2500);
   const used = consumeIngredientFIFO(receipt.batches,'b','ing_water',100,'test',false,now);
-  expect(used.totalCostPaise + used.updatedBatches[0].remainingInvoiceValuePaise).toBe(2500);
+  expect(used.totalCostPaise + (used.updatedBatches[0].remainingInvoiceValuePaise ?? Number.NaN)).toBe(2500);
   const wrong = [...row]; wrong[9]='500';
   expect(() => run(wrong)).toThrow(/quantity, rate and amount/);
   const milk = [...row]; milk[4]='ing_milk'; milk[5]='Milk';
