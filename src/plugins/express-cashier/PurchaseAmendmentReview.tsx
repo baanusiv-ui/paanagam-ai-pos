@@ -23,13 +23,23 @@ export function PurchaseAmendmentReview({command}:{command:(op:string,input?:unk
   if(!Number.isSafeInteger(paise)||paise<=0||paise>=receipt.total){setNote('Corrected amount must be positive and lower than the posted amount.');return}
   active.current=true;setBusy(true);setPreview(undefined);setNote('');
   try{const result=await command('purchaseAmendmentPreview',{receiptId:receipt.id,expectedTotalPaise:receipt.total,correctedTotalPaise:paise,reason:reason.trim()});
-   if(result?.status==='preview_only'&&result.canPost===false)setPreview(result);
+   if(result?.status==='preview_only')setPreview(result);
    else setNote(result?.status==='manual_review'?result.message:'Review unavailable. Reload purchase history.');
   }catch{setNote('Review rejected. Reload verified purchase history before retrying.')}
   finally{active.current=false;setBusy(false)}
  }
+ async function save(){
+  if(active.current||!receipt||!preview?.canPost||!preview.token)return;
+  active.current=true;setBusy(true);setNote('');
+  try{const result=await command('purchaseAmendmentSave',{receiptId:receipt.id,expectedTotalPaise:receipt.total,
+    correctedTotalPaise:preview.correctedTotalPaise,reason:reason.trim(),token:preview.token});
+   if(result?.status!=='saved')throw Error();
+   setPreview(undefined);select('');setLoaded(false);setReceipts([]);setNote('Correction saved. Reload purchase history and FIFO balances.');
+  }catch{setPreview(undefined);setNote('Save not confirmed. Reload history; independent payment evidence may be missing or the stock may have changed.')}
+  finally{active.current=false;setBusy(false)}
+ }
  return <details><summary>Purchase history · Review price correction</summary>
-  <p>Review existing purchases without changing stock, payments or finance. Saving is not available until atomic posting is approved.</p>
+  <p>Review existing purchases without changing stock, payments or finance. Saving requires atomic posting approval and independently verified payment evidence.</p>
   <button type="button" disabled={busy} onClick={()=>void load()}>{loaded?'Refresh purchase history':'Load purchase history'}</button>
   {loaded&&<label>Purchase receipt<select disabled={busy} value={selected} onChange={e=>{
    const id=e.target.value;select(id);setAmount(String((receipts.find(r=>r.id===id)?.total??0)/100));setReason('');setPreview(undefined);setNote('');
@@ -49,6 +59,7 @@ export function PurchaseAmendmentReview({command}:{command:(op:string,input?:unk
    <p>Consumed-stock cost reduction: {formatINR(preview.consumedCostReductionPaise)}</p>
    <p>Total correction: {formatINR(preview.totalAdjustmentPaise)}</p>
    <p role="status">{preview.message}</p>
+   {preview.canPost&&<button type="button" disabled={busy} onClick={()=>void save()}>Save verified correction</button>}
   </section>}
  </details>
 }

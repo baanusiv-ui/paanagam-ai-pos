@@ -1,7 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
+import { googleSession } from '../../supabase-runtime/google-owner-authorization.mjs';
+import { createBalancedJournalEntry, DEFAULT_CHART_OF_ACCOUNTS } from '../engines/accountingEngine';
 import type { Ingredient, PurchaseBatch } from '../types/domain';
 import { googleDashboardStore, separateCashierRecord } from './posSqlCheckoutStore';
-import { assertInventoryBaseline } from './posInventoryBaseline';
+import { assertInventoryBaseline, reconcileInventoryBaseline } from './posInventoryBaseline';
 import { planPurchaseAmendment } from '../engines/purchaseAmendmentEngine';
 
 type Request = { receiptId:string; expectedTotalPaise:number; correctedTotalPaise:number; reason:string };
@@ -15,7 +17,12 @@ export function validPurchaseAmendmentRequest(input:unknown):input is Request {
   v.correctedTotalPaise<v.expectedTotalPaise&&typeof v.reason==='string'&&v.reason.trim().length>=3&&v.reason.length<=500;
 }
 type Args=Parameters<typeof googleDashboardStore>;
-export async function reviewPurchaseHistoryAmendment(pool:Args[0],scope:Args[1],input:unknown){
+export function validPurchaseAmendmentSave(input:unknown):input is Request & {token:string} {
+ if(!input||typeof input!=='object'||Array.isArray(input))return false;
+ const {token,...request}=input as Record<string,unknown>;
+ return typeof token==='string'&&/^[a-f0-9]{64}$/.test(token)&&validPurchaseAmendmentRequest(request);
+}
+async function preparePurchaseAmendment(pool:Args[0],scope:Args[1],input:unknown){
  if(!validPurchaseAmendmentRequest(input)||scope.role!=='OWNER')throw Error('Invalid owner amendment review');
  const db=googleDashboardStore(pool,scope); // always read-only, never direct purchase mode
  const actor={uid:scope.userId,branchId:scope.outletId,role:'OWNER' as const};
@@ -48,12 +55,65 @@ export async function reviewPurchaseHistoryAmendment(pool:Args[0],scope:Args[1],
    input:{receiptId:receipt.id,ingredientId:lot.ingredientId,originalQty:lot.initialQty,
     remainingQty:lot.remainingQty,originalTotalPaise:input.expectedTotalPaise,
     correctedTotalPaise:input.correctedTotalPaise,reason:input.reason}});
-  return {status:'preview_only',receiptId:receipt.id,payment:receipt.payment??'REVIEW',
+  const account=receipt.payment==='CASH'?'1010':['BANK','UPI'].includes(receipt.payment)?'1030':receipt.payment==='CREDIT'?'2200':'';
+  const secret=process.env.POS_OWNER_BROKER_KEY_HEX;
+  const sid=googleSession(scope);
+  const unitCost=input.correctedTotalPaise/lot.initialQty;
+  const canPost=process.env.POS_PURCHASE_AMENDMENT_APPROVED==='1'&&!!sid&&!!secret&&/^[a-f0-9]{64}$/.test(secret)&&
+    /^direct_[a-f0-9]{64}$/.test(receipt.id)&&/^lot_[a-f0-9]{64}$/.test(lot.id)&&!!account&&
+    lot.remainingQty===lot.initialQty&&lot.remainingInvoiceValuePaise===receipt.totalPaise&&
+    Number.isFinite(unitCost)&&unitCost>=0.0001&&Number.isFinite(receipt.lines[0].quantity)&&receipt.lines[0].quantity>0&&
+    receipt.journal?.referenceId===receipt.id&&Array.isArray(receipt.journal?.lines)&&receipt.journal.lines.length===2&&
+    receipt.journal.lines.some((l:any)=>l.accountCode==='1200'&&l.debitPaise===receipt.totalPaise&&l.creditPaise===0)&&
+    receipt.journal.lines.some((l:any)=>l.accountCode===account&&l.creditPaise===receipt.totalPaise&&l.debitPaise===0);
+  let candidate: {payload:string;token:string}|undefined;
+  if(canPost&&secret&&sid){
+   const afterLot={...plan.updatedBatch,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000)};
+   const afterManifest={...baseline,...reconcileInventoryBaseline(actor.branchId,master,lots.map(b=>b.id===lot.id?afterLot:b))};
+   const corrected=input.correctedTotalPaise;
+   const afterReceipt={...receipt,totalPaise:corrected,netPaise:corrected,batches:[afterLot],
+    lines:[{...receipt.lines[0],netPaise:corrected,rate:corrected/100/receipt.lines[0].quantity}],
+    journal:{...receipt.journal,totalDebitPaise:corrected,totalCreditPaise:corrected,
+     lines:receipt.journal.lines.map((l:any)=>({...l,debitPaise:l.debitPaise?corrected:0,creditPaise:l.creditPaise?corrected:0}))}};
+   const delta=plan.totalAdjustmentPaise;
+   const now=new Date().toISOString();
+   const journal={...createBalancedJournalEntry({id:'je_amend_'+receipt.id,branchId:actor.branchId,referenceId:receipt.id,
+    narration:'Verified purchase price correction: '+input.reason,postedBy:actor.uid,
+    lines:[{accountCode:account,accountName:DEFAULT_CHART_OF_ACCOUNTS.find(a=>a.code===account)!.name,debitPaise:delta,creditPaise:0},
+     {accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:0,creditPaise:delta}]}),date:now,createdAt:now};
+   const base={receiptId:receipt.id,lotId:lot.id,originalPaise:input.expectedTotalPaise,correctedPaise:corrected,reason:input.reason,
+    beforeReceipt:receipt,beforeLot:lot,beforeManifest:baseline,afterReceipt,afterLot,afterManifest};
+   const token=createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['purchase-amendment-review-v1',actor.uid,sid,base])).digest('hex');
+   candidate={token,payload:JSON.stringify({...base,journal})};
+  }
+  return {candidate,status:'preview_only',receiptId:receipt.id,payment:receipt.payment??'REVIEW',
     ingredientId:lot.ingredientId,originalQty:plan.originalQty,remainingQty:plan.remainingQty,
     unit:master.find(i=>i.id===lot.ingredientId)?.storageUnit??master.find(i=>i.id===lot.ingredientId)?.unit??'',
     originalTotalPaise:plan.originalTotalPaise,correctedTotalPaise:plan.correctedTotalPaise,
     inventoryReductionPaise:plan.inventoryReductionPaise,consumedCostReductionPaise:plan.consumedCostReductionPaise,
-    totalAdjustmentPaise:plan.totalAdjustmentPaise,canPost:false,
-    message:'Review only. Payment evidence, consumed stock disposition and atomic posting must be verified before any correction is saved.'};
+    totalAdjustmentPaise:plan.totalAdjustmentPaise,canPost:!!candidate,
+    message:candidate?'Save requires matching independent payment evidence already verified by the database reviewer. No change made yet.':'Review only. Payment evidence, consumed stock disposition or posting approval remains required. No change made.'};
  });
+}
+
+export async function reviewPurchaseHistoryAmendment(pool:Args[0],scope:Args[1],input:unknown){
+ const result=await preparePurchaseAmendment(pool,scope,input);
+ const {candidate,...preview}=result;
+ return {...preview,...(candidate?{token:candidate.token}:{})};
+}
+export async function savePurchaseHistoryAmendment(pool:Args[0],scope:Args[1],input:unknown){
+ if(process.env.POS_PURCHASE_AMENDMENT_APPROVED!=='1'||!validPurchaseAmendmentSave(input))throw Error('Purchase amendment save unavailable');
+ const {token,...request}=input;
+ const prepared=await preparePurchaseAmendment(pool,scope,request);
+ const candidate=prepared.candidate;
+ const sid=googleSession(scope),secret=process.env.POS_OWNER_BROKER_KEY_HEX;
+ if(!candidate||!sid||!secret||!/^[a-f0-9]{64}$/.test(secret)||
+    !timingSafeEqual(Buffer.from(token,'hex'),Buffer.from(candidate.token,'hex')))throw Error('Purchase review expired');
+ const deadline=Math.floor(Date.now()/1000)+25;
+ const proof=createHmac('sha256',Buffer.from(secret,'hex')).update(['purchase-amendment-v1','pos','paanagam','branch_valayapatty',scope.userId,sid,deadline,candidate.payload].join(':')).digest('hex');
+ const c=await pool.connect();
+ try{
+  await c.query("select pos_google.confirm_purchase_amendment_v1($1,$2,$3,$4,decode($5,'hex'))",[scope.userId,sid,deadline,candidate.payload,proof]);
+  return {status:'saved',receiptId:request.receiptId};
+ }finally{c.release()}
 }
