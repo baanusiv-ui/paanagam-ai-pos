@@ -32,6 +32,7 @@ const PREVIEW_READ_ONLY_ADMIN_OPS = new Set([
   'billingMenu',
   'stock',
   'recipeDraftSnapshot',
+  'recipeCosting',
 ]);
 
 export function isApprovedPosCorsOrigin(origin) {

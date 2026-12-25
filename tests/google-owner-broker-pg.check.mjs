@@ -300,6 +300,59 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+1");
   assert.equal((await call('session')).status,403);
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+600; update auth.sessions set aal='aal1',factor_id=null");
+  // Exercise atomic partially consumed FIFO purchase amendment SQL against real PostgreSQL.
+  await c.query(readFileSync(new URL('../docs/sql/pos-purchase-amendment-atomic-candidate.sql',import.meta.url),'utf8'));
+  const amendRls=(await c.query("select relrowsecurity,relforcerowsecurity from pg_class where oid in ($1::regclass,$2::regclass)",['pos_google.purchase_amendment_approval_v1','pos_google.purchase_amendment_audit_v1'])).rows;
+  assert.equal(amendRls.length,2);assert.ok(amendRls.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
+  await assert.rejects(a.query('select * from pos_google.purchase_amendment_approval_v1'),{code:'42501'});
+  await assert.rejects(a.query('select * from pos_google.purchase_amendment_audit_v1'),{code:'42501'});
+  const {buildPurchaseAmendmentCandidate}=await import('../src/services/purchaseAmendmentReview.ts');
+  const {planPurchaseAmendment}=await import('../src/engines/purchaseAmendmentEngine.ts');
+  const wIng={id:'ing_water',name:'Water',unit:'ml',storageUnit:'ml',active:true};
+  const wRid='direct_'+'4'.repeat(64),wLid='lot_'+'5'.repeat(64),wNow='2026-12-25T00:00:00Z';
+  const wLot={id:wLid,branchId:branch,supplierId:'sup_water',ingredientId:'ing_water',batchCode:'W1',initialQty:20000,remainingQty:19950,unitCostPaise:2.5,originalInvoiceTotalPaise:50000,remainingInvoiceValuePaise:49875,receivedAt:wNow,sourceType:'PURCHASE',status:'ACTIVE'};
+  const wOldJournal={id:'je_'+wRid,branchId:branch,referenceId:wRid,totalDebitPaise:50000,totalCreditPaise:50000,lines:[{accountCode:'1200',accountName:'Inventory (FIFO Stock)',debitPaise:50000,creditPaise:0},{accountCode:'1010',accountName:'Cash',debitPaise:0,creditPaise:50000}]};
+  const wReceipt={id:wRid,branchId:branch,supplierId:'sup_water',payment:'CASH',totalPaise:50000,netPaise:50000,taxPaise:0,lines:[{ingredientId:'ing_water',qty:20000,quantity:1,netPaise:50000,rate:500}],batches:[wLot],journal:wOldJournal};
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,'ingredients',$2,$3)",[branch,wIng.id,wIng]);
+  const wMaster=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
+  const wPrevLots=(await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory/branch_valayapatty/lots' order by document_id")).rows.map(r=>r.body);
+  const wAllLots=[...wPrevLots,wLot];
+  const wManifest={state:'RECONCILED_READ_ONLY',branchId:branch,legacyWritesFrozen:true,sourceRevision:'fixture-amend',...reconcileInventoryBaseline(branch,wMaster,wAllLots)};
+  const pfx='posInventory/'+branch+'/';
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,pfx+'lots',wLid,wLot]);
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,pfx+'purchaseReceipts',wRid,wReceipt]);
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,pfx+'journals',wOldJournal.id,wOldJournal]);
+  await c.query("update pos.checkout_candidate_documents set body=$2 where organization_id='paanagam' and outlet_id=$1 and collection_path='posInventory' and document_id=$1",[branch,wManifest]);
+  const wPlan=planPurchaseAmendment({id:'amend_w1',batch:wLot,actor:{uid,role:'OWNER',branchId:branch},now:wNow,input:{receiptId:wRid,ingredientId:'ing_water',originalQty:20000,remainingQty:19950,originalTotalPaise:50000,correctedTotalPaise:2500,reason:'Correct water can price'}});
+  const wCand=buildPurchaseAmendmentCandidate({actorUid:uid,branchId:branch,account:'1010',sid,secret:key.toString('hex'),reason:'Correct water can price',receipt:wReceipt,lot:wLot,baseline:wManifest,master:wMaster,lots:wAllLots,plan:wPlan,corrected:2500,original:50000,now:wNow});
+  const callAmend=async(client,dl=stamp()+25)=>{
+   const prf=createHmac('sha256',key).update(['purchase-amendment-v1','pos','paanagam',branch,uid,sid,dl,wCand.payload].join(':')).digest();
+   return client.query('select pos_google.confirm_purchase_amendment_v1($1,$2,$3,$4,$5) as rid',[uid,sid,dl,wCand.payload,prf]);
+  };
+  // Missing approval must fail and leave state unchanged.
+  await assert.rejects(callAmend(a),/Independent payment evidence missing/);
+  // Missing FIFO consumption evidence on partially consumed lot must fail and roll back.
+  await c.query("insert into pos_google.purchase_amendment_approval_v1(receipt_id,original_paise,corrected_paise,payment,baseline_digest,evidence_reference,verified_by) values($1,50000,2500,'CASH',$2,'cash-voucher-1','independent-reviewer')",[wRid,wManifest.digest]);
+  await assert.rejects(callAmend(a),/Independent FIFO consumption evidence missing/);
+  // Supply verified consumption evidence (50 ml consumed, 125 paise posted COGS).
+  await c.query("update pos_google.purchase_amendment_approval_v1 set remaining_qty=19950,consumed_qty=50,consumed_posted_cost_paise=125,consumption_reference='sale-fifo-ref-1' where receipt_id=$1",[wRid]);
+  // Concurrent attempts: exactly one succeeds, the other is rejected cleanly with no duplicate journal/audit.
+  const amendRuns=await Promise.allSettled([callAmend(a),callAmend(b)]);
+  assert.equal(amendRuns.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(amendRuns.filter(r=>r.status==='rejected').length,1);
+  // Idempotency: repeat attempt must be rejected.
+  await assert.rejects(callAmend(a),/already recorded/);
+  assert.equal((await c.query('select * from pos_google.purchase_amendment_audit_v1 where receipt_id=$1',[wRid])).rowCount,1);
+  const wAfterLot=(await c.query("select body from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'lots',wLid])).rows[0].body;
+  assert.equal(wAfterLot.remainingQty,19950);
+  assert.equal(wAfterLot.remainingInvoiceValuePaise,2494);
+  const wAfterManifest=(await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory' and document_id=$1",[branch])).rows[0].body;
+  assert.equal(wAfterManifest.valuePaise,wManifest.valuePaise-47381);
+  const wAdjJournal=(await c.query("select body from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'journals','je_amend_'+wRid])).rows[0].body;
+  assert.equal(wAdjJournal.totalDebitPaise,47500);
+  assert.equal(wAdjJournal.totalCreditPaise,47500);
+  assert.equal(wAdjJournal.lines.length,3);
+  // Restore baseline before existing rollback checks continue.
   await install(migration+'-rollback');
   assert.equal((await c.query("select to_regprocedure('pos_google.owner_admin_v1(uuid,uuid,bigint,bytea)') as f")).rows[0].f,null);
   assert.equal(await one.lookup(uid,sid,claims.exp),'OWNER');

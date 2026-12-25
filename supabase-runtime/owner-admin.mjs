@@ -1,3 +1,4 @@
+import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
 import {premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
@@ -9,6 +10,7 @@ import {googleSession} from './google-owner-authorization.mjs';
 // Verify each request independently. No staff administration or opening imports via Google.
 import {adminOperations,isAdminGrant} from './admin-grant.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
+import {validPurchaseAmendmentRequest, reviewPurchaseHistoryAmendment, validPurchaseAmendmentSave, savePurchaseHistoryAmendment} from '../src/services/purchaseAmendmentReview.ts';
 import {receiptReadiness,sendAuthorizedDemoReceipt} from '../src/services/expressReceipts.ts';
 import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
 import {purchase} from '../src/services/outletPurchasing.ts';
@@ -22,8 +24,11 @@ export function adminAllowed({op,input}={}){
  if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
+ if(op==='recipeCosting')return validRecipeCostingRequest(input);
  if(op==='receiptReadiness')return input==null;
  if(op==='sendDemoReceipt')return !!input&&typeof input==='object'&&Object.keys(input).length===1&&input.recipient==='+917871797171';
+ if(op==='purchaseAmendmentPreview')return validPurchaseAmendmentRequest(input);
+ if(op==='purchaseAmendmentSave')return validPurchaseAmendmentSave(input);
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
  if(op==='purchase')return input?.op==='supplier';
@@ -69,11 +74,21 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   if(body.op==='premixProductionAcceptance')return {status:200,result:await premixAcceptance(runtime,owner,body.input,recipeDraftSync)};
   return {status:200,result:await premixPreview(runtime,owner,body.input,recipeDraftSync)};
  }
+ if(body.op==='purchaseAmendmentPreview'||body.op==='purchaseAmendmentSave'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await (body.op==='purchaseAmendmentSave'?savePurchaseHistoryAmendment:reviewPurchaseHistoryAmendment)(runtime.pool,owner,body.input)};
+ }
  if(body.op==='receiptReadiness'||body.op==='sendDemoReceipt'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   if(body.op==='receiptReadiness')return {status:200,result:await receiptReadiness(process.env)};
   return {status:200,result:await sendAuthorizedDemoReceipt(runtime.pool,process.env,body.input)};
+ }
+ if(body.op==='recipeCosting'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await recipeCostingReview(runtime,owner,body.input)};
  }
  if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
