@@ -44,7 +44,7 @@ export function calculateRecipePlan(p:RecipePlanInput) {
  const revenuePaise=p.netSellingPricePaise>0?p.netSellingPricePaise*servings:null;
  if(revenuePaise!==null&&!Number.isSafeInteger(revenuePaise))throw Error('Planned revenue exceeds supported monetary range.');
  const grossProfitPaise=totalCostPaise!==null&&revenuePaise!==null?revenuePaise-totalCostPaise:null;
- return {factor,rows,cost,complete,totalCostPaise,revenuePaise,grossProfitPaise};
+ return {factor,rows,cost,complete,totalCostPaise,revenuePaise,grossProfitPaise,suggestedSellingPricePaise:complete?cost.suggestedSellingPricePaise:null,suggestedSellingPriceRequiresOwnerApproval:true as const};
 }
 export const PLAN_HEADER='recipe_id,recipe_version,servings,order_type,size,include_optional';
 export interface RecipeWorksheet {recipeId:string;version:number;servings:number;orderType:OrderType;sizeVariant:ProductSizeVariant;includeOptional:boolean;}

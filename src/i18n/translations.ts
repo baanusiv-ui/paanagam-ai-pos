@@ -15,7 +15,7 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: 'purchases', en: 'Purchases', ta: 'கொள்முதல்', items: ['procurement', 'suppliers'] },
   { id: 'finance', en: 'Finance', ta: 'நிதி', items: ['daily_expenses', 'petty_cash', 'finance_accounting', 'investment_assets', 'bank_reconciliation'] },
   { id: 'reports', en: 'Reports', ta: 'அறிக்கைகள்', items: ['reports'] },
-  { id: 'administration', en: 'Administration', ta: 'நிர்வாகம்', items: ['customers_loyalty', 'employees_attendance', 'branch_management', 'franchise_management', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin', 'ai_advisor', 'marketing_intelligence', 'google_analytics'] },
+  { id: 'administration', en: 'Administration', ta: 'நிர்வாகம்', items: ['customers_loyalty', 'employees_attendance', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin'] },
 ];
 
 export const MODULE_LABELS: Record<ModuleId, { en: string; ta: string }> = {
