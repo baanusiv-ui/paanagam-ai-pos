@@ -115,6 +115,40 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await assert.rejects(a.query('delete from pos_google.purchase_evidence'),{code:'42501'});
   await assert.rejects(c.query('update pos_google.purchase_evidence set audit=null'),/immutable/);
 
+  // First amendment path: real owner grant, independent evidence, signed CAS and runtime-only EXECUTE.
+  await c.query(readFileSync(new URL('../docs/sql/pos-purchase-amendment-atomic-candidate.sql',import.meta.url),'utf8'));
+  const amendmentDocs=(await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents where collection_path in ('posInventory','posInventory/branch_valayapatty/lots','posInventory/branch_valayapatty/purchaseReceipts')")).rows;
+  const originalReceipt=amendmentDocs.find(x=>x.collection_path.endsWith('/purchaseReceipts')).body;
+  const originalManifest=amendmentDocs.find(x=>x.collection_path==='posInventory').body;
+  const amendmentRuntime={scope,googleHttp:{},authorize,query,pool:{connect:async()=>({query,release(){}})}};
+  const amendmentRequest={receiptId:originalReceipt.id,expectedTotalPaise:400000,correctedTotalPaise:200000,reason:'Verified fixture invoice correction'};
+  try{
+   process.env.POS_PURCHASE_AMENDMENT_APPROVED='1';
+   await c.query('revoke insert,update on pos.checkout_candidate_documents from paanagam_pos_runtime');
+   const review=(await handleAdmin(amendmentRuntime,authorization,{op:'purchaseAmendmentPreview',input:amendmentRequest})).result;
+   assert.equal(review.canPost,true);
+   const save={...amendmentRequest,token:review.token};
+   await assert.rejects(handleAdmin(amendmentRuntime,authorization,{op:'purchaseAmendmentSave',input:save}),/Independent payment evidence/);
+   await c.query("insert into pos_google.purchase_amendment_approval_v1 values($1,400000,200000,'CREDIT',$2,'fixture supplier evidence','fixture-reviewer')",[originalReceipt.id,originalManifest.digest]);
+   await assert.rejects(a.query('select * from pos_google.purchase_amendment_approval_v1'),{code:'42501'});
+   const saved=(await handleAdmin(amendmentRuntime,authorization,{op:'purchaseAmendmentSave',input:save})).result;
+   assert.equal(saved.status,'saved');
+   const correctedStock=await run('stock');
+   assert.equal(correctedStock.receipts[0].total,200000);
+   assert.equal(correctedStock.purchaseFinance[0].payablePaise,200000);
+   assert.equal(correctedStock.stock.find(i=>i.id===master.id).quantity,5000);
+   assert.equal((await c.query('select * from pos_google.purchase_amendment_audit_v1')).rowCount,1);
+   await assert.rejects(handleAdmin(amendmentRuntime,authorization,{op:'purchaseAmendmentSave',input:save}));
+   await assert.rejects(a.query('delete from pos_google.purchase_amendment_audit_v1'),{code:'42501'});
+  }finally{
+   delete process.env.POS_PURCHASE_AMENDMENT_APPROVED;
+   // Restore the synthetic fixture for unrelated existing checks below.
+   for(const d of amendmentDocs)await c.query("update pos.checkout_candidate_documents set body=$1 where organization_id='paanagam' and outlet_id=$2 and collection_path=$3 and document_id=$4",[d.body,branch,d.collection_path,d.document_id]);
+   await c.query("delete from pos.checkout_candidate_documents where collection_path='posInventory/branch_valayapatty/journals' and document_id=$1",['je_amend_'+originalReceipt.id]);
+   await c.query('delete from pos_google.purchase_amendment_audit_v1; delete from pos_google.purchase_amendment_approval_v1');
+   await c.query('grant insert,update on pos.checkout_candidate_documents to paanagam_pos_runtime');
+  }
+
   // Exercise all three candidate SQL scripts in this disposable PostgreSQL fixture.
   for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate','pos-bom-version-review-candidate','pos-classified-ingredient-registration-candidate','pos-counted-ingredient-registration-candidate'])
    await c.query(readFileSync(new URL('../docs/sql/'+file+'.sql',import.meta.url),'utf8'));
