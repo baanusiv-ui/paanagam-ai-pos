@@ -136,7 +136,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   const product={id:'prod_fixture_draft',name:'Fixture draft drink',tamilName:'',category:'Coffee',pricePaise:2000,department:'BEVERAGE',taxRatePercent:0,taxInclusive:false,allergens:[],isVeg:true,packagingCostPaise:0};
   const ingredient={id:'ing_fixture_draft',name:'Fixture draft herb',unit:'g',category:'Raw materials',reorderLevel:10,perishable:true,shelfLifeDays:3};
   const draftBom={productId:product.id,version:1,yieldPortions:1,lines:[{ingredientId:ingredient.id,quantity:2,unit:'g'}]};
-  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED','POS_MASTER_BOM_VERSION_REVIEW_APPROVED','POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED','POS_MASTER_COUNTED_SEMI_FINISHED_APPROVED','POS_MASTER_METRIC_SEMI_FINISHED_APPROVED','POS_PREMIX_CONFIG_APPROVED'];
+  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED','POS_MASTER_BOM_VERSION_REVIEW_APPROVED','POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED','POS_MASTER_COUNTED_SEMI_FINISHED_APPROVED','POS_MASTER_METRIC_SEMI_FINISHED_APPROVED','POS_PREMIX_CONFIG_APPROVED','POS_PREMIX_FIFO_PREVIEW'];
   const oldFlags=flagsForMasters.map(k=>process.env[k]);
   const inventorySnapshot=async()=> (await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory' and document_id=$1",[branch])).rows[0].body;
   const transactionSnapshot=async()=> (await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents where collection_path in ('bomRecipes','shifts','posProcurement','posInventory/branch_valayapatty/lots','posInventory/branch_valayapatty/movements','posInventory/branch_valayapatty/journals','posInventory/branch_valayapatty/purchaseReceipts','posInventory/branch_valayapatty/sales') order by collection_path,document_id")).rows;
@@ -215,6 +215,12 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    assert.equal((await masterCall('savePremixConfig',config)).status,'saved');
    await assert.rejects(masterCall('savePremixConfig',config));
    {
+   const register=await masterCall('premixRegister',null);
+   assert.equal(register.postingEnabled,false);
+   assert.deepEqual(register.drafts.find(d=>d.outputId===liquid.id),config);
+   const estimate=await masterCall('savedPremixPreview',{outputId:liquid.id,version:1,actualYieldQty:800,yieldUnit:'ml'});
+   assert.equal(estimate.diagnosticOnly,true);
+   assert.equal(estimate.batchCostPaise,null);
    const reviewKey={productId:liquid.id,version:1};
    const readVersion=()=>masterCall('bomVersionReview',{...reviewKey,decision:'READ'});
    const pending=await readVersion();

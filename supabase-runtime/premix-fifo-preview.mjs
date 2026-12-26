@@ -29,7 +29,8 @@ export async function premixPreview(runtime,owner,input,cache){
   if(branch?.active!==true)throw Error('Inactive outlet');
   const read=async ref=>{const s=await tx.get(ref.limit(1001));if(s.size>1000)throw Error('Master limit');return s.docs.map(d=>({...d.data(),id:d.id}));};
   const [masters,lots]=await Promise.all([read(db.collection('ingredients')),read(db.collection('posInventory').doc(owner.outletId).collection('lots'))]);
-  return previewPremixFifo(snapshot,input,masters,lots,owner.outletId,new Date().toISOString());
+  assertInventoryBaseline((await tx.get(db.collection('posInventory').doc(owner.outletId))).data(),owner.outletId,masters,lots);
+  return previewPremixFifo(snapshot,input,masters,lots.filter(l=>l.sourceType==='PURCHASE'),owner.outletId,new Date().toISOString());
  });
 }
 
@@ -94,6 +95,7 @@ export async function premixRegister(runtime,owner,input){
   const drafts=settings.filter(s=>s.id.startsWith('premix_draft_')&&s.config).map(s=>s.config);
   if(input)return validatePremixConfig(input,masters,[...recipes,...drafts.map(d=>({semiFinishedIngredientId:d.outputId,version:d.version}))]);
   const [lots,history,journals]=await Promise.all([read(root.collection('lots')),read(db.collection('productionBatches')),read(root.collection('journals'))]);
+  assertInventoryBaseline((await tx.get(root)).data(),branch,masters,lots);
   verifySemiFinishedStock(lots,masters,recipes,history,journals,branch);
   const now=new Date().toISOString();
   return {status:'ok',enabled,postingEnabled:false,drafts,

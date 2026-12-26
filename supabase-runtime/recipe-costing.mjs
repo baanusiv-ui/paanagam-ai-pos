@@ -1,3 +1,4 @@
+import {getReferenceDateDay} from '../src/engines/fifoEngine.ts';
 import {verifySemiFinishedStock,validateStockedRecipeLine} from '../src/engines/sharedSemiFinishedStock.ts';
 import {explodeAndConsumeBomForOrder} from '../src/engines/bomEngine.ts';
 
@@ -11,7 +12,7 @@ export function fifoServingCost({recipe,recipes,ingredients,batches,production,j
   if(seen.has(line.ingredientId)||line.isOptional||line.sizeVariant||line.orderTypes?.length||ingredients.find(m=>m.id===line.ingredientId)?.active!==true)return null;
   seen.add(line.ingredientId);
  }
- const eligible=batches.filter(l=>seen.has(l.ingredientId)&&(l.sourceType==='PURCHASE'||l.sourceType==='PRODUCTION'));
+ const eligible=batches.filter(l=>seen.has(l.ingredientId)&&l.receivedAt&&(!ingredients.find(m=>m.id===l.ingredientId)?.perishable||l.expiryDate)&&(l.sourceType==='PURCHASE'||l.sourceType==='PRODUCTION'));
  verifySemiFinishedStock(eligible,ingredients,recipes,production,journals,outletId);
  const allocation=explodeAndConsumeBomForOrder({recipe,recipes,ingredients,batches:eligible,branchId:outletId,portionCount:1,stockedSemiFinishedOnly:true,
   referenceDateIso:asOfDate,referenceId:'costing',idempotencyPrefix:'costing',actorUid:'costing',sizeVariant:'REGULAR',orderType:'DINE_IN'});
@@ -165,7 +166,7 @@ export function buildRecipeCostingSnapshot({
     outletId,
     openingCatalogueVersion: pricedBook?.version ?? null,
     pricingRule: 'INGREDIENT_COST_X3_OWNER_APPROVAL_REQUIRED',
-    asOfDate,
+    asOfDate:getReferenceDateDay(asOfDate),
     items,
   };
 }

@@ -42,3 +42,20 @@ it('rejects duplicate production IDs and stale versions before allocation',async
  expect(fifoServingCost(params)).toBe(50);
  expect(fifoServingCost({...params,batches:[]})).toBeNull();
 });
+
+it('reconciles mixed liquid production, waste and actual usable cost',()=>{
+ const f=fixture(),output=f.ingredients[1],recipe=f.recipes[0];
+ output.unit=output.storageUnit='ml';output.shelfLifeDays=1;
+ recipe.batchSizeUnit='ml';recipe.batchSizeQty=recipe.expectedYieldQty=800;
+ recipe.ingredients[0].qtyPerBatch=250;
+ f.ingredients.push({...f.ingredients[0],id:'water',name:'Water',unit:'ml',storageUnit:'ml'});
+ recipe.ingredients.push({...recipe.ingredients[0],ingredientId:'water',qtyPerBatch:1250,unit:'ml'});
+ f.batches[0].initialQty=f.batches[0].remainingQty=250;
+ f.batches[0].originalInvoiceTotalPaise=f.batches[0].remainingInvoiceValuePaise=2500;
+ f.batches.push({...f.batches[0],id:'water_lot',ingredientId:'water',initialQty:1250,remainingQty:1250,unitCostPaise:1,originalInvoiceTotalPaise:1250,remainingInvoiceValuePaise:1250});
+ f.snapshot.tabs.Ingredients=[['ing_salt','Salt','g','Raw materials'],['water','Water','ml','Raw materials'],['ing_powder','Powder','ml','Premix']];
+ f.snapshot.tabs['Premix BOM']=[['PM002','ing_salt','Salt','g','250'],['PM002','water','Water','ml','1250'],['PM002','ing_powder','Theoretical output','ml','800']];
+ const input={revision,batchId:'PM002',actualYieldQty:750,yieldUnit:'ml' as const,expiryDate:'2026-12-25'};
+ expect(rehearsePremixProduction({...f,input})).toMatchObject({status:'rehearsed',totalCostPaise:3750,costPerUnitPaise:5,wasteCostPaise:234,outputValuePaise:3516,postingEnabled:false});
+ expect(rehearsePremixProduction({...f,input:{...input,expiryDate:'2026-12-26'}}).status).toBe('blocked');
+});

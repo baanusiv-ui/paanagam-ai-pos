@@ -20,6 +20,13 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  const ingredient=semi?ingredients.find(i=>i.id===recipe.semiFinishedIngredientId&&i.active!==false&&i.semiFinishedRecipeId===recipe.id&&i.defaultClassification==='SEMI_FINISHED'):undefined;
  const product=semi?undefined:products.find(x=>x.id===recipe.productId&&x.recipeId===recipe.id&&x.productType!=='RESALE');
  if(semi?!ingredient:!product||!Number.isSafeInteger(input.plannedQty)||!Number.isSafeInteger(input.actualQty))throw Error('Verified output mapping required.');
+ if(ingredient){
+  if(products.some(p=>p.available===true&&(p.id===ingredient.id||p.resaleIngredientId===ingredient.id||p.recipeId===recipe.id)))throw Error('Semi-finished output cannot be independently sold.');
+  if(recipes.filter(r=>r.approved&&r.targetType==='SEMI_FINISHED'&&r.semiFinishedIngredientId===ingredient.id).length!==1)throw Error('Ambiguous semi-finished production mapping.');
+  const life=ingredient.shelfLifeDays;
+  if(life!==undefined&&(!Number.isSafeInteger(life)||life<1||Date.parse(input.expiryDate)>Date.parse(day)+life*86400000))throw Error('Expiry exceeds shelf life.');
+ }
+ if(new Set(recipe.ingredients.map(l=>l.ingredientId)).size!==recipe.ingredients.length)throw Error('Duplicate production ingredient.');
  // First production slice only handles direct raw-material BOMs, without recursive or packaging allocation.
  for(const l of recipe.ingredients){
   validateStockedRecipeLine(l,ingredients,recipes);
@@ -31,7 +38,7 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  if(outputUnit==='nos'&&(!Number.isSafeInteger(expected)||!Number.isSafeInteger(input.plannedQty)||!Number.isSafeInteger(input.actualQty)))throw Error('Whole counted production yield required.');
  const portionCount=input.plannedQty/expected*recipe.yieldPortions;
  const batchNumber='PROD-'+day.replace(/-/g,'')+'-'+id;
- const r=explodeAndConsumeBomForOrder({recipe,portionCount,orderType:'DINE_IN',sizeVariant:'REGULAR',recipes,ingredients,batches,branchId:actor.branchId,referenceId:batchNumber,idempotencyPrefix:'PROD:'+id,actorUid:actor.uid,referenceDateIso:day,stockedSemiFinishedOnly:true});
+ const r=explodeAndConsumeBomForOrder({recipe,portionCount,orderType:'DINE_IN',sizeVariant:'REGULAR',recipes,ingredients,batches,branchId:actor.branchId,referenceId:batchNumber,idempotencyPrefix:'PROD:'+id,actorUid:actor.uid,referenceDateIso:now,stockedSemiFinishedOnly:true});
  const raw=r.ingredientCostPaise+r.consumablesCostPaise+r.packagingCostPaise;
  const value=(lots:PurchaseBatch[])=>lots.reduce((s,l)=>s+getBatchRemainingValuePaise(l),0);
  if(r.shortfalls.length||!r.allocations.length||!money(raw)||raw<=0||r.allocations.some(a=>batches.find(l=>l.id===a.batchId)?.sourceType==='PRODUCTION')||value(batches)-value(r.updatedBatches)!==raw)throw Error('Raw material allocation does not reconcile.');
