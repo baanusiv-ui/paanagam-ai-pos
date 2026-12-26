@@ -1,5 +1,5 @@
 import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
-import {premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
+import {premixRegister,premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
 import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
@@ -20,6 +20,8 @@ export function adminAllowed({op,input}={}){
  if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
  if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
  if(op==='bomVersionReview')return validBomVersionReview(input);
+ if(op==='premixRegister')return input==null;
+ if(op==='savePremixConfig')return !!input&&typeof input==='object'&&!Array.isArray(input)&&Array.isArray(input.lines);
  if(op==='premixFifoPreview')return validPremixPreview(input);
  if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
@@ -66,6 +68,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await bomVersionReview(runtime,owner,body.input)};
+ }
+ if(body.op==='premixRegister'||body.op==='savePremixConfig'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await premixRegister(runtime,owner,body.input)};
  }
  if(body.op==='premixFifoPreview'||body.op==='premixProductionAcceptance'){
   const owner=runtime.authorize?await runtime.authorize(request):null;

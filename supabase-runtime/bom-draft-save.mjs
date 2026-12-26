@@ -28,7 +28,23 @@ export function validateBomReferences(drafts,products,ingredients,recipes){
   if(recipes.some(r=>r.productId===draft.productId&&(!Number.isSafeInteger(r.version)||r.version>=draft.version)))throw Error('Recipe version must exceed every existing version for '+draft.productId);
   for(const line of draft.lines){
    const matches=ingredients.filter(i=>i.id===line.ingredientId),i=matches[0],storage=i?.storageUnit||i?.unit;
-   if(matches.length!==1||i.active!==true||i.semiFinishedRecipeId||!units.includes(storage))throw Error('Active raw ingredient required: '+line.ingredientId);
+   if(matches.length!==1||i.active!==true||!units.includes(storage))throw Error('Active ingredient required: '+line.ingredientId);
+   const producers=recipes.filter(r=>r.targetType==='SEMI_FINISHED'&&r.semiFinishedIngredientId===i.id&&r.approved===true);
+   if(i.id===draft.productId)throw Error('Circular BOM');
+   if(i.semiFinishedRecipeId||i.defaultClassification==='SEMI_FINISHED'||producers.length){
+    const r=producers[0];
+    if(producers.length!==1||i.defaultClassification!=='SEMI_FINISHED'||!i.semiFinishedRecipeId||r.id!==i.semiFinishedRecipeId||
+       !Number.isSafeInteger(r.version)||r.version<1||r.batchSizeUnit!==storage||!r.ingredients?.length)throw Error('Approved semi-finished mapping required');
+    const seen=new Set();
+    for(const child of r.ingredients){
+     const raw=ingredients.filter(m=>m.id===child.ingredientId);
+     if(child.ingredientId===draft.productId||seen.has(child.ingredientId)||child.semiFinishedRecipeId||
+        raw.length!==1||raw[0].active!==true||raw[0].semiFinishedRecipeId||!['RAW_MATERIAL',undefined].includes(raw[0].defaultClassification)||
+        recipes.some(x=>x.targetType==='SEMI_FINISHED'&&x.semiFinishedIngredientId===child.ingredientId))
+       throw Error('Circular or nested semi-finished BOM');
+     seen.add(child.ingredientId);
+    }
+   }
    const qty=convertUnitQty({qty:line.quantity,fromUnit:line.unit,toUnit:storage});
    if(!Number.isFinite(qty)||qty<=0||qty>1e8||(storage==='nos'&&!Number.isInteger(qty)))throw Error('Invalid storage quantity for '+line.ingredientId);
   }

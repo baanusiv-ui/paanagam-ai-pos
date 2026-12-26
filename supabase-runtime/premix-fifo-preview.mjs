@@ -1,3 +1,9 @@
+import {googleSession} from './google-owner-authorization.mjs';
+import {productProof} from './product-create.mjs';
+import {validateBomDrafts} from './bom-draft-save.mjs';
+import {convertUnitQty} from '../src/engines/unitConversionEngine.ts';
+import {verifySemiFinishedStock} from '../src/engines/sharedSemiFinishedStock.ts';
+import {isBatchEligibleForConsumption} from '../src/engines/fifoEngine.ts';
 import {rehearsePremixProduction} from '../src/services/premixProductionAcceptance.ts';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from '../src/services/posInventoryBaseline.ts';
 import {googleDashboardStore} from '../src/services/posSqlCheckoutStore.ts';
@@ -49,4 +55,57 @@ export async function premixAcceptance(runtime,owner,input,cache){
   assertFinishedInventoryDigest(manifest.data(),finished);
   return rehearsePremixProduction({snapshot,input,actor:{uid:owner.userId,role:'OWNER',branchId:owner.outletId,name:'Owner'},ingredients,batches,products,recipes,at:new Date().toISOString()});
  });
+}
+
+const units=['g','kg','ml','l','nos'];
+const norm=s=>s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+export function validatePremixConfig(input,masters,recipes){
+ if(!input||Object.keys(input).sort().join()!=='batchSizeQty,expectedYieldQty,lines,outputId,shelfLifeDays,unit,version')throw Error('Invalid recipe fields');
+ const {outputId,version,unit,batchSizeQty,expectedYieldQty,shelfLifeDays}=input;
+ const [{lines}]=validateBomDrafts([{productId:outputId,version,yieldPortions:1,lines:input.lines}]);
+ const output=masters.find(m=>m.id===outputId);
+ if(!output||output.defaultClassification!=='SEMI_FINISHED'||masters.filter(m=>norm(m.name)===norm(output.name)).length!==1||
+   !units.includes(unit)||unit!==(output.storageUnit||output.unit))throw Error('Choose a unique semi-finished master and its storage unit');
+ if(![batchSizeQty,expectedYieldQty].every(q=>Number.isFinite(q)&&q>0&&q<=1e8&&Number(q.toFixed(6))===q&&(unit!=='nos'||Number.isInteger(q)))||
+   !Number.isSafeInteger(shelfLifeDays)||shelfLifeDays<1||shelfLifeDays>3650||lines.length>100)throw Error('Check batch size, yield and shelf life');
+ if(recipes.some(r=>r.semiFinishedIngredientId===outputId&&(!Number.isSafeInteger(r.version)||r.version>=version)))throw Error('Refresh the recipe version');
+ for(const line of lines){
+  const raw=masters.find(m=>m.id===line.ingredientId);
+  if(!raw||raw.active!==true||raw.id===outputId||raw.semiFinishedRecipeId||!['RAW_MATERIAL',undefined].includes(raw.defaultClassification)||
+     recipes.some(r=>r.semiFinishedIngredientId===raw.id)||masters.filter(m=>norm(m.name)===norm(raw.name)).length!==1)throw Error('Choose unique active raw ingredients only');
+  const toUnit=raw.storageUnit||raw.unit;
+  if(!units.includes(toUnit))throw Error('Unsupported raw storage unit');
+  const q=convertUnitQty({qty:line.quantity,fromUnit:line.unit,toUnit});
+  if(!Number.isFinite(q)||q<=0||q>1e8||Number(q.toFixed(6))!==q||(toUnit==='nos'&&!Number.isInteger(q)))throw Error('Check raw ingredient units');
+ }
+ return {outputId,version,unit,batchSizeQty,expectedYieldQty,shelfLifeDays,lines};
+}
+export async function premixRegister(runtime,owner,input){
+ const sid=googleSession(owner),key=process.env.POS_OWNER_BROKER_KEY_HEX;
+ if(!sid||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')throw Error('Owner required');
+ const db=googleDashboardStore(runtime.pool,owner),branch=owner.outletId;
+ const enabled=process.env.POS_PREMIX_CONFIG_APPROVED==='1'&&/^[a-f0-9]{64}$/.test(key??'');
+ if(input&&!enabled)return {status:'disabled'};
+ const data=await db.runTransaction(async tx=>{
+  if((await tx.get(db.collection('branches').doc(branch))).data()?.active!==true)throw Error('Inactive outlet');
+  const read=async ref=>{const s=await tx.get(ref.limit(1001));if(s.size>1000)throw Error('Register capacity exceeded');return s.docs.map(d=>({...d.data(),id:d.id}));};
+  const root=db.collection('posInventory').doc(branch);
+  const [masters,recipes,settings]=await Promise.all([read(db.collection('ingredients')),read(db.collection('bomRecipes')),read(root.collection('settings'))]);
+  const drafts=settings.filter(s=>s.id.startsWith('premix_draft_')&&s.config).map(s=>s.config);
+  if(input)return validatePremixConfig(input,masters,[...recipes,...drafts.map(d=>({semiFinishedIngredientId:d.outputId,version:d.version}))]);
+  const [lots,history,journals]=await Promise.all([read(root.collection('lots')),read(db.collection('productionBatches')),read(root.collection('journals'))]);
+  verifySemiFinishedStock(lots,masters,recipes,history,journals,branch);
+  const now=new Date().toISOString();
+  return {status:'ok',enabled,postingEnabled:false,drafts,
+   masters:masters.map(m=>({id:m.id,name:m.name,unit:m.storageUnit||m.unit,active:m.active,classification:m.defaultClassification,shelfLifeDays:m.shelfLifeDays,
+    version:Math.max(0,...recipes.filter(r=>r.semiFinishedIngredientId===m.id).map(r=>r.version))})),
+   history:history.filter(h=>h.targetType==='SEMI_FINISHED'&&h.branchId===branch).map(h=>({id:h.id,batch:h.batchNumber,outputId:h.semiFinishedIngredientId,qty:h.actualYieldQtyBase,unit:h.unit,waste:h.wastageQtyBase,cost:h.actualTotalCostPaise,expiry:h.expiryDate})),
+   lots:lots.filter(l=>l.sourceType==='PRODUCTION').map(l=>({id:l.id,outputId:l.ingredientId,qty:l.remainingQty,expiry:l.expiryDate,available:isBatchEligibleForConsumption(l,branch,now)}))};
+ });
+ if(!input)return data;
+ const payload=JSON.stringify(data),deadline=Math.floor(Date.now()/1000)+20;
+ const proof=productProof(key,'google-premix-config-v1',owner.userId,sid,deadline,payload);
+ const result=await runtime.query("select pos_google.save_premix_config_v1($1,$2,$3,$4,decode($5,'hex')) as result",[owner.userId,sid,deadline,payload,proof]);
+ if(result.rows[0]?.result?.status!=='saved')throw Error('Save unconfirmed');
+ return result.rows[0].result;
 }
