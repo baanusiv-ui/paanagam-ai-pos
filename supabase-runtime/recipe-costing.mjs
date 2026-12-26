@@ -55,7 +55,7 @@ export function buildRecipeCostingSnapshot({
   outletId,
   book,
   rawProducts,
-  production, journals,
+  production=undefined, journals=undefined,
   recipes,
   ingredients,
   batches,
@@ -188,7 +188,7 @@ export async function recipeCostingReview(runtime, owner, input) {
   const db = googleDashboardStore(runtime.pool, owner); // strictly read-only
   const filterProductId = input?.productId;
   const filterRecipeId = input?.recipeId;
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const today = new Date().toISOString();
 
   return db.runTransaction(async (tx) => {
     const branch = (await tx.get(db.collection('branches').doc(owner.outletId))).data();

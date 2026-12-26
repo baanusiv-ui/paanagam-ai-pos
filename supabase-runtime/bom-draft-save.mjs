@@ -30,7 +30,7 @@ export function validateBomReferences(drafts,products,ingredients,recipes){
    const matches=ingredients.filter(i=>i.id===line.ingredientId),i=matches[0],storage=i?.storageUnit||i?.unit;
    if(matches.length!==1||i.active!==true||!units.includes(storage))throw Error('Active ingredient required: '+line.ingredientId);
    const producers=recipes.filter(r=>r.targetType==='SEMI_FINISHED'&&r.semiFinishedIngredientId===i.id&&r.approved===true);
-   if(i.id===draft.productId)throw Error('Circular BOM');
+   if(i.id===draft.productId||products.some(p=>p.available===true&&(p.resaleIngredientId===i.id||p.id===i.id||i.semiFinishedRecipeId&&p.recipeId===i.semiFinishedRecipeId))&&i.defaultClassification==='SEMI_FINISHED')throw Error('Circular BOM');
    if(i.semiFinishedRecipeId||i.defaultClassification==='SEMI_FINISHED'||producers.length){
     const r=producers[0];
     if(producers.length!==1||i.defaultClassification!=='SEMI_FINISHED'||!i.semiFinishedRecipeId||r.id!==i.semiFinishedRecipeId||

@@ -55,7 +55,7 @@ begin
    if (ing->'active'='true'::jsonb and storage in ('g','kg','ml','l','nos')) is not true then raise exception 'Active ingredient required'; end if;
    if iid=pid then raise exception 'Circular BOM'; end if;
    if ing->>'defaultClassification'='SEMI_FINISHED' or nullif(ing->>'semiFinishedRecipeId','') is not null then
-    select x.body into strict producer from pos.checkout_candidate_documents x
+    select x.body||jsonb_build_object('id',x.document_id) into strict producer from pos.checkout_candidate_documents x
      where x.organization_id='paanagam' and x.outlet_id='branch_valayapatty' and x.collection_path='bomRecipes'
      and x.body->>'targetType'='SEMI_FINISHED' and x.body->>'semiFinishedIngredientId'=iid and x.body->'approved'='true'::jsonb
      for share;
