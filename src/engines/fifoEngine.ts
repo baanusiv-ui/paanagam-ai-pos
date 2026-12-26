@@ -26,11 +26,27 @@ function safeMicros(n:number):number {
   return micros;
 }
 
+export const isCoffeeDecoction=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()==='coffee decoction';
+export function decoctionExpiry(producedAt:string){
+ if(!producedAt.includes('T'))throw Error('Production time required');
+ getReferenceDateDay(producedAt);
+ return new Date(Date.parse(producedAt)+48*3600000).toISOString();
+}
+
 export function isBatchExpired(
-  batch: { expiryDate?: string; status?: PurchaseBatchStatus },
+  batch: { expiresAt?: string; expiryDate?: string; status?: PurchaseBatchStatus },
   referenceDateIso?: string
 ): boolean {
   if (batch.status === 'EXPIRED') return true;
+  if(batch.expiresAt!==undefined){
+    try{
+      const ref=referenceDateIso??new Date().toISOString();
+      const expiryDay=getReferenceDateDay(batch.expiresAt);
+      if(!batch.expiresAt.includes('T')||!batch.expiryDate)return true;
+      // Date-only callers cannot establish eligibility on the cutoff day.
+      if(ref.includes('T')?Date.parse(ref)>=Date.parse(batch.expiresAt):getReferenceDateDay(ref)>=expiryDay)return true;
+    }catch{return true}
+  }
   if (!batch.expiryDate || !batch.expiryDate.trim()) return false;
   const expiryDay = batch.expiryDate.trim().slice(0, 10);
   const parsedExpiry = new Date(expiryDay + 'T00:00:00.000Z');
@@ -51,6 +67,7 @@ export function isBatchEligibleForConsumption(
     status?: PurchaseBatchStatus;
     receivedAt?: string;
     producedAt?: string;
+    expiresAt?: string;
   },
   branchId: string,
   referenceDateIso?: string

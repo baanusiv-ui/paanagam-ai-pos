@@ -32,6 +32,10 @@ const PREVIEW_READ_ONLY_ADMIN_OPS = new Set([
   'catalogue',
   'billingMenu',
   'stock',
+  'premixRegister',
+  'savedPremixPreview',
+  'premixFifoPreview',
+  'premixProductionAcceptance',
   'recipeDraftSnapshot',
   'recipeCosting',
 ]);
