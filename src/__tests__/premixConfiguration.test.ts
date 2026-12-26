@@ -18,7 +18,7 @@ it('rejects stale, duplicate, nested and incompatible configurations',()=>{
 });
 it('requires approved direct raw production for finished BOM linkage',()=>{
  const r={id:'r',targetType:'SEMI_FINISHED',semiFinishedIngredientId:'out',approved:true,version:1,batchSizeUnit:'ml',ingredients:config.lines};
- const productId='prod_filter_kaapi';
+ const productId='test_generic_drink';
  const check=()=>validateBomReferences([{productId,version:1,lines:[{ingredientId:'out',quantity:30,unit:'ml'}]}],[{id:productId}],masters,[r]);
  expect(check).not.toThrow();
  r.approved=false;expect(check).toThrow();
@@ -30,4 +30,15 @@ it('isolates preview requests from stock and configuration writes',()=>{
  expect(validPremixPreview({...q,actualYieldGrams:800})).toBe(false);
  expect(validPremixPreview({...q,post:true})).toBe(false);
  expect(isPreviewReadOnlyAllowed('POST','/owner-admin',{op:'savePremixConfig'})).toBe(false);
+});
+
+it('requires all three approved ingredients per 100 ml Filter Coffee serving',()=>{
+ const productId='prod_filter_kaapi';
+ const ingredients=[...masters,{id:'m',name:'Milk',unit:'l',active:true},{id:'s',name:'Sugar',unit:'g',active:true}];
+ const producer={id:'r',targetType:'SEMI_FINISHED',semiFinishedIngredientId:'out',approved:true,version:1,batchSizeUnit:'ml',ingredients:config.lines};
+ const lines=[{ingredientId:'out',quantity:30,unit:'ml'},{ingredientId:'m',quantity:0.07,unit:'l'},{ingredientId:'s',quantity:5,unit:'g'}];
+ const check=(items:typeof lines)=>validateBomReferences([{productId,version:1,yieldPortions:1,lines:items}],[{id:productId,pricePaise:2000}],ingredients,[producer]);
+ expect(()=>check(lines)).not.toThrow();
+ for(const line of lines)expect(()=>check(lines.filter(l=>l!==line))).toThrow();
+ expect(()=>check(lines.map(l=>({...l,quantity:l.quantity*2})))).toThrow();
 });

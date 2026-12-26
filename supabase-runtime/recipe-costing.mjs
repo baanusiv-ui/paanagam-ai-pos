@@ -1,3 +1,4 @@
+import {validateFilterCoffee} from './bom-draft-save.mjs';
 import {getReferenceDateDay} from '../src/engines/fifoEngine.ts';
 import {verifySemiFinishedStock,validateStockedRecipeLine} from '../src/engines/sharedSemiFinishedStock.ts';
 import {explodeAndConsumeBomForOrder} from '../src/engines/bomEngine.ts';
@@ -6,6 +7,7 @@ import {explodeAndConsumeBomForOrder} from '../src/engines/bomEngine.ts';
 // or purchase-price fallback when a stocked intermediate is missing.
 export function fifoServingCost({recipe,recipes,ingredients,batches,production,journals,outletId,asOfDate}){
  if(recipe.targetType==='SEMI_FINISHED'||!recipe.ingredients.length||!Number.isSafeInteger(recipe.yieldPortions)||recipe.yieldPortions<1)return null;
+ validateFilterCoffee(recipe,ingredients);
  const seen=new Set();
  for(const line of recipe.ingredients){
   validateStockedRecipeLine(line,ingredients,recipes);
@@ -102,11 +104,12 @@ export function buildRecipeCostingSnapshot({
         : product.recipeId === recipe.id),
     );
     let serving=cost.ingredientCostPerServingPaise;
+    if(recipe.productId==='prod_filter_kaapi'&&production===undefined)serving=null;
     if(production!==undefined){
       try{serving=fifoServingCost({recipe,recipes,ingredients,batches,production,journals,outletId,asOfDate});}
       catch{serving=null;}
     }
-    const isFullyCosted = bomLinked && cost.isFullyCosted && Number.isSafeInteger(serving*3) && serving>0;
+    const isFullyCosted = bomLinked && recipe.targetType!=='SEMI_FINISHED' && cost.isFullyCosted && Number.isSafeInteger(serving*3) && serving>0;
     const suggestedSellingPricePaise = isFullyCosted ? serving*3 : null;
     return {
       recipeId: recipe.id,
