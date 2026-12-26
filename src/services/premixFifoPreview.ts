@@ -4,19 +4,22 @@ import type {PurchaseBatch} from '../types/domain';
 
 type Master={id:string;name:string;active?:boolean;unit?:string;storageUnit?:string;perishable?:boolean;semiFinishedRecipeId?:string};
 type Snapshot={status:string;revision?:string;tabs?:Record<string,string[][]>};
-type Input={batchId:string;actualYieldGrams:number;revision:string};
+type Input={batchId:string;revision:string}&({actualYieldGrams:number;actualYieldQty?:never;yieldUnit?:never}|{actualYieldGrams?:never;actualYieldQty:number;yieldUnit:'g'|'ml'});
 const norm=(v:string)=>v.normalize('NFKC').trim().toLocaleLowerCase('en-IN').replace(/\s+/g,' ');
 export function previewPremixFifo(snapshot:Snapshot,input:Input,masters:Master[],lots:PurchaseBatch[],branch:string,at:string){
  if(snapshot.status!=='ok'||snapshot.revision!==input.revision||!snapshot.tabs)throw Error('Refresh draft snapshot');
- if(!/^[A-Za-z0-9_-]{1,100}$/.test(input.batchId)||!Number.isFinite(input.actualYieldGrams)||input.actualYieldGrams<=0||input.actualYieldGrams>1e8||Number(input.actualYieldGrams.toFixed(6))!==input.actualYieldGrams)throw Error('Measure actual usable output');
+ const actual=input.actualYieldQty??input.actualYieldGrams;
+ const outputUnit=input.yieldUnit??'g';
+ if(outputUnit!=='g'&&outputUnit!=='ml')throw Error('Unsupported output unit');
+ if(!/^[A-Za-z0-9_-]{1,100}$/.test(input.batchId)||!Number.isFinite(actual)||actual<=0||actual>1e8||Number(actual.toFixed(6))!==actual)throw Error('Measure actual usable output');
  const rows=(snapshot.tabs['Premix BOM']??[]).filter(r=>r[0]===input.batchId);
  const outputs=rows.filter(r=>r[2]==='Theoretical output');
- if(outputs.length!==1||!outputs[0][1]||outputs[0][3]!=='g'||!Number.isFinite(Number(outputs[0][4]))||Number(outputs[0][4])<=0)throw Error('Invalid output declaration');
+ if(outputs.length!==1||!outputs[0][1]||outputs[0][3]!==outputUnit||!Number.isFinite(Number(outputs[0][4]))||Number(outputs[0][4])<=0)throw Error('Invalid output declaration');
  const output=outputs[0],theoreticalGrams=Number(output[4]);
- if(input.actualYieldGrams>theoreticalGrams)throw Error('Measured output exceeds declared input; review batch');
+ if(actual>theoreticalGrams)throw Error('Measured output exceeds declared input; review batch');
  const sources=(snapshot.tabs.Ingredients??[]);
  const outputSource=sources.find(r=>r[0]===output[1]);
- if(!outputSource||outputSource[3]!=='Premix'||outputSource[2]!=='g')throw Error('Output must be a gram-based premix');
+ if(!outputSource||outputSource[3]!=='Premix'||outputSource[2]!==outputUnit)throw Error('Output unit must match premix master');
  const sourceRows=rows.filter(r=>r[1]&&r[2]!=='Theoretical output'&&r[2]!=='Serving issue');
  if(!sourceRows.length||sourceRows.length>100)throw Error('Invalid premix inputs');
  const seen=new Set<string>(),canonical=new Set<string>();
@@ -24,7 +27,7 @@ export function previewPremixFifo(snapshot:Snapshot,input:Input,masters:Master[]
  const lines:{sourceId:string;name:string;masterId:string|null;quantity:number;unit:string;storageQuantity:number|null;storageUnit:string|null;costPaise:number|null;shortfall:number|null;lots:{batchId:string;qtyUsed:number;totalCostPaise:number}[]}[]=[];
  for(const row of sourceRows){
   const [,sourceId,name,unit,qty]=row,quantity=Number(qty);
-  if(!sourceId||sourceId===output[1]||seen.has(sourceId)||!Number.isFinite(quantity)||quantity<=0||quantity>1e8||unit!=='g')throw Error('Invalid or circular premix input');
+  if(!sourceId||sourceId===output[1]||seen.has(sourceId)||!Number.isFinite(quantity)||quantity<=0||quantity>1e8||!['g','kg','ml','l','nos'].includes(unit))throw Error('Invalid or circular premix input');
   seen.add(sourceId);
   const source=sources.filter(s=>s[0]===sourceId);
   if(source.length!==1||norm(source[0][1])!==norm(name)||source[0][3]==='Premix'||source[0][2]!==unit)throw Error('Premix source master mismatch');
@@ -36,10 +39,10 @@ export function previewPremixFifo(snapshot:Snapshot,input:Input,masters:Master[]
   }
   canonical.add(m.id);line.masterId=m.id;
   const storage=parseUnitOfMeasure(m.storageUnit??m.unit);
-  if(storage!=='g'&&storage!=='kg'){issues.push(name+': incompatible storage unit');lines.push(line);continue;}
+  if(!storage){issues.push(name+': incompatible storage unit');lines.push(line);continue;}
   line.storageUnit=storage;
   try{
-   const amount=convertUnitQty({qty:quantity,fromUnit:'g',toUnit:storage});
+   const amount=convertUnitQty({qty:quantity,fromUnit:parseUnitOfMeasure(unit)!,toUnit:storage});
    if(!Number.isFinite(amount)||amount<=0||Number(amount.toFixed(6))!==amount)throw Error('Unsupported quantity');
    line.storageQuantity=amount;
    const allocation=consumeIngredientFIFO(lots,branch,m.id,amount,'premix-preview',m.perishable===true,at);
@@ -53,5 +56,5 @@ export function previewPremixFifo(snapshot:Snapshot,input:Input,masters:Master[]
  const sum=lines.reduce((n,l)=>n+(l.costPaise??0),0);
  if(!Number.isSafeInteger(sum)||sum<=0)issues.push('Verified positive batch cost required');
  const batchCostPaise=issues.length?null:sum;
- return {status:'preview',batchId:input.batchId,revision:input.revision,outputId:output[1],outputName:outputSource[1],theoreticalGrams,actualYieldGrams:input.actualYieldGrams,lines,issues,batchCostPaise,costPerGramPaise:batchCostPaise===null?null:batchCostPaise/input.actualYieldGrams,asOf:at,diagnosticOnly:true};
+ return {status:'preview',batchId:input.batchId,revision:input.revision,outputId:output[1],outputName:outputSource[1],theoreticalGrams:outputUnit==='g'?theoreticalGrams:undefined,actualYieldGrams:outputUnit==='g'?actual:undefined,theoreticalQty:theoreticalGrams,actualYieldQty:actual,yieldUnit:outputUnit,lines,issues,batchCostPaise,costPerGramPaise:outputUnit==='g'&&batchCostPaise!==null?batchCostPaise/actual:null,costPerUnitPaise:batchCostPaise===null?null:batchCostPaise/actual,asOf:at,diagnosticOnly:true};
 }
