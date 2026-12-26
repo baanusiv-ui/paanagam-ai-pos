@@ -8,10 +8,10 @@ export function validPremixPreview(input){
  typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))return false;
  const keys=Object.keys(input);
  const legacy=keys.length===3&&keys.includes('actualYieldGrams');
- const measured=keys.length===4&&keys.includes('actualYieldQty')&&keys.includes('yieldUnit')&&['g','ml'].includes(input.yieldUnit);
+ const measured=keys.length===4&&keys.includes('actualYieldQty')&&keys.includes('yieldUnit')&&['g','kg','ml','l','nos'].includes(input.yieldUnit);
  if(!legacy&&!measured)return false;
  const qty=legacy?input.actualYieldGrams:input.actualYieldQty;
- return Number.isFinite(qty)&&qty>0&&qty<=1e8&&Number(qty.toFixed(6))===qty;
+ return (input.yieldUnit!=='nos'||Number.isSafeInteger(qty))&&Number.isFinite(qty)&&qty>0&&qty<=1e8&&Number(qty.toFixed(6))===qty;
 }
 export async function premixPreview(runtime,owner,input,cache){
  if(!validPremixPreview(input))throw Error('Invalid premix preview');

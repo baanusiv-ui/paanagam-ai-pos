@@ -6,7 +6,7 @@ import {previewPremixFifo} from './premixFifoPreview';
 import {getReferenceDateDay} from '../engines/fifoEngine';
 
 type Snapshot={status:string;revision?:string;tabs?:Record<string,string[][]>};
-export type PremixAcceptanceInput={batchId:string;revision:string;expiryDate:string}&({actualYieldGrams:number;actualYieldQty?:never;yieldUnit?:never}|{actualYieldGrams?:never;actualYieldQty:number;yieldUnit:'g'|'ml'});
+export type PremixAcceptanceInput={batchId:string;revision:string;expiryDate:string}&({actualYieldGrams:number;actualYieldQty?:never;yieldUnit?:never}|{actualYieldGrams?:never;actualYieldQty:number;yieldUnit:'g'|'kg'|'ml'|'l'|'nos'});
 export function rehearsePremixProduction(p:{snapshot:Snapshot;input:PremixAcceptanceInput;actor:CheckoutActor;ingredients:Ingredient[];batches:PurchaseBatch[];products:Product[];recipes:Recipe[];at:string}){
  const {snapshot,input,actor,ingredients,batches,products,recipes,at}=p;
  if(actor.role!=='OWNER')throw Error('Owner required');
@@ -30,5 +30,5 @@ export function rehearsePremixProduction(p:{snapshot:Snapshot;input:PremixAccept
  const plan=planSharedProduction({id:'premix-acceptance',input:{recipeId:recipe.id,expectedRecipeVersion:recipe.version,plannedQty:preview.theoreticalQty,actualQty:preview.actualYieldQty,expiryDate:input.expiryDate,notes:'Read-only acceptance rehearsal'},actor,ingredients,batches,products,recipes,day:getReferenceDateDay(at),now:at});
  const lot=plan.batches.find(x=>x.id==='output-premix-acceptance');
  if(!lot||lot.ingredientId!==preview.outputId||lot.sourceType!=='PRODUCTION'||lot.remainingQty!==preview.actualYieldQty||plan.journal.totalDebitPaise!==plan.journal.totalCreditPaise||plan.record.rawMaterialCostPaise!==preview.batchCostPaise)return {status:'blocked',issues:['Production allocation or ledger differs from FIFO preview']};
- return {status:'rehearsed',recipeId:recipe.id,version:recipe.version,rawCostPaise:plan.record.rawMaterialCostPaise,wasteCostPaise:plan.record.wastageCostPaise,totalCostPaise:plan.record.actualTotalCostPaise,outputValuePaise:lot.originalInvoiceTotalPaise,unitCostPaise:lot.unitCostPaise,actualYieldGrams:preview.actualYieldGrams,actualYieldQty:preview.actualYieldQty,yieldUnit:preview.yieldUnit,diagnosticOnly:true,postingEnabled:false};
+ return {status:'rehearsed',recipeId:recipe.id,version:recipe.version,rawCostPaise:plan.record.rawMaterialCostPaise,wasteCostPaise:plan.record.wastageCostPaise,totalCostPaise:plan.record.actualTotalCostPaise,outputValuePaise:lot.originalInvoiceTotalPaise,costPerUnitPaise:plan.record.actualTotalCostPaise/preview.actualYieldQty,unitCostPaise:lot.unitCostPaise,actualYieldGrams:preview.actualYieldGrams,actualYieldQty:preview.actualYieldQty,yieldUnit:preview.yieldUnit,diagnosticOnly:true,postingEnabled:false};
 }

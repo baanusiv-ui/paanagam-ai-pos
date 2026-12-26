@@ -27,3 +27,18 @@ describe('premix FIFO preview',()=>{
   expect(()=>previewPremixFifo(s,input,masters,[],branch,at)).toThrow();
  });
 });
+
+it('costs 800 ml of decoction from grams and litres without crossing dimensions',()=>{
+ const s=snapshot();
+ s.tabs.Ingredients=[['coffee','Coffee powder','g','Raw materials'],['water','Water','ml','Raw materials'],['out','Coffee Decoction','ml','Premix']];
+ s.tabs['Premix BOM']=[['PM002','coffee','Coffee powder','kg','0.25'],['PM002','water','Water','l','1.25'],['PM002','out','Theoretical output','ml','800']];
+ const raw=s.tabs.Ingredients.slice(0,2).map(([id,name,unit])=>({id,name,unit,active:true}));
+ const lots=raw.map(({id})=>({...lot(id,2000,2,'2026-12-20T00:00:00Z'),ingredientId:id,sourceType:'PURCHASE' as const}));
+ const measured={batchId:'PM002',revision,actualYieldQty:800,yieldUnit:'ml' as const};
+ const run=()=>previewPremixFifo(s,measured,raw,lots,branch,at);
+ expect(run()).toMatchObject({batchCostPaise:3000,costPerUnitPaise:3.75,costPerGramPaise:null});
+ lots[1].expiryDate='2026-12-21';
+ expect(run().batchCostPaise).toBeNull();
+ s.tabs['Premix BOM'][1][3]='kg';
+ expect(run).toThrow();
+});

@@ -12,6 +12,7 @@ const positive=(n:number)=>Number.isFinite(n)&&n>0&&Number(n.toFixed(6))===n;
 const money=(n:number)=>Number.isSafeInteger(n)&&n>=0;
 export function planSharedProduction(p:{id:string;input:SharedProductionInput;actor:CheckoutActor;ingredients:Ingredient[];batches:PurchaseBatch[];products:Product[];recipes:Recipe[];day:string;now:string}){
  const {id,input,actor,ingredients,batches,products,recipes,day,now}=p;
+ if(batches.some(l=>l.id==='output-'+id||l.productionBatchId===id))throw Error('Production batch already exists.');
  if(!id||!actor.uid||!actor.branchId||actor.branchId==='ALL'||!canExecuteProduction(actor.role)||!positive(input.plannedQty)||!positive(input.actualQty)||input.actualQty>input.plannedQty||typeof input.notes!=='string'||input.notes.length>500||!/^\d{4}-\d{2}-\d{2}$/.test(input.expiryDate)||!Number.isFinite(Date.parse(input.expiryDate))||new Date(input.expiryDate+'T00:00:00Z').toISOString().slice(0,10)!==input.expiryDate||input.expiryDate<day)throw Error('Valid production actor, yield and expiry required.');
  const recipe=recipes.find(r=>r.id===input.recipeId&&r.approved);
  if(!recipe||(input.expectedRecipeVersion!==undefined&&input.expectedRecipeVersion!==recipe.version)||!Number.isSafeInteger(recipe.version)||recipe.version<=0||!positive(recipe.yieldPortions)||!recipe.ingredients.length||recipe.packagingCostPaise!==0||Object.values(recipe.orderTypePackaging??{}).some(x=>x.length))throw Error('Approved versioned unpacked recipe required.');
