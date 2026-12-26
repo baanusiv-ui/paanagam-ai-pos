@@ -3,10 +3,15 @@ import {assertInventoryBaseline,assertFinishedInventoryDigest} from '../src/serv
 import {googleDashboardStore} from '../src/services/posSqlCheckoutStore.ts';
 import {previewPremixFifo} from '../src/services/premixFifoPreview.ts';
 export function validPremixPreview(input){
- return !!input&&typeof input==='object'&&!Array.isArray(input)&&Object.keys(input).length===3&&
- typeof input.batchId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(input.batchId)&&
- typeof input.revision==='string'&&/^[a-f0-9]{64}$/.test(input.revision)&&
- Number.isFinite(input.actualYieldGrams)&&input.actualYieldGrams>0&&input.actualYieldGrams<=1e8;
+ if(!input||typeof input!=='object'||Array.isArray(input)||
+ typeof input.batchId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(input.batchId)||
+ typeof input.revision!=='string'||!/^[a-f0-9]{64}$/.test(input.revision))return false;
+ const keys=Object.keys(input);
+ const legacy=keys.length===3&&keys.includes('actualYieldGrams');
+ const measured=keys.length===4&&keys.includes('actualYieldQty')&&keys.includes('yieldUnit')&&['g','ml'].includes(input.yieldUnit);
+ if(!legacy&&!measured)return false;
+ const qty=legacy?input.actualYieldGrams:input.actualYieldQty;
+ return Number.isFinite(qty)&&qty>0&&qty<=1e8&&Number(qty.toFixed(6))===qty;
 }
 export async function premixPreview(runtime,owner,input,cache){
  if(!validPremixPreview(input))throw Error('Invalid premix preview');
@@ -23,7 +28,7 @@ export async function premixPreview(runtime,owner,input,cache){
 }
 
 export function validPremixAcceptance(input){
- if(!input||Object.keys(input).length!==4)return false;
+ if(!input||typeof input!=='object'||Array.isArray(input))return false;
  const {expiryDate,...preview}=input;
  return validPremixPreview(preview)&&typeof expiryDate==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)&&Number.isFinite(Date.parse(expiryDate))&&new Date(expiryDate+'T00:00:00Z').toISOString().slice(0,10)===expiryDate;
 }
