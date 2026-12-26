@@ -3,7 +3,7 @@ import {productProof} from './product-create.mjs';
 import {validateBomDrafts} from './bom-draft-save.mjs';
 import {convertUnitQty} from '../src/engines/unitConversionEngine.ts';
 import {verifySemiFinishedStock} from '../src/engines/sharedSemiFinishedStock.ts';
-import {isBatchEligibleForConsumption} from '../src/engines/fifoEngine.ts';
+import {isCoffeeDecoction,isBatchEligibleForConsumption} from '../src/engines/fifoEngine.ts';
 import {rehearsePremixProduction} from '../src/services/premixProductionAcceptance.ts';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from '../src/services/posInventoryBaseline.ts';
 import {googleDashboardStore} from '../src/services/posSqlCheckoutStore.ts';
@@ -67,6 +67,7 @@ export function validatePremixConfig(input,masters,recipes){
  const output=masters.find(m=>m.id===outputId);
  if(!output||output.defaultClassification!=='SEMI_FINISHED'||masters.filter(m=>norm(m.name)===norm(output.name)).length!==1||
    !units.includes(unit)||unit!==(output.storageUnit||output.unit))throw Error('Choose a unique semi-finished master and its storage unit');
+ if(isCoffeeDecoction(output.name)&&(unit!=='ml'||shelfLifeDays!==2))throw Error('Coffee Decoction requires ml and a 48-hour shelf life');
  if(![batchSizeQty,expectedYieldQty].every(q=>Number.isFinite(q)&&q>0&&q<=1e8&&Number(q.toFixed(6))===q&&(unit!=='nos'||Number.isInteger(q)))||
    !Number.isSafeInteger(shelfLifeDays)||shelfLifeDays<1||shelfLifeDays>3650||lines.length>100)throw Error('Check batch size, yield and shelf life');
  if(recipes.some(r=>r.semiFinishedIngredientId===outputId&&(!Number.isSafeInteger(r.version)||r.version>=version)))throw Error('Refresh the recipe version');
@@ -101,8 +102,8 @@ export async function premixRegister(runtime,owner,input){
   return {status:'ok',enabled,postingEnabled:false,drafts,
    masters:masters.map(m=>({id:m.id,name:m.name,unit:m.storageUnit||m.unit,active:m.active,classification:m.defaultClassification,shelfLifeDays:m.shelfLifeDays,
     version:Math.max(0,...recipes.filter(r=>r.semiFinishedIngredientId===m.id).map(r=>r.version))})),
-   history:history.filter(h=>h.targetType==='SEMI_FINISHED'&&h.branchId===branch).map(h=>({id:h.id,batch:h.batchNumber,outputId:h.semiFinishedIngredientId,qty:h.actualYieldQtyBase,unit:h.unit,waste:h.wastageQtyBase,cost:h.actualTotalCostPaise,expiry:h.expiryDate})),
-   lots:lots.filter(l=>l.sourceType==='PRODUCTION').map(l=>({id:l.id,outputId:l.ingredientId,qty:l.remainingQty,expiry:l.expiryDate,available:isBatchEligibleForConsumption(l,branch,now)}))};
+   history:history.filter(h=>h.targetType==='SEMI_FINISHED'&&h.branchId===branch).map(h=>({id:h.id,batch:h.batchNumber,outputId:h.semiFinishedIngredientId,qty:h.actualYieldQtyBase,unit:h.unit,waste:h.wastageQtyBase,cost:h.actualTotalCostPaise,expiry:h.expiryDate,expiresAt:h.expiresAt})),
+   lots:lots.filter(l=>l.sourceType==='PRODUCTION').map(l=>({id:l.id,outputId:l.ingredientId,qty:l.remainingQty,expiry:l.expiryDate,expiresAt:l.expiresAt,available:isBatchEligibleForConsumption(l,branch,now)}))};
  });
  if(!input)return data;
  const payload=JSON.stringify(data),deadline=Math.floor(Date.now()/1000)+20;

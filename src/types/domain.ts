@@ -203,6 +203,7 @@ export type PurchaseBatchStatus = 'ACTIVE' | 'QUARANTINED' | 'REJECTED' | 'EXPIR
 export type BatchStatus = PurchaseBatchStatus;
 
 export interface PurchaseBatch {
+  expiresAt?: string;
   id: string;
   branchId: string;
   ingredientId: string;
@@ -390,6 +391,7 @@ export interface Recipe {
 }
 
 export interface ProductionBatch {
+  expiresAt?: string;
   id: string;
   recipeVersion?: number;
   batchNumber: string;

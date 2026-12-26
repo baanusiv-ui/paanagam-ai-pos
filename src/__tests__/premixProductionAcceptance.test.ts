@@ -66,14 +66,20 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
  const f=fixture(),productionRecipe=f.recipes[0];
  const raw=(id:string,name:string,unit:'g'|'ml'):Ingredient=>({...f.ingredients[0],id,name,unit,storageUnit:unit});
  const ingredients=[raw('powder','Coffee powder','g'),raw('water','Water','ml'),raw('milk','Milk','ml'),raw('sugar','Sugar','g'),
-  {...raw('decoction','Coffee Decoction','ml'),defaultClassification:'SEMI_FINISHED' as const,semiFinishedRecipeId:productionRecipe.id}];
+  {...raw('decoction','Coffee Decoction','ml'),perishable:true,shelfLifeDays:2,defaultClassification:'SEMI_FINISHED' as const,semiFinishedRecipeId:productionRecipe.id}];
  const line=(ingredientId:string,qtyPerBatch:number,unit:'g'|'ml')=>({ingredientId,qtyPerBatch,unit,prepLossPercent:0,cookLossPercent:0});
  const batch:Recipe={...productionRecipe,productId:'decoction',name:'Coffee Decoction',semiFinishedIngredientId:'decoction',batchSizeQty:800,batchSizeUnit:'ml',expectedYieldQty:800,ingredients:[line('powder',250,'g'),line('water',1250,'ml')]};
  const drink:Recipe={id:'coffee_recipe',productId:'prod_filter_kaapi',name:'Filter Coffee',approved:true,targetType:'FINISHED_PRODUCT',version:1,yieldPortions:1,energyAllocationPaise:0,packagingCostPaise:0,ingredients:[line('decoction',30,'ml'),line('milk',70,'ml'),line('sugar',5,'g')]};
  const recipes=[batch,drink];
  const lot=(ingredientId:string,qty:number,rate:number):PurchaseBatch=>({...f.batches[0],id:'lot_'+ingredientId,batchCode:ingredientId,ingredientId,remainingQty:qty,initialQty:qty,unitCostPaise:rate,originalInvoiceTotalPaise:qty*rate,remainingInvoiceValuePaise:qty*rate});
  const batches=[lot('powder',250,11),lot('water',1250,1),lot('milk',100,6),lot('sugar',100,4)];
- const plan=planSharedProduction({id:'coffee_fixture',actor:f.actor,products:[],ingredients,recipes,batches,day:'2026-12-24',now:at,input:{recipeId:batch.id,expectedRecipeVersion:1,plannedQty:800,actualQty:800,expiryDate:'2026-12-25',notes:''}});
+ const plan=planSharedProduction({id:'coffee_fixture',actor:f.actor,products:[],ingredients,recipes,batches,day:'2026-12-24',now:at,input:{recipeId:batch.id,expectedRecipeVersion:1,plannedQty:800,actualQty:800,expiryDate:'2026-12-26',notes:''}});
+ const {isBatchEligibleForConsumption}=await import('../engines/fifoEngine');
+ const output=plan.batches.find(l=>l.ingredientId==='decoction')!;
+ expect(output.expiresAt).toBe('2026-12-26T00:00:00.000Z');
+ expect(isBatchEligibleForConsumption(output,branchId,'2026-12-26T05:29:59.999+05:30')).toBe(true);
+ expect(isBatchEligibleForConsumption(output,branchId,'2026-12-26T05:30:00+05:30')).toBe(false);
+ expect(isBatchEligibleForConsumption(output,branchId,'2026-12-26')).toBe(false);
  const product={id:drink.productId,recipeId:drink.id,name:drink.name,pricePaise:2000,available:true};
  const before=structuredClone(plan.batches);
  const price=(stock:PurchaseBatch[])=>buildRecipeCostingSnapshot({outletId:branchId,book:undefined,rawProducts:[product],production:[plan.record],journals:[plan.journal],recipes,ingredients,batches:stock,filterProductId:drink.productId,filterRecipeId:undefined,asOfDate:'2026-12-24'}).items[0];

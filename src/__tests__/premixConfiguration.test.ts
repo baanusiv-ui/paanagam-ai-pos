@@ -8,8 +8,9 @@ const masters=[
  {id:'water',name:'Water',unit:'ml',active:true},
  {id:'out',name:'Coffee Decoction',unit:'ml',defaultClassification:'SEMI_FINISHED',active:true,semiFinishedRecipeId:'r'}
 ];
-const config={outputId:'out',version:1,batchSizeQty:800,expectedYieldQty:800,unit:'ml',shelfLifeDays:1,lines:[{ingredientId:'coffee',quantity:250,unit:'g'},{ingredientId:'water',quantity:1250,unit:'ml'}]};
+const config={outputId:'out',version:1,batchSizeQty:800,expectedYieldQty:800,unit:'ml',shelfLifeDays:2,lines:[{ingredientId:'coffee',quantity:250,unit:'g'},{ingredientId:'water',quantity:1250,unit:'ml'}]};
 it('rejects stale, duplicate, nested and incompatible configurations',()=>{
+ expect(()=>validatePremixConfig({...config,shelfLifeDays:3},masters,[])).toThrow();
  expect(validatePremixConfig(config,masters,[])).toEqual(config);
  expect(()=>validatePremixConfig(config,masters,[{semiFinishedIngredientId:'out',version:1}])).toThrow();
  expect(()=>validatePremixConfig(config,[...masters,masters[2]],[])).toThrow();

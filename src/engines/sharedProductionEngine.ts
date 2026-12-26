@@ -5,7 +5,7 @@ import {canExecuteProduction} from '../utils/rbac';
 import {normalizeUnit} from './unitConversionEngine';
 import {explodeAndConsumeBomForOrder,resolveSemiFinishedRecipe} from './bomEngine';
 import {validateStockedRecipeLine} from './sharedSemiFinishedStock';
-import {getBatchRemainingValuePaise} from './fifoEngine';
+import {decoctionExpiry,isCoffeeDecoction,getBatchRemainingValuePaise} from './fifoEngine';
 import {buildJournalEntryForProductionBatch} from './accountingEngine';
 export type SharedProductionInput={recipeId:string;expectedRecipeVersion?:number;plannedQty:number;actualQty:number;expiryDate:string;notes:string};
 const positive=(n:number)=>Number.isFinite(n)&&n>0&&Number(n.toFixed(6))===n;
@@ -20,7 +20,10 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  const ingredient=semi?ingredients.find(i=>i.id===recipe.semiFinishedIngredientId&&i.active!==false&&i.semiFinishedRecipeId===recipe.id&&i.defaultClassification==='SEMI_FINISHED'):undefined;
  const product=semi?undefined:products.find(x=>x.id===recipe.productId&&x.recipeId===recipe.id&&x.productType!=='RESALE');
  if(semi?!ingredient:!product||!Number.isSafeInteger(input.plannedQty)||!Number.isSafeInteger(input.actualQty))throw Error('Verified output mapping required.');
+ const timed=ingredient&&isCoffeeDecoction(ingredient.name);
+ const expiry=timed?{expiresAt:decoctionExpiry(now)}:{};
  if(ingredient){
+  if(timed&&(ingredient.shelfLifeDays!==2||!ingredient.perishable||normalizeUnit(ingredient.storageUnit||ingredient.unit)!=='ml'))throw Error('Coffee Decoction requires 48 hours and perishable ml storage.');
   if(products.some(p=>p.available===true&&(p.id===ingredient.id||p.resaleIngredientId===ingredient.id||p.recipeId===recipe.id)))throw Error('Semi-finished output cannot be independently sold.');
   if(recipes.filter(r=>r.approved&&r.targetType==='SEMI_FINISHED'&&r.semiFinishedIngredientId===ingredient.id).length!==1)throw Error('Ambiguous semi-finished production mapping.');
   const life=ingredient.shelfLifeDays;
@@ -46,8 +49,8 @@ export function planSharedProduction(p:{id:string;input:SharedProductionInput;ac
  const total=raw+overhead,wasteQty=Number((input.plannedQty-input.actualQty).toFixed(6)),waste=Math.round(total*wasteQty/input.plannedQty),net=total-waste;
  if(!money(overhead)||!money(total)||!money(waste)||!money(net)||net<=0)throw Error('Invalid production valuation.');
  const outputId='output-'+id,unitCost=net/input.actualQty,outputKey=semi?ingredient!.id:product!.id,unit=outputUnit;
- const record:ProductionBatch={id,recipeVersion:recipe.version,batchNumber,branchId:actor.branchId,targetType:semi?'SEMI_FINISHED':'FINISHED_PRODUCT',...(product?{productId:product.id}:{}),semiFinishedRecipeId:recipe.id,semiFinishedIngredientId:outputKey,plannedQtyBase:input.plannedQty,actualYieldQtyBase:input.actualQty,wastageQtyBase:wasteQty,unit,rawMaterialCostPaise:raw,overheadCostPaise:overhead,actualTotalCostPaise:total,unitCostPaise:unitCost,wastageCostPaise:waste,expiryDate:input.expiryDate,status:'COMPLETED',notes:input.notes.trim(),createdByUid:actor.uid,createdByName:actor.name,createdAt:now};
- const output:PurchaseBatch|undefined=semi?{id:outputId,branchId:actor.branchId,ingredientId:outputKey,supplierId:'INTERNAL_KITCHEN',batchCode:batchNumber,initialQty:input.actualQty,remainingQty:input.actualQty,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000),originalInvoiceTotalPaise:net,remainingInvoiceValuePaise:net,receivedAt:now,expiryDate:input.expiryDate,sourceType:'PRODUCTION',status:'ACTIVE',productionBatchId:id,idempotencyKey:'PROD_OUTPUT:'+id}:undefined;
+ const record:ProductionBatch={...expiry,id,recipeVersion:recipe.version,batchNumber,branchId:actor.branchId,targetType:semi?'SEMI_FINISHED':'FINISHED_PRODUCT',...(product?{productId:product.id}:{}),semiFinishedRecipeId:recipe.id,semiFinishedIngredientId:outputKey,plannedQtyBase:input.plannedQty,actualYieldQtyBase:input.actualQty,wastageQtyBase:wasteQty,unit,rawMaterialCostPaise:raw,overheadCostPaise:overhead,actualTotalCostPaise:total,unitCostPaise:unitCost,wastageCostPaise:waste,expiryDate:input.expiryDate,status:'COMPLETED',notes:input.notes.trim(),createdByUid:actor.uid,createdByName:actor.name,createdAt:now};
+ const output:PurchaseBatch|undefined=semi?{...expiry,id:outputId,branchId:actor.branchId,ingredientId:outputKey,supplierId:'INTERNAL_KITCHEN',batchCode:batchNumber,initialQty:input.actualQty,remainingQty:input.actualQty,unitCostPaise:unitCost,unitCostMicroPaise:Math.round(unitCost*10000),originalInvoiceTotalPaise:net,remainingInvoiceValuePaise:net,receivedAt:now,expiryDate:input.expiryDate,sourceType:'PRODUCTION',status:'ACTIVE',productionBatchId:id,idempotencyKey:'PROD_OUTPUT:'+id}:undefined;
  const finished:ValuedFinishedLot|undefined=!semi?{id:outputId,branchId:actor.branchId,productId:outputKey,recipeId:recipe.id,batchNumber,initialQty:input.actualQty,qtyAvailable:input.actualQty,unitCostPaise:unitCost,expiryDate:input.expiryDate,status:'ACTIVE',productionBatchId:id,producedAt:now,originalValuePaise:net,remainingValuePaise:net}:undefined;
  const moves:StockMovement[]=r.movements.map((m,i)=>({...m,id:'prod-'+id+'-'+i,movementType:'PRODUCTION_CONSUME',createdAt:now}));
  moves.push({id:'prod-output-'+id,idempotencyKey:'PROD_OUTPUT:'+id,branchId:actor.branchId,ingredientId:outputKey,batchId:outputId,movementType:'PRODUCTION_OUTPUT',qtyDeltaBase:input.actualQty,unitCostPaise:unitCost,totalCostPaise:net,referenceId:batchNumber,actorUid:actor.uid,createdAt:now});

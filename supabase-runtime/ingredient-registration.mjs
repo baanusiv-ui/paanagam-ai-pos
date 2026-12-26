@@ -20,6 +20,7 @@ export function validateIngredientItems(input){
    typeof x.perishable!=='boolean'||(x.perishable?(!Number.isSafeInteger(x.shelfLifeDays)||x.shelfLifeDays<1||x.shelfLifeDays>3650):x.shelfLifeDays!==null))
    throw Error('Invalid ingredient metadata');
   const classification=classificationFor(x.category);
+  if(canonical(x.name)==='coffee decoction'&&(classification!=='SEMI_FINISHED'||x.unit!=='ml'||!x.perishable||x.shelfLifeDays!==2))throw Error('Coffee Decoction requires perishable ml storage and 48 hours');
   if(classification==='PACKAGING'&&(x.unit!=='nos'||x.perishable)||x.unit==='nos'&&!Number.isSafeInteger(x.reorderLevel))throw Error('Invalid classified ingredient unit or storage metadata');
   const name=canonical(x.name);
   if(names.has(name))throw Error('Duplicate ingredient name');
