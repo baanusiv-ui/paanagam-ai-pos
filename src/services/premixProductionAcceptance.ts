@@ -27,7 +27,15 @@ export function rehearsePremixProduction(p:{snapshot:Snapshot;input:PremixAccept
   catch{return {status:'blocked',issues:['Approved ingredient unit differs from workbook']};}
  }
  if(products.some(x=>x.available===true&&(x.id===preview.outputId||x.recipeId===recipe.id||x.resaleIngredientId===preview.outputId)))return {status:'blocked',issues:['Premix must not be independently sellable']};
+ const shelf=output[0].shelfLifeDays;
+ if(shelf!==undefined){
+  const start=Date.parse(getReferenceDateDay(at)+'T00:00:00Z');
+  if(!Number.isSafeInteger(shelf)||shelf<1||Date.parse(input.expiryDate)>start+shelf*86400000)return {status:'blocked',issues:['Expiry exceeds approved shelf life']};
+ }
  const plan=planSharedProduction({id:'premix-acceptance',input:{recipeId:recipe.id,expectedRecipeVersion:recipe.version,plannedQty:preview.theoreticalQty,actualQty:preview.actualYieldQty,expiryDate:input.expiryDate,notes:'Read-only acceptance rehearsal'},actor,ingredients,batches,products,recipes,day:getReferenceDateDay(at),now:at});
+ const consumed=plan.movements.filter(m=>m.movementType==='PRODUCTION_CONSUME');
+ const allocations=preview.lines.flatMap(l=>l.lots);
+ if(consumed.length!==allocations.length||allocations.some(a=>!consumed.some(m=>m.batchId===a.batchId&&-m.qtyDeltaBase===a.qtyUsed&&m.totalCostPaise===a.totalCostPaise)))return {status:'blocked',issues:['Production lots differ from FIFO preview']};
  const lot=plan.batches.find(x=>x.id==='output-premix-acceptance');
  if(!lot||lot.ingredientId!==preview.outputId||lot.sourceType!=='PRODUCTION'||lot.remainingQty!==preview.actualYieldQty||plan.journal.totalDebitPaise!==plan.journal.totalCreditPaise||plan.record.rawMaterialCostPaise!==preview.batchCostPaise)return {status:'blocked',issues:['Production allocation or ledger differs from FIFO preview']};
  return {status:'rehearsed',recipeId:recipe.id,version:recipe.version,rawCostPaise:plan.record.rawMaterialCostPaise,wasteCostPaise:plan.record.wastageCostPaise,totalCostPaise:plan.record.actualTotalCostPaise,outputValuePaise:lot.originalInvoiceTotalPaise,costPerUnitPaise:plan.record.actualTotalCostPaise/preview.actualYieldQty,unitCostPaise:lot.unitCostPaise,actualYieldGrams:preview.actualYieldGrams,actualYieldQty:preview.actualYieldQty,yieldUnit:preview.yieldUnit,diagnosticOnly:true,postingEnabled:false};

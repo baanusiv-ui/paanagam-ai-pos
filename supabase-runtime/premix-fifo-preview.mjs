@@ -109,3 +109,29 @@ export async function premixRegister(runtime,owner,input){
  if(result.rows[0]?.result?.status!=='saved')throw Error('Save unconfirmed');
  return result.rows[0].result;
 }
+
+export function validSavedPremix(input){
+ return !!input&&Object.keys(input).sort().join()==='actualYieldQty,outputId,version,yieldUnit'&&
+  typeof input.outputId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(input.outputId)&&Number.isSafeInteger(input.version)&&input.version>0&&
+  validPremixPreview({batchId:input.outputId,revision:'0'.repeat(64),actualYieldQty:input.actualYieldQty,yieldUnit:input.yieldUnit});
+}
+// Load the immutable server version, never trust draft ingredient lines from a browser.
+export async function savedPremixPreview(runtime,owner,input){
+ if(!validSavedPremix(input))throw Error('Invalid saved recipe');
+ const db=googleDashboardStore(runtime.pool,owner),branch=owner.outletId;
+ return db.runTransaction(async tx=>{
+  const root=db.collection('posInventory').doc(branch);
+  if((await tx.get(db.collection('branches').doc(branch))).data()?.active!==true)throw Error('Inactive outlet');
+  const config=(await tx.get(root.collection('settings').doc('premix_draft_'+input.outputId+'_'+input.version))).data()?.config;
+  if(!config||config.unit!==input.yieldUnit||config.version!==input.version||config.outputId!==input.outputId)throw Error('Refresh recipe version');
+  const read=async ref=>{const s=await tx.get(ref.limit(1001));if(s.size>1000)throw Error('Preview capacity exceeded');return s.docs.map(d=>({...d.data(),id:d.id}));};
+  const [masters,lots,recipes]=await Promise.all([read(db.collection('ingredients')),read(root.collection('lots')),read(db.collection('bomRecipes'))]);
+  validatePremixConfig(config,masters,recipes.filter(r=>r.semiFinishedIngredientId!==config.outputId));
+  assertInventoryBaseline((await tx.get(root)).data(),branch,masters,lots);
+  const id=config.outputId,revision=String(config.version);
+  const rows=config.lines.map(l=>[id,l.ingredientId,masters.find(m=>m.id===l.ingredientId).name,l.unit,String(l.quantity)]);
+  rows.push([id,id,'Theoretical output',config.unit,String(config.expectedYieldQty)]);
+  const tabs={'Premix BOM':rows,Ingredients:masters.map(m=>[m.id,m.name,m.storageUnit||m.unit,m.defaultClassification==='SEMI_FINISHED'?'Premix':'Raw materials'])};
+  return previewPremixFifo({status:'ok',revision,tabs},{batchId:id,revision,actualYieldQty:input.actualYieldQty,yieldUnit:input.yieldUnit},masters,lots,branch,new Date().toISOString());
+ });
+}

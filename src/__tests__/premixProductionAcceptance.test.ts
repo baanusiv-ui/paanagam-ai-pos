@@ -28,3 +28,17 @@ describe('premix production acceptance',()=>{
   const d=fixture();d.batches[0].remainingQty=1;d.batches[0].remainingInvoiceValuePaise=10;expect(rehearsePremixProduction(d).status).toBe('blocked');
  });
 });
+
+it('rejects duplicate production IDs and stale versions before allocation',async()=>{
+ const {planSharedProduction}=await import('../engines/sharedProductionEngine');
+ const f=fixture();
+ const args={...f,id:'repeat',day:'2026-12-24',now:at,input:{recipeId:f.recipes[0].id,expectedRecipeVersion:1,plannedQty:10,actualQty:8,expiryDate:'2026-12-24',notes:''}};
+ const first=planSharedProduction(args);
+ expect(()=>planSharedProduction({...args,batches:first.batches})).toThrow(/already exists/);
+ expect(()=>planSharedProduction({...args,input:{...args.input,expectedRecipeVersion:2}})).toThrow(/versioned/);
+ const {fifoServingCost}=await import('../../supabase-runtime/recipe-costing.mjs');
+ const recipe={...f.recipes[0],id:'drink',productId:'drink',targetType:'FINISHED_PRODUCT',ingredients:[{...f.recipes[0].ingredients[0],ingredientId:'ing_powder',qtyPerBatch:4}]};
+ const params={recipe,recipes:[...f.recipes,recipe],ingredients:f.ingredients,batches:first.batches,production:[first.record],journals:[first.journal],outletId:branchId,asOfDate:'2026-12-24'};
+ expect(fifoServingCost(params)).toBe(50);
+ expect(fifoServingCost({...params,batches:[]})).toBeNull();
+});

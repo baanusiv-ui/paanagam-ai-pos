@@ -214,6 +214,12 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    const config={outputId:liquid.id,version:1,unit:'ml',batchSizeQty:800,expectedYieldQty:800,shelfLifeDays:1,lines:[{ingredientId:ingredient.id,quantity:250,unit:'g'}]};
    assert.equal((await masterCall('savePremixConfig',config)).status,'saved');
    await assert.rejects(masterCall('savePremixConfig',config));
+   const reviewKey={productId:liquid.id,version:1};
+   const readVersion=()=>masterCall('bomVersionReview',{...reviewKey,decision:'READ'});
+   const pending=await readVersion();
+   assert.equal(pending.draft.expectedYieldQty,800);
+   await masterCall('bomVersionReview',{...reviewKey,decision:'APPROVE',expectedReview:pending.reviewId,requestNonce:'a'.repeat(32)});
+   assert.equal((await readVersion()).decision,'APPROVE');
    const typedMaster=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
    assert.equal(typedMaster.find(i=>i.id===packaging.id).defaultClassification,'PACKAGING');
    assert.equal(typedMaster.find(i=>i.id===premix.id).active,false);

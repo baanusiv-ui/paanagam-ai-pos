@@ -45,7 +45,7 @@ export function previewPremixFifo(snapshot:Snapshot,input:Input,masters:Master[]
    const amount=convertUnitQty({qty:quantity,fromUnit:parseUnitOfMeasure(unit)!,toUnit:storage});
    if(!Number.isFinite(amount)||amount<=0||(storage==='nos'&&!Number.isSafeInteger(amount))||Number(amount.toFixed(6))!==amount)throw Error('Unsupported quantity');
    line.storageQuantity=amount;
-   const allocation=consumeIngredientFIFO(lots.filter(l=>!l.sourceType||l.sourceType==='PURCHASE'),branch,m.id,amount,'premix-preview',m.perishable===true,at);
+   const allocation=consumeIngredientFIFO(lots.filter(l=>!l.sourceType||l.sourceType==='PURCHASE'),branch,m.id,amount,'premix-preview',true,at);
    line.shortfall=allocation.shortfallQty;
    line.lots=allocation.allocations.map(x=>({batchId:x.batchId,qtyUsed:x.qtyUsed,totalCostPaise:x.totalCostPaise}));
    if(allocation.shortfallQty>0)issues.push(name+': insufficient eligible stock');

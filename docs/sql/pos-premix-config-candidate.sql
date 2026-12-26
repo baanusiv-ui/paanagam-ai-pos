@@ -49,6 +49,10 @@ begin
    if base_qty<=0 or base_qty>100000000 or (storage='nos' and trunc(base_qty)<>base_qty) then raise exception 'Invalid storage quantity'; end if;
 
  end loop;
+ -- Share the existing owner review and immutable decision history.
+ insert into pos_google.bom_draft_versions_v1(product_id,version,request_id,actor,session_id,draft)
+ values(pid,ver,encode(sha256(convert_to(payload,'UTF8')),'hex'),uid,sid,
+   d||jsonb_build_object('productId',pid,'targetType','SEMI_FINISHED'));
  insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body)
  values('paanagam','branch_valayapatty','posInventory/branch_valayapatty/settings','premix_draft_'||pid||'_'||ver,
  jsonb_build_object('config',d,'approved',false,'actor',uid,'createdAt',clock_timestamp()));

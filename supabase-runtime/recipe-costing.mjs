@@ -1,3 +1,34 @@
+import {verifySemiFinishedStock,validateStockedRecipeLine} from '../src/engines/sharedSemiFinishedStock.ts';
+import {explodeAndConsumeBomForOrder} from '../src/engines/bomEngine.ts';
+
+// Use the checkout allocation path on an in-memory copy. No recursive production
+// or purchase-price fallback when a stocked intermediate is missing.
+export function fifoServingCost({recipe,recipes,ingredients,batches,production,journals,outletId,asOfDate}){
+ if(recipe.targetType==='SEMI_FINISHED'||!recipe.ingredients.length||!Number.isSafeInteger(recipe.yieldPortions)||recipe.yieldPortions<1)return null;
+ const seen=new Set();
+ for(const line of recipe.ingredients){
+  validateStockedRecipeLine(line,ingredients,recipes);
+  if(seen.has(line.ingredientId)||line.isOptional||line.sizeVariant||line.orderTypes?.length||ingredients.find(m=>m.id===line.ingredientId)?.active!==true)return null;
+  seen.add(line.ingredientId);
+ }
+ const eligible=batches.filter(l=>seen.has(l.ingredientId)&&(l.sourceType==='PURCHASE'||l.sourceType==='PRODUCTION'));
+ verifySemiFinishedStock(eligible,ingredients,recipes,production,journals,outletId);
+ const allocation=explodeAndConsumeBomForOrder({recipe,recipes,ingredients,batches:eligible,branchId:outletId,portionCount:1,stockedSemiFinishedOnly:true,
+  referenceDateIso:asOfDate,referenceId:'costing',idempotencyPrefix:'costing',actorUid:'costing',sizeVariant:'REGULAR',orderType:'DINE_IN'});
+ if(allocation.shortfalls.length||!allocation.allocations.length||new Set(allocation.allocations.map(a=>a.ingredientId)).size!==seen.size)return null;
+ let total=allocation.ingredientCostPaise;
+ for(const a of allocation.allocations){
+  const lot=eligible.find(l=>l.id===a.batchId);
+  if(!lot||!Number.isSafeInteger(lot.originalInvoiceTotalPaise)||lot.originalInvoiceTotalPaise<=0||!Number.isSafeInteger(lot.remainingInvoiceValuePaise)||lot.remainingInvoiceValuePaise<=0||a.totalCostPaise<=0)return null;
+  if(lot.sourceType==='PRODUCTION'){
+   const record=production.find(r=>r.id===lot.productionBatchId);
+   if(!record||!Number.isSafeInteger(record.actualTotalCostPaise)||record.actualTotalCostPaise<=0)return null;
+   total+=a.qtyUsed*record.actualTotalCostPaise/record.actualYieldQtyBase-a.totalCostPaise;
+  }
+ }
+ const result=Math.round(total);
+ return result>0&&Number.isSafeInteger(result*3)?result:null;
+}
 import { calculateMultiLevelRecipeCosting } from '../src/engines/bomEngine.ts';
 import { openingProducts, outletPrices } from '../src/services/openingBook.ts';
 import { googleDashboardStore } from '../src/services/posSqlCheckoutStore.ts';
@@ -24,6 +55,7 @@ export function buildRecipeCostingSnapshot({
   outletId,
   book,
   rawProducts,
+  production, journals,
   recipes,
   ingredients,
   batches,
@@ -68,8 +100,13 @@ export function buildRecipeCostingSnapshot({
         ? bookRow.bom?.id === recipe.id && bookRow.bom?.version === recipe.version
         : product.recipeId === recipe.id),
     );
-    const isFullyCosted = bomLinked && cost.isFullyCosted;
-    const suggestedSellingPricePaise = isFullyCosted ? cost.suggestedSellingPricePaise : null;
+    let serving=cost.ingredientCostPerServingPaise;
+    if(production!==undefined){
+      try{serving=fifoServingCost({recipe,recipes,ingredients,batches,production,journals,outletId,asOfDate});}
+      catch{serving=null;}
+    }
+    const isFullyCosted = bomLinked && cost.isFullyCosted && Number.isSafeInteger(serving*3) && serving>0;
+    const suggestedSellingPricePaise = isFullyCosted ? serving*3 : null;
     return {
       recipeId: recipe.id,
       productId: recipe.productId,
@@ -78,12 +115,12 @@ export function buildRecipeCostingSnapshot({
       inventoryTracking: product?.inventoryTracking ?? null,
       bomLinked,
       currentSellingPricePaise,
-      ingredientCostPerServingPaise: cost.ingredientCostPerServingPaise,
-      totalProductionCostPerServingPaise: cost.totalProductionCostPerServingPaise,
-      foodCostPercent: cost.foodCostPercent,
+      ingredientCostPerServingPaise: production===undefined?serving:isFullyCosted?serving:null,
+      totalProductionCostPerServingPaise: production===undefined?cost.totalProductionCostPerServingPaise:isFullyCosted?cost.totalProductionCostPerServingPaise-cost.ingredientCostPerServingPaise+serving:null,
+      foodCostPercent: production===undefined?cost.foodCostPercent:isFullyCosted&&currentSellingPricePaise>0?Number((100*serving/currentSellingPricePaise).toFixed(1)):null,
       isFullyCosted,
       uncostedIngredientIds: cost.uncostedIngredientIds,
-      validationIssues: bomLinked ? cost.validationIssues : [...cost.validationIssues, 'BOM_NOT_LINKED_TO_CATALOGUE'],
+      validationIssues: production!==undefined&&serving===null?[...cost.validationIssues,'FIFO_RECONCILIATION_REQUIRED']:bomLinked ? cost.validationIssues : [...cost.validationIssues, 'BOM_NOT_LINKED_TO_CATALOGUE'],
       suggestedSellingPricePaise,
       suggestedSellingPriceMultiplier: cost.suggestedSellingPriceMultiplier,
       suggestedSellingPriceRequiresOwnerApproval: cost.suggestedSellingPriceRequiresOwnerApproval,
@@ -164,18 +201,21 @@ export async function recipeCostingReview(runtime, owner, input) {
     };
 
     const root = db.collection('posInventory').doc(owner.outletId);
-    const [ingredients, rawProducts, recipes, batches, bookSnap] = await Promise.all([
+    const [ingredients, rawProducts, recipes, batches, bookSnap, production, journals] = await Promise.all([
       read(db.collection('ingredients'), 500),
       read(db.collection('products'), 500),
       read(db.collection('bomRecipes'), 500),
       read(root.collection('lots'), 1000),
       tx.get(root.collection('settings').doc('opening_catalog')),
+      read(db.collection('productionBatches'),1000),
+      read(root.collection('journals'),1000),
     ]);
 
     return buildRecipeCostingSnapshot({
       outletId: owner.outletId,
       book: bookSnap.data(),
       rawProducts,
+      production,journals,
       recipes,
       ingredients,
       batches,
