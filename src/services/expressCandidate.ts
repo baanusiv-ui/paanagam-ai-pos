@@ -206,15 +206,15 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='ownerReview'){
    if(!google||!sid||(input!=null&&(input.section!=='staff'||Object.keys(input).length!==1))||actor.role!=='OWNER')throw Error('Operation not permitted');
-   const today=istDateKey(new Date().toISOString());
+   const asOf=new Date().toISOString();
    if(input?.section==='staff'){
     const users=await all(db.collection('users'));
     return users.filter(u=>u.branchId===branchId&&['CASHIER','INVENTORY_MANAGER','BRANCH_MANAGER'].includes(u.role))
      .map(u=>({name:typeof u.name==='string'?u.name:'Unnamed',role:u.role,active:u.active===true}));
    }
    const lots=await all(nested('lots'));
-   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,today)),false)
-    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l)}));
+   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,asOf)),false)
+    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l),...(l.expiryDate?{expiryDate:l.expiryDate}:{}),...(l.expiresAt?{expiresAt:l.expiresAt}:{})}));
    const ingredients=await all(db.collection('ingredients'));
    const review=book?reviewMasters(access,book,await all(db.collection('bomRecipes')),ingredients,
     purchaseTimeline(branchId,lots,await all(nested('purchaseReceipts')))):null;
