@@ -1,3 +1,4 @@
+import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
 import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
 import {savedPremixPreview,validSavedPremix,premixRegister,premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
@@ -127,6 +128,15 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
  if(op==='purchase')return {status:200,result:await purchase(runtime.query,a,input)};
  return {status:200,result:await cashierCommand(runtime.pool,a,{op,input})};
 }
+// Owner administration edits commit through the owner route, not the
+// cashier HTTP handler. Signal the existing public-menu projection only after
+// a successful committed catalogue revision; never re-run the edit on failure.
+export async function ownerMenuSync(op,response,notify=notifyWebsiteMenuUpdated){
+ if(op!=='editCatalogue'||response.status!==200||!Number.isSafeInteger(response.result?.version))return response;
+ let websiteSync='unavailable';
+ try{websiteSync=await notify();}catch{/* The edit already committed. */}
+ return {...response,result:{...response.result,websiteSync}};
+}
 export function mountOwnerAdmin(app,runtime,express){
  const sync=process.env.POS_RECIPE_DRAFT_SYNC==='1'?createRecipeDraftSync():null;
  if(sync){
@@ -135,7 +145,8 @@ export function mountOwnerAdmin(app,runtime,express){
  }
  app.post('/api/candidate/owner-admin',express.json({limit:'3mb'}),async(req,res)=>{
   try{
-   const {status,result}=await handleAdmin(runtime,req.get('authorization'),req.body,sync);
+   const committed=await handleAdmin(runtime,req.get('authorization'),req.body,sync);
+   const {status,result}=await ownerMenuSync(req.body?.op,committed);
    return res.status(status).json({ok:status===200,result});
   }catch(e){
    const ingredientOp=['reviewIngredientRegistration','saveIngredientRegistration'].includes(req.body?.op);

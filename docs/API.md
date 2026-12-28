@@ -27,3 +27,11 @@ The hosted Google-only process mounts POST `/api/candidate/owner-admin` only aft
 The separate endpoint permits current catalogue prices and approved BOM links, inventory previews and confirmations, supplier creation, display settings, staff drafts/list/cancel/deactivate/revoke and the signed manual Finance commands. It excludes device controls, activation, invitation issuance, opening imports, payments, refunds, printing and all register commands. No automatic website publication.
 
 Before rollout review POS-only `supabase/operations-proposals/google-admin-aal2.sql`, confirm owner MFA, staff, signed purchasing, inventory and finance procedures and existing verified owner factors on the POS project. Verify an approved, current opening catalogue and baseline. Do not apply to campaign or PBOS. Apply only after hosted change approval, then restart the service with the validated application. Confirm an existing Google login and factor, rejected cashier operations and current catalogue prices. Roll back the application first, then apply `google-admin-aal2-rollback.sql` to remove only the new function. Keep the audit history and reconcile any accepted business changes separately.
+
+### Owner catalogue website refresh
+
+An accepted owner-admin catalogue edit returns its committed version and an
+independent websiteSync acknowledgement from the existing authenticated
+menu.updated trigger. A failed refresh does not retry or reverse a committed
+edit. The public menu retains its explicit, separately approved item policy
+and excludes prices; a zero-item feed does not establish successful publishing.
