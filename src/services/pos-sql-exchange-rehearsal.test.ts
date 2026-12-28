@@ -1,3 +1,4 @@
+import {publishReceiptCoverage} from './pos-customer-receipt-coverage';
 import {dispatchNextReceipt} from './expressReceipts';
 import {POS_TAMIL_RECEIPT_TEMPLATE as name,POS_TAMIL_RECEIPT_TEMPLATE_ID as id,POS_TAMIL_RECEIPT_HEADER as header,POS_TAMIL_RECEIPT_BODY as body} from './posTamilReceiptTemplate';
 import {cashierCommand} from './expressCandidate';
@@ -113,6 +114,25 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
    await expect(pbos.query('select * from pos.checkout_candidate_documents')).rejects.toMatchObject({code:'42501'});
    await expect(pbos.query('delete from pos_pbos_exchange.candidate_snapshots')).rejects.toMatchObject({code:'42501'});
   }finally{pbos.release(true);}
+  // The shared receipt coverage extension must remain separately gated and aggregate-only.
+  await pool.query(readFileSync(new URL('../../docs/sql/pos-pbos-customer-receipt-coverage-candidate.sql',import.meta.url),'utf8'));
+  vi.stubEnv('POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL','1');
+  const writer=await posPool.connect();
+  const sample={grossVerifiedBills:1,receiptConsentedBills:0,unidentifiedBills:1,distinctConsentedContacts:0};
+  try{
+   expect(await publishReceiptCoverage((sql,args)=>writer.query(sql,args),day,1,sample)).toBe('published');
+   expect(await publishReceiptCoverage((sql,args)=>writer.query(sql,args),day,1,sample)).toBe('already_published');
+   await expect(publishReceiptCoverage((sql,args)=>writer.query(sql,args),day,1,{...sample,receiptConsentedBills:1,unidentifiedBills:0,distinctConsentedContacts:1})).rejects.toThrow('conflict');
+  }finally{writer.release();}
+  vi.stubEnv('POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL','0');
+  const coverageReader=await pool.connect();
+  try{
+   await coverageReader.query('set role paanagam_pbos_runtime');
+   const coverage=await coverageReader.query('select * from pos_pbos_exchange.customer_receipt_coverage_daily');
+   expect(coverage.rows).toHaveLength(1);
+   expect(coverage.rows[0]).toMatchObject({gross_verified_bills:1,receipt_consented_bills:0,unidentified_bills:1,distinct_consented_contacts:0});
+   await expect(coverageReader.query('delete from pos_pbos_exchange.customer_receipt_coverage_daily')).rejects.toMatchObject({code:'42501'});
+  }finally{coverageReader.release(true);}
   // Rehearse the additive proposal against the real PostgreSQL fixture only.
   await pool.query(readFileSync(new URL('../../tests/fixtures/exchange-pg/module-02b-economics-proposal.sql',import.meta.url),'utf8'));
   await seed('bomRecipes',recipe.id,{...recipe,targetType:'FINISHED_PRODUCT',ingredients:recipe.ingredients.map(x=>({...x,lineType:'INGREDIENT'}))});
