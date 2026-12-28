@@ -4,7 +4,7 @@ import type {Ingredient,PurchaseBatch} from '../types/domain';
 /** Read-only projection from a single scoped ledger snapshot. An expired lot
  * may still have a recorded balance; it must never appear as usable stock.
  * No quantity or status is changed by this projection. */
-function confirmedExpired(lot:PurchaseBatch,asOf:string){
+export function confirmedExpired(lot:PurchaseBatch,asOf:string){
  if(lot.status==='EXPIRED')return true;
  try{
   if(lot.expiryDate&&(typeof lot.expiryDate!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(lot.expiryDate)))return false;

@@ -320,6 +320,42 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+1");
   assert.equal((await call('session')).status,403);
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+600; update auth.sessions set aal='aal1',factor_id=null");
+  // Expired raw stock uses the existing Google owner session, but never direct table write access.
+  await c.query(readFileSync(new URL('../docs/sql/pos-expired-waste-candidate.sql',import.meta.url),'utf8'));
+  const milk={id:'ing_fixture_expired_milk',name:'Fixture milk',unit:'ml',storageUnit:'ml',active:true,perishable:true,defaultClassification:'RAW_MATERIAL'};
+  const milkLot={id:'lot_fixture_expired_milk',branchId:branch,ingredientId:milk.id,supplierId:'sup_fixture',batchCode:'EXPIRED-MILK',initialQty:1000,remainingQty:950,unitCostPaise:6.5,originalInvoiceTotalPaise:6500,remainingInvoiceValuePaise:6175,receivedAt:'2020-01-01T00:00:00Z',expiryDate:'2020-01-02',sourceType:'PURCHASE',status:'ACTIVE'};
+  const freshLot={...milkLot,id:'lot_fixture_fresh_milk',batchCode:'FRESH-MILK',remainingQty:1000,remainingInvoiceValuePaise:6500,expiryDate:'2099-01-02'};
+  const milkPath='posInventory/'+branch+'/lots';
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,'ingredients',$2,$3)",[branch,milk.id,milk]);
+  for(const lot of [milkLot,freshLot])await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,milkPath,lot.id,lot]);
+  const allMilkMasters=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
+  const allMilkLots=(await c.query("select body from pos.checkout_candidate_documents where collection_path=$1 order by document_id",[milkPath])).rows.map(r=>r.body);
+  const milkManifest={...await inventorySnapshot(),...reconcileInventoryBaseline(branch,allMilkMasters,allMilkLots)};
+  await c.query("update pos.checkout_candidate_documents set body=$2 where collection_path='posInventory' and document_id=$1",[branch,milkManifest]);
+  await c.query('revoke insert,update on pos.checkout_candidate_documents from paanagam_pos_runtime');
+  try{
+   delete process.env.POS_EXPIRED_WASTE_ENABLED;
+   const wasteList=await masterCall('expiredWasteLots');
+   assert.equal(wasteList.enabled,false);assert.equal(wasteList.lots.find(l=>l.lotId===milkLot.id).quantity,950);
+   assert.equal((await masterCall('reviewExpiredWaste',{lotId:milkLot.id})).status,'not_configured');
+   process.env.POS_EXPIRED_WASTE_ENABLED='1';
+   await assert.rejects(masterCall('reviewExpiredWaste',{lotId:freshLot.id}),/Expired lot unavailable/);
+   const review=await masterCall('reviewExpiredWaste',{lotId:milkLot.id});
+   assert.equal(review.quantity,950);assert.equal(review.lossPaise,6175);
+   assert.equal((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[milkLot.id])).rows[0].body.remainingQty,950);
+   await assert.rejects(masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token.replace(/.$/,review.token.endsWith('a')?'b':'a')}),/review expired/);
+   const saved=await masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token});
+   assert.equal(saved.quantity,950);assert.equal(saved.lossPaise,6175);
+   await assert.rejects(masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token}),/Expired lot unavailable/);
+   assert.equal((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[milkLot.id])).rows[0].body.remainingQty,0);
+   assert.deepEqual((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[freshLot.id])).rows[0].body,freshLot);
+   const lossJournal=(await c.query("select body from pos.checkout_candidate_documents where document_id=$1",['je_'+saved.referenceId])).rows[0].body;
+   assert.equal(lossJournal.totalDebitPaise,6175);assert.equal(lossJournal.totalCreditPaise,6175);
+   assert.equal((await inventorySnapshot()).valuePaise,milkManifest.valuePaise-6175);
+   assert.equal((await c.query("select * from pos_google.expired_waste_audit_v1 where lot_id=$1",[milkLot.id])).rowCount,1);
+   await assert.rejects(a.query('select * from pos_google.expired_waste_audit_v1'),{code:'42501'});
+   await assert.rejects(c.query('delete from pos_google.expired_waste_audit_v1'),/immutable/);
+  }finally{delete process.env.POS_EXPIRED_WASTE_ENABLED;await c.query('grant insert,update on pos.checkout_candidate_documents to paanagam_pos_runtime');}
   // Exercise atomic partially consumed FIFO purchase amendment SQL against real PostgreSQL.
   await c.query(readFileSync(new URL('../docs/sql/pos-purchase-amendment-atomic-candidate.sql',import.meta.url),'utf8'));
   const amendRls=(await c.query("select relrowsecurity,relforcerowsecurity from pg_class where oid in ($1::regclass,$2::regclass)",['pos_google.purchase_amendment_approval_v1','pos_google.purchase_amendment_audit_v1'])).rows;
