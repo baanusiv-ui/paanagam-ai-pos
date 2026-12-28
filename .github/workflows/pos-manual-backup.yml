@@ -208,3 +208,4 @@ jobs:
           path: ${{ runner.temp }}/pos-encrypted-backup/
           if-no-files-found: error
           retention-days: 7
+# Run the existing read-only backup before the 28 December owner administration release.
