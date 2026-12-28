@@ -8,9 +8,9 @@ import { FinanceInputError, enrichFinanceRows, isUuid, parseEntryInput, summariz
 const branchId = 'branch_valayapatty';
 type Access = { ok: boolean; role: string; userId: string; aal: string; organizationId: string; outletId: string };
 type Query = (sql: string, args: string[]) => Promise<{ rows: { result: any }[] }>;
-export const FINANCE_OPS = ['list', 'audit', 'attachment', 'create', 'reverse'] as const;
+export const FINANCE_OPS = ['list', 'audit', 'attachment', 'create', 'reverse', 'createDrawerCapital'] as const;
 type Op = (typeof FINANCE_OPS)[number];
-const SAFE_CODES = ['DUPLICATE_ENTRY', 'DUPLICATE_INVOICE', 'ALREADY_REVERSED', 'ENTRY_NOT_FOUND', 'LEDGER_TOO_LARGE', 'ATTACHMENT_NOT_FOUND'];
+const SAFE_CODES = ['DUPLICATE_ENTRY', 'DUPLICATE_INVOICE', 'ALREADY_REVERSED', 'ENTRY_NOT_FOUND', 'LEDGER_TOO_LARGE', 'ATTACHMENT_NOT_FOUND', 'INVALID_DRAWER_CAPITAL', 'DRAWER_SHIFT_NOT_OPEN', 'DRAWER_LEDGER_MISMATCH', 'IDEMPOTENCY_CONFLICT'];
 
 export class FinanceError extends Error {
   constructor(public code: string, public status = 409) { super(code); }
@@ -31,7 +31,15 @@ export function buildPayload(op: Op, input: any): string {
     if (!isUuid(input?.entryId) || !isUuid(input?.idempotencyKey) || reason.length < 5 || reason.length > 300) throw new FinanceInputError('INVALID_REVERSAL');
     return JSON.stringify({ op, entryId: input.entryId.toLowerCase(), idempotencyKey: input.idempotencyKey.toLowerCase(), reason });
   }
-  return JSON.stringify({ op: 'create', entry: parseEntryInput(input) });
+  const entry = parseEntryInput(input);
+  if (op === 'createDrawerCapital') {
+    if (!isUuid(input?.drawerShiftId) || !['OWNER_CAPITAL','ADDITIONAL_CAPITAL'].includes(entry.entryType) ||
+      entry.paymentMethod !== 'CASH' || !entry.invoiceRef || !entry.description || entry.confirmDuplicate)
+      throw new FinanceInputError('INVALID_DRAWER_CAPITAL');
+    return JSON.stringify({ op, entry: { ...entry, drawerShiftId: input.drawerShiftId.toLowerCase() } });
+  }
+  if (input?.drawerShiftId != null) throw new FinanceInputError('INVALID_DRAWER_CAPITAL');
+  return JSON.stringify({ op: 'create', entry });
 }
 
 function allowed(a:Access,op:unknown){
@@ -41,6 +49,7 @@ function allowed(a:Access,op:unknown){
 export async function financeCommand(query: Query, a: Access, op: unknown, input?: unknown,ownerRoute=false) {
   const verified=ownerRoute&&!!googleSession(a);
   if ((!verified&&!allowed(a,op)) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
+  if (op === 'createDrawerCapital' && process.env.POS_DRAWER_CAPITAL_ENABLED !== '1') throw new FinanceError('DRAWER_CAPITAL_DISABLED', 503);
   const payload = buildPayload(op as Op, input);
   const key = process.env.POS_OWNER_BROKER_KEY_HEX;
   if (!key || !/^[a-f0-9]{64}$/.test(key)) throw new FinanceError('UNAVAILABLE', 503);

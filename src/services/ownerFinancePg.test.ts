@@ -40,7 +40,11 @@ describe.skipIf(!enabled)('finance.sql on PostgreSQL', () => {
       create table pos.auth_memberships(user_id uuid, organization_id text, outlet_id text, status text, role text);
       insert into pos.auth_memberships values ('${ownerId}','paanagam','branch_valayapatty','active','OWNER'),
         ('${cashierId}','paanagam','branch_valayapatty','active','CASHIER');`);
+    await db.query(`create table pos.checkout_candidate_documents(
+      organization_id text not null,outlet_id text not null,collection_path text not null,document_id text not null,
+      body jsonb not null,updated_at timestamptz default now(),primary key(organization_id,outlet_id,collection_path,document_id))`);
     await db.query(readFileSync('supabase-runtime/finance.sql', 'utf8'));
+    vi.stubEnv('POS_DRAWER_CAPITAL_ENABLED','1');
   });
   afterAll(async () => {
     await db?.end();
@@ -100,6 +104,31 @@ describe.skipIf(!enabled)('finance.sql on PostgreSQL', () => {
     const audit = (await run('audit')).rows;
     expect(audit.some((a: any) => a.action === 'REVERSE' && a.detail.reason.includes('wrong supplier'))).toBe(true);
     expect(audit[0].id).toBeGreaterThan(audit.at(-1).id);
+  });
+
+  it('links capital to one open shift, deduplicates and reverses atomically without rewriting opening cash', async () => {
+    const shift = randomUUID();
+    const record = {id:shift,branchId:'branch_valayapatty',deviceId:'express',status:'OPEN',openedAt:new Date().toISOString(),openingCashPaise:0};
+    await db.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values ('paanagam','branch_valayapatty','shifts',$1,$2)",[shift, JSON.stringify(record)]);
+    const readShift=async()=> (await db.query("select body from pos.checkout_candidate_documents where document_id=$1",[shift])).rows[0].body;
+    const capital=entry({entryType:'ADDITIONAL_CAPITAL',amountPaise:98500,paymentMethod:'CASH',payee:'Owner',description:'Owner cash physically added',invoiceRef:'DRAWER-TEST-1',drawerShiftId:shift});
+    const before=(await list()).length;
+    await db.query('set role paanagam_pos_runtime');
+    let first:any;
+    try{first=await run('createDrawerCapital',capital);}finally{await db.query('reset role');}
+    expect((await readShift())).toMatchObject({openingCashPaise:0,drawerCapitalPaise:98500});
+    expect(await run('createDrawerCapital',capital)).toMatchObject({id:first.id,deduplicated:true});
+    await expect(run('createDrawerCapital',{...capital,amountPaise:99000})).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'});
+    await expect(run('createDrawerCapital',{...capital,idempotencyKey:randomUUID(),payee:'Other'})).rejects.toMatchObject({code:'DUPLICATE_INVOICE'});
+    await expect(run('createDrawerCapital',{...capital,idempotencyKey:randomUUID(),drawerShiftId:randomUUID()})).rejects.toMatchObject({code:'DRAWER_SHIFT_NOT_OPEN'});
+    expect((await list()).length).toBe(before+1);
+    expect((await list()).find(r=>r.id===first.id)).toMatchObject({drawerShiftId:shift,amountPaise:98500});
+    await run('reverse',{entryId:first.id,idempotencyKey:randomUUID(),reason:'Synthetic reversal while open'});
+    expect(await readShift()).toMatchObject({openingCashPaise:0,drawerCapitalPaise:0});
+    const next=await run('createDrawerCapital',{...capital,idempotencyKey:randomUUID(),invoiceRef:'DRAWER-TEST-2'});
+    await db.query("update pos.checkout_candidate_documents set body=jsonb_set(body,'{status}',to_jsonb($2::text)) where document_id=$1",[shift,'CLOSED']);
+    await expect(run('reverse',{entryId:next.id,idempotencyKey:randomUUID(),reason:'Closed shift cannot be rewritten'})).rejects.toMatchObject({code:'DRAWER_SHIFT_NOT_OPEN'});
+    expect(await readShift()).toMatchObject({openingCashPaise:0,drawerCapitalPaise:98500,status:'CLOSED'});
   });
 
   it('is append-only even for the table owner', async () => {

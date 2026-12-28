@@ -35,3 +35,8 @@ independent websiteSync acknowledgement from the existing authenticated
 menu.updated trigger. A failed refresh does not retry or reverse a committed
 edit. The public menu retains its explicit, separately approved item policy
 and excludes prices; a zero-item feed does not establish successful publishing.
+
+### Explicit owner capital placed in an active drawer (candidate; disabled by default)
+The owner finance command `createDrawerCapital` accepts the usual capital entry plus an explicit `drawerShiftId`, CASH method, description and unique invoice/reference. It is separately gated by `POS_DRAWER_CAPITAL_ENABLED=1`; no inference from existing amounts, dates or ordinary capital. Current verified owner workspace exposes `active.drawerCapitalEnabled` and `active.drawerCapitalPaise`. The signed function atomically inserts the ledger/audit entry and updates the exact open express shift's linked cash total, not the opening cash or sales. Repeat idempotency keys and references cannot create duplicates; a same-key changed payload fails closed. Active-shift corrections use signed reversals; closed shifts cannot be rewritten and require a separate audited correction process. Cashier views do not expose the linked expected amount.
+
+Rollout sequence: verify the changed finance SQL on a disposable database and verify migration prerequisites/backup; deploy new compatible server and frontend before enabling the feature; only then apply the validated POS-only migration and enable explicitly. Verify owner authentication, one active shift, actual existing finance records and drawer evidence before recording a real contribution. Never infer a missing amount or automatically post it. No change to commercial billing or payment/printing holds.

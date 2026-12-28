@@ -151,7 +151,7 @@ export function mountOwnerAdmin(app,runtime,express){
   }catch(e){
    const ingredientOp=['reviewIngredientRegistration','saveIngredientRegistration'].includes(req.body?.op);
    const ingredientCode=ingredientOp?({'Recent Google verification required':'GOOGLE_REVERIFY_REQUIRED','Owner session unavailable':'GOOGLE_REVERIFY_REQUIRED','Inventory changed or review expired':'INGREDIENT_REVIEW_EXPIRED','Ingredient collision':'INGREDIENT_ALREADY_EXISTS','Existing ingredient or invalid registration':'INGREDIENT_ALREADY_EXISTS'}[e.message]):undefined;
-   const code=ingredientCode??(['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY'].includes(e.code)?e.code:'ADMIN_REJECTED');
+   const code=ingredientCode??(['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY','INVALID_DRAWER_CAPITAL','DRAWER_CAPITAL_DISABLED','DRAWER_SHIFT_NOT_OPEN','DRAWER_LEDGER_MISMATCH','IDEMPOTENCY_CONFLICT'].includes(e.code)?e.code:'ADMIN_REJECTED');
    return res.status(409).json({ok:false,code});
   }
  });

@@ -431,6 +431,8 @@ describe('PR #134 final review corrections', () => {
       cashier: true,
       openingCashPaise: 50000,
       openingPettyCashPaise: 20000,
+      drawerCapitalPaise: 0,
+      drawerCapitalEnabled: false,
     });
     expect(result.overview.active.cashierUid).toBeUndefined();
     expect(result.overview.history).toEqual([

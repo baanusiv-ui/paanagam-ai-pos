@@ -585,6 +585,8 @@ export interface Shift {
   status: 'OPEN' | 'CLOSED' | 'REOPENED';
   openingCashPaise: number;
   openingPettyCashPaise: number;
+  /** Signed cash capital explicitly linked to this shift; not sales or original opening drawer. */
+  drawerCapitalPaise?: number;
   countedSalesCashPaise?: number;
   countedPettyCashPaise?: number;
   denominations?: DenominationCount;
