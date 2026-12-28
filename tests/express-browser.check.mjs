@@ -25,7 +25,7 @@ let server,browser;
 try{
  const q=(sql,args)=>pool.query(sql,args);
  assert.equal((await q('select current_database() as db')).rows[0].db,'paanagam_exchange_ci');
- await q('truncate pos.checkout_candidate_documents,pos_pbos_exchange.candidate_snapshots');
+ await q('truncate pos.checkout_candidate_documents,pos_pbos_exchange.customer_receipt_coverage_daily,pos_pbos_exchange.candidate_snapshots');
  const empty=await cashierCommand(posPool,access,{op:'openingReadiness'});
  assert.deepEqual(empty,{checks:{ownerMirror:false,outlet:false,gstEvidence:false,inventoryBaselinePresent:false,sellableProducts:0,approvedLinkedRecipes:0},diagnosticOnly:true});
  await assert.rejects(cashierCommand(posPool,access,{op:'state'}));
