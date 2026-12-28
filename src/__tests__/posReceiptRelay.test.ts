@@ -34,7 +34,8 @@ it('only correlates accepted POS results and deduplicates status events',async()
  expect(await f.relay(event)).toBe(204);
  const [sql,args]=f.query.mock.calls[0];
  expect(sql).toContain("body->>'state'='ACCEPTED'");
- expect(sql).toContain("body->>'providerId'=$4 on conflict do nothing");
+ expect(sql).toContain("body->>'providerId'=$4");
+ expect(sql).toContain("from matching where (select count(*) from matching)=1 on conflict do nothing");
  expect(args).toEqual([expect.any(String),'delivered',at,event.id]);
  expect(f.query.mock.calls[1][1]).toEqual(args);
  expect(f.release).toHaveBeenCalledTimes(2);

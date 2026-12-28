@@ -457,6 +457,13 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const delivery=()=>q('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/receiptDelivery']);
  assert.equal((await delivery()).rowCount,0);
  for(let i=0;i<2;i++)assert.equal((await send(event)).status,200);
+ // A status owned by PBOS or a duplicate/ambiguous provider reference must not
+ // be attached to a POS receipt. These are isolated synthetic rows only.
+ const unknown=event.replace('wamid.synthetic','wamid.pbos-only');
+ assert.equal((await send(unknown)).status,200);
+ await seed(root+'/receiptResults','receiptDuplicateA',{id:'receiptDuplicateA',state:'ACCEPTED',providerId:'wamid.ambiguous'});
+ await seed(root+'/receiptResults','receiptDuplicateB',{id:'receiptDuplicateB',state:'ACCEPTED',providerId:'wamid.ambiguous'});
+ assert.equal((await send(event.replace('wamid.synthetic','wamid.ambiguous'))).status,200);
  const events=await delivery();
  assert.equal(events.rowCount,1);
  assert.equal(events.rows[0].body.saleId,'receiptTest');
