@@ -116,7 +116,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await assert.rejects(c.query('update pos_google.purchase_evidence set audit=null'),/immutable/);
 
   // Exercise all three candidate SQL scripts in this disposable PostgreSQL fixture.
-  for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate','pos-bom-version-review-candidate','pos-classified-ingredient-registration-candidate','pos-counted-ingredient-registration-candidate'])
+  for(const file of ['pos-disabled-product-create-candidate','pos-ingredient-registration-candidate','pos-bom-draft-save-candidate','pos-bom-version-review-candidate','pos-classified-ingredient-registration-candidate','pos-counted-ingredient-registration-candidate','pos-metric-ingredient-registration-candidate','pos-approved-semi-bom-candidate','pos-premix-config-candidate'])
    await c.query(readFileSync(new URL('../docs/sql/'+file+'.sql',import.meta.url),'utf8'));
   const masterRuntime={scope,googleHttp:{},authorize,query,pool:{connect:async()=>({query,release(){}})}};
   // Consolidated draft snapshot is read-only and uses the same verified owner grant.
@@ -136,7 +136,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   const product={id:'prod_fixture_draft',name:'Fixture draft drink',tamilName:'',category:'Coffee',pricePaise:2000,department:'BEVERAGE',taxRatePercent:0,taxInclusive:false,allergens:[],isVeg:true,packagingCostPaise:0};
   const ingredient={id:'ing_fixture_draft',name:'Fixture draft herb',unit:'g',category:'Raw materials',reorderLevel:10,perishable:true,shelfLifeDays:3};
   const draftBom={productId:product.id,version:1,yieldPortions:1,lines:[{ingredientId:ingredient.id,quantity:2,unit:'g'}]};
-  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED','POS_MASTER_BOM_VERSION_REVIEW_APPROVED','POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED','POS_MASTER_COUNTED_SEMI_FINISHED_APPROVED'];
+  const flagsForMasters=['POS_MASTER_PRODUCT_CREATE_APPROVED','POS_MASTER_INGREDIENT_CREATE_APPROVED','POS_MASTER_BOM_DRAFT_APPROVED','POS_MASTER_BOM_VERSION_REVIEW_APPROVED','POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED','POS_MASTER_COUNTED_SEMI_FINISHED_APPROVED','POS_MASTER_METRIC_SEMI_FINISHED_APPROVED','POS_PREMIX_CONFIG_APPROVED','POS_PREMIX_FIFO_PREVIEW'];
   const oldFlags=flagsForMasters.map(k=>process.env[k]);
   const inventorySnapshot=async()=> (await c.query("select body from pos.checkout_candidate_documents where collection_path='posInventory' and document_id=$1",[branch])).rows[0].body;
   const transactionSnapshot=async()=> (await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents where collection_path in ('bomRecipes','shifts','posProcurement','posInventory/branch_valayapatty/lots','posInventory/branch_valayapatty/movements','posInventory/branch_valayapatty/journals','posInventory/branch_valayapatty/purchaseReceipts','posInventory/branch_valayapatty/sales') order by collection_path,document_id")).rows;
@@ -198,16 +198,36 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    assert.equal((await masterCall('reviewIngredientRegistration',{items:[packaging,premix]})).status,'not_configured');
    process.env.POS_MASTER_CLASSIFIED_INGREDIENT_APPROVED='1';
    await assert.rejects(masterCall('reviewIngredientRegistration',{items:[{...packaging,unit:'g'}]}));
-   await assert.rejects(masterCall('reviewIngredientRegistration',{items:[{...premix,unit:'ml'}]}));
+   const liquid={...premix,id:'ing_fixture_liquid',name:'Fixture decoction',unit:'ml'};
+   delete process.env.POS_MASTER_METRIC_SEMI_FINISHED_APPROVED;
+   assert.equal((await masterCall('reviewIngredientRegistration',{items:[liquid]})).status,'not_configured');
+   process.env.POS_MASTER_METRIC_SEMI_FINISHED_APPROVED='1';
    const counted={...premix,id:'ing_fixture_counted',name:'Fixture counted output',unit:'nos'};
    assert.equal((await masterCall('reviewIngredientRegistration',{items:[counted]})).status,'review');
    await assert.rejects(masterCall('reviewIngredientRegistration',{items:[{...counted,reorderLevel:1.5}]}));
-   const typed=await masterCall('reviewIngredientRegistration',{items:[packaging,premix,counted]});
+   const typed=await masterCall('reviewIngredientRegistration',{items:[packaging,premix,counted,liquid]});
    assert.equal(typed.added[0].defaultClassification,'PACKAGING');
    assert.equal(typed.added[1].defaultClassification,'SEMI_FINISHED');
    assert.equal(typed.added[1].active,false);
    assert.equal(typed.added[2].unit,'nos');assert.equal(typed.added[2].active,false);assert.equal(typed.added[2].defaultClassification,'SEMI_FINISHED');
    assert.equal((await masterCall('saveIngredientRegistration',{items:typed.items,token:typed.token})).status,'saved');
+   const config={outputId:liquid.id,version:1,unit:'ml',batchSizeQty:800,expectedYieldQty:800,shelfLifeDays:1,lines:[{ingredientId:ingredient.id,quantity:250,unit:'g'}]};
+   assert.equal((await masterCall('savePremixConfig',config)).status,'saved');
+   await assert.rejects(masterCall('savePremixConfig',config));
+   {
+   const register=await masterCall('premixRegister',null);
+   assert.equal(register.postingEnabled,false);
+   assert.deepEqual(register.drafts.find(d=>d.outputId===liquid.id),config);
+   const estimate=await masterCall('savedPremixPreview',{outputId:liquid.id,version:1,actualYieldQty:800,yieldUnit:'ml'});
+   assert.equal(estimate.diagnosticOnly,true);
+   assert.equal(estimate.batchCostPaise,null);
+   const reviewKey={productId:liquid.id,version:1};
+   const readVersion=()=>masterCall('bomVersionReview',{...reviewKey,decision:'READ'});
+   const pending=await readVersion();
+   assert.equal(pending.draft.expectedYieldQty,800);
+   await masterCall('bomVersionReview',{...reviewKey,decision:'APPROVE',expectedReview:pending.reviewId,requestNonce:'a'.repeat(32)});
+   assert.equal((await readVersion()).decision,'APPROVE');
+   }
    const typedMaster=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
    assert.equal(typedMaster.find(i=>i.id===packaging.id).defaultClassification,'PACKAGING');
    assert.equal(typedMaster.find(i=>i.id===premix.id).active,false);
@@ -217,7 +237,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    assert.deepEqual(await transactionSnapshot(),beforeTransactions);
    for(const table of ['product_create_evidence_v1','bom_draft_versions_v1'])
     await assert.rejects(a.query('select * from pos_google.'+table),{code:'42501'});
-   const functions=['create_disabled_products_v1','register_ingredients_v1','register_classified_ingredients_v2','save_bom_drafts_v1'];
+   const functions=['create_disabled_products_v1','register_ingredients_v1','register_classified_ingredients_v2','register_classified_ingredients_v4','save_premix_config_v1','save_bom_drafts_v1'];
    for(const fn of functions){
     const proofArgs=[uid,sid,stamp()+20,'{}',Buffer.alloc(32)];
     await assert.rejects(a.query('select pos_google.'+fn+'($1,$2,$3,$4,$5)',proofArgs),/Invalid .* proof/);
@@ -300,6 +320,42 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+1");
   assert.equal((await call('session')).status,403);
   await c.query("update pos_google.google_owner_bindings_v1 set expires_at=verified_at+600; update auth.sessions set aal='aal1',factor_id=null");
+  // Expired raw stock uses the existing Google owner session, but never direct table write access.
+  await c.query(readFileSync(new URL('../docs/sql/pos-expired-waste-candidate.sql',import.meta.url),'utf8'));
+  const milk={id:'ing_fixture_expired_milk',name:'Fixture milk',unit:'ml',storageUnit:'ml',active:true,perishable:true,defaultClassification:'RAW_MATERIAL'};
+  const milkLot={id:'lot_fixture_expired_milk',branchId:branch,ingredientId:milk.id,supplierId:'sup_fixture',batchCode:'EXPIRED-MILK',initialQty:1000,remainingQty:950,unitCostPaise:6.5,originalInvoiceTotalPaise:6500,remainingInvoiceValuePaise:6175,receivedAt:'2020-01-01T00:00:00Z',expiryDate:'2020-01-02',sourceType:'PURCHASE',status:'ACTIVE'};
+  const freshLot={...milkLot,id:'lot_fixture_fresh_milk',batchCode:'FRESH-MILK',remainingQty:1000,remainingInvoiceValuePaise:6500,expiryDate:'2099-01-02'};
+  const milkPath='posInventory/'+branch+'/lots';
+  await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,'ingredients',$2,$3)",[branch,milk.id,milk]);
+  for(const lot of [milkLot,freshLot])await c.query("insert into pos.checkout_candidate_documents values('paanagam',$1,$2,$3,$4)",[branch,milkPath,lot.id,lot]);
+  const allMilkMasters=(await c.query("select body from pos.checkout_candidate_documents where collection_path='ingredients' order by document_id")).rows.map(r=>r.body);
+  const allMilkLots=(await c.query("select body from pos.checkout_candidate_documents where collection_path=$1 order by document_id",[milkPath])).rows.map(r=>r.body);
+  const milkManifest={...await inventorySnapshot(),...reconcileInventoryBaseline(branch,allMilkMasters,allMilkLots)};
+  await c.query("update pos.checkout_candidate_documents set body=$2 where collection_path='posInventory' and document_id=$1",[branch,milkManifest]);
+  await c.query('revoke insert,update on pos.checkout_candidate_documents from paanagam_pos_runtime');
+  try{
+   delete process.env.POS_EXPIRED_WASTE_ENABLED;
+   const wasteList=await masterCall('expiredWasteLots');
+   assert.equal(wasteList.enabled,false);assert.equal(wasteList.lots.find(l=>l.lotId===milkLot.id).quantity,950);
+   assert.equal((await masterCall('reviewExpiredWaste',{lotId:milkLot.id})).status,'not_configured');
+   process.env.POS_EXPIRED_WASTE_ENABLED='1';
+   await assert.rejects(masterCall('reviewExpiredWaste',{lotId:freshLot.id}),/Expired lot unavailable/);
+   const review=await masterCall('reviewExpiredWaste',{lotId:milkLot.id});
+   assert.equal(review.quantity,950);assert.equal(review.lossPaise,6175);
+   assert.equal((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[milkLot.id])).rows[0].body.remainingQty,950);
+   await assert.rejects(masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token.replace(/.$/,review.token.endsWith('a')?'b':'a')}),/review expired/);
+   const saved=await masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token});
+   assert.equal(saved.quantity,950);assert.equal(saved.lossPaise,6175);
+   await assert.rejects(masterCall('saveExpiredWaste',{lotId:milkLot.id,token:review.token}),/Expired lot unavailable/);
+   assert.equal((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[milkLot.id])).rows[0].body.remainingQty,0);
+   assert.deepEqual((await c.query("select body from pos.checkout_candidate_documents where document_id=$1",[freshLot.id])).rows[0].body,freshLot);
+   const lossJournal=(await c.query("select body from pos.checkout_candidate_documents where document_id=$1",['je_'+saved.referenceId])).rows[0].body;
+   assert.equal(lossJournal.totalDebitPaise,6175);assert.equal(lossJournal.totalCreditPaise,6175);
+   assert.equal((await inventorySnapshot()).valuePaise,milkManifest.valuePaise-6175);
+   assert.equal((await c.query("select * from pos_google.expired_waste_audit_v1 where lot_id=$1",[milkLot.id])).rowCount,1);
+   await assert.rejects(a.query('select * from pos_google.expired_waste_audit_v1'),{code:'42501'});
+   await assert.rejects(c.query('delete from pos_google.expired_waste_audit_v1'),/immutable/);
+  }finally{delete process.env.POS_EXPIRED_WASTE_ENABLED;await c.query('grant insert,update on pos.checkout_candidate_documents to paanagam_pos_runtime');}
   // Exercise atomic partially consumed FIFO purchase amendment SQL against real PostgreSQL.
   await c.query(readFileSync(new URL('../docs/sql/pos-purchase-amendment-atomic-candidate.sql',import.meta.url),'utf8'));
   const amendRls=(await c.query("select relrowsecurity,relforcerowsecurity from pg_class where oid in ($1::regclass,$2::regclass)",['pos_google.purchase_amendment_approval_v1','pos_google.purchase_amendment_audit_v1'])).rows;

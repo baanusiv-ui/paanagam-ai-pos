@@ -119,6 +119,22 @@ describe('owner-only signed access', () => {
     expect(proof).toBe(expected);
     expect(JSON.parse(payload).entry.amountPaise).toBe(25000);
   });
+  it('only signs explicit drawer-linked cash capital when enabled for an owner', async () => {
+    vi.stubEnv('POS_OWNER_BROKER_KEY_HEX','b'.repeat(64));
+    vi.stubEnv('POS_DRAWER_CAPITAL_ENABLED','0');
+    const query=vi.fn().mockResolvedValue(rows);
+    const input={...base,entryType:'ADDITIONAL_CAPITAL',paymentMethod:'CASH',payee:'Owner',description:'Owner capital',invoiceRef:'DRAWER-1',drawerShiftId:randomUUID()};
+    await expect(financeCommand(query,owner,'createDrawerCapital',input)).rejects.toMatchObject({code:'DRAWER_CAPITAL_DISABLED'});
+    vi.stubEnv('POS_DRAWER_CAPITAL_ENABLED','1');
+    await expect(financeCommand(query,{...owner,role:'CASHIER'},'createDrawerCapital',input)).rejects.toMatchObject({status:403});
+    await expect(financeCommand(query,owner,'create',input)).rejects.toMatchObject({code:'INVALID_DRAWER_CAPITAL'});
+    for(const patch of [{paymentMethod:'BANK'},{drawerShiftId:'other'},{confirmDuplicate:true},{invoiceRef:''},{description:''}]){
+      await expect(financeCommand(query,owner,'createDrawerCapital',{...input,...patch})).rejects.toMatchObject({code:'INVALID_DRAWER_CAPITAL'});
+    }
+    expect(query).not.toHaveBeenCalled();
+    await financeCommand(query,owner,'createDrawerCapital',input);
+    expect(JSON.parse(query.mock.calls[0][1][2])).toMatchObject({op:'createDrawerCapital',entry:{drawerShiftId:input.drawerShiftId,paymentMethod:'CASH'}});
+  });
   it('fails closed without a broker key and validates reversals', async () => {
     const query = vi.fn().mockResolvedValue(rows);
     await expect(financeCommand(query, owner, 'list')).rejects.toMatchObject({ status: 503 });

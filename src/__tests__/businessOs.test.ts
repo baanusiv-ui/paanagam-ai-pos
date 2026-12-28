@@ -192,6 +192,9 @@ describe('Paanagam Business OS — Core Financial & POS Engines', () => {
       countedPettyCashPaise: 130000, // ₹1,300 counted vs ₹1,350 expected => -₹50 shortage!
     });
 
+    const withCapital=closeShiftBlind({shift:{...shift,drawerCapitalPaise:98500},salesInShift:[cashSale],pettyExpensesInShift:pettyExpenses,configuredPettyFloatPaise:200000,denominations,countedPettyCashPaise:130000});
+    expect(withCapital.closedShift).toMatchObject({openingCashPaise:shift.openingCashPaise,drawerCapitalPaise:98500,expectedSalesCashPaise:498500,cashVariancePaise:-98500});
+    expect(toCashierShiftView(withCapital.closedShift)).not.toHaveProperty('drawerCapitalPaise');
     expect(result.cashVariancePaise).toBe(0);
     expect(result.closedShift.expectedPettyCashPaise).toBe(135000); // ₹1,350
     expect(result.pettyCashVariancePaise).toBe(-5000); // -₹50 shortage tracked separately

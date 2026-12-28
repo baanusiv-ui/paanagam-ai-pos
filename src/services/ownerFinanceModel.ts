@@ -62,6 +62,7 @@ export interface FinanceRow {
   supplierGstin: string;
   invoiceRef: string;
   description: string;
+  drawerShiftId?: string | null;
   reversesId: string | null;
   reason: string;
   attachmentName: string;

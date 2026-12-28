@@ -88,7 +88,7 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
   if(!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0||!relevant.length)throw Error('Unsupported or unreconciled BOM for '+product.name);
   relevant.forEach(l=>validateStockedRecipeLine(l,ingredients,recipes));
   const size=recipe.sizeVariantMultipliers?.[item.sizeVariant??'REGULAR']??1;if(!Number.isFinite(size)||size<=0)throw Error('Invalid recipe size multiplier.');
-  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:day,stockedSemiFinishedOnly:true});
+  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:now,stockedSemiFinishedOnly:true});
   if(r.shortfalls.length||!r.allocations.length||r.allocations.some(a=>a.qtyUsed<=0||!money(a.totalCostPaise)||a.unitCostPaise<=0))throw Error('Insufficient or unverified stock for '+product.name);
   const cost=r.ingredientCostPaise+r.packagingCostPaise+r.consumablesCostPaise;
   if(!money(cost)||cost<=0)throw Error('Invalid FIFO cost.');

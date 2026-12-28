@@ -27,7 +27,8 @@ export async function cashPreflight(pool:Parameters<typeof createOpeningStore>[0
   if(rows.length>4000)return false;
   const list=(path:string)=>rows.filter(r=>r.collection_path===path).map(r=>({...r.body,id:r.document_id}));
   const doc=(path:string,id:string)=>list(path).find(row=>row.id===id);
-  const manifest=doc('posInventory',branch),day=istDateKey(new Date().toISOString());
+  const asOf=new Date().toISOString();
+  const manifest=doc('posInventory',branch),day=istDateKey(asOf);
   if(doc('branches',branch)?.active!==true||!registerGst(doc(root+'settings','gst'),manifest,day))return false;
   const ingredients=list('ingredients'),lots=list(root+'lots'),recipes=list('bomRecipes');
   assertInventoryBaseline(manifest,branch,ingredients,lots);
@@ -38,7 +39,7 @@ export async function cashPreflight(pool:Parameters<typeof createOpeningStore>[0
    const bom=recipes.find(b=>b.id===p.recipeId&&b.approved===true&&b.productId===p.id);
    return cashProduct(p,recipes)&&bom?.ingredients?.length>0&&
     bom.ingredients.every((line:{ingredientId:string})=>rates.has(line.ingredientId)&&
-     lots.some(l=>l.ingredientId===line.ingredientId&&l.remainingQty>0&&isBatchEligibleForConsumption(l,branch,day)));
+     lots.some(l=>l.ingredientId===line.ingredientId&&l.remainingQty>0&&isBatchEligibleForConsumption(l,branch,asOf)));
   });
  }finally{client.release()}
 }

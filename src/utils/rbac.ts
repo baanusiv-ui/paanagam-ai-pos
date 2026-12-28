@@ -218,6 +218,7 @@ export function sanitizeBusinessSnapshotForRole<T extends Record<string, unknown
     'cashFlowPaise',
     'bankBalancePaise',
     'expectedSalesCashPaise',
+    'drawerCapitalPaise',
     'expectedPettyCashPaise',
     'recipeCosts',
     'recipeCostPaise',

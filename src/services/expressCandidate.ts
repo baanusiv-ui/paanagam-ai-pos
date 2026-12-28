@@ -15,7 +15,7 @@ import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { createHash, randomUUID } from 'node:crypto';
 import { createOpeningStore,googleDashboardStore,separateCashierRecord } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
-import { closeShiftBlind } from '../engines/shiftEngine';
+import { closeShiftBlind, toCashierShiftView } from '../engines/shiftEngine';
 import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
@@ -206,15 +206,15 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='ownerReview'){
    if(!google||!sid||(input!=null&&(input.section!=='staff'||Object.keys(input).length!==1))||actor.role!=='OWNER')throw Error('Operation not permitted');
-   const today=istDateKey(new Date().toISOString());
+   const asOf=new Date().toISOString();
    if(input?.section==='staff'){
     const users=await all(db.collection('users'));
     return users.filter(u=>u.branchId===branchId&&['CASHIER','INVENTORY_MANAGER','BRANCH_MANAGER'].includes(u.role))
      .map(u=>({name:typeof u.name==='string'?u.name:'Unnamed',role:u.role,active:u.active===true}));
    }
    const lots=await all(nested('lots'));
-   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,today)),false)
-    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l)}));
+   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,asOf)),false)
+    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l),...(l.expiryDate?{expiryDate:l.expiryDate}:{}),...(l.expiresAt?{expiresAt:l.expiresAt}:{})}));
    const ingredients=await all(db.collection('ingredients'));
    const review=book?reviewMasters(access,book,await all(db.collection('bomRecipes')),ingredients,
     purchaseTimeline(branchId,lots,await all(nested('purchaseReceipts')))):null;
@@ -309,7 +309,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     const closedHistory=shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
      .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
     const activeSummary=active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER',
-     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise};
+     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise,...(actor.role==='OWNER'?{drawerCapitalPaise:active.drawerCapitalPaise??0,
+     drawerCapitalEnabled:process.env.POS_DRAWER_CAPITAL_ENABLED==='1'}:{})};
     if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
      overview:{...total,held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,
       refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
@@ -356,7 +357,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const rawPrinter=(await tx.get(printerRef)).data();
    let printer;
    try{printer=printerSettings(rawPrinter);}catch{/* Invalid preferences must not block billing. */}
-   return {sessionUser:actor,printer:cash?undefined:printer,products:cash?products.filter(p=>cashProduct(p,approved)):products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   return {sessionUser:actor,printer:cash?undefined:printer,products:cash?products.filter(p=>cashProduct(p,approved)):products,menuDisplay,firstShiftZero,activeShift:active&&(actor.role==='OWNER'?active:toCashierShiftView(active)),heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');

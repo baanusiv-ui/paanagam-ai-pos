@@ -203,6 +203,7 @@ export type PurchaseBatchStatus = 'ACTIVE' | 'QUARANTINED' | 'REJECTED' | 'EXPIR
 export type BatchStatus = PurchaseBatchStatus;
 
 export interface PurchaseBatch {
+  expiresAt?: string;
   id: string;
   branchId: string;
   ingredientId: string;
@@ -390,6 +391,7 @@ export interface Recipe {
 }
 
 export interface ProductionBatch {
+  expiresAt?: string;
   id: string;
   recipeVersion?: number;
   batchNumber: string;
@@ -583,6 +585,8 @@ export interface Shift {
   status: 'OPEN' | 'CLOSED' | 'REOPENED';
   openingCashPaise: number;
   openingPettyCashPaise: number;
+  /** Signed cash capital explicitly linked to this shift; not sales or original opening drawer. */
+  drawerCapitalPaise?: number;
   countedSalesCashPaise?: number;
   countedPettyCashPaise?: number;
   denominations?: DenominationCount;
