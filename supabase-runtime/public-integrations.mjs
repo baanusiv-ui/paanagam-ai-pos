@@ -1,6 +1,7 @@
 import {productImages} from '../desktop/product-images.mjs';
 import {openingProducts} from '../src/services/openingBook.ts';
 import {readMenuDisplay} from '../src/services/menuDisplay.ts';
+import {filterCoffeeHasStock} from '../src/services/filterCoffeeRelease.ts';
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
 const matches=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const table='pos.checkout_candidate_documents';
@@ -25,6 +26,17 @@ export async function publicOpeningRows(client,configured){
   if(!p||!p.available||hidden.includes(id))return [];
   return [{id,body:{name:p.name,category:p.category,sku:p.sku,isVeg:p.isVeg}}];
  });
+}
+
+// One scoped read takes a consistent snapshot of the ingredients, recipes,
+// lots and their provenance. Never serialize these private rows to the web.
+async function publicFilterCoffeeAvailable(client,product){
+ try{
+  const {rows}=await client.query("with docs as (select collection_path,document_id,body from "+table+" where "+scope+"), coffee_lots as (select * from docs where collection_path='posInventory/branch_valayapatty/lots' and body->>'ingredientId' in ('ing_coffee_decoction','ing_milk','ing_sugar')) select * from coffee_lots union all select * from docs where (collection_path='ingredients' and document_id in ('ing_coffee_decoction','ing_milk','ing_sugar')) or (collection_path='bomRecipes' and (document_id in ('rec_filter_kaapi_v1','rec_sf_coffee_decoction_v1') or body->>'semiFinishedIngredientId'='ing_coffee_decoction')) or (collection_path='productionBatches' and document_id in (select body->>'productionBatchId' from coffee_lots)) or (collection_path='posInventory/branch_valayapatty/journals' and document_id in (select 'je_prod_'||(body->>'productionBatchId') from coffee_lots)) or (collection_path='posInventory/branch_valayapatty/settings' and document_id='display_menu')");
+  const pick=path=>rows.filter(r=>r.collection_path===path).map(r=>({...r.body,id:r.document_id}));
+  const hidden=readMenuDisplay(pick('posInventory/branch_valayapatty/settings')[0]).hiddenProductIds;
+  return !hidden.includes('prod_filter_kaapi')&&filterCoffeeHasStock({...product,id:'prod_filter_kaapi'},pick('ingredients'),pick('bomRecipes'),pick('posInventory/branch_valayapatty/lots'),pick('productionBatches'),pick('posInventory/branch_valayapatty/journals'),new Date().toISOString());
+ }catch{return false;}
 }
 
 async function saveReceiptStatus(client,s){
@@ -82,7 +94,9 @@ export function mountPublicIntegrations(app,pool,express,env=process.env){
    const outletId='valayapatty-namakkal';
    const extra=await publicOpeningRows(client,env.POS_PUBLIC_OPENING_AVAILABLE_IDS);
    if(extra.some(item=>result.rows.some(row=>row.id===item.id)))throw Error('Duplicate catalogue ID');
-   const menu=[...result.rows,...extra].map(({id,body:p},i)=>{
+   const coffee=result.rows.find(r=>r.id==='prod_filter_kaapi');
+   const visibleCoffee=coffee?await publicFilterCoffeeAvailable(client,coffee.body):false;
+   const menu=[...result.rows.filter(r=>r.id!=='prod_filter_kaapi'||visibleCoffee),...extra].map(({id,body:p},i)=>{
     const text=v=>typeof v==='string'?v:'';
     return {id,name:text(p.name),tamilName:text(p.tamilName)||text(p.name),hindiName:text(p.name),category:text(p.category),
      description:text(p.description),imageUrl:productImages(p.sku,id).imageUrl,available:true,availability:'in_stock',dietary:p.isVeg===true?'veg':'non_veg',

@@ -408,6 +408,57 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   assert.equal(wAdjJournal.totalDebitPaise,47500);
   assert.equal(wAdjJournal.totalCreditPaise,47500);
   assert.equal(wAdjJournal.lines.length,3);
+  // First prepared coffee release: run only against this disposable fixture DB.
+  // Start with a minimal independent inventory; no hosted DB credentials or data.
+  await c.query("delete from pos.checkout_candidate_documents");
+  await install('docs/sql/pos-filter-coffee-release-candidate');
+  const coffeeAt=new Date().toISOString();
+  await c.query("update auth.sessions set created_at=now() where id=$1",[sid]);
+  await c.query("update pos_google.google_owner_bindings_v1 set verified_at=$1,expires_at=$2",[stamp()-1,stamp()+90]);
+  const {planInitialFilterCoffeeRelease,coffeeReleaseIds:ci}=await import('../src/services/filterCoffeeRelease.ts');
+  const {finishedInventoryDigest}=await import('../src/services/posInventoryBaseline.ts');
+  const ciMaster=(id,name,unit)=>({id,name,unit,storageUnit:unit,active:true,defaultClassification:'RAW_MATERIAL'});
+  const coffeeMasters=[ciMaster(ci.powder,'Coffee Powder','g'),ciMaster(ci.water,'Water','ml'),ciMaster(ci.milk,'Milk','ml'),ciMaster(ci.sugar,'Sugar','g')];
+  const cli=(id,ingredientId,qty,rate)=>({id,ingredientId,branchId:branch,batchCode:id,supplierId:'fixture',initialQty:qty,remainingQty:qty,receivedAt:coffeeAt,unitCostPaise:rate,originalInvoiceTotalPaise:qty*rate,remainingInvoiceValuePaise:qty*rate,status:'ACTIVE',sourceType:'PURCHASE'});
+  const coffeeLots=[cli('fixture_powder',ci.powder,100,80),cli('fixture_water',ci.water,500,2),cli('fixture_milk',ci.milk,700,6),cli('fixture_sugar',ci.sugar,100,5)];
+  const coffeeProduct={id:ci.product,sku:'fixture',name:'Filter Coffee',category:'Coffee',productType:'RECIPE',pricePaise:2000,available:false,packagingCostPaise:0};
+  const coffeeManifest={state:'RECONCILED_READ_ONLY',branchId:branch,legacyWritesFrozen:true,sourceRevision:'fixture-coffee',preparedBy:'one',verifiedBy:'two',...reconcileInventoryBaseline(branch,coffeeMasters,coffeeLots),finishedDigest:finishedInventoryDigest([])};
+  for(const [path,id,body] of [['branches',branch,{active:true}],['posInventory',branch,coffeeManifest],['products',ci.product,coffeeProduct],
+   ...coffeeMasters.map(m=>['ingredients',m.id,m]),...coffeeLots.map(l=>[pfx+'lots',l.id,l])])
+   await c.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,$3,$4)",[branch,path,id,body]);
+  const coffeeInput={powderGrams:25,waterMl:125,actualYieldMl:80,preparedAt:coffeeAt,refrigerated:true,rawNotAlreadyDeducted:true,allOutputRemaining:true,publishWeb:true};
+  const beforeCoffee=(await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows;
+  const oldCoffeeFlag=process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;
+  try{
+   delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;
+   assert.equal((await masterCall('filterCoffeeReleaseStatus')).status,'not_configured');
+   process.env.POS_FILTER_COFFEE_RELEASE_APPROVED='1';
+   assert.equal((await masterCall('filterCoffeeReleaseStatus')).status,'not_released');
+   const coffeeReview=await masterCall('reviewFilterCoffeeRelease',coffeeInput);
+   assert.equal(coffeeReview.portions,4);
+   assert.deepEqual((await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows,beforeCoffee);
+   await assert.rejects(masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token.replace(/[a-f0-9]$/,x=>x==='0'?'1':'0')}));
+   const coffeePlan=planInitialFilterCoffeeRelease({ingredients:coffeeMasters,products:[coffeeProduct],recipes:[],lots:coffeeLots,finished:[],production:[],productionJournals:[],manifest:coffeeManifest},coffeeInput,{uid,role:'OWNER',branchId:branch,name:'Owner'},new Date().toISOString());
+   const coffeeDeadline=stamp()+20;
+   await assert.rejects(a.query('select pos_google.confirm_filter_coffee_release_v1($1,$2,$3,$4,$5)',[uid,sid,coffeeDeadline,JSON.stringify(coffeePlan),Buffer.alloc(32)]),/Invalid coffee release proof/);
+   assert.deepEqual((await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows,beforeCoffee);
+   const release=await masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token});
+   assert.equal(release.status,'saved');assert.equal(release.outputMl,80);
+   assert.equal((await masterCall('filterCoffeeReleaseStatus')).status,'released');
+   const afterCoffee=(await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows;
+   const getCoffee=id=>afterCoffee.find(r=>r.document_id===id)?.body;
+   assert.equal(getCoffee('fixture_powder').remainingQty,75);assert.equal(getCoffee('fixture_water').remainingQty,375);
+   assert.equal(getCoffee('fixture_milk').remainingQty,700);assert.equal(getCoffee('fixture_sugar').remainingQty,100);
+   assert.equal(getCoffee(ci.product).available,true);assert.equal(getCoffee(ci.product).pricePaise,2000);
+   assert.equal(getCoffee('output-'+release.productionId).remainingQty,80);
+   assert.equal(getCoffee('je_prod_'+release.productionId).totalDebitPaise,2250);
+   assert.equal(getCoffee('je_prod_'+release.productionId).totalCreditPaise,2250);
+   assert.equal((await c.query('select count(*)::int n from pos_google.filter_coffee_release_audit_v1')).rows[0].n,1);
+   await assert.rejects(a.query('select * from pos_google.filter_coffee_release_audit_v1'),{code:'42501'});
+   await assert.rejects(c.query("update pos_google.filter_coffee_release_audit_v1 set result='{}'"),/immutable/);
+   await assert.rejects(masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token}));
+   assert.deepEqual((await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows,afterCoffee);
+  }finally{if(oldCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;else process.env.POS_FILTER_COFFEE_RELEASE_APPROVED=oldCoffeeFlag;}
   // Restore baseline before existing rollback checks continue.
   await install(migration+'-rollback');
   assert.equal((await c.query("select to_regprocedure('pos_google.owner_admin_v1(uuid,uuid,bigint,bytea)') as f")).rows[0].f,null);

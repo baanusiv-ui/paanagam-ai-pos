@@ -23,7 +23,7 @@ it('requires selection, book readiness and visibility without leaking recipe or 
  ]);
 });
 
-it('projects the approved photo by canonical ID regardless of legacy SKU',async()=>{
+it('hides unverified Filter Coffee without changing other catalogue rows',async()=>{
  const handlers=new Map();
  const app={get:(path,handler)=>handlers.set(path,handler)};
  const client={query:vi.fn(async()=>({rows:[
@@ -34,7 +34,6 @@ it('projects the approved photo by canonical ID regardless of legacy SKU',async(
  const response={set:vi.fn().mockReturnThis(),json:vi.fn(),sendStatus:vi.fn()};
  await handlers.get('/api/v1/public-menu')({get:()=>undefined},response);
  expect(response.json).toHaveBeenCalledWith(expect.objectContaining({status:'ok',menu:[
-  expect.objectContaining({id:'prod_filter_kaapi',imageUrl:'https://96degree.co.in/images/menu/filter_coffee_web.jpg'}),
   expect.objectContaining({id:'another_product',imageUrl:''})
  ]}));
  expect(client.release).toHaveBeenCalled();
