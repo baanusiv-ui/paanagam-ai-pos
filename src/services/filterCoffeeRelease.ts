@@ -13,6 +13,7 @@ export const coffeeReleaseIds = Object.freeze({
   powder: 'ing_coffee_powder', water: 'ing_water', milk: 'ing_milk', sugar: 'ing_sugar'
 });
 const branch = 'branch_valayapatty';
+const roundQty=(n:number)=>Number(n.toFixed(6));
 const qty = (n:number) => Number.isFinite(n) && n > 0 && n <= 100000 && Number(n.toFixed(6)) === n;
 const canonical = (s:string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
 const same = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -30,7 +31,7 @@ export function validateFilterCoffeeReleaseInput(input:unknown):input is FilterC
   const x=input as FilterCoffeeReleaseInput;
   if(Object.keys(x).sort().join(',')!=='actualYieldMl,allOutputRemaining,powderGrams,preparedAt,publishWeb,rawNotAlreadyDeducted,refrigerated,waterMl')return false;
   if(!qty(x.powderGrams)||!qty(x.waterMl)||!qty(x.actualYieldMl)||
-    x.waterMl!==x.powderGrams*5||x.actualYieldMl>x.powderGrams*3.2||
+    x.waterMl!==roundQty(x.powderGrams*5)||x.actualYieldMl>roundQty(x.powderGrams*3.2)||
     x.refrigerated!==true||x.rawNotAlreadyDeducted!==true||x.allOutputRemaining!==true||typeof x.publishWeb!=='boolean'||
     typeof x.preparedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(x.preparedAt)||!Number.isFinite(Date.parse(x.preparedAt)))return false;
   return new Date(x.preparedAt).toISOString()===x.preparedAt;
@@ -69,7 +70,7 @@ export function planInitialFilterCoffeeRelease(s:FilterCoffeeReleaseSnapshot, in
   const ingredients=[...s.ingredients,ingredient],recipes=[...s.recipes,batch,drink],products=s.products.map(p=>p.id===ids.product?afterProduct:p);
   const requestId=createHash('sha256').update(JSON.stringify([branch,ids.product,input])).digest('hex').slice(0,48);
   const productionId='coffee_'+requestId;
-  const result=planSharedProduction({id:productionId,actor,input:{recipeId:batch.id,expectedRecipeVersion:1,plannedQty:input.powderGrams*3.2,actualQty:input.actualYieldMl,
+  const result=planSharedProduction({id:productionId,actor,input:{recipeId:batch.id,expectedRecipeVersion:1,plannedQty:roundQty(input.powderGrams*3.2),actualQty:input.actualYieldMl,
       expiryDate:getReferenceDateDay(expiry),notes:'Owner reviewed first prepared Coffee Decoction batch'},ingredients,batches:s.lots,products,recipes,day:getReferenceDateDay(input.preparedAt),now:input.preparedAt});
   const output=result.batches.find(l=>l.id==='output-'+productionId);
   if(!output||output.remainingQty!==input.actualYieldMl||output.expiresAt!==expiry||result.finished)throw Error('Production output mismatch');

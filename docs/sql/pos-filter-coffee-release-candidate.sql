@@ -42,7 +42,7 @@ begin
   and inp->'refrigerated'='true'::jsonb and inp->'rawNotAlreadyDeducted'='true'::jsonb and inp->'allOutputRemaining'='true'::jsonb and jsonb_typeof(inp->'publishWeb')='boolean'
   and jsonb_typeof(inp->'powderGrams')='number' and jsonb_typeof(inp->'waterMl')='number' and jsonb_typeof(inp->'actualYieldMl')='number'
   and inp->>'preparedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$') is not true then raise exception 'Invalid coffee release input';end if;
- powder:=(inp->>'powderGrams')::numeric;water:=(inp->>'waterMl')::numeric;actual:=(inp->>'actualYieldMl')::numeric;planned:=powder*3.2;
+ powder:=(inp->>'powderGrams')::numeric;water:=(inp->>'waterMl')::numeric;actual:=(inp->>'actualYieldMl')::numeric;planned:=round(powder*3.2,6);
  prepared:=(inp->>'preparedAt')::timestamptz;expiry:=prepared+interval '48 hours';prepday:=(prepared at time zone 'Asia/Kolkata')::date;
  if powder<=0 or powder>100000 or water<>powder*5 or water>100000 or actual<=0 or actual>planned or scale(trim_scale(powder))>6 or scale(trim_scale(water))>6 or scale(trim_scale(actual))>6
   or prepared>now_at or prepared<now_at-interval '24 hours' or prepday<>(now_at at time zone 'Asia/Kolkata')::date or expiry<=now_at then raise exception 'Invalid prepared batch or expiry';end if;

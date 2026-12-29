@@ -50,3 +50,10 @@ it('publishes only while verified unexpired decoction, milk and sugar cover a fu
  expect(eligible(lots.map(l=>l.ingredientId===ids.decoction?{...l,remainingQty:19}:l))).toBe(false);
  expect(filterCoffeeHasStock(p.afterProduct,ingredients,recipes,lots,[],[],now)).toBe(false);
 });
+
+it('normalizes proportional yield for a valid measured non-round powder amount',()=>{
+ const p=planInitialFilterCoffeeRelease(fixture(),{...input,powderGrams:33,waterMl:165,actualYieldMl:99},actor,now);
+ expect(p.production.plannedQtyBase).toBe(105.6);
+ expect(p.outputLot.remainingQty).toBe(99);
+ expect(p.rawChanges.map(c=>[c.before.ingredientId,c.before.remainingQty-c.after.remainingQty])).toEqual([[ids.powder,33],[ids.water,165]]);
+});
