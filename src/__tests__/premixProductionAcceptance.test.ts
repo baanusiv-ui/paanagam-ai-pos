@@ -69,7 +69,7 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
   {...raw('decoction','Coffee Decoction','ml'),perishable:true,shelfLifeDays:2,defaultClassification:'SEMI_FINISHED' as const,semiFinishedRecipeId:productionRecipe.id}];
  const line=(ingredientId:string,qtyPerBatch:number,unit:'g'|'ml')=>({ingredientId,qtyPerBatch,unit,prepLossPercent:0,cookLossPercent:0});
  const batch:Recipe={...productionRecipe,productId:'decoction',name:'Coffee Decoction',semiFinishedIngredientId:'decoction',batchSizeQty:800,batchSizeUnit:'ml',expectedYieldQty:800,ingredients:[line('powder',250,'g'),line('water',1250,'ml')]};
- const drink:Recipe={id:'coffee_recipe',productId:'prod_filter_kaapi',name:'Filter Coffee',approved:true,targetType:'FINISHED_PRODUCT',version:1,yieldPortions:1,energyAllocationPaise:0,packagingCostPaise:0,ingredients:[line('decoction',30,'ml'),line('milk',70,'ml'),line('sugar',5,'g')]};
+ const drink:Recipe={id:'coffee_recipe',productId:'prod_filter_kaapi',name:'Filter Coffee',approved:true,targetType:'FINISHED_PRODUCT',version:1,yieldPortions:1,energyAllocationPaise:0,packagingCostPaise:0,ingredients:[line('decoction',20,'ml'),line('milk',70,'ml'),line('sugar',5,'g')]};
  const recipes=[batch,drink];
  const lot=(ingredientId:string,qty:number,rate:number):PurchaseBatch=>({...f.batches[0],id:'lot_'+ingredientId,batchCode:ingredientId,ingredientId,remainingQty:qty,initialQty:qty,unitCostPaise:rate,originalInvoiceTotalPaise:qty*rate,remainingInvoiceValuePaise:qty*rate});
  const batches=[lot('powder',250,11),lot('water',1250,1),lot('milk',100,6),lot('sugar',100,4)];
@@ -83,7 +83,7 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
  const product={id:drink.productId,recipeId:drink.id,name:drink.name,pricePaise:2000,available:true};
  const before=structuredClone(plan.batches);
  const price=(stock:PurchaseBatch[])=>buildRecipeCostingSnapshot({outletId:branchId,book:undefined,rawProducts:[product],production:[plan.record],journals:[plan.journal],recipes,ingredients,batches:stock,filterProductId:drink.productId,filterRecipeId:undefined,asOfDate:'2026-12-24'}).items[0];
- expect(price(plan.batches)).toMatchObject({ingredientCostPerServingPaise:590,suggestedSellingPricePaise:1770,currentSellingPricePaise:2000,suggestedSellingPriceRequiresOwnerApproval:true});
+ expect(price(plan.batches)).toMatchObject({ingredientCostPerServingPaise:540,suggestedSellingPricePaise:1620,currentSellingPricePaise:2000,suggestedSellingPriceRequiresOwnerApproval:true});
  for(const id of ['milk','sugar','decoction'])expect(price(plan.batches.filter(l=>l.ingredientId!==id)).suggestedSellingPricePaise).toBeNull();
  expect(plan.batches).toEqual(before);
  expect(product.pricePaise).toBe(2000);
