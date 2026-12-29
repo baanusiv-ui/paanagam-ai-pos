@@ -48,11 +48,12 @@ export function FilterCoffeeRelease({command}:{command:(op:string,input?:unknown
     <div aria-live="polite" style={{padding:'12px 0'}}>
      <strong>Automatic calculation</strong>
      <p>Water: {calculated.waterMl||'—'} ml · Expected decoction: {calculated.expectedMl||'—'} ml ({calculated.expectedCups||0} cups)</p>
+     {calculated.expectedMl>0&&calculated.expectedBulkMl>=0&&<p>Expected remaining after prepared cups: <strong>{calculated.expectedBulkMl} ml</strong>. <button type="button" onClick={()=>{setYield(String(calculated.expectedBulkMl));clear()}}>Matches actual measurement · use {calculated.expectedBulkMl} ml</button></p>}
      <p>Total produced: {calculated.actualYieldMl||'—'} ml · <strong>{calculated.bulkCups} fresh cups available</strong>{calculated.remainderMl>0?' + '+calculated.remainderMl+' ml':''} · {calculated.pendingCups} prepared cups awaiting billing. Each cup uses 20 ml decoction, 70 ml milk and 5 g sugar.</p>
     </div>
     <label>Preparation time (IST, change if made earlier)<input type="datetime-local" required value={prepared} onChange={e=>{setPrepared(e.target.value);clear()}}/></label>
     <p>Expiry: <strong>{ist(expiry)}</strong> (calculated 48 hours)</p>
-    <label><input type="checkbox" required checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);resetReview()}}/>I confirm this batch is refrigerated, raw powder and water have not been posted as consumed, and the entire output is accounted for. Prepared cups shown above are for the same unpaid order (not sold, discarded, or already recorded).</label>
+    <label><input type="checkbox" required checked={confirmed} onChange={e=>{setConfirmed(e.target.checked);resetReview()}}/>I confirm the preparation time is correct, this batch is refrigerated, raw powder and water have not been posted as consumed, and the entire output is accounted for. Prepared cups shown above are for the same unpaid order (not sold, discarded, or already recorded).</label>
     <label><input type="checkbox" checked={publish} onChange={e=>{setPublish(e.target.checked);resetReview()}}/>Publish on the website when stock is available and the prepared order is billed</label>
     <button type="submit">Review batch and automatic FIFO cost</button>
    </fieldset>
