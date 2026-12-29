@@ -120,7 +120,7 @@ grant execute on function pos_google.confirm_filter_coffee_release_v2(uuid,uuid,
 -- The previous POS frontend may still be open. Enforce the one prepared
 -- order deduction in the database too; no other ingredients are affected.
 create function pos_google.guard_pending_coffee_order_v2() returns trigger language plpgsql set search_path='' as $$
-declare source jsonb; reserved numeric; bulk numeric; oldqty numeric; newqty numeric;
+declare source jsonb; reserved numeric; bulk numeric; oldqty numeric; newqty numeric; cost_delta bigint; quantity_cups integer; cost_valid boolean;
 begin
  select body into source from pos.checkout_candidate_documents where organization_id=old.organization_id and outlet_id=old.outlet_id and collection_path='productionBatches' and document_id=old.body->>'productionBatchId';
  if source->>'pendingPreparedCoffeeCups' is null then return new;end if;
@@ -133,7 +133,22 @@ begin
  if new.body=old.body then return new;end if;
  -- Expiry disposal remains available only after the recorded expiry.
  if newqty=0 and new.body->>'status'='EXPIRED' and (old.body->>'expiresAt')::timestamptz<=clock_timestamp() then return new;end if;
- if (newqty=bulk and (old.body->>'remainingInvoiceValuePaise')::bigint-(new.body->>'remainingInvoiceValuePaise')::bigint=case when bulk=0 then (old.body->>'remainingInvoiceValuePaise')::bigint else round(reserved*(old.body->>'unitCostPaise')::numeric)::bigint end and new.body-array['remainingQty','remainingInvoiceValuePaise']=old.body-array['remainingQty','remainingInvoiceValuePaise']) is not true then
+ cost_delta:=(old.body->>'remainingInvoiceValuePaise')::bigint-(new.body->>'remainingInvoiceValuePaise')::bigint;
+ quantity_cups:=(reserved/20)::integer;
+ if bulk=0 then
+  cost_valid:=cost_delta=(old.body->>'remainingInvoiceValuePaise')::bigint;
+ elsif quantity_cups between 1 and 50 then
+  -- Different valid cart-line quantities can round their FIFO allocations
+  -- separately. Accept exactly the cost totals attainable by those splits.
+  with recursive costs(cups,cost) as (
+   select 0,0::bigint
+   union
+   select c.cups+n,c.cost+round(n*20*(old.body->>'unitCostPaise')::numeric)::bigint
+   from costs c cross join lateral generate_series(1,quantity_cups-c.cups) n
+  ) select exists(select 1 from costs where cups=quantity_cups and cost=cost_delta) into cost_valid;
+ else cost_valid:=false;
+ end if;
+ if (newqty=bulk and cost_valid and (new.body->>'remainingInvoiceValuePaise')::bigint>=0 and new.body-array['remainingQty','remainingInvoiceValuePaise']=old.body-array['remainingQty','remainingInvoiceValuePaise']) is not true then
   raise exception 'Bill the complete prepared Filter Coffee order before any new coffee';
  end if;
  return new;

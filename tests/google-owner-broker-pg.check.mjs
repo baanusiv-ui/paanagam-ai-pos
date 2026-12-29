@@ -471,6 +471,16 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    // The exact complete prepared-order quantity is accepted by the guard.
    await a.query("update pos.checkout_candidate_documents set body=jsonb_set(jsonb_set(body,'{remainingQty}','60'::jsonb),'{remainingInvoiceValuePaise}','1687'::jsonb) where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId]);
    assert.equal((await c.query("select body->>'remainingQty' qty from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId])).rows[0].qty,'60');
+   // A separate synthetic lot in this disposable fixture isolates the
+   // rounding discrepancy between one 3-cup line and 1+2 cup lines.
+   const splitSource={...getCoffee(release.productionId),id:'fixture_split_cost',pendingPreparedCoffeeCups:3,measuredBulkMl:18};
+   const splitLot={...getCoffee('output-'+release.productionId),id:'fixture_split_lot',productionBatchId:splitSource.id,initialQty:78,remainingQty:78,unitCostPaise:2255/78,originalInvoiceTotalPaise:2255,remainingInvoiceValuePaise:2255};
+   for(const [path,id,body] of [['productionBatches',splitSource.id,splitSource],[pfx+'lots',splitLot.id,splitLot]])
+    await c.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,$3,$4)",[branch,path,id,body]);
+   await assert.rejects(a.query("update pos.checkout_candidate_documents set body=jsonb_set(jsonb_set(body,'{remainingQty}','18'::jsonb),'{remainingInvoiceValuePaise}','519'::jsonb) where collection_path=$1 and document_id=$2",[pfx+'lots',splitLot.id]),/Bill the complete prepared Filter Coffee order/);
+   await a.query("update pos.checkout_candidate_documents set body=jsonb_set(jsonb_set(body,'{remainingQty}','18'::jsonb),'{remainingInvoiceValuePaise}','521'::jsonb) where collection_path=$1 and document_id=$2",[pfx+'lots',splitLot.id]);
+   assert.equal((await c.query("select body->>'remainingInvoiceValuePaise' value from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'lots',splitLot.id])).rows[0].value,'521');
+
   }finally{if(oldCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;else process.env.POS_FILTER_COFFEE_RELEASE_APPROVED=oldCoffeeFlag;if(oldPreparedCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED;else process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED=oldPreparedCoffeeFlag;}
   // Restore baseline before existing rollback checks continue.
   await install(migration+'-rollback');
