@@ -17,6 +17,7 @@ export async function filterCoffeeRelease(runtime,owner,op,input){
  if(!enabled)return {status:'not_configured'};
  const db=googleDashboardStore(runtime.pool,owner),root=db.collection('posInventory').doc(branch);
  const req=op==='confirmFilterCoffeeRelease'?input.input:input;
+ if(req&&'preparedUnbilledCups' in req&&process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED!=='1')return {status:'not_configured'};
  const data=await db.runTransaction(async tx=>{
   if((await tx.get(db.collection('branches').doc(branch))).data()?.active!==true)throw Error('Inactive outlet');
   const actual=(await tx.get(db.collection('products').doc(coffeeReleaseIds.product))).data();
@@ -48,8 +49,9 @@ export async function filterCoffeeRelease(runtime,owner,op,input){
  const [untilText,proof]=input.token.split(':'),until=Number(untilText);
  const expected=productProof(key,'google-filter-coffee-release-review-v1',owner.userId,sid,until,payload);
  if(until<=stamp||until>stamp+180||!timingSafeEqual(Buffer.from(proof,'hex'),Buffer.from(expected,'hex')))throw Error('Review expired or stock changed');
- const deadline=stamp+20,signature=productProof(key,'google-filter-coffee-release-v1',owner.userId,sid,deadline,payload);
- const reply=await runtime.query("select pos_google.confirm_filter_coffee_release_v1($1,$2,$3,$4,decode($5,'hex')) as result",[owner.userId,sid,deadline,payload,signature]);
+ const prepared='preparedUnbilledCups' in req;
+ const deadline=stamp+20,signature=productProof(key,prepared?'google-filter-coffee-release-v2':'google-filter-coffee-release-v1',owner.userId,sid,deadline,payload);
+ const reply=await runtime.query(prepared?"select pos_google.confirm_filter_coffee_release_v2($1,$2,$3,$4,decode($5,'hex')) as result":"select pos_google.confirm_filter_coffee_release_v1($1,$2,$3,$4,decode($5,'hex')) as result",[owner.userId,sid,deadline,payload,signature]);
  const result=reply.rows[0]?.result;
  if(result?.status!=='saved'||result.requestId!==data.requestId||result.productionId!==data.production.id)throw Error('Release unconfirmed; reload before retry');
  return result;

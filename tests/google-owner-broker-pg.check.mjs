@@ -412,6 +412,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   // Start with a minimal independent inventory; no hosted DB credentials or data.
   await c.query("delete from pos.checkout_candidate_documents");
   await install('docs/sql/pos-filter-coffee-release-candidate');
+  await install('docs/sql/pos-filter-coffee-release-prepared-order-candidate');
   const coffeeAt=new Date().toISOString();
   await c.query("update auth.sessions set created_at=now() where id=$1",[sid]);
   await c.query("update pos_google.google_owner_bindings_v1 set verified_at=$1,expires_at=$2",[stamp()-1,stamp()+90]);
@@ -426,13 +427,16 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
   for(const [path,id,body] of [['branches',branch,{active:true}],['posInventory',branch,coffeeManifest],['products',ci.product,coffeeProduct],
    ...coffeeMasters.map(m=>['ingredients',m.id,m]),...coffeeLots.map(l=>[pfx+'lots',l.id,l])])
    await c.query("insert into pos.checkout_candidate_documents(organization_id,outlet_id,collection_path,document_id,body) values('paanagam',$1,$2,$3,$4)",[branch,path,id,body]);
-  const coffeeInput={powderGrams:25,waterMl:125,actualYieldMl:80,preparedAt:coffeeAt,refrigerated:true,rawNotAlreadyDeducted:true,allOutputRemaining:true,publishWeb:true};
+  const coffeeInput={powderGrams:25,waterMl:125,actualYieldMl:80,preparedAt:coffeeAt,refrigerated:true,rawNotAlreadyDeducted:true,allOutputAccountedFor:true,preparedUnbilledCups:1,remainingDecoctionMl:60,publishWeb:true};
   const beforeCoffee=(await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows;
-  const oldCoffeeFlag=process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;
+  const oldCoffeeFlag=process.env.POS_FILTER_COFFEE_RELEASE_APPROVED,oldPreparedCoffeeFlag=process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED;
   try{
    delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;
    assert.equal((await masterCall('filterCoffeeReleaseStatus')).status,'not_configured');
    process.env.POS_FILTER_COFFEE_RELEASE_APPROVED='1';
+   delete process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED;
+   assert.equal((await masterCall('reviewFilterCoffeeRelease',coffeeInput)).status,'not_configured');
+   process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED='1';
    assert.equal((await masterCall('filterCoffeeReleaseStatus')).status,'not_released');
    const coffeeReview=await masterCall('reviewFilterCoffeeRelease',coffeeInput);
    assert.equal(coffeeReview.portions,4);
@@ -440,7 +444,7 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    await assert.rejects(masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token.replace(/[a-f0-9]$/,x=>x==='0'?'1':'0')}));
    const coffeePlan=planInitialFilterCoffeeRelease({ingredients:coffeeMasters,products:[coffeeProduct],recipes:[],lots:coffeeLots,finished:[],production:[],productionJournals:[],manifest:coffeeManifest},coffeeInput,{uid,role:'OWNER',branchId:branch,name:'Owner'},new Date().toISOString());
    const coffeeDeadline=stamp()+20;
-   await assert.rejects(a.query('select pos_google.confirm_filter_coffee_release_v1($1,$2,$3,$4,$5)',[uid,sid,coffeeDeadline,JSON.stringify(coffeePlan),Buffer.alloc(32)]),/Invalid coffee release proof/);
+   await assert.rejects(a.query('select pos_google.confirm_filter_coffee_release_v2($1,$2,$3,$4,$5)',[uid,sid,coffeeDeadline,JSON.stringify(coffeePlan),Buffer.alloc(32)]),/Invalid coffee release proof/);
    assert.deepEqual((await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows,beforeCoffee);
    const release=await masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token});
    assert.equal(release.status,'saved');assert.equal(release.outputMl,80);
@@ -451,6 +455,8 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    assert.equal(getCoffee('fixture_milk').remainingQty,700);assert.equal(getCoffee('fixture_sugar').remainingQty,100);
    assert.equal(getCoffee(ci.product).available,true);assert.equal(getCoffee(ci.product).pricePaise,2000);
    assert.equal(getCoffee('output-'+release.productionId).remainingQty,80);
+   assert.equal(getCoffee(release.productionId).pendingPreparedCoffeeCups,1);
+   assert.equal(getCoffee(release.productionId).measuredBulkMl,60);
    assert.equal(getCoffee('je_prod_'+release.productionId).totalDebitPaise,2250);
    assert.equal(getCoffee('je_prod_'+release.productionId).totalCreditPaise,2250);
    assert.equal((await c.query('select count(*)::int n from pos_google.filter_coffee_release_audit_v1')).rows[0].n,1);
@@ -458,7 +464,14 @@ test('real PostgreSQL Google broker: scoped grants, atomic replay denial and cur
    await assert.rejects(c.query("update pos_google.filter_coffee_release_audit_v1 set result='{}'"),/immutable/);
    await assert.rejects(masterCall('confirmFilterCoffeeRelease',{input:coffeeInput,token:coffeeReview.token}));
    assert.deepEqual((await c.query("select collection_path,document_id,body from pos.checkout_candidate_documents order by collection_path,document_id")).rows,afterCoffee);
-  }finally{if(oldCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;else process.env.POS_FILTER_COFFEE_RELEASE_APPROVED=oldCoffeeFlag;}
+   // Old clients must not consume a partial prepared unpaid order; the stock
+   // trigger is tested in this disposable database only.
+   await assert.rejects(a.query("update pos.checkout_candidate_documents set body=jsonb_set(body,'{remainingQty}','70'::jsonb) where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId]),/Bill the complete prepared Filter Coffee order/);
+   assert.equal((await c.query("select body->>'remainingQty' qty from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId])).rows[0].qty,'80');
+   // The exact complete prepared-order quantity is accepted by the guard.
+   await a.query("update pos.checkout_candidate_documents set body=jsonb_set(jsonb_set(body,'{remainingQty}','60'::jsonb),'{remainingInvoiceValuePaise}','1687'::jsonb) where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId]);
+   assert.equal((await c.query("select body->>'remainingQty' qty from pos.checkout_candidate_documents where collection_path=$1 and document_id=$2",[pfx+'lots','output-'+release.productionId])).rows[0].qty,'60');
+  }finally{if(oldCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_RELEASE_APPROVED;else process.env.POS_FILTER_COFFEE_RELEASE_APPROVED=oldCoffeeFlag;if(oldPreparedCoffeeFlag===undefined)delete process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED;else process.env.POS_FILTER_COFFEE_PREPARED_ORDER_APPROVED=oldPreparedCoffeeFlag;}
   // Restore baseline before existing rollback checks continue.
   await install(migration+'-rollback');
   assert.equal((await c.query("select to_regprocedure('pos_google.owner_admin_v1(uuid,uuid,bigint,bytea)') as f")).rows[0].f,null);
