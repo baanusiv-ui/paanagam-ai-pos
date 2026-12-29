@@ -91,7 +91,7 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
  // A real shared-checkout rehearsal, not just a cost estimate: raw inputs are
  // deducted once at production and remain unchanged when a cup is billed.
  const {planSharedCheckout}=await import('../engines/sharedCheckoutEngine');
- const saleProduct:Product={...product,sku:product.id,barcode:'',tamilName:'',category:'Coffee',taxRatePercent:0,taxInclusive:false,packagingCostPaise:0,description:'',allergens:[],isVeg:true,department:'BEVERAGE',modifiers:[]};
+ const saleProduct:Product={...product,name:'Filter Coffee',sku:product.id,barcode:'',tamilName:'',category:'Coffee',taxRatePercent:0,taxInclusive:false,packagingCostPaise:0,description:'',allergens:[],isVeg:true,department:'BEVERAGE',modifiers:[]};
  const actor={uid:'cashier',role:'CASHIER' as const,branchId,name:'Cashier'};
  const shift:Shift={id:'coffee_shift',branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'demo',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:at};
  const input={txId:'coffee_sale_demo',shiftId:shift.id,orderType:'DINE_IN' as const,lines:[{productId:product.id,qty:1,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH' as const,amountPaise:2000}]};
