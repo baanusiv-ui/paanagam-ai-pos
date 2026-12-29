@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {rehearsePremixProduction} from '../services/premixProductionAcceptance';
-import type {Ingredient,Recipe,PurchaseBatch} from '../types/domain';
+import type {Ingredient,Recipe,PurchaseBatch,Product,Shift} from '../types/domain';
 const revision='b'.repeat(64),branchId='branch_valayapatty',at='2026-12-24T00:00:00Z';
 const fixture=()=>{
  const ingredient=(id:string,name:string):Ingredient=>({id,name,unit:'g',storageUnit:'g',category:'Raw materials',perishable:false,reorderLevel:0,safetyStock:0,active:true} as Ingredient);
@@ -72,7 +72,7 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
  const drink:Recipe={id:'coffee_recipe',productId:'prod_filter_kaapi',name:'Filter Coffee',approved:true,targetType:'FINISHED_PRODUCT',version:1,yieldPortions:1,energyAllocationPaise:0,packagingCostPaise:0,ingredients:[line('decoction',20,'ml'),line('milk',70,'ml'),line('sugar',5,'g')]};
  const recipes=[batch,drink];
  const lot=(ingredientId:string,qty:number,rate:number):PurchaseBatch=>({...f.batches[0],id:'lot_'+ingredientId,batchCode:ingredientId,ingredientId,remainingQty:qty,initialQty:qty,unitCostPaise:rate,originalInvoiceTotalPaise:qty*rate,remainingInvoiceValuePaise:qty*rate});
- const batches=[lot('powder',250,11),lot('water',1250,1),lot('milk',100,6),lot('sugar',100,4)];
+ const batches=[lot('powder',500,11),lot('water',2500,1),lot('milk',210,6),lot('sugar',100,4)];
  const plan=planSharedProduction({id:'coffee_fixture',actor:f.actor,products:[],ingredients,recipes,batches,day:'2026-12-24',now:at,input:{recipeId:batch.id,expectedRecipeVersion:1,plannedQty:800,actualQty:800,expiryDate:'2026-12-26',notes:''}});
  const {isBatchEligibleForConsumption}=await import('../engines/fifoEngine');
  const output=plan.batches.find(l=>l.ingredientId==='decoction')!;
@@ -87,4 +87,28 @@ it('traces one Filter Coffee serving to verified decoction, milk and sugar witho
  for(const id of ['milk','sugar','decoction'])expect(price(plan.batches.filter(l=>l.ingredientId!==id)).suggestedSellingPricePaise).toBeNull();
  expect(plan.batches).toEqual(before);
  expect(product.pricePaise).toBe(2000);
+
+ // A real shared-checkout rehearsal, not just a cost estimate: raw inputs are
+ // deducted once at production and remain unchanged when a cup is billed.
+ const {planSharedCheckout}=await import('../engines/sharedCheckoutEngine');
+ const saleProduct:Product={...product,sku:product.id,barcode:'',tamilName:'',category:'Coffee',taxRatePercent:0,taxInclusive:false,packagingCostPaise:0,description:'',allergens:[],isVeg:true,department:'BEVERAGE',modifiers:[]};
+ const actor={uid:'cashier',role:'CASHIER' as const,branchId,name:'Cashier'};
+ const shift:Shift={id:'coffee_shift',branchId,cashierUid:actor.uid,cashierName:actor.name,deviceId:'demo',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:at};
+ const input={txId:'coffee_sale_demo',shiftId:shift.id,orderType:'DINE_IN' as const,lines:[{productId:product.id,qty:1,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH' as const,amountPaise:2000}]};
+ const args={input,actor,shift,products:[saleProduct],recipes,ingredients,batches:plan.batches,finishedStockPresent:false,production:[plan.record],productionJournals:[plan.journal],billNumber:'COFFEE-TEST',day:'2026-12-24',now:at};
+ const sale=planSharedCheckout(args);
+ const balance=(stock:PurchaseBatch[],id:string)=>stock.find(l=>l.ingredientId===id)?.remainingQty;
+ expect(balance(plan.batches,'powder')).toBe(250);
+ expect(balance(plan.batches,'water')).toBe(1250);
+ expect(balance(sale.batches,'powder')).toBe(250);
+ expect(balance(sale.batches,'water')).toBe(1250);
+ expect(balance(sale.batches,'decoction')).toBe(780);
+ expect(balance(sale.batches,'milk')).toBe(140);
+ expect(balance(sale.batches,'sugar')).toBe(95);
+ expect(sale.movements.map(m=>[m.ingredientId,m.qtyDeltaBase])).toEqual([['decoction',-20],['milk',-70],['sugar',-5]]);
+ expect(sale.sale.totalPaise).toBe(2000);
+ expect(sale.sale.cogsPaise).toBe(540);
+ expect(()=>planSharedCheckout({...args,batches:plan.batches.filter(l=>l.ingredientId!=='decoction')})).toThrow(/Insufficient or unverified stock/);
+ expect(()=>planSharedCheckout({...args,now:output.expiresAt!,day:'2026-12-26'})).toThrow(/Insufficient or unverified stock/);
+ expect(plan.batches).toEqual(before);
 });
