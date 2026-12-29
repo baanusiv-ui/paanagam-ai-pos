@@ -33,13 +33,14 @@ it('isolates preview requests from stock and configuration writes',()=>{
  expect(isPreviewReadOnlyAllowed('POST','/owner-admin',{op:'savePremixConfig'})).toBe(false);
 });
 
-it('requires all three approved ingredients per 100 ml Filter Coffee serving',()=>{
+it('requires all three approved ingredients per 90 ml Filter Coffee serving',()=>{
  const productId='prod_filter_kaapi';
  const ingredients=[...masters,{id:'m',name:'Milk',unit:'l',active:true},{id:'s',name:'Sugar',unit:'g',active:true}];
  const producer={id:'r',targetType:'SEMI_FINISHED',semiFinishedIngredientId:'out',approved:true,version:1,batchSizeUnit:'ml',ingredients:config.lines};
- const lines=[{ingredientId:'out',quantity:30,unit:'ml'},{ingredientId:'m',quantity:0.07,unit:'l'},{ingredientId:'s',quantity:5,unit:'g'}];
+ const lines=[{ingredientId:'out',quantity:20,unit:'ml'},{ingredientId:'m',quantity:0.07,unit:'l'},{ingredientId:'s',quantity:5,unit:'g'}];
  const check=(items:typeof lines)=>validateBomReferences([{productId,version:1,yieldPortions:1,lines:items}],[{id:productId,pricePaise:2000}],ingredients,[producer]);
  expect(()=>check(lines)).not.toThrow();
+ expect(()=>check(lines.map(l=>l.ingredientId==='out'?{...l,quantity:30}:l))).toThrow('Check approved Filter Coffee quantity: coffee decoction');
  for(const line of lines)expect(()=>check(lines.filter(l=>l!==line))).toThrow();
  expect(()=>check(lines.map(l=>({...l,quantity:l.quantity*2})))).toThrow();
 });

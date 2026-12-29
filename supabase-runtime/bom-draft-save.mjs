@@ -22,7 +22,7 @@ export function validateBomDrafts(input){
   return {productId:d.productId,version:d.version,yieldPortions:d.yieldPortions,lines};
  });
 }
-// The approved 100 ml serving uses existing POS identities only.
+// Owner confirmed 90 ml serving on 29 Dec 2026; use existing POS identities only.
 export function validateFilterCoffee(recipe,ingredients){
  if(recipe.productId!=='prod_filter_kaapi')return;
  const lines=recipe.lines??recipe.ingredients;
@@ -30,7 +30,7 @@ export function validateFilterCoffee(recipe,ingredients){
  if(!Number.isSafeInteger(portions)||portions<1||lines?.length!==3||
     (recipe.sizeVariantMultipliers?.REGULAR??1)!==1)throw Error('Incomplete Filter Coffee serving');
  const normalize=name=>name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
- for(const [name,qty,unit] of [['coffee decoction',30,'ml'],['milk',70,'ml'],['sugar',5,'g']]){
+ for(const [name,qty,unit] of [['coffee decoction',20,'ml'],['milk',70,'ml'],['sugar',5,'g']]){
   const matches=ingredients.filter(m=>normalize(m.name)===name);
   if(matches.length!==1||matches[0].active!==true)throw Error('Reconcile Filter Coffee master: '+name);
   const master=matches[0],storage=master.storageUnit||master.unit;
