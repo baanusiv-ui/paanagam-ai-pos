@@ -3,6 +3,7 @@ import type { Ingredient, Product, PurchaseBatch, Recipe, ProductionBatch, Journ
 import type { CheckoutActor } from '../engines/sharedCheckoutEngine';
 import { planSharedProduction } from '../engines/sharedProductionEngine';
 import { decoctionExpiry, getReferenceDateDay, isBatchEligibleForConsumption } from '../engines/fifoEngine';
+import {pendingPreparedCoffeeCups,type PreparedCoffeeProduction} from '../engines/preparedCoffeeOrder';
 import { verifySemiFinishedStock } from '../engines/sharedSemiFinishedStock';
 import type { ValuedFinishedLot } from '../engines/sharedFinishedStock';
 import { assertFinishedInventoryDigest, assertInventoryBaseline, reconcileInventoryBaseline, type InventoryBaselineManifest } from './posInventoryBaseline';
@@ -17,10 +18,14 @@ const roundQty=(n:number)=>Number(n.toFixed(6));
 const qty = (n:number) => Number.isFinite(n) && n > 0 && n <= 100000 && Number(n.toFixed(6)) === n;
 const canonical = (s:string) => s.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
 const same = (a:unknown,b:unknown) => JSON.stringify(a) === JSON.stringify(b);
-export type FilterCoffeeReleaseInput={
+export type UnusedCoffeeReleaseInput={
   powderGrams:number;waterMl:number;actualYieldMl:number;preparedAt:string;
   refrigerated:true;rawNotAlreadyDeducted:true;allOutputRemaining:true;publishWeb:boolean;
 };
+export type PreparedCoffeeReleaseInput=Omit<UnusedCoffeeReleaseInput,'allOutputRemaining'>&{
+ allOutputAccountedFor:true;preparedUnbilledCups:number;remainingDecoctionMl:number;
+};
+export type FilterCoffeeReleaseInput=UnusedCoffeeReleaseInput|PreparedCoffeeReleaseInput;
 export type FilterCoffeeReleaseSnapshot={
   ingredients:Ingredient[];products:Product[];recipes:Recipe[];lots:PurchaseBatch[];
   finished:ValuedFinishedLot[];production:ProductionBatch[];productionJournals:JournalEntry[];
@@ -29,10 +34,18 @@ export type FilterCoffeeReleaseSnapshot={
 export function validateFilterCoffeeReleaseInput(input:unknown):input is FilterCoffeeReleaseInput {
   if(!input||typeof input!=='object'||Array.isArray(input))return false;
   const x=input as FilterCoffeeReleaseInput;
-  if(Object.keys(x).sort().join(',')!=='actualYieldMl,allOutputRemaining,powderGrams,preparedAt,publishWeb,rawNotAlreadyDeducted,refrigerated,waterMl')return false;
+  const keys=Object.keys(x).sort().join(',');
+  if('allOutputRemaining' in x){
+    if(keys!=='actualYieldMl,allOutputRemaining,powderGrams,preparedAt,publishWeb,rawNotAlreadyDeducted,refrigerated,waterMl'||x.allOutputRemaining!==true)return false;
+  }else{
+    if(keys!=='actualYieldMl,allOutputAccountedFor,powderGrams,preparedAt,preparedUnbilledCups,publishWeb,rawNotAlreadyDeducted,refrigerated,remainingDecoctionMl,waterMl'||x.allOutputAccountedFor!==true||
+       !Number.isSafeInteger(x.preparedUnbilledCups)||x.preparedUnbilledCups<1||x.preparedUnbilledCups>50||
+       !Number.isFinite(x.remainingDecoctionMl)||x.remainingDecoctionMl<0||roundQty(x.remainingDecoctionMl)!==x.remainingDecoctionMl||
+       x.actualYieldMl!==roundQty(x.remainingDecoctionMl+x.preparedUnbilledCups*20))return false;
+  }
   if(!qty(x.powderGrams)||!qty(x.waterMl)||!qty(x.actualYieldMl)||
     x.waterMl!==roundQty(x.powderGrams*5)||x.actualYieldMl>roundQty(x.powderGrams*3.2)||
-    x.refrigerated!==true||x.rawNotAlreadyDeducted!==true||x.allOutputRemaining!==true||typeof x.publishWeb!=='boolean'||
+    x.refrigerated!==true||x.rawNotAlreadyDeducted!==true||typeof x.publishWeb!=='boolean'||
     typeof x.preparedAt!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(x.preparedAt)||!Number.isFinite(Date.parse(x.preparedAt)))return false;
   return new Date(x.preparedAt).toISOString()===x.preparedAt;
 }
@@ -78,14 +91,15 @@ export function planInitialFilterCoffeeRelease(s:FilterCoffeeReleaseSnapshot, in
   const sum=(id:string)=>rawChanges.filter(c=>c.before.ingredientId===id).reduce((n,c)=>n+(c.before.remainingQty-c.after.remainingQty),0);
   if(!rawChanges.length||rawChanges.some(c=>![ids.powder,ids.water].includes(c.before.ingredientId as any))||
      Math.abs(sum(ids.powder)-input.powderGrams)>1e-6||Math.abs(sum(ids.water)-input.waterMl)>1e-6)throw Error('Raw consumption mismatch');
-  verifySemiFinishedStock(result.batches,ingredients,recipes,[...s.production,result.record],[...s.productionJournals,result.journal],branch);
+  const production:PreparedCoffeeProduction='preparedUnbilledCups' in input?{...result.record,pendingPreparedCoffeeCups:input.preparedUnbilledCups,measuredBulkMl:input.remainingDecoctionMl}:result.record;
+  verifySemiFinishedStock(result.batches,ingredients,recipes,[...s.production,production],[...s.productionJournals,result.journal],branch);
   const next=reconcileInventoryBaseline(branch,ingredients,result.batches);
   if(next.lotCount!==s.manifest.lotCount+1||next.valuePaise!==s.manifest.valuePaise-result.record.wastageCostPaise)throw Error('Production valuation mismatch');
   const available=(id:string)=>result.batches.filter(l=>l.ingredientId===id&&isBatchEligibleForConsumption(l,branch,asOf)).reduce((n,l)=>n+l.remainingQty,0);
   const portions=Math.floor(Math.min(available(ids.decoction)/20,available(ids.milk)/70,available(ids.sugar)/5));
-  if(portions<1)throw Error('Insufficient verified ingredients for a sale');
+  if(portions<1||('preparedUnbilledCups' in input&&portions<input.preparedUnbilledCups))throw Error('Insufficient verified ingredients for the prepared order');
   return {requestId,input,beforeManifest:s.manifest,afterManifest:{...s.manifest,...next},beforeProduct,afterProduct,ingredient,batchRecipe:batch,
-    drinkRecipe:drink,rawChanges,production:result.record,outputLot:output,movements:result.movements,journal:result.journal,portions};
+    drinkRecipe:drink,rawChanges,production,outputLot:output,movements:result.movements,journal:result.journal,portions};
 }
 
 // Public visibility is derived from verified, usable stock, never from the
@@ -108,6 +122,7 @@ export function filterCoffeeHasStock(product:Product & {isPublic?:boolean},ingre
         (id!==i.decoction&&(master.defaultClassification!=='RAW_MATERIAL'||master.semiFinishedRecipeId||l.semiFinishedRecipeId)))return false;
     }
     verifySemiFinishedStock(lots,ingredients,recipes,production,journals,branch);
+    if(pendingPreparedCoffeeCups(lots,production,branch)>0)return false;
     return expected.every(([id,amount])=>lots.filter(l=>l.ingredientId===id&&isBatchEligibleForConsumption(l,branch,asOf)).reduce((a,l)=>a+l.remainingQty,0)>=amount);
   }catch{return false;}
 }

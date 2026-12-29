@@ -57,3 +57,24 @@ it('normalizes proportional yield for a valid measured non-round powder amount',
  expect(p.outputLot.remainingQty).toBe(99);
  expect(p.rawChanges.map(c=>[c.before.ingredientId,c.before.remainingQty-c.after.remainingQty])).toEqual([[ids.powder,33],[ids.water,165]]);
 });
+
+it('reserves a prepared unpaid order and bills it once before website publication',()=>{
+ const s=fixture(),{allOutputRemaining:_,...base}=input as import('./filterCoffeeRelease').UnusedCoffeeReleaseInput;
+ const p=planInitialFilterCoffeeRelease(s,{...base,powderGrams:100,waterMl:500,actualYieldMl:320,remainingDecoctionMl:260,preparedUnbilledCups:3,allOutputAccountedFor:true},actor,now);
+ expect(p.outputLot.remainingQty).toBe(320);
+ expect(p.production).toMatchObject({pendingPreparedCoffeeCups:3,measuredBulkMl:260});
+ const ingredients=[...s.ingredients,p.ingredient],recipes=[p.batchRecipe,p.drinkRecipe];
+ const lots=[...s.lots.map(l=>p.rawChanges.find(c=>c.before.id===l.id)?.after??l),p.outputLot];
+ expect(filterCoffeeHasStock(p.afterProduct,ingredients,recipes,lots,[p.production],[p.journal],now)).toBe(false);
+ const cashier={uid:'cashier',role:'CASHIER' as const,branchId:branch,name:'Cashier'};
+ const shift:Shift={id:'shift',branchId:branch,cashierUid:cashier.uid,cashierName:cashier.name,deviceId:'fixture',status:'OPEN',openingCashPaise:0,openingPettyCashPaise:0,openedAt:at};
+ const order={txId:'pending',shiftId:'shift',orderType:'DINE_IN' as const,lines:[{productId:ids.product,qty:3,modifierIds:[]}],discountPercent:0,payments:[{method:'CASH' as const,amountPaise:6000}]};
+ const args={input:order,actor:cashier,shift,products:[p.afterProduct],recipes,ingredients,batches:lots,finishedStockPresent:false,production:[p.production],productionJournals:[p.journal],billNumber:'TEST',day:'2026-12-29',now};
+ expect(()=>planSharedCheckout({...args,input:{...order,lines:[{productId:ids.product,qty:1,modifierIds:[]}],payments:[{method:'CASH',amountPaise:2000}]}})).toThrow(/existing 3-cup/);
+ const sale=planSharedCheckout(args);
+ expect(sale.movements.map(m=>[m.ingredientId,m.qtyDeltaBase])).toEqual([[ids.decoction,-60],[ids.milk,-210],[ids.sugar,-15]]);
+ expect(sale.batches.find(l=>l.ingredientId===ids.decoction)?.remainingQty).toBe(260);
+ expect(sale.batches.find(l=>l.ingredientId===ids.powder)?.remainingQty).toBe(400);
+ expect(filterCoffeeHasStock(p.afterProduct,ingredients,recipes,sale.batches,[p.production],[p.journal],now)).toBe(true);
+ expect(planSharedCheckout({...args,batches:sale.batches,input:{...order,txId:'next',lines:[{productId:ids.product,qty:1,modifierIds:[]}],payments:[{method:'CASH',amountPaise:2000}]}}).batches.find(l=>l.ingredientId===ids.decoction)?.remainingQty).toBe(240);
+});
