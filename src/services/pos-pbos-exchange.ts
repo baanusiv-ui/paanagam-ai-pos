@@ -42,3 +42,24 @@ export async function publishPosCandidateSnapshot(query:Query,snapshot:unknown,d
   if(n>0){args[3]=n;const match=await query(sqlFor(args,true),args);if(match.rows.length===1)return {revision:n,state:'already_published' as const,authoritative:false as const};}
   return publishPosCandidateSnapshot(query,snapshot,day,n+1,hours,economics);
  }
+
+// Called inside the serializable exchange transaction, in ascending day order.
+export async function publishLoyaltyDay(query:Query,day:string,counts:ReturnType<typeof import('../engines/loyaltyEngine').loyaltyAtClose>){
+ if(process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_PBOS_EXCHANGE_REHEARSAL!=='1'||
+    process.env.POS_PBOS_LOYALTY_REHEARSAL!=='1'||(process.env.NODE_ENV!=='test'&&process.env.POS_EXPRESS_CANDIDATE!=='1'))
+  throw Error('Explicit loyalty rehearsal required');
+ const scope=['paanagam','branch_valayapatty',day];
+ const values=[counts.members,counts.redemptions,counts.customers,counts.returningCustomers];
+ if(!/^\d{4}-\d\d-\d\d$/.test(day)||!values.every(n=>Number.isSafeInteger(n)&&n>=0&&n<=2147483647)||
+    counts.returningCustomers>counts.customers)throw Error('Invalid loyalty aggregate');
+ await query('select pg_advisory_xact_lock(hashtextextended($1,0))',['pos-loyalty:'+scope.join(':')]);
+ const {rows}=await query('select revision,members,redemptions,customers,returning_customers from pos_pbos_exchange.loyalty_daily where organization_id=$1 and outlet_id=$2 and business_day=$3::date order by revision desc limit 1',scope);
+ const last=rows[0];
+ if(last&&[last.members,last.redemptions,last.customers,last.returning_customers].every((v,i)=>v===values[i]))
+  return {revision:last.revision,state:'already_published'};
+ const revision=Number(last?.revision??0)+1;
+ if(!Number.isSafeInteger(revision)||revision<1||revision>2147483647)throw Error('Invalid loyalty revision');
+ const inserted=await query('insert into pos_pbos_exchange.loyalty_daily(organization_id,outlet_id,business_day,revision,members,redemptions,customers,returning_customers) values ($1,$2,$3::date,$4,$5,$6,$7,$8) on conflict do nothing returning revision',[...scope,revision,...values]);
+ if(inserted.rows.length!==1)throw Object.assign(Error('Retry loyalty snapshot'),{code:'40001'});
+ return {revision,state:'published'};
+}

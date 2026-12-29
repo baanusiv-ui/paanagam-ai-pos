@@ -24,3 +24,11 @@ it('blocks overlapping ticks and disabled mode',async()=>{
  const first=tick();expect(await tick()).toMatchObject({state:'busy'});resolve(result);await first;
  vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','0');expect(await tick()).toMatchObject({state:'disabled'});expect(run).toHaveBeenCalledTimes(1);
 });
+
+it('loyalty opt-in alone cannot start the exchange worker',async()=>{
+ vi.stubEnv('POS_PBOS_LOYALTY_REHEARSAL','1');
+ vi.stubEnv('POS_PBOS_EXCHANGE_REHEARSAL','0');
+ const run=vi.fn(async()=>result);
+ expect(await createPosExchangeTick({pool,run})()).toEqual({state:'disabled'});
+ expect(run).not.toHaveBeenCalled();
+});
