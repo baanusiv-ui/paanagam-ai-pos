@@ -13,8 +13,9 @@ test('13 SKU and keypad bindings, no unverified image delivery',()=>{
  assert.equal(productImages('https://drive.google.com/file').imageUrl,'');
 });
 
-test('explicit owner-approved Filter Coffee photo uses only the exact existing SKU',()=>{
- assert.deepEqual(productImages('prod_filter_kaapi'),{icon:null,imageUrl:'https://96degree.co.in/images/menu/filter_coffee_web.jpg'});
- assert.deepEqual(productImages('PROD_FILTER_KAAPI'),{icon:null,imageUrl:''});
- assert.deepEqual(productImages('prod_karupatti_coffee'),{icon:null,imageUrl:''});
+test('explicit owner-approved Filter Coffee photo uses only the canonical product ID',()=>{
+ assert.deepEqual(productImages('PNG-002','prod_filter_kaapi'),{icon:null,imageUrl:'https://96degree.co.in/images/menu/filter_coffee_web.jpg'});
+ assert.deepEqual(productImages('prod_filter_kaapi','prod_filter_kaapi'),{icon:null,imageUrl:'https://96degree.co.in/images/menu/filter_coffee_web.jpg'});
+ assert.deepEqual(productImages('prod_filter_kaapi','other_product'),{icon:null,imageUrl:''});
+ assert.deepEqual(productImages('prod_karupatti_coffee','prod_karupatti_coffee'),{icon:null,imageUrl:''});
 });

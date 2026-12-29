@@ -1,5 +1,4 @@
 import {outletMenuCache} from '../../services/menuDisplay';
-import {approvedProductPhoto} from '../../services/approvedProductPhoto';
 import {Operations} from './Operations';
 import {sendPrint} from './pbx1';
 import type {Sale} from '../../types/domain';
@@ -353,7 +352,7 @@ export function OpeningRegister({cashOnly=false,ownerTools,googleDashboard=false
   ...state,language,setLanguage,logout,selectedBranchId:branch,isOnline:online,
   products:checkoutPricingProducts(state.products,state.revision),
   offlineOutbox:[],syncOfflineOutboxNow:reload,returnRefunds:[],pettyCashExpenses:[],
-  resolveRecipeImage:({productId})=>({url:approvedProductPhoto(productId)}),
+  resolveRecipeImage:()=>({url:''}),
   savePrinter:!cashOnly&&state.sessionUser.role==='OWNER'?async input=>{
    const printer=await command('savePrinter',input);
    set(prev=>prev?{...prev,printer}:prev);
