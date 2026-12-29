@@ -1,3 +1,4 @@
+import {filterCoffeeRelease,validFilterCoffeeReleaseRequest} from './filter-coffee-release.mjs';
 import {expiredWaste,validWasteRequest} from './expired-waste.mjs';
 import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
 import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
@@ -18,6 +19,7 @@ import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
 import {purchase} from '../src/services/outletPurchasing.ts';
 
 export function adminAllowed({op,input}={}){
+ if(['filterCoffeeReleaseStatus','reviewFilterCoffeeRelease','confirmFilterCoffeeRelease'].includes(op))return validFilterCoffeeReleaseRequest(op,input);
  if(['expiredWasteLots','reviewExpiredWaste','saveExpiredWaste'].includes(op))return validWasteRequest(op,input);
  if(op==='reviewDisabledProducts'||op==='saveDisabledProducts')return validProductRequest(input,op==='saveDisabledProducts');
  if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
@@ -53,6 +55,12 @@ export function adminAllowed({op,input}={}){
 export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
+ if(['filterCoffeeReleaseStatus','reviewFilterCoffeeRelease','confirmFilterCoffeeRelease'].includes(body.op)){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await filterCoffeeRelease(runtime,owner,body.op,body.input)};
+ }
+
  if(['expiredWasteLots','reviewExpiredWaste','saveExpiredWaste'].includes(body.op)){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
@@ -139,7 +147,7 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
 // cashier HTTP handler. Signal the existing public-menu projection only after
 // a successful committed catalogue revision; never re-run the edit on failure.
 export async function ownerMenuSync(op,response,notify=notifyWebsiteMenuUpdated){
- if(op!=='editCatalogue'||response.status!==200||!Number.isSafeInteger(response.result?.version))return response;
+ if(response.status!==200||!(op==='editCatalogue'&&Number.isSafeInteger(response.result?.version)||op==='confirmFilterCoffeeRelease'&&response.result?.status==='saved'))return response;
  let websiteSync='unavailable';
  try{websiteSync=await notify();}catch{/* The edit already committed. */}
  return {...response,result:{...response.result,websiteSync}};
