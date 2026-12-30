@@ -7,14 +7,14 @@ const approved={id:POS_TAMIL_RECEIPT_TEMPLATE_ID,name:POS_TAMIL_RECEIPT_TEMPLATE
 const sender={id:phone,display_phone_number:'+91 94887 13616'};
 const createdAt='2026-12-17T12:00:00Z';
 const sale={id,txId:id,branchId:branch,createdAt,cashierUid:'cashier',receiptConsent:{purpose:'POS_RECEIPT',capturedAt:createdAt,capturedByUid:'cashier'},customerPhone:'+919876543210',billNumber:'DEMO-001',totalPaise:3500,paymentMethod:'CASH',paymentStatus:'PAID'};
-const env:NodeJS.ProcessEnv={POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'test-direct',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:phone,POS_META_WABA_ID:waba,POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'1',POS_COMPOSIO_API_KEY:'test-fallback',POS_COMPOSIO_CONNECTED_ACCOUNT_ID:'ca_test',POS_COMPOSIO_USER_ID:'test-pos'};
+const env:NodeJS.ProcessEnv={POS_WEB_COMMERCIAL_APPROVED:'1',POS_META_APP_SECRET:'fixture-secret',POS_META_VERIFY_TOKEN:'fixture-verify',POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'test-direct',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:phone,POS_META_WABA_ID:waba,POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'1',POS_COMPOSIO_API_KEY:'test-fallback',POS_COMPOSIO_CONNECTED_ACCOUNT_ID:'ca_test',POS_COMPOSIO_USER_ID:'test-pos'};
 type Scenario='accepted'|'held'|'timeout'|'auth'|'policy'|'wrong-sender'|'unapproved'|'preflight-down';
-function fixture(scenario:Scenario,overrides:NodeJS.ProcessEnv={}){
+function fixture(scenario:Scenario,overrides:NodeJS.ProcessEnv={},options:{missingConsent?:boolean;recordFailure?:boolean}={}){
  const requests:string[]=[],records:any[]=[];
  const pool={connect:async()=>({query:async(sql:string,args?:unknown[])=>{
   if(sql.startsWith('select q.document_id'))return {rows:[{document_id:id}]};
-  if(sql.startsWith('select collection_path,body'))return {rows:[{collection_path:root+'sales',body:sale},{collection_path:root+'checkoutCommands',body:{saleId:id,actorUid:'cashier'}}]};
-  if(sql.startsWith('insert into')){records.push(args?.[3]);return {rows:[]};}
+  if(sql.startsWith('select collection_path,body'))return {rows:[{collection_path:root+'sales',body:options.missingConsent?{...sale,receiptConsent:undefined}:sale},{collection_path:root+'checkoutCommands',body:{saleId:id,actorUid:'cashier'}}]};
+  if(sql.startsWith('insert into')){if(options.recordFailure&&String(args?.[1]).endsWith('receiptResults'))throw Error('fixture recording failure');records.push(args?.[3]);return {rows:[]};}
   throw Error('Unexpected query');
  },release(){}})};
  const request:typeof fetch=async(input,init)=>{
@@ -39,6 +39,17 @@ function fixture(scenario:Scenario,overrides:NodeJS.ProcessEnv={}){
  return {requests,records,inspect:()=>receiptReadiness({...env,...overrides},request),run:()=>dispatchNextReceipt(pool,{...env,...overrides},request)};
 }
 describe('Supabase receipt direct-first routing',()=>{
+ it('refuses send without both commercial release and signed status ingress',async()=>{
+  for(const overrides of [{POS_WEB_COMMERCIAL_APPROVED:'0'},{POS_META_APP_SECRET:undefined,POS_META_VERIFY_TOKEN:undefined}]){
+   const f=fixture('accepted',overrides);expect(await f.run()).toBe('DISABLED');expect(f.requests).toEqual([]);expect(f.records).toEqual([]);
+  }
+ });
+ it('suppresses a queued sale without purchase-specific consent',async()=>{
+  const f=fixture('accepted',{}, {missingConsent:true});expect(await f.run()).toBe('SUPPRESSED');expect(f.requests.some(r=>r.includes(':POST:'))).toBe(false);
+ });
+ it('preserves the accepted outcome when result recording fails',async()=>{
+  const f=fixture('accepted',{}, {recordFailure:true});expect(await f.run()).toBe('ACCEPTED_RECORDING_PENDING');expect(f.requests.filter(r=>r.includes(':POST:'))).toEqual(['META:POST:messages']);expect(f.records[0]).toMatchObject({state:'CLAIMED'});
+ });
  it.each(['accepted','held'] as const)('never falls back after %s',async scenario=>{
   const f=fixture(scenario);
   expect(await f.run()).toBe('ACCEPTED');
