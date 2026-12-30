@@ -12,6 +12,7 @@ import {explodeAndConsumeBomForOrder} from './bomEngine';
 import {buildJournalEntriesForSale,createBalancedJournalEntry} from './accountingEngine';
 import {canAccessModule} from '../utils/rbac';
 import {canApprovePurchase} from './procurementEngine';
+import {pendingPreparedCoffeeCups} from './preparedCoffeeOrder';
 import {verifySemiFinishedStock,validateStockedRecipeLine} from './sharedSemiFinishedStock';
 import {verifyFinishedStock,consumeFinishedStock} from './sharedFinishedStock';
 import type {ValuedFinishedLot} from './sharedFinishedStock';
@@ -45,6 +46,10 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
  }),products,true);
  if(input.expectedQuoteFingerprint!==undefined&&(typeof input.expectedQuoteFingerprint!=='string'||input.expectedQuoteFingerprint.length>32000||input.expectedQuoteFingerprint!==checkoutQuoteFingerprint(input,p.products,gstRevision)))throw Error('Original checkout price snapshot changed; reconcile manually.');
+ const coffeeLines=lines.filter(l=>l.product.id==='prod_filter_kaapi');
+ const pendingCoffee=coffeeLines.length?pendingPreparedCoffeeCups(batches,p.production??[],actor.branchId):0;
+ if(pendingCoffee&&coffeeLines.length&&(coffeeLines.reduce((n,l)=>n+l.qty,0)!==pendingCoffee||coffeeLines.some(l=>l.sizeVariant&&l.sizeVariant!=='REGULAR')))
+  throw Error('Complete the existing '+pendingCoffee+'-cup prepared Filter Coffee order before any new coffee sale.');
  const original=calculatePosTotals(lines);
  const approved=input.adjustmentApprovalId?assertApprovedFixedAdjustment(p.adjustmentReview,actor,input,products,now):undefined;
  if(input.adjustmentApprovalId&&p.adjustmentReview?.id!==input.adjustmentApprovalId)throw Error('Adjustment approval identity mismatch.');
