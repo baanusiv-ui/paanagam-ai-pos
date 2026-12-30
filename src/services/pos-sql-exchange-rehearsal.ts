@@ -1,3 +1,4 @@
+import {projectCustomerReceiptCoverage,publishReceiptCoverage} from './pos-customer-receipt-coverage';
 import {assertTrialClearedForExchange,commercialRows,approvalDocumentId,reviewDocumentId} from './trialReview';
 // Isolated clean-start SQL publisher. No fake legacy comparison, no live writer grants.
 import type {Ingredient,JournalEntry,PurchaseBatch,Sale,StockMovement,ProductionBatch} from '../types/domain';
@@ -59,6 +60,11 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
      verifiedPurchaseIds(branchId,rawLots,await list<Parameters<typeof verifiedPurchaseIds>[2][number]>(root+'/purchaseReceipts',1000)))}
    : null;
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics);
+  if(process.env.POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL==='1'){
+   const acks=await list<Record<string,unknown>>(root+'/checkoutCommands',1000);
+   const coverage=projectCustomerReceiptCoverage(day,sales,acks,refunds,journals,s.totals.bills);
+   if(coverage)await publishReceiptCoverage((sql,args)=>c.query(sql,args),day,result.revision,coverage);
+  }
   await c.query('COMMIT');return result;
  }catch(e){try{await c.query('ROLLBACK')}catch{poisoned=true;}throw e;}finally{c.release(poisoned);}
 }

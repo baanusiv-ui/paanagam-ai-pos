@@ -42,9 +42,13 @@ async function publicFilterCoffeeAvailable(client,product){
 async function saveReceiptStatus(client,s){
       const key=createHash('sha256').update(JSON.stringify([s.id,s.status])).digest('hex');
       // Immutable status events can arrive out of order. Never store the webhook body or contact.
-      await client.query("insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) "+
+      // Shared sender statuses may belong to another application. Require exactly
+      // one accepted POS receipt correlation; ambiguous or unknown IDs write nothing.
+      await client.query("with matching as (select organization_id,outlet_id,document_id from "+table+" where "+scope+
+       " and collection_path='posInventory/branch_valayapatty/receiptResults' and body->>'state'='ACCEPTED' and body->>'providerId'=$4) "+
+       "insert into "+table+" (organization_id,outlet_id,collection_path,document_id,body) "+
        "select organization_id,outlet_id,'posInventory/branch_valayapatty/receiptDelivery',$1,jsonb_build_object('id',$1::text,'saleId',document_id,'state',$2::text,'timestamp',$3::bigint) "+
-       "from "+table+" where "+scope+" and collection_path='posInventory/branch_valayapatty/receiptResults' and body->>'state'='ACCEPTED' and body->>'providerId'=$4 on conflict do nothing",
+       "from matching where (select count(*) from matching)=1 on conflict do nothing",
        [key,s.status,s.timestamp,s.id]);
 }
 
