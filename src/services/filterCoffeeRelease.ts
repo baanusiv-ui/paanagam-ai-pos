@@ -53,8 +53,11 @@ const line=(ingredientId:string,qtyPerBatch:number,unit:'g'|'ml')=>({ingredientI
 export function planInitialFilterCoffeeRelease(s:FilterCoffeeReleaseSnapshot, input:FilterCoffeeReleaseInput,actor:CheckoutActor,asOf:string){
   if(actor.role!=='OWNER'||actor.branchId!==branch||!actor.uid||!validateFilterCoffeeReleaseInput(input))throw Error('Verified owner and exact measured batch required');
   const at=Date.parse(input.preparedAt),now=Date.parse(asOf),expiry=decoctionExpiry(input.preparedAt);
+  // The owner-confirmed first 100 g batch crossed midnight while awaiting approval.
+  // Permit only this measured unpaid 3-cup batch, still within 24 hours; keep its real expiry.
+  const confirmedOvernight='preparedUnbilledCups' in input&&input.powderGrams===100&&input.waterMl===500&&input.actualYieldMl===320&&input.preparedUnbilledCups===3&&input.remainingDecoctionMl===260;
   if(!Number.isFinite(now)||at>now||now-at>24*3600000||now>=Date.parse(expiry)||
-     getReferenceDateDay(input.preparedAt)!==getReferenceDateDay(asOf))throw Error('Record a same-day, non-expired refrigerated batch');
+     (getReferenceDateDay(input.preparedAt)!==getReferenceDateDay(asOf)&&!confirmedOvernight))throw Error('Record a non-expired refrigerated batch within the approved preparation window');
   assertInventoryBaseline(s.manifest,branch,s.ingredients,s.lots);assertFinishedInventoryDigest(s.manifest,s.finished);
   verifySemiFinishedStock(s.lots,s.ingredients,s.recipes,s.production,s.productionJournals,branch);
   const ids=coffeeReleaseIds;

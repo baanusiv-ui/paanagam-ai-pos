@@ -78,3 +78,16 @@ it('reserves a prepared unpaid order and bills it once before website publicatio
  expect(filterCoffeeHasStock(p.afterProduct,ingredients,recipes,sale.batches,[p.production],[p.journal],now)).toBe(true);
  expect(planSharedCheckout({...args,batches:sale.batches,input:{...order,txId:'next',lines:[{productId:ids.product,qty:1,modifierIds:[]}],payments:[{method:'CASH',amountPaise:2000}]}}).batches.find(l=>l.ingredientId===ids.decoction)?.remainingQty).toBe(240);
 });
+
+it('permits only the confirmed overnight 100 g batch within 24 hours and retains original expiry',()=>{
+ const {allOutputRemaining:_,...base}=input as import('./filterCoffeeRelease').UnusedCoffeeReleaseInput;
+ const overnight={...base,powderGrams:100,waterMl:500,actualYieldMl:320,remainingDecoctionMl:260,preparedUnbilledCups:3,allOutputAccountedFor:true as const};
+ const next='2026-12-30T02:30:00.000Z';
+ const p=planInitialFilterCoffeeRelease(fixture(),overnight,actor,next);
+ expect(p.outputLot.receivedAt).toBe(at);
+ expect(p.outputLot.expiresAt).toBe('2026-12-31T13:30:00.000Z');
+ expect(p.production.measuredBulkMl).toBe(260);
+ expect(()=>planInitialFilterCoffeeRelease(fixture(),input,actor,next)).toThrow();
+ expect(()=>planInitialFilterCoffeeRelease(fixture(),{...overnight,preparedUnbilledCups:2,remainingDecoctionMl:280},actor,next)).toThrow();
+ expect(()=>planInitialFilterCoffeeRelease(fixture(),overnight,actor,'2026-12-30T13:30:00.001Z')).toThrow();
+});
