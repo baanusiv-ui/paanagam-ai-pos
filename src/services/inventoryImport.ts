@@ -31,8 +31,8 @@ const units = new Map([
   ['pieces', 'nos'],
 ]);
 const unit = (s: string) => units.get(s.toLowerCase());
-const base = (s: string) => (s === 'kg' ? 'g' : s === 'l' ? 'ml' : s);
-const scale = (s: string) => (['kg', 'l'].includes(s) ? 1000 : 1);
+const base = (s: string) => (s === 'kg' ? 'g' : ['l','can20'].includes(s) ? 'ml' : s);
+const scale = (s: string) => (s === 'can20' ? 20000 : ['kg', 'l'].includes(s) ? 1000 : 1);
 const accounts = new Map([
   ['CASH', '1010'],
   ['BANK', '1030'],
@@ -132,9 +132,9 @@ export function planImport(
     draft.purchases,
     12,
   ).entries()) {
-    const label = 'Purchases ' + (i + 2),
+    const label = 'Purchase ' + (i + 1) + ' (' + (item || 'ingredient') + ', Excel row ' + (i + 2) + ')',
       ing = match(key, item, label),
-      purchaseUnit = unit(u),
+      purchaseUnit = ['can','can (20 l)','can20'].includes(u.toLowerCase()) && ing?.id === 'ing_water' ? 'can20' : unit(u),
       storage = ing && unit(ing.storageUnit || ing.unit);
     check(
       ing && storage && purchaseUnit && base(storage) === base(purchaseUnit),
@@ -210,10 +210,9 @@ export function planImport(
       batches: [],
       movements: [],
     };
-    check(
-      r.invoiceDate === date && r.payment === payment && !r.lines.some((l: any) => l.ingredientId === ing.id),
-      label + ' · duplicate or conflicting invoice lines',
-    );
+    check(r.invoiceDate === date, label + ' · invoice dates must match. Use the actual date for all lines on this invoice.');
+    check(r.payment === payment, label + ' · payment methods differ on this invoice. Match the actual payment method (' + r.payment + ') or use the actual separate receipt.');
+    check(!r.lines.some((l: any) => l.ingredientId === ing.id), label + ' · duplicate ingredient line — already listed on this invoice. Combine only quantities from the same actual purchase.');
     const batchId = 'lot_' + hash([id, ing.id]),
       unitCostPaise = netPaise / qty;
     check(
@@ -397,7 +396,14 @@ export async function inventoryImport(
       ...preview,
       ...(googleSid?{method:'google_session',previewDigest:hash(token)}:{}),
     };
-    const payload = JSON.stringify({ added, suppliers, revision, audit }),
+    const records = googleSid ? {
+      lots: receipts.flatMap((r) => r.batches),
+      movements: receipts.flatMap((r) => r.movements),
+      journals: receipts.map((r) => r.journal),
+      purchaseReceipts: receipts,
+      manifest: { ...manifest, ...next },
+    } : undefined;
+    const payload = JSON.stringify({ added, suppliers, revision, audit, ...(records ? { records } : {}) }),
       deadline = Math.floor(Date.now() / 1000) + 25;
     tx.importMasters(
       uid,
@@ -406,13 +412,15 @@ export async function inventoryImport(
       sign((googleSid?['google-purchase-v1','pos','paanagam',branchId,uid,googleSid,deadline,payload]:
         ['inventory-v1',branchId,uid,deadline,payload]).join(':')),
     );
-    for (const r of receipts) {
-      for (const b of r.batches) tx.create(root.collection('lots').doc(b.id), b);
-      for (const m of r.movements) tx.create(root.collection('movements').doc(m.id), m);
-      tx.create(root.collection('journals').doc(r.journal.id), r.journal);
-      tx.create(root.collection('purchaseReceipts').doc(r.id), r);
+    if (!googleSid) {
+      for (const r of receipts) {
+        for (const b of r.batches) tx.create(root.collection('lots').doc(b.id), b);
+        for (const m of r.movements) tx.create(root.collection('movements').doc(m.id), m);
+        tx.create(root.collection('journals').doc(r.journal.id), r.journal);
+        tx.create(root.collection('purchaseReceipts').doc(r.id), r);
+      }
+      tx.set(root, { ...manifest, ...next });
     }
-    tx.set(root, { ...manifest, ...next });
     return { posted: audit.id };
   });
 }

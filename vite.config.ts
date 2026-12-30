@@ -2,24 +2,18 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(({ command, mode }) => {
-  const deploymentKey = loadEnv(mode, process.cwd(), 'VITE_FIREBASE_WEB_API_KEY').VITE_FIREBASE_WEB_API_KEY?.trim();
-  if (command === 'build' && !deploymentKey) {
-    throw new Error('VITE_FIREBASE_WEB_API_KEY is required for a browser build.');
-  }
-  const browserKey = deploymentKey || (command === 'serve' && mode === 'test' ? 'synthetic-test-browser-key' : undefined);
-  const firebaseConfigPath = path.resolve('firebase-applet-config.json');
+export default defineConfig(() => {
   return {
     plugins: [
       {
-        name: 'pos-firebase-browser-key',
-        enforce: 'pre',
-        transform(source, id) {
-          if (!browserKey || path.normalize(id) !== firebaseConfigPath) return;
-          return JSON.stringify({ ...JSON.parse(source), apiKey: browserKey });
+        name: 'reject-firebase-runtime',
+        moduleParsed({ id }) {
+          if (/\/node_modules\/(?:@firebase|firebase|firebase-admin)\//.test(id.replaceAll('\\', '/'))) {
+            this.error('Firebase SDK is prohibited in the browser bundle (Supabase-only architecture).');
+          }
         },
       },
       react(),

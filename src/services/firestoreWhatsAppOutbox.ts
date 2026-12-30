@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
 import { committedTamilReceiptFields, type TamilReceiptFields } from './posTamilReceiptTemplate';
 import type { Sale } from '../types/domain';
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
-import { Firestore, getFirestore } from 'firebase-admin/firestore';
+import type { Firestore } from './backendTypes';
 import {
   DurableWhatsAppOutboxRecord,
   WhatsAppDeliveryStatus,
 } from './whatsappOutboxStore';
 
-import { POS_FIREBASE_PROJECT as DEFAULT_PROJECT_ID, POS_FIRESTORE_DATABASE as DEFAULT_DATABASE_ID, assertPosFirestoreTarget } from './posFirestoreTarget';
+const DEFAULT_PROJECT_ID = 'supabase-only';
+const DEFAULT_DATABASE_ID = 'supabase-postgres';
 
 const STATUS_RANK: Record<WhatsAppDeliveryStatus, number> = {
   DISABLED: 0,
@@ -24,28 +24,10 @@ const STATUS_RANK: Record<WhatsAppDeliveryStatus, number> = {
 };
 
 export function createFirestoreOutboxClient(
-  projectId = process.env.FIRESTORE_EMULATOR_HOST
-    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
-    : process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID,
-  databaseId = process.env.FIRESTORE_EMULATOR_HOST
-    ? '(default)'
-    : process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID
+  _projectId = DEFAULT_PROJECT_ID,
+  _databaseId = DEFAULT_DATABASE_ID
 ): Firestore {
-  assertPosFirestoreTarget(process.env, projectId, databaseId);
-  const existing = getApps().find((a) => a.name === 'paanagam-outbox');
-  if (existing && existing.options.projectId !== projectId) throw Error('POS Firebase Admin app project mismatch.');
-  const app =
-    existing ||
-    initializeApp(
-      process.env.FIRESTORE_EMULATOR_HOST
-        ? { projectId }
-        : {
-            projectId,
-            credential: applicationDefault(),
-          },
-      'paanagam-outbox'
-    );
-  return process.env.FIRESTORE_EMULATOR_HOST ? getFirestore(app) : getFirestore(app, databaseId);
+  throw new Error('Firebase Firestore outbox client is retired. Use Supabase Postgres transactional storage (supabase-runtime/).');
 }
 
 function omitUndefined<T extends Record<string, unknown>>(obj: T): T {

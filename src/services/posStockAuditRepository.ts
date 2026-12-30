@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import type {Firestore,Transaction} from 'firebase-admin/firestore';
+import type { Firestore, Transaction } from './backendTypes';
 import type {Ingredient,PurchaseBatch,UserRole} from '../types/domain';
 import {canAccessModule,canManageWastageAndStock,canViewFinancialSecrets} from '../utils/rbac';
 import {canApprovePurchase} from '../engines/procurementEngine';

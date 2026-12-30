@@ -1,4 +1,4 @@
-import {isBatchEligibleForConsumption} from '../engines/fifoEngine';
+import {projectStockAvailability} from './stockAvailability';
 import {projectPurchaseFinance} from './purchaseFinanceModel';
 import {projectCommercialFinance} from './unifiedCashFlow';
 import {createHash} from 'node:crypto';
@@ -51,8 +51,7 @@ export async function receiveStock(db:Store,actor:Actor,request?:{key:string;poI
     total:r.totalPaise,lines:r.batches.length
    })).sort((a,b)=>b.date.localeCompare(a.date)),revision:source?.revision??0,
    suppliers:(source?.suppliers??[]).filter(s=>s.active!==false).map(s=>({id:s.id,name:s.name})),
-   pending:(source?.purchaseOrders??[]).filter(o=>o.branchId===branch&&['SUBMITTED','APPROVED'].includes(o.status)),stock:ingredients.map(i=>({id:i.id,name:i.name,unit:i.storageUnit||i.unit,
-   quantity:lots.filter(l=>l.ingredientId===i.id&&isBatchEligibleForConsumption(l,branch,istDateKey(terminalTime??new Date().toISOString()))).reduce((sum,l)=>sum+l.remainingQty,0)}))};
+   pending:(source?.purchaseOrders??[]).filter(o=>o.branchId===branch&&['SUBMITTED','APPROVED'].includes(o.status)),stock:projectStockAvailability(ingredients,lots,branch,terminalTime??new Date().toISOString())};
   const {key,poId,receipt}=request;
   if(typeof key!=='string'||typeof poId!=='string'||!/^[A-Za-z0-9_-]{1,64}$/.test(key)||!receipt||receipt.taxTreatment!=='NON_RECOVERABLE')throw Error('Invalid receipt request');
   const requestDigest=digest([actor.uid,poId,receipt]);

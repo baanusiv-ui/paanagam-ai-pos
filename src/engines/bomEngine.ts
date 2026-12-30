@@ -126,10 +126,25 @@ export interface MultiLevelRecipeCostBreakdown {
   foodCostPercent: number;
   targetFoodCostPercent: number;
   recommendedSellingPricePaise: number;
+  /** Owner-approved rule: actual per-serving ingredient cost × 3 (null if costing is incomplete). */
+  suggestedSellingPricePaise: number | null;
+  suggestedSellingPriceMultiplier: 3;
+  suggestedSellingPriceRequiresOwnerApproval: true;
   usedLiveSemiFinishedStock: boolean;
   isFullyCosted: boolean;
   uncostedIngredientIds: string[];
   validationIssues: string[];
+}
+
+export function calculateSuggestedSellingPricePaise(ingredientCostPerServingPaise: number): number {
+  if (!Number.isFinite(ingredientCostPerServingPaise) || ingredientCostPerServingPaise < 0) {
+    throw new Error('Per-serving ingredient cost must be a finite non-negative amount in paise.');
+  }
+  const suggested = Math.round(ingredientCostPerServingPaise * 3);
+  if (!Number.isSafeInteger(suggested)) {
+    throw new Error('Suggested selling price exceeds safe integer paise range.');
+  }
+  return suggested;
 }
 
 function effectiveQtyInStorageUnits(
@@ -409,6 +424,8 @@ export function calculateMultiLevelRecipeCosting(params: {
   );
 
   const uncostedIngredientIds = Array.from(uncostedSet);
+  const isFullyCosted = Number.isSafeInteger(totalBatchCostPaise) && totalBatchCostPaise >= 0 && uncostedIngredientIds.length === 0 && validationIssues.length === 0;
+  const suggestedSellingPricePaise = isFullyCosted ? calculateSuggestedSellingPricePaise(ingredientPer) : null;
 
   return {
     recipeId: recipe.id,
@@ -432,8 +449,11 @@ export function calculateMultiLevelRecipeCosting(params: {
     foodCostPercent,
     targetFoodCostPercent: targetPct,
     recommendedSellingPricePaise,
+    suggestedSellingPricePaise,
+    suggestedSellingPriceMultiplier: 3,
+    suggestedSellingPriceRequiresOwnerApproval: true,
     usedLiveSemiFinishedStock,
-    isFullyCosted: Number.isSafeInteger(totalBatchCostPaise) && totalBatchCostPaise >= 0 && uncostedIngredientIds.length === 0 && validationIssues.length === 0,
+    isFullyCosted,
     uncostedIngredientIds,
     validationIssues,
   };

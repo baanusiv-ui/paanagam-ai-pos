@@ -1,6 +1,5 @@
-import type {App} from 'firebase-admin/app';
-import {getFirestore} from 'firebase-admin/firestore';
-import type {Firestore} from 'firebase-admin/firestore';
+import type { App, Firestore } from './backendTypes';
+const getFirestore = (_app: App, _dbId?: string): Firestore => { throw new Error('Firestore retired (Supabase-only).'); };
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
 import type {Ingredient,Recipe} from '../types/domain';

@@ -173,6 +173,9 @@ try{
  await page.addScriptTag({url:origin+'/entry.js'});
  const button=page.getByRole('button',{name:'Continue with Google'});
  await button.waitFor();
+ await page.waitForFunction(()=>document.getElementById('pos-owner-mode-notice')?.textContent==='Owner preview · Read only · No billing or posting');
+ assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
+ assert.ok((await page.title()).startsWith('Owner preview ·'));
  assert.equal(await page.locator('input').count(),0);
  assert.equal(await page.getByRole('button').count(),1);
  await button.click();
@@ -183,28 +186,41 @@ try{
  assert.ok(cookies.some(c=>c.name==='__Host-pos-google-owner'&&c.httpOnly&&c.secure&&c.sameSite==='Strict'&&c.domain===new URL(origin).hostname));
  await button.click();
  await page.getByRole('heading',{name:'Owner dashboard'}).waitFor();
- await page.waitForFunction(expected=>document.getElementById('pos-owner-mode-notice')?.textContent===expected,origin===ownerOrigins[0]?'Owner administration · Commercial billing disabled':'Owner preview · Read only · No billing or posting');
+ const expectedMode=origin===ownerOrigins[0]?'Owner administration · Commercial billing disabled':'Owner preview · Read only · No billing or posting';
+ await page.waitForFunction(expected=>document.getElementById('pos-owner-mode-notice')?.textContent===expected,expectedMode);
  assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
- assert.ok((await page.title()).startsWith(origin===ownerOrigins[0]?'Owner administration · ':'Owner preview · '));
+ assert.ok((await page.title()).startsWith(origin===ownerOrigins[0]?'Owner administration ·':'Owner preview ·'));
  assert.equal((await page.context().cookies(origin)).length,0);
  const click=name=>page.getByRole('button',{name,exact:true}).click();
+ const openGroup=async(group,sub)=>{
+  const nav=page.getByRole('navigation',{name:'Owner modules'});
+  const groupBtn=nav.getByRole('button',{name:group,exact:true});
+  const expanded=await groupBtn.getAttribute('aria-expanded');
+  if(expanded==='false')await groupBtn.click();
+  if(sub)await nav.getByRole('button',{name:sub,exact:true}).click();
+ };
+ const navGroups=await page.getByRole('navigation',{name:'Owner modules'}).locator('.nav-group').count();
+ assert.equal(navGroups,8,'Expected exactly 8 canonical navigation groups in Supabase dashboard');
  assert.equal(await page.getByText(/verify authenticator/i).count(),0);
  if(origin===ownerOrigins[0]){
-  await click('Suppliers');
+  await openGroup('Purchases','Suppliers');
+  await page.getByRole('navigation',{name:'Breadcrumb'}).getByText('Purchases').waitFor();
   await page.getByLabel('Supplier name').fill('Synthetic supplier');
   await click('Add supplier');
   await page.getByText('Supplier saved.').waitFor();
   await page.getByText('Synthetic supplier',{exact:true}).waitFor();
   assert.equal(procurement.revision,8);
-  await click('Menu');
+  await openGroup('Menu & Recipes','Menu');
   await page.getByText('Approved opening catalogue required.').waitFor();
   await click('Back');
  }
- await click('Inventory');
+ await openGroup('Inventory','Stock');
  await page.getByText('Latest 50 stock movements').waitFor();
- await click('Record purchases');
- await page.getByText(/Confirm within five minutes/).waitFor();
- await click('Finance');
+ await openGroup('Purchases','Record purchases');
+ // Ordinary verified Google owner sessions use the single-save purchase workflow.
+ await page.getByText(/Enter or upload purchases, then Save purchase/).waitFor();
+ await page.getByText(/Use a valid Google owner session/).waitFor();
+ await openGroup('Finance','Accounts');
  await click('Reports');
  if(origin===ownerOrigins[0])await page.getByRole('button',{name:'Add entry',exact:true}).first().waitFor();
  else assert.equal(await page.getByRole('button',{name:/Add entry|Print report|Staff|Reverse|Correct/}).count(),0);
@@ -215,9 +231,10 @@ try{
  await page.waitForFunction(()=>window.calls.includes('renewed.test.fixture'));
  await page.getByRole('button',{name:'Sign out'}).click();
  await button.waitFor();
- assert.equal(await page.getByRole('heading',{name:'Owner dashboard'}).count(),0);
  await page.waitForFunction(()=>document.getElementById('pos-owner-mode-notice')?.textContent==='Owner preview · Read only · No billing or posting');
  assert.equal(await page.locator('#pos-owner-mode-notice').count(),1);
+ assert.ok((await page.title()).startsWith('Owner preview ·'));
+ assert.equal(await page.getByRole('heading',{name:'Owner dashboard'}).count(),0);
  assert.equal(await page.evaluate(()=>window.disabled&&!window.unexpected),true);
  await page.evaluate(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw Error('private failure');}});});
  await page.addScriptTag({url:origin+'/entry.js'});

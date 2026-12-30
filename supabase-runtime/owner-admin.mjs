@@ -1,4 +1,8 @@
-import {premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
+import {filterCoffeeRelease,validFilterCoffeeReleaseRequest} from './filter-coffee-release.mjs';
+import {expiredWaste,validWasteRequest} from './expired-waste.mjs';
+import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
+import {recipeCostingReview,validRecipeCostingRequest} from './recipe-costing.mjs';
+import {savedPremixPreview,validSavedPremix,premixRegister,premixPreview,validPremixPreview,premixAcceptance,validPremixAcceptance} from './premix-fifo-preview.mjs';
 import {bomVersionReview,validBomVersionReview} from './bom-version-review.mjs';
 import {createRecipeDraftSync} from './recipe-sheet-sync.mjs';
 import {bomDraftSave,validBomRequest} from './bom-draft-save.mjs';
@@ -9,18 +13,30 @@ import {googleSession} from './google-owner-authorization.mjs';
 // Verify each request independently. No staff administration or opening imports via Google.
 import {adminOperations,isAdminGrant} from './admin-grant.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
+import {validPurchaseAmendmentRequest, reviewPurchaseHistoryAmendment, validPurchaseAmendmentSave, savePurchaseHistoryAmendment} from '../src/services/purchaseAmendmentReview.ts';
+import {receiptReadiness,sendAuthorizedDemoReceipt} from '../src/services/expressReceipts.ts';
 import {financeCommand,FINANCE_OPS} from '../src/services/ownerFinance.ts';
 import {purchase} from '../src/services/outletPurchasing.ts';
 
 export function adminAllowed({op,input}={}){
+ if(['filterCoffeeReleaseStatus','reviewFilterCoffeeRelease','confirmFilterCoffeeRelease'].includes(op))return validFilterCoffeeReleaseRequest(op,input);
+ if(['expiredWasteLots','reviewExpiredWaste','saveExpiredWaste'].includes(op))return validWasteRequest(op,input);
  if(op==='reviewDisabledProducts'||op==='saveDisabledProducts')return validProductRequest(input,op==='saveDisabledProducts');
  if(op==='reviewIngredientRegistration'||op==='saveIngredientRegistration')return validIngredientRequest(input,op==='saveIngredientRegistration');
  if(op==='reviewBomDrafts'||op==='saveBomDrafts')return validBomRequest(input,op==='saveBomDrafts');
  if(op==='bomVersionReview')return validBomVersionReview(input);
+ if(op==='savedPremixPreview')return validSavedPremix(input);
+ if(op==='premixRegister')return input==null;
+ if(op==='savePremixConfig')return !!input&&typeof input==='object'&&!Array.isArray(input)&&Array.isArray(input.lines);
  if(op==='premixFifoPreview')return validPremixPreview(input);
  if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
+ if(op==='recipeCosting')return validRecipeCostingRequest(input);
+ if(op==='receiptReadiness')return input==null;
+ if(op==='sendDemoReceipt')return !!input&&typeof input==='object'&&Object.keys(input).length===1&&input.recipient==='+917871797171';
+ if(op==='purchaseAmendmentPreview')return validPurchaseAmendmentRequest(input);
+ if(op==='purchaseAmendmentSave')return validPurchaseAmendmentSave(input);
  if(op==='session')return input==null;
  if(op==='staff')return ['list','add','cancel','deactivate','revoke'].includes(input?.op);
  if(op==='purchase')return input?.op==='supplier';
@@ -39,6 +55,17 @@ export function adminAllowed({op,input}={}){
 export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
  if(!runtime.googleHttp||!body||!adminAllowed(body)||Object.keys(body).some(k=>!['op','input'].includes(k)))return {status:403};
  const request={...runtime.scope,authorization};
+ if(['filterCoffeeReleaseStatus','reviewFilterCoffeeRelease','confirmFilterCoffeeRelease'].includes(body.op)){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await filterCoffeeRelease(runtime,owner,body.op,body.input)};
+ }
+
+ if(['expiredWasteLots','reviewExpiredWaste','saveExpiredWaste'].includes(body.op)){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await expiredWaste(runtime,owner,body.op,body.input)};
+ }
  if(body.op==='reviewDisabledProducts'||body.op==='saveDisabledProducts'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
@@ -59,12 +86,34 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await bomVersionReview(runtime,owner,body.input)};
  }
- if(body.op==='premixFifoPreview'||body.op==='premixProductionAcceptance'){
+ if(body.op==='premixRegister'||body.op==='savePremixConfig'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await premixRegister(runtime,owner,body.input)};
+ }
+ if(body.op==='savedPremixPreview'||body.op==='premixFifoPreview'||body.op==='premixProductionAcceptance'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   if(process.env.POS_PREMIX_FIFO_PREVIEW!=='1')return {status:200,result:{status:'disabled'}};
+  if(body.op==='savedPremixPreview')return {status:200,result:await savedPremixPreview(runtime,owner,body.input)};
   if(body.op==='premixProductionAcceptance')return {status:200,result:await premixAcceptance(runtime,owner,body.input,recipeDraftSync)};
   return {status:200,result:await premixPreview(runtime,owner,body.input,recipeDraftSync)};
+ }
+ if(body.op==='purchaseAmendmentPreview'||body.op==='purchaseAmendmentSave'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await (body.op==='purchaseAmendmentSave'?savePurchaseHistoryAmendment:reviewPurchaseHistoryAmendment)(runtime.pool,owner,body.input)};
+ }
+ if(body.op==='receiptReadiness'||body.op==='sendDemoReceipt'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  if(body.op==='receiptReadiness')return {status:200,result:await receiptReadiness(process.env)};
+  return {status:200,result:await sendAuthorizedDemoReceipt(runtime.pool,process.env,body.input)};
+ }
+ if(body.op==='recipeCosting'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await recipeCostingReview(runtime,owner,body.input)};
  }
  if(body.op==='sheetPull'||body.op==='recipeDraftSnapshot'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
@@ -94,6 +143,15 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
  if(op==='purchase')return {status:200,result:await purchase(runtime.query,a,input)};
  return {status:200,result:await cashierCommand(runtime.pool,a,{op,input})};
 }
+// Owner administration edits commit through the owner route, not the
+// cashier HTTP handler. Signal the existing public-menu projection only after
+// a successful committed catalogue revision; never re-run the edit on failure.
+export async function ownerMenuSync(op,response,notify=notifyWebsiteMenuUpdated){
+ if(response.status!==200||!(op==='editCatalogue'&&Number.isSafeInteger(response.result?.version)||op==='confirmFilterCoffeeRelease'&&response.result?.status==='saved'))return response;
+ let websiteSync='unavailable';
+ try{websiteSync=await notify();}catch{/* The edit already committed. */}
+ return {...response,result:{...response.result,websiteSync}};
+}
 export function mountOwnerAdmin(app,runtime,express){
  const sync=process.env.POS_RECIPE_DRAFT_SYNC==='1'?createRecipeDraftSync():null;
  if(sync){
@@ -102,10 +160,13 @@ export function mountOwnerAdmin(app,runtime,express){
  }
  app.post('/api/candidate/owner-admin',express.json({limit:'3mb'}),async(req,res)=>{
   try{
-   const {status,result}=await handleAdmin(runtime,req.get('authorization'),req.body,sync);
+   const committed=await handleAdmin(runtime,req.get('authorization'),req.body,sync);
+   const {status,result}=await ownerMenuSync(req.body?.op,committed);
    return res.status(status).json({ok:status===200,result});
   }catch(e){
-   const code=['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY'].includes(e.code)?e.code:'ADMIN_REJECTED';
+   const ingredientOp=['reviewIngredientRegistration','saveIngredientRegistration'].includes(req.body?.op);
+   const ingredientCode=ingredientOp?({'Recent Google verification required':'GOOGLE_REVERIFY_REQUIRED','Owner session unavailable':'GOOGLE_REVERIFY_REQUIRED','Inventory changed or review expired':'INGREDIENT_REVIEW_EXPIRED','Ingredient collision':'INGREDIENT_ALREADY_EXISTS','Existing ingredient or invalid registration':'INGREDIENT_ALREADY_EXISTS'}[e.message]):undefined;
+   const code=ingredientCode??(['DUPLICATE_ENTRY','DUPLICATE_INVOICE','ALREADY_REVERSED','ENTRY_NOT_FOUND','INVALID_ENTRY','INVALID_DRAWER_CAPITAL','DRAWER_CAPITAL_DISABLED','DRAWER_SHIFT_NOT_OPEN','DRAWER_LEDGER_MISMATCH','IDEMPOTENCY_CONFLICT'].includes(e.code)?e.code:'ADMIN_REJECTED');
    return res.status(409).json({ok:false,code});
   }
  });

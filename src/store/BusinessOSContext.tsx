@@ -1,6 +1,16 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, setDoc, where } from 'firebase/firestore';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+  collection,
+  doc,
+  onSnapshot,
+  query,
+  setDoc,
+  where,
+} from '../services/supabaseCompat';
 import { clearApiSessionToken, establishApiSession, getApiAuthHeaders, setApiSessionToken } from '../lib/apiClient';
 import { validateProductCatalogue } from '../services/productCatalogue';
 import {
@@ -166,7 +176,7 @@ import {
   runOwnFirebaseDiagnostics,
   saveOwnFirebaseConfigOverride,
   testFirestoreConnection,
-} from '../services/firebase';
+} from '../services/supabaseCompat';
 import {
   decryptLocalPayload,
   encryptLocalPayload,

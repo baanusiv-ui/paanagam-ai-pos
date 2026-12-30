@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore } from '../services/backendTypes';
 import {
   createFirestoreOutboxClient,
   FirestoreWhatsAppOutboxRepository,

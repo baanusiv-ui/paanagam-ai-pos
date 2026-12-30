@@ -8,7 +8,6 @@ substitutions:
   # Legacy substitutions retained for existing trigger compatibility; consumed only as ignored environment fields.
   _PAANAGAM_INTELLIGENCE_URL: ""
   _PRODUCTION_APP_URL: ""
-  _VITE_FIREBASE_WEB_API_KEY: ""
   _DEPLOY_CANDIDATE: "false"
   _TARGET_SERVICE: ""
   _DEDICATED_RUNTIME: "false"
@@ -17,8 +16,6 @@ steps:
   - name: "gcr.io/cloud-builders/docker"
     args:
       - "build"
-      - "--build-arg"
-      - "VITE_FIREBASE_WEB_API_KEY=${_VITE_FIREBASE_WEB_API_KEY}"
       - "-t"
       - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/${_SERVICE_NAME}:$BUILD_ID"
       - "."

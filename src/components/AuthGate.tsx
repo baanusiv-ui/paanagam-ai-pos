@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import firebaseAppMetadata from '../../firebase-applet-config.json';
 import { CheckCircle2, Globe, Lock, MapPin, Moon, QrCode, ShieldCheck, Sun } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
 import { UserRole } from '../types/domain';
@@ -145,7 +144,7 @@ export const AuthGate: React.FC = () => {
     });
   };
 
-  const layoutOnlyPreview = String((firebaseAppMetadata as { apiKey?: string }).apiKey ?? '').startsWith('synthetic-pages-');
+  const layoutOnlyPreview = false;
 
   const handleGoogle = async () => {
     if (layoutOnlyPreview) return;

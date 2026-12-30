@@ -3,7 +3,8 @@ import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainin
 import {cashProduct} from './cashPreflight';
 import {cashOperation,validateCashTender,isDirectPurchaseConfirmation} from '../../supabase-runtime/inventory-release.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
-import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence,commercialRows} from './trialReview';
+import {approvalDocumentId,reviewDocumentId,trialAction,trialEvidence} from './trialReview';
+import {projectCommercialFinance} from './unifiedCashFlow';
 import {printerSettings,changePrinter} from './outletPrinter';
 import {physicalStock} from './physicalStock';
 import {purchaseTimeline,reviewMasters} from './masterReview';
@@ -14,7 +15,7 @@ import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { createHash, randomUUID } from 'node:crypto';
 import { createOpeningStore,googleDashboardStore,separateCashierRecord } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
-import { closeShiftBlind } from '../engines/shiftEngine';
+import { closeShiftBlind, toCashierShiftView } from '../engines/shiftEngine';
 import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
 import {assertInventoryBaseline,assertFinishedInventoryDigest} from './posInventoryBaseline';
 import { istDateKey } from '../utils/navigation';
@@ -45,7 +46,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const ownerSettings=google&&['catalogue','editCatalogue','saveMenuDisplay'].includes(command?.op);
  if(google){
   if(ownerSettings&&command.op==='editCatalogue'&&(!command.input||Object.keys(command.input).some(k=>!['expectedVersion','id','tracking','pricePaise','action','hash'].includes(k))))throw Error('Operation not permitted');
-  if(!sid||terminal||!cash&&!ownerSettings&&!['workspace','ownerReview','billingMenu','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
+  if(!sid||terminal||!cash&&!ownerSettings&&!['workspace','ownerReview','billingMenu','menuDisplay','stock','movements','inventoryImport'].includes(command?.op))throw Error('Operation not permitted');
   if(command.op==='inventoryImport'&&command.input!=null&&!direct){
    const {draft}=command.input;
    if(Object.keys(command.input).length!==1||!draft||Object.keys(draft).length!==2||
@@ -205,15 +206,15 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(actor.role==='INVENTORY_MANAGER'&&op==='state')return {sessionUser:actor,products:[],heldBills:[],sales:[],branches:[branch],revision:''};
   if(op==='ownerReview'){
    if(!google||!sid||(input!=null&&(input.section!=='staff'||Object.keys(input).length!==1))||actor.role!=='OWNER')throw Error('Operation not permitted');
-   const today=istDateKey(new Date().toISOString());
+   const asOf=new Date().toISOString();
    if(input?.section==='staff'){
     const users=await all(db.collection('users'));
     return users.filter(u=>u.branchId===branchId&&['CASHIER','INVENTORY_MANAGER','BRANCH_MANAGER'].includes(u.role))
      .map(u=>({name:typeof u.name==='string'?u.name:'Unnamed',role:u.role,active:u.active===true}));
    }
    const lots=await all(nested('lots'));
-   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,today)),false)
-    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l)}));
+   const fifo=sortBatchesForConsumption(lots.filter(l=>isBatchEligibleForConsumption(l,branchId,asOf)),false)
+    .map(l=>({ingredient:l.ingredientId,code:l.batchCode,date:l.receivedAt,remaining:l.remainingQty,value:getBatchRemainingValuePaise(l),...(l.expiryDate?{expiryDate:l.expiryDate}:{}),...(l.expiresAt?{expiresAt:l.expiresAt}:{})}));
    const ingredients=await all(db.collection('ingredients'));
    const review=book?reviewMasters(access,book,await all(db.collection('bomRecipes')),ingredients,
     purchaseTimeline(branchId,lots,await all(nested('purchaseReceipts')))):null;
@@ -291,23 +292,36 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     if(original?.role!=='CASHIER'||original.branchId!==branchId||original.uid!==active.cashierUid)throw Error('Shift requires review');
    }else{
     const approval=(await tx.get(settings.doc(approvalDocumentId))).data();
-    const commercial=approval?commercialRows(sales,await all(nested('journals')),await all(nested('refundRecords')),approval,(await tx.get(settings.doc(reviewDocumentId))).data()).sales:sales;
-    const total=commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((v,s)=>({
-     revenue:v.revenue+s.totalPaise-(s.sharedRefundSummary?.netPaise??0),
-     cost:v.cost+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0)
-    }),{revenue:0,cost:0});
-    if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
-     overview:{...total,held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
-      trialApproved:!!approval,history:[],issue:'',version:'',receiptWorker:false,exchangeWorker:false}};
+    const projection=projectCommercialFinance(sales,await all(nested('checkoutCommands')),await all(nested('refundRecords')),await all(nested('journals')));
+    const verifiedIds=new Set(projection.flows.filter(f=>f.kind==='SALE').map(f=>f.id));
+    const commercial=sales.filter(s=>verifiedIds.has(s.id));
+    const total={
+     revenue:projection.flows.reduce((n,f)=>n+f.cashPaise+f.clearingPaise,0),
+     cost:commercial.filter(s=>s.paymentStatus!=='REFUNDED').reduce((n,s)=>n+s.cogsPaise-(s.sharedRefundSummary?.cogsPaise??0),0),
+     excludedBills:projection.excludedBills,unverifiedBills:projection.unverifiedBills,commercialReviewRequired:projection.reviewRequired
+    };
     const raw=(await tx.get(printerRef)).data();
     let printer;
     try{printer=printerSettings(raw);}catch{/* Keep management available. */}
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
+    const commercialBills=commercial.filter(s=>s.paymentStatus!=='REFUNDED').length;
+    const totalRefunds=commercial.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0);
+    const closedHistory=shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
+     .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
+    const activeSummary=active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER',
+     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise,...(actor.role==='OWNER'?{drawerCapitalPaise:active.drawerCapitalPaise??0,
+     drawerCapitalEnabled:process.env.POS_DRAWER_CAPITAL_ENABLED==='1'}:{})};
+    if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
+     overview:{...total,held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,
+      refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
+      trialApproved:!!approval,history:closedHistory,issue,version,
+      active:activeSummary,
+      receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',
+      exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'}};
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
-     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),
-      active:active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER'},
-      history:shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
-       .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}))}};
+     overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
+      active:activeSummary,
+      history:closedHistory}};
    }
   }
   if(live.length>1||live.some(s=>s.status==='REOPENED'))throw Error('Shift requires review');
@@ -343,7 +357,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
    const rawPrinter=(await tx.get(printerRef)).data();
    let printer;
    try{printer=printerSettings(rawPrinter);}catch{/* Invalid preferences must not block billing. */}
-   return {sessionUser:actor,printer:cash?undefined:printer,products:cash?products.filter(p=>cashProduct(p,approved)):products,menuDisplay,firstShiftZero,activeShift:active,heldBills:held,sales,revision:policy.revision,
+   return {sessionUser:actor,printer:cash?undefined:printer,products:cash?products.filter(p=>cashProduct(p,approved)):products,menuDisplay,firstShiftZero,activeShift:active&&(actor.role==='OWNER'?active:toCashierShiftView(active)),heldBills:held,sales,revision:policy.revision,
     branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}]};
   }
   if(!active||active.id!==(review?input.id:command.shiftId))throw Error('Shift changed');

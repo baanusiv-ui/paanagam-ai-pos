@@ -1,5 +1,6 @@
+import {RegistrationQueuePaste} from './RegistrationQueuePaste';
 import {SheetEntryPreview} from './SheetEntryPreview';
-import {OwnerAdmin} from './OwnerAdmin';
+import {OwnerAdmin,adminRequest} from './OwnerAdmin';
 import {OwnerFinance} from '../finance/OwnerFinance';
 import {TrialReview} from './TrialReview';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
@@ -122,9 +123,40 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  const os=useBusinessOS();
  const owner=os.sessionUser.role==='OWNER';
  const [tab,setTab]=useState('Dashboard');
+ const [waStatus,setWaStatus]=useState('');
  const [search,filter]=useState('');
+ const [openGroup,setOpenGroup]=useState<string>('dashboard');
+ const [mobileNavOpen,setMobileNavOpen]=useState(false);
+ const ownerGroups: {id:string;label:string;items:{key:string;label:string}[]}[] = [
+  {id:'dashboard',label:'Dashboard',items:[{key:'Dashboard',label:'Dashboard'}]},
+  {id:'billing',label:'Billing',items:[{key:'Cashier',label:'Cashier'},{key:'Shifts',label:'Shifts'}]},
+  {id:'menu_recipes',label:'Menu & Recipes',items:[
+   {key:'Menu',label:'Menu'},
+   {key:'Ingredients',label:'Ingredients'},
+   {key:'Recipes / BOM',label:'Recipes / BOM'},
+   {key:'Food costing',label:'Food costing'},
+   ...(ownerTools&&owner?[{key:'Recipe drafts',label:'Recipe drafts'}]:[]),
+  ]},
+  {id:'inventory',label:'Inventory',items:[{key:'Inventory',label:'Stock'},{key:'FIFO',label:'FIFO'}]},
+  {id:'purchases',label:'Purchases',items:[{key:'Suppliers',label:'Suppliers'},{key:'Purchase history',label:'Purchase history'},{key:'Record purchases',label:'Record purchases'}]},
+  {id:'finance',label:'Finance',items:[{key:'Investments & Expenses',label:'Investments & Expenses'},{key:'Finance',label:'Accounts'}]},
+  {id:'reports',label:'Reports',items:[{key:'Reports',label:'Reports'}]},
+  {id:'administration',label:'Administration',items:[
+   {key:'Staff',label:'Staff'},
+   {key:'Settings',label:'Settings'},
+   ...(ownerTools&&owner?[{key:'Smart Data Entry',label:'Smart Data Entry'}]:[]),
+  ]},
+ ];
+ const activeGroup = ownerGroups.find(g=>g.items.some(i=>i.key===tab)) ?? ownerGroups[0];
+ const activeItem = activeGroup.items.find(i=>i.key===tab) ?? activeGroup.items[0];
  const matches=(name:string)=>name.toLowerCase().includes(search.trim().toLowerCase());
- const go=(next:string)=>{filter('');setTab(next)};
+ const go=(next:string)=>{
+  filter('');
+  setTab(next);
+  const found=ownerGroups.find(g=>g.items.some(i=>i.key===next));
+  if(found)setOpenGroup(found.id);
+  setMobileNavOpen(false);
+ };
  const [funds,setFunds]=useState<Summary>();
  const [manualRows,setManualRows]=useState<FinanceRow[]>();
  const [stock,setStock]=useState<Stock>();
@@ -181,23 +213,67 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  const net=salesFlow&&!salesFlow.reviewRequired?salesFlow.flows.reduce((sum,row)=>sum+row.cashPaise+row.clearingPaise,0):null;
  if(readOnly&&owner&&['Finance','Investments & Expenses'].includes(tab))return ownerTools?
   <OwnerAdmin module="Finance" token={token} logout={os.logout} navigate={go}/>:<OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
- if(readOnly)return <div className="xc-root ops owner-workspace">
-  <header><strong>Paanagam · Valayapatty</strong>{tab!=='Dashboard'&&<button onClick={back}>Back</button>}<button onClick={()=>{bump(n=>n+1);void refresh()}}>Refresh</button><button onClick={os.logout}>Sign out</button></header>
-  <nav aria-label="Owner modules">{['Dashboard','Menu','Ingredients','Recipes / BOM','Food costing','Inventory','FIFO','Suppliers','Purchase history','Record purchases','Finance','Investments & Expenses','Reports','Staff','Settings','Cashier','Shifts',...(ownerTools&&owner?['Smart Data Entry','Recipe drafts']:[])].map(t=>
-   <button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>
-  <main key={tab}><h2>Owner dashboard</h2><h3>{tab}</h3>
+ if(readOnly)return <div className={`xc-root ops owner-workspace${mobileNavOpen?' nav-open':''}`}>
+  <header>
+   <button type="button" className="nav-toggle" aria-expanded={mobileNavOpen} aria-controls="owner-sidebar-nav" onClick={()=>setMobileNavOpen(v=>!v)}>Menu</button>
+   <strong>Paanagam · Valayapatty</strong>
+   {tab!=='Dashboard'&&<button type="button" onClick={back}>Back</button>}
+   <button type="button" onClick={()=>{bump(n=>n+1);void refresh()}}>Refresh</button>
+   <button type="button" onClick={os.logout}>Sign out</button>
+  </header>
+  <nav id="owner-sidebar-nav" aria-label="Owner modules">
+   {ownerGroups.map(group=>{
+    const isCurrentGroup = activeGroup.id===group.id;
+    const isExpanded = openGroup===group.id || isCurrentGroup;
+    const single = group.items.length===1;
+    if(single){
+     const only=group.items[0];
+     return <div key={group.id} className={`nav-group${isCurrentGroup?' active':''}`}>
+      <button type="button" className="nav-group-btn" aria-pressed={tab===only.key} aria-current={tab===only.key?'page':undefined} onClick={()=>go(only.key)}>{group.label}</button>
+     </div>;
+    }
+    return <div key={group.id} className={`nav-group${isCurrentGroup?' active':''}`}>
+     <button type="button" className="nav-group-btn" aria-expanded={isExpanded} onClick={()=>setOpenGroup(isExpanded?'':group.id)}>
+      <span>{group.label}</span>
+      <span className="nav-chevron" aria-hidden="true">{isExpanded?'▾':'▸'}</span>
+     </button>
+     {isExpanded&&<div className="nav-subitems">
+      {group.items.map(item=>(
+       <button key={item.key} type="button" className="nav-subitem-btn" aria-pressed={tab===item.key} aria-current={tab===item.key?'page':undefined} onClick={()=>go(item.key)}>{item.label}</button>
+      ))}
+     </div>}
+    </div>;
+   })}
+  </nav>
+  <main key={tab}>
+   <nav className="owner-breadcrumb" aria-label="Breadcrumb">
+    <button type="button" className="breadcrumb-link" onClick={back}>Dashboard</button>
+    {activeGroup.id!=='dashboard'&&<>
+     <span aria-hidden="true">/</span>
+     <span>{activeGroup.label}</span>
+    </>}
+    {activeItem.key!=='Dashboard'&&<>
+     <span aria-hidden="true">/</span>
+     <span aria-current="page">{activeItem.label}</span>
+    </>}
+   </nav>
+   <h2>Owner dashboard</h2><h3>{activeItem.key==='Dashboard'?'Dashboard':activeItem.label}</h3>
   {['Menu','Ingredients','Recipes / BOM','Food costing','FIFO','Purchase history','Staff'].includes(tab)&&<label>Search {tab} <input type="search" value={search} onChange={e=>filter(e.target.value)}/></label>}
-  {ownerTools&&owner&&tab==='Smart Data Entry'&&<SheetEntryPreview token={token} command={command}/>}
+  {ownerTools&&owner&&tab==='Smart Data Entry'&&<><RegistrationQueuePaste token={token}/><SheetEntryPreview token={token} command={command}/></>}
   {ownerTools&&owner&&['Menu','Suppliers','Settings','Recipe drafts'].includes(tab)&&<OwnerAdmin key={tab+epoch} module={tab==='Menu'?'Catalogue':tab} navigate={go} token={token} logout={os.logout}/>}
   {tab==='Menu'&&(menuError?'Menu unavailable':menu?.products.filter(p=>matches(p.name)).map(p=><p key={p.id}>{p.name} · {amount(p.pricePaise)}</p>))}
   {tab==='Menu'&&menu&&<section><h3>Approved price verification</h3>{[['Classic Milk Tea',1500],['Ginger Tea',1700],['Filter Coffee',2000]].map(([name,price])=>{
  const matches=menu.products.filter(p=>p.name.trim().toLowerCase()===String(name).toLowerCase());
  return <p key={name}>{name}: approved {amount(Number(price))} · {matches.length===1?amount(matches[0].pricePaise)+(matches[0].pricePaise===price?' · Verified':' · Price mismatch'):matches.length?'Duplicate names — review':'Not found in billing menu'}</p>;
  })}<p>Save the reviewed price in Products. Missing items require a verified product record.</p></section>}
- {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Use verified administration for master changes.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
+ {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Use verified administration for master changes.</p><button type="button" className="xc-primary" onClick={()=>go('Record purchases')}>Record purchases</button><p>Open the purchase workspace to save purchases and update stock.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
  {!ownerTools&&tab==='Suppliers'&&(stock?.suppliers?<>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}{!stock.suppliers.length&&<p>No suppliers returned.</p>}</>:<p>Supplier data unavailable.</p>)}
  {tab==='Reports'&&<section><p>Net commercial sales {net===null?'Unavailable':amount(net)} · Excluded bills {salesFlow?.excludedBills??'Unavailable'}</p><p>Available funds {totals&&!totals.reviewRequired?amount(totals.availablePaise):'Review required'}</p><p>Manual ledger spending {funds?amount(funds.spentPaise):'Unavailable'}</p><p>Inventory purchases {stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable'}</p><p>Trial figures are not commercial acceptance.</p></section>}
- {tab==='Settings'&&<section><p>Google owner session</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled.</p></section>}
+ {tab==='Settings'&&<section><p>Google owner session</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled.</p>{ownerTools&&owner&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8}}>
+   <button type="button" onClick={()=>{void adminRequest(token,'receiptReadiness').then(r=>setWaStatus(JSON.stringify(r,null,2))).catch(()=>setWaStatus('Receipt readiness check unavailable.'))}}>Check Meta readiness</button>
+   <button type="button" onClick={()=>{void adminRequest(token,'sendDemoReceipt',{recipient:'+917871797171'}).then(r=>setWaStatus(JSON.stringify(r,null,2))).catch(()=>setWaStatus('DEMO-001 test send unavailable.'))}}>Send DEMO-001 test (₹35)</button>
+   {waStatus&&<pre style={{width:'100%',overflow:'auto',background:'#f2ede1',padding:10,borderRadius:8,fontSize:12}}>{waStatus}</pre>}
+  </div>}</section>}
  {section==='inventory'&&(!review?<p>{review===null?'Inventory review unavailable':'Loading inventory…'}</p>:
   tab==='FIFO'?<section><h3>Eligible lots · oldest received first</h3>
    {!review.fifo.length&&<p>No eligible lots.</p>}
@@ -224,7 +300,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   {tab==='Purchase history'&&stock?.receipts?.length===0&&<p>No purchases recorded.</p>}
   {['Inventory','Purchase history'].includes(tab)&&!stock&&<p>Stock unavailable. Refresh to retry.</p>}
   {tab==='Record purchases'&&owner&&os.inventoryImport&&<>
-   <p>Confirm within five minutes of Google sign-in. If expired, sign out and sign in again.</p>
+   <p>Enter or upload purchases, then Save purchase. Stock and accounting update together. Use a valid Google owner session.</p>
    <InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>{bump(n=>n+1);return os.stock?.().then(setStock)}}/></>}
   {tab==='Dashboard'&&<section><h3>Commercial sales</h3>
   <p>{net===null?'Unavailable':amount(net)} · Trial bills excluded</p>

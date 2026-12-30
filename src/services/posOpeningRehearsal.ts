@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { Firestore } from './backendTypes';
 import type { Ingredient, PurchaseBatch } from '../types/domain';
 import { reconcileInventoryBaseline } from './posInventoryBaseline';
 

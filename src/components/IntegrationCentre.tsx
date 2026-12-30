@@ -32,7 +32,7 @@ import {
   getOwnFirebaseConfigSnapshot,
   OwnFirebaseConfigInput,
   parseAndValidateFirebaseConfigJson,
-} from '../services/firebase';
+} from '../services/supabaseCompat';
 import { formatISTTime } from '../utils/formatters';
 import { canConfigureWhatsApp } from '../utils/rbac';
 import {

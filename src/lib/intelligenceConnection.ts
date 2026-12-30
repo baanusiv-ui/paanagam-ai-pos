@@ -1,6 +1,4 @@
-import { doc, setDoc } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
-import { auth, db } from '../services/firebase';
+import { auth, db, doc, setDoc } from '../services/supabaseCompat';
 import {
   EcosystemProjectId,
   IntelligenceConnectionRecord,
@@ -325,9 +323,8 @@ export function createDefaultIntelligenceConnection(
     posOriginUri: posOrigin,
     posAppId: PAANAGAM_ECOSYSTEM_APPS['paanagam-pos'].aiStudioAppId,
     posInstanceId: getOrCreatePosInstanceId(),
-    firebaseProjectId: firebaseConfig.projectId || 'cryptic-form-279508',
-    firestoreDatabaseId:
-      firebaseConfig.firestoreDatabaseId || 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
+    firebaseProjectId: 'supabase-only',
+    firestoreDatabaseId: 'supabase-postgres',
     connectionMethod: 'CODE',
     status: 'DISCONNECTED',
     autoReconnect: true,

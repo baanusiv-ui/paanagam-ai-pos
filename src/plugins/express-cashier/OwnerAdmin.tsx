@@ -1,9 +1,11 @@
+import {FilterCoffeeRelease} from './FilterCoffeeRelease';
 import {PremixFifoReview} from './PremixFifoReview';
 import {BomVersionReview} from './BomVersionReview';
 import {RecipeDraftReview} from './RecipeDraftReview';
 import React,{useState,useCallback,useEffect} from 'react';
 import {OpeningCatalogue} from './OpeningCatalogue';
 import {InventoryImport} from './InventoryImport';
+import {PurchaseAmendmentReview} from './PurchaseAmendmentReview';
 import {OwnerFinance} from '../finance/OwnerFinance';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import {OutletStaff} from './OutletStaff';
@@ -18,7 +20,14 @@ export async function adminRequest(token:Token,op:string,input?:unknown){
  const r=await fetch('/api/candidate/owner-admin',{method:'POST',cache:'no-store',credentials:'omit',
   headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({op,input})});
  const v=await r.json();
- if(!r.ok||!v.ok)throw Object.assign(Error('Owner action unavailable'),{code:v.code});
+ if(!r.ok||!v.ok){
+  const messages:Record<string,string>={
+   GOOGLE_REVERIFY_REQUIRED:'Google verification expired. Sign out and sign in with Google again, then retry.',
+   INGREDIENT_REVIEW_EXPIRED:'Inventory changed or the review expired. Retry the save to re-check current inventory.',
+   INGREDIENT_ALREADY_EXISTS:'One or more selected ingredients already exist or failed registration validation.'
+  };
+  throw Object.assign(Error(messages[v.code]??'Owner action unavailable'),{code:v.code});
+ }
  return v.result;
 }
 
@@ -26,6 +35,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  const [current,setCurrent]=useState('Catalogue');
  const tab=module??current,select=navigate??setCurrent;
  const [menu,setMenu]=useState<{products:Product[];display:MenuDisplay}>();
+ const [menuOpen,setMenuOpen]=useState(false);
  const [stock,setStock]=useState<Stock>();
  const [note,tell]=useState('');
  const [busy,lock]=useState(false);
@@ -34,7 +44,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
  const finance=useCallback((op:string,input?:unknown)=>op==='stock'?command('stock'):command('finance',{op,input}),[command]);
  useEffect(()=>{
   let active=true;
-  setMenu(undefined);setStock(undefined);tell('');
+  setMenuOpen(false);setMenu(undefined);setStock(undefined);tell('');
   if(tab==='Settings'||tab==='Suppliers'){
    void command(tab==='Settings'?'billingMenu':'stock').then(v=>{
     if(active){if(tab==='Settings')setMenu(v);else setStock(v)}
@@ -52,8 +62,8 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
   <div><h2>{tab}</h2>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
-   {tab==='Recipe drafts'&&<><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/><PremixFifoReview command={command}/></>}
-   {tab==='Inventory'&&<InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/>}
+   {tab==='Recipe drafts'&&<><FilterCoffeeRelease command={command}/><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/><PremixFifoReview command={command}/></>}
+   {tab==='Inventory'&&<><InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/><PurchaseAmendmentReview command={command}/></>}
    {tab==='Staff'&&<OutletStaff admin command={command}/>}
    {tab==='Suppliers'&&stock&&<><form onSubmit={async e=>{
     e.preventDefault();if(busy)return;
@@ -70,7 +80,8 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
     <label>Credit days<input name="creditDays" type="number" min={0} max={365} defaultValue={0} required/></label>
     <button disabled={busy}>Add supplier</button><button type="reset" disabled={busy}>Cancel</button>
    </form>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}</>}
-   {tab==='Settings'&&menu&&<MenuDisplaySettings language="en" products={menu.products} display={menu.display} close={back}
+   {tab==='Settings'&&<button type="button" disabled={!menu} onClick={()=>setMenuOpen(true)}>Billing Menu Configuration</button>}
+   {tab==='Settings'&&menu&&menuOpen&&<MenuDisplaySettings language="en" products={menu.products} display={menu.display} close={()=>setMenuOpen(false)}
     save={async(expectedVersion,hiddenProductIds,orderedProductIds,layout)=>{
      await command('saveMenuDisplay',{expectedVersion,hiddenProductIds,orderedProductIds,...layout});return true;
     }}/>}

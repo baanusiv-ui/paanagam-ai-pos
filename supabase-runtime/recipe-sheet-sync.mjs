@@ -46,7 +46,7 @@ export function validateRecipeSnapshot(valueRanges){
  }
  for(const row of tabs['Kitchen SOP'])if(!row[0]||!row[1]||(!products.has(row[0])&&row[0]!=='COMMON'&&!validId(row[0])))throw Error('sop_invalid');
  for(const row of tabs['Premix BOM']){
-  if(!validId(row[0])||!row[2]||(row[1]&&(!ingredients.has(row[1])||!positive(row[4])||row[3]!==ingredients.get(row[1])[2])))throw Error('premix_invalid');
+  if(!validId(row[0])||!row[2]||(row[1]&&(!ingredients.has(row[1])||!positive(row[4])||![[ 'g','kg'],['ml','l'],['nos']].some(group=>group.includes(row[3])&&group.includes(ingredients.get(row[1])[2])))))throw Error('premix_invalid');
  }
  for(const [id,row] of products){
   if(!linked.has(id))warnings.push({id,code:'BOM_MISSING'});

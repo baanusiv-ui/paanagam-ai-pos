@@ -135,7 +135,16 @@ export function parseInventory(bytes: Uint8Array) {
            (values[9]&&Number(values[9])!==amount/100))throw Error('Purchases row '+n+' · check quantity, rate and total');
         total += amount;
       }
-      rows.push(headers[index].map((_, j) => values[j] || ''));
+      const normalized = headers[index].map((_, j) => values[j] || '');
+      // Normalize case only for enum-like values; do not guess payment, invoice or quantity.
+      if (index === 1) {
+        const payment = normalized[10].toUpperCase();
+        if (payment && !['CASH', 'UPI', 'BANK', 'CREDIT'].includes(payment)) {
+          throw Error('Purchases row ' + n + ' · ' + normalized[5] + ' · choose CASH, UPI, BANK or CREDIT');
+        }
+        normalized[10] = payment;
+      }
+      rows.push(normalized);
     }
     if (!rows.length) throw Error('Missing headers');
     return rows.slice(1);

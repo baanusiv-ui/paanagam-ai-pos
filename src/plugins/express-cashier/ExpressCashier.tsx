@@ -2,6 +2,7 @@ import {OpeningCatalogue} from './OpeningCatalogue';
 import {Receiving} from './Receiving';
 import {MenuDisplaySettings} from './MenuDisplaySettings';
 import {billingCategory,displayedProducts} from '../../services/menuDisplay';
+import {resolveProductPhoto} from '../../services/approvedProductPhoto';
 import {PrinterSettings} from './PrinterSettings';
 import {BillHistory} from './BillHistory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -167,7 +168,7 @@ export const ExpressCashier: React.FC<{cashOnly?:boolean;openExpenses?:()=>void;
   const summary = cartSummary(lines);
   const nameOf = (p: Product) => (language === 'ta' && p.tamilName ? p.tamilName : p.name);
   const imageOf = (p: Product) =>
-    p.imageUrl || os.resolveRecipeImage({ productId: p.id, recipeId: p.recipeId, sku: p.sku, category: p.category, title: p.name }).url;
+    resolveProductPhoto(p.id,p.imageUrl,()=>os.resolveRecipeImage({ productId: p.id, recipeId: p.recipeId, sku: p.sku, category: p.category, title: p.name }).url);
 
   const desktop=Boolean((window as any).paanagamTerminal);
   const [paymentMode,choosePayment]=useState<'CASH'|'UPI'|'SPLIT'>('CASH');

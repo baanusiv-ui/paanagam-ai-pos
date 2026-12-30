@@ -52,7 +52,16 @@ export async function checkTrial({seed,q,root,branchId,access,manager,command}){
  assert.equal((await run(access,'trialApprove',approve)).duplicate,false);
  assert.equal((await run(access,'trialApprove',approve)).duplicate,true);
  const final=await run(access,'workspace');
- assert.equal(initial.overview.revenue-final.overview.revenue,8000);
+ // Historical trials never enter verified commercial revenue, even before approval.
+ assert.equal(source.sales.reduce((sum,s)=>sum+s.totalPaise,0),8000);
+ assert.equal(initial.overview.excludedBills,2);
+ assert.equal(final.overview.excludedBills,2);
+ assert.equal(initial.overview.revenue,final.overview.revenue);
+ assert.equal(initial.overview.commercialBills,final.overview.commercialBills);
+ assert.equal(initial.overview.cost,final.overview.cost);
+ assert.equal(initial.overview.unverifiedBills,final.overview.unverifiedBills);
+ assert.equal(initial.overview.trialApproved,false);
+ assert.equal(final.overview.trialApproved,true);
  const {review,approval}=await run(access,'trialPreview');
  assert.equal(approval.drawerPostingPaise,0);
  assert.equal(approval.drawerExceptionPaise,34000);

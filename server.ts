@@ -4,8 +4,7 @@ import { createIntelligenceExportVerifier, createSharedIntelligenceExportVerifie
 import { createFirestoreExportNonceClaim } from './src/services/intelligenceExportReplayStore';
 import { deliverLegacyTelemetry } from './src/services/legacyTelemetryDelivery';
 import { jsPDF } from 'jspdf';
-import { getAuth } from 'firebase-admin/auth';
-import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app';
+// Supabase-only backend: Firebase Admin SDK removed.
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
@@ -45,17 +44,27 @@ const ALLOWED_WEB_ORIGINS = new Set([
   'https://96degree.co.in',
   'https://www.96degree.co.in',
   'https://pos.96degree.co.in',
+  'https://paanagam-pos-supabase-candidate.onrender.com',
+  'https://ais-dev-pdjbx44yuet7q2ha7drzd6-628429809448.asia-east1.run.app',
+  'https://ais-pre-pdjbx44yuet7q2ha7drzd6-628429809448.asia-east1.run.app',
   'http://localhost:3000',
   'http://localhost:5173',
 ]);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = String(req.headers.origin || '').trim();
-  if (origin && ALLOWED_WEB_ORIGINS.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
+  if (origin) {
     res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-signature, x-timestamp, x-nonce, x-key-id, x-tenant-scope');
+    if (ALLOWED_WEB_ORIGINS.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-signature, x-timestamp, x-nonce, x-key-id, x-tenant-scope');
+      res.setHeader('Access-Control-Max-Age', '600');
+    } else if (req.method === 'OPTIONS') {
+      res.status(403).end();
+      return;
+    }
   }
   if (req.method === 'OPTIONS') {
     res.status(204).end();
@@ -85,24 +94,14 @@ function safeProviderError(err: unknown, fallback: string): string {
   return !IS_PRODUCTION && err instanceof Error ? err.message : fallback;
 }
 
-function loadFirebaseAppletMetadata(): { projectId: string; firestoreDatabaseId: string } {
-  try {
-    const raw = fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8');
-    const parsed = JSON.parse(raw) as { projectId?: string; firestoreDatabaseId?: string };
-    return {
-      projectId: parsed.projectId || 'cryptic-form-279508',
-      firestoreDatabaseId:
-        parsed.firestoreDatabaseId || 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
-    };
-  } catch {
-    return {
-      projectId: 'cryptic-form-279508',
-      firestoreDatabaseId: 'ai-studio-fe1fa3f9-6c42-491a-9794-17c6c0726ae3',
-    };
-  }
+function loadBackendMetadata(): { projectId: string; firestoreDatabaseId: string } {
+  return {
+    projectId: 'supabase-only',
+    firestoreDatabaseId: 'supabase-postgres',
+  };
 }
 
-const FIREBASE_APP_META = loadFirebaseAppletMetadata();
+const FIREBASE_APP_META = loadBackendMetadata();
 const PRODUCTION_APP_URL = (process.env.PRODUCTION_APP_URL || '').trim().replace(/\/$/, '');
 const RUNTIME_APP_URL =
   PRODUCTION_APP_URL || (process.env.APP_URL || '').trim().replace(/\/$/, '');
@@ -365,13 +364,18 @@ function verifyScopedToken(token: string): ScopedAuthClaims | null {
   }
 }
 
-function posFirebaseAuth() {
-  const projectId = process.env.FIREBASE_AUTH_EMULATOR_HOST && !IS_PRODUCTION
-    ? process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || 'demo-paanagam-pos'
-    : FIREBASE_APP_META.projectId;
-  const app = getApps().find(candidate => candidate.name === 'paanagam-pos-auth') ??
-    initializeApp({ projectId, credential: applicationDefault() }, 'paanagam-pos-auth');
-  return getAuth(app);
+function posFirebaseAuth(): {
+  verifyIdToken: (token: string, checkRevoked?: boolean) => Promise<any>;
+  getUser: (uid: string) => Promise<any>;
+} {
+  return {
+    async verifyIdToken() {
+      throw new Error('Legacy Firebase ID token verification is retired. Use Supabase Auth (supabase-runtime/).');
+    },
+    async getUser() {
+      throw new Error('Legacy Firebase user lookup is retired. Use Supabase Auth (supabase-runtime/).');
+    },
+  };
 }
 
 const posStaffRoles = new Set([

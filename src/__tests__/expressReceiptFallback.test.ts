@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {dispatchNextReceipt,receiptReadiness} from '../services/expressReceipts';
+import {dispatchNextReceipt,receiptReadiness,sendAuthorizedDemoReceipt} from '../services/expressReceipts';
 import {POS_TAMIL_RECEIPT_TEMPLATE,POS_TAMIL_RECEIPT_TEMPLATE_ID,POS_TAMIL_RECEIPT_HEADER,POS_TAMIL_RECEIPT_BODY} from '../services/posTamilReceiptTemplate';
 
 const phone='1538899789298059',waba='1153607770460877',branch='branch_valayapatty',root='posInventory/'+branch+'/',id='test-receipt-1';
@@ -89,9 +89,20 @@ describe('POS receipt provisioning without sends',()=>{
   expect(JSON.stringify(result)).not.toMatch(/test-direct|test-fallback|ca_test|test-pos|wamid/);
  });
  it('never silently makes the backup transport primary',async()=>{
-  const f=fixture('accepted',{POS_META_ACCESS_TOKEN:undefined});
+  const f=fixture('accepted',{POS_META_ACCESS_TOKEN:undefined,WHATSAPP_ACCESS_TOKEN:undefined});
   expect(await f.run()).toBe('DISABLED');
   expect(f.requests).toEqual([]);
+ });
+ it('accepts existing WHATSAPP_ACCESS_TOKEN for direct Meta Cloud API without Composio',async()=>{
+  const f=fixture('accepted',{
+   POS_META_ACCESS_TOKEN:undefined,
+   WHATSAPP_ACCESS_TOKEN:'test-whatsapp-secret',
+   POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED:'0',
+  });
+  expect(await f.run()).toBe('ACCEPTED');
+  expect(f.requests).toEqual(['META:GET:message_templates','META:GET:phone_numbers','META:POST:messages']);
+  expect(f.requests.some(x=>x.startsWith('COMPOSIO:'))).toBe(false);
+  expect(f.records[1]).toMatchObject({state:'ACCEPTED',providerId:'wamid.test',transport:'META_CLOUD_API'});
  });
  it('skips all requests on mismatched config',async()=>{
   const f=fixture('accepted',{POS_META_PHONE_ID:'other'});
@@ -102,5 +113,112 @@ describe('POS receipt provisioning without sends',()=>{
   const f=fixture(scenario);
   expect(await f.inspect()).toMatchObject({direct:expected,fallback:'READY'});
   expect(f.requests.some(x=>x.includes(':POST:'))).toBe(false);
+ });
+});
+
+describe('Single-use owner DEMO-001 direct Meta receipt test',()=>{
+ const testEnv:NodeJS.ProcessEnv={
+  WHATSAPP_ACCESS_TOKEN:'secret-never-leaked',
+  POS_META_GRAPH_VERSION:'v22.0',
+  POS_META_PHONE_ID:phone,
+  POS_META_WABA_ID:waba,
+ };
+ function demoPool(failRecording=false){
+  let claimed=false;
+  const queries:string[]=[];
+  const recorded:unknown[][]=[];
+  return {
+   queries,
+   recorded,
+   pool:{connect:async()=>({query:async(sql:string,args?:unknown[])=>{
+    queries.push(sql);
+    if(/\binsert\s+into\b/i.test(sql))throw Object.assign(Error('permission denied for table checkout_candidate_documents'),{code:'42501'});
+    if(sql.includes('pos.claim_demo_receipt_v1')){
+     if(claimed)return {rows:[{status:'ALREADY_SENT'}]};
+     claimed=true;
+     return {rows:[{status:'CLAIMED'}]};
+    }
+    if(sql.includes('pos.record_demo_receipt_result_v1')){
+     if(!claimed)throw Error('Demo receipt must be claimed before recording a result');
+     if(failRecording)throw Error('Result recording failed');
+     recorded.push(args??[]);
+     return {rows:[]};
+    }
+    throw Error('Unexpected SQL: '+sql);
+   },release(){}})},
+  };
+ }
+ it('uses least-privilege SQL functions, rejects unauthorized recipients and concurrent duplicates',async()=>{
+  const db=demoPool();
+  const requests:string[]=[];
+  let sentBody:any=null;
+  const req:typeof fetch=async(input,init)=>{
+   const url=String(input);
+   requests.push(url);
+   if(url.includes('/message_templates'))return new Response(JSON.stringify({data:[approved]}),{status:200});
+   if(url.includes('/phone_numbers'))return new Response(JSON.stringify({data:[sender]}),{status:200});
+   sentBody=JSON.parse(String(init?.body));
+   return new Response(JSON.stringify({messages:[{id:'wamid.demo001'}]}),{status:200});
+  };
+  const bad=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+919876543210'},req);
+  expect(bad).toEqual({status:'UNAUTHORIZED_RECIPIENT'});
+  expect(requests).toEqual([]);
+  expect(db.queries).toEqual([]);
+
+  const [a,b]=await Promise.all([
+   sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req),
+   sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req),
+  ]);
+  const statuses=[a.status,b.status].sort();
+  expect(statuses).toEqual(['ACCEPTED','ALREADY_CLAIMED_DO_NOT_RESEND']);
+  const accepted=a.status==='ACCEPTED'?a:b;
+  expect(accepted).toMatchObject({status:'ACCEPTED',providerId:'wamid.demo001',transport:'META_CLOUD_API',recipient:'+917871797171',template:POS_TAMIL_RECEIPT_TEMPLATE});
+  expect(accepted.fields?.[0]).toBe('DEMO-001');
+  expect(accepted.fields?.[2]).toBe('35.00');
+  expect(accepted.fields?.[3]).toBe('ரொக்கம்');
+  expect(accepted.fields?.[4]).toBe('செலுத்தப்பட்டது');
+  expect(sentBody?.to).toBe('917871797171');
+  expect(requests.filter(u=>u.endsWith('/messages'))).toHaveLength(1);
+  expect(requests.some(u=>u.includes('composio'))).toBe(false);
+  expect(db.queries.some(q=>/\binsert\s+into\b/i.test(q))).toBe(false);
+  expect(db.recorded).toHaveLength(1);
+  expect(db.recorded[0]?.[0]).toBe('ACCEPTED');
+  expect(db.recorded[0]?.[1]).toBe('wamid.demo001');
+  expect(JSON.stringify(accepted)).not.toContain('secret-never-leaked');
+ });
+ it('records REVIEW on uncertain Meta delivery without retrying',async()=>{
+  const db=demoPool();
+  const requests:string[]=[];
+  const req:typeof fetch=async(input)=>{
+   const url=String(input);
+   requests.push(url);
+   if(url.includes('/message_templates'))return new Response(JSON.stringify({data:[approved]}),{status:200});
+   if(url.includes('/phone_numbers'))return new Response(JSON.stringify({data:[sender]}),{status:200});
+   throw Error('network timeout after POST');
+  };
+  const res=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req);
+  expect(res).toMatchObject({status:'REVIEW',transport:'META_CLOUD_API',recipient:'+917871797171'});
+  expect(res.providerId).toBeUndefined();
+  expect(requests.filter(u=>u.endsWith('/messages'))).toHaveLength(1);
+  expect(db.recorded[0]?.[0]).toBe('REVIEW');
+  expect(db.recorded[0]?.[1]).toBeNull();
+  const retry=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req);
+  expect(retry).toEqual({status:'ALREADY_CLAIMED_DO_NOT_RESEND'});
+  expect(requests.filter(u=>u.endsWith('/messages'))).toHaveLength(1);
+ });
+ it('preserves Meta acceptance when recording fails and never resends',async()=>{
+  const db=demoPool(true);
+  let sends=0;
+  const req:typeof fetch=async(input)=>{
+   const url=String(input);
+   if(url.includes('/message_templates'))return new Response(JSON.stringify({data:[approved]}),{status:200});
+   if(url.includes('/phone_numbers'))return new Response(JSON.stringify({data:[sender]}),{status:200});
+   sends++;
+   return new Response(JSON.stringify({messages:[{id:'wamid.demo001'}]}),{status:200});
+  };
+  const result=await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req);
+  expect(result).toMatchObject({status:'ACCEPTED_RECORDING_PENDING',providerId:'wamid.demo001'});
+  expect(await sendAuthorizedDemoReceipt(db.pool,testEnv,{recipient:'+917871797171'},req)).toEqual({status:'ALREADY_CLAIMED_DO_NOT_RESEND'});
+  expect(sends).toBe(1);
  });
 });

@@ -12,6 +12,7 @@ import {explodeAndConsumeBomForOrder} from './bomEngine';
 import {buildJournalEntriesForSale,createBalancedJournalEntry} from './accountingEngine';
 import {canAccessModule} from '../utils/rbac';
 import {canApprovePurchase} from './procurementEngine';
+import {pendingPreparedCoffeeCups} from './preparedCoffeeOrder';
 import {verifySemiFinishedStock,validateStockedRecipeLine} from './sharedSemiFinishedStock';
 import {verifyFinishedStock,consumeFinishedStock} from './sharedFinishedStock';
 import type {ValuedFinishedLot} from './sharedFinishedStock';
@@ -45,6 +46,10 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
   return {product,qty:l.qty,selectedModifiers:[],sizeVariant:l.sizeVariant,orderType:input.orderType};
  }),products,true);
  if(input.expectedQuoteFingerprint!==undefined&&(typeof input.expectedQuoteFingerprint!=='string'||input.expectedQuoteFingerprint.length>32000||input.expectedQuoteFingerprint!==checkoutQuoteFingerprint(input,p.products,gstRevision)))throw Error('Original checkout price snapshot changed; reconcile manually.');
+ const coffeeLines=lines.filter(l=>l.product.id==='prod_filter_kaapi');
+ const pendingCoffee=coffeeLines.length?pendingPreparedCoffeeCups(batches,p.production??[],actor.branchId):0;
+ if(pendingCoffee&&coffeeLines.length&&(coffeeLines.reduce((n,l)=>n+l.qty,0)!==pendingCoffee||coffeeLines.some(l=>l.sizeVariant&&l.sizeVariant!=='REGULAR')))
+  throw Error('Complete the existing '+pendingCoffee+'-cup prepared Filter Coffee order before any new coffee sale.');
  const original=calculatePosTotals(lines);
  const approved=input.adjustmentApprovalId?assertApprovedFixedAdjustment(p.adjustmentReview,actor,input,products,now):undefined;
  if(input.adjustmentApprovalId&&p.adjustmentReview?.id!==input.adjustmentApprovalId)throw Error('Adjustment approval identity mismatch.');
@@ -88,7 +93,7 @@ export function planSharedCheckout(p:{openingPolicy?:boolean;input:CheckoutInput
   if(!Number.isFinite(recipe.yieldPortions)||recipe.yieldPortions<=0||!relevant.length)throw Error('Unsupported or unreconciled BOM for '+product.name);
   relevant.forEach(l=>validateStockedRecipeLine(l,ingredients,recipes));
   const size=recipe.sizeVariantMultipliers?.[item.sizeVariant??'REGULAR']??1;if(!Number.isFinite(size)||size<=0)throw Error('Invalid recipe size multiplier.');
-  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:day,stockedSemiFinishedOnly:true});
+  const r=explodeAndConsumeBomForOrder({recipe,portionCount:item.qty,orderType:input.orderType,sizeVariant:item.sizeVariant??'REGULAR',recipes,ingredients,batches:next,branchId:actor.branchId,referenceId:p.billNumber,idempotencyPrefix:'SHARED:'+input.txId+':'+i,actorUid:actor.uid,referenceDateIso:now,stockedSemiFinishedOnly:true});
   if(r.shortfalls.length||!r.allocations.length||r.allocations.some(a=>a.qtyUsed<=0||!money(a.totalCostPaise)||a.unitCostPaise<=0))throw Error('Insufficient or unverified stock for '+product.name);
   const cost=r.ingredientCostPaise+r.packagingCostPaise+r.consumablesCostPaise;
   if(!money(cost)||cost<=0)throw Error('Invalid FIFO cost.');
