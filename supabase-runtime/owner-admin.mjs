@@ -1,3 +1,4 @@
+import {receiptDeliverySummary} from '../src/services/wacrmReceiptDelivery.ts';
 import {filterCoffeeRelease,validFilterCoffeeReleaseRequest} from './filter-coffee-release.mjs';
 import {expiredWaste,validWasteRequest} from './expired-waste.mjs';
 import {notifyWebsiteMenuUpdated} from './menu-update-trigger.mjs';
@@ -33,7 +34,7 @@ export function adminAllowed({op,input}={}){
  if(op==='sheetPull')return validSheetModule(input);
  if(op==='recipeDraftSnapshot')return input==null;
  if(op==='recipeCosting')return validRecipeCostingRequest(input);
- if(op==='receiptReadiness')return input==null;
+ if(op==='receiptReadiness'||op==='receiptDeliverySummary')return input==null;
  if(op==='sendDemoReceipt')return !!input&&typeof input==='object'&&Object.keys(input).length===1&&input.recipient==='+917871797171';
  if(op==='purchaseAmendmentPreview')return validPurchaseAmendmentRequest(input);
  if(op==='purchaseAmendmentSave')return validPurchaseAmendmentSave(input);
@@ -103,6 +104,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   const owner=runtime.authorize?await runtime.authorize(request):null;
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   return {status:200,result:await (body.op==='purchaseAmendmentSave'?savePurchaseHistoryAmendment:reviewPurchaseHistoryAmendment)(runtime.pool,owner,body.input)};
+ }
+ if(body.op==='receiptDeliverySummary'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await receiptDeliverySummary(runtime.pool)};
  }
  if(body.op==='receiptReadiness'||body.op==='sendDemoReceipt'){
   const owner=runtime.authorize?await runtime.authorize(request):null;
