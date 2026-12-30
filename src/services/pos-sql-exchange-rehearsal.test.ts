@@ -219,7 +219,7 @@ it.runIf(process.env.POS_EXCHANGE_PG_TEST==='1')('publishes actual SQL data thro
   expect((await run('checkout',order)).deduplicated).toBe(true);
   const docs=async(path:string)=>(await pool.query('select body from pos.checkout_candidate_documents where collection_path=$1',[root+'/'+path])).rows;
   expect(await docs('receiptOutbox')).toHaveLength(1);
-  const env={POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v99.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'};
+  const env={POS_WEB_COMMERCIAL_APPROVED:'1',POS_META_APP_SECRET:'fixture-secret',POS_META_VERIFY_TOKEN:'fixture-verify',POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v99.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'};
   let sends=0;
   const mock:typeof fetch=async(url,opts)=>{
    if(opts?.method==='POST'){sends++;return Response.json({messages:[{id:'wamid.fixture'}]});}

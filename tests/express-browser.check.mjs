@@ -1,6 +1,7 @@
 import {checkTrial} from './trial-reconciliation.check.mjs';
 import "./cashier-display.check.mjs";
 import {mountPublicIntegrations} from '../supabase-runtime/public-integrations.mjs';
+import {mountOwnerPreview} from '../supabase-runtime/inventory-release.mjs';
 import {createHmac,randomUUID} from 'node:crypto';
 // Runs only after migration replay in the loopback-only disposable CI service.
 // Use an injected fixture identity. The browser and all SQL requests are real.
@@ -59,12 +60,14 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  const ready=await cashierCommand(posPool,access,{op:'openingReadiness'});
  assert.deepEqual(ready,{checks:{ownerMirror:true,outlet:true,gstEvidence:true,inventoryBaselinePresent:true,sellableProducts:1,approvedLinkedRecipes:1},diagnosticOnly:true});
  const app=express();
- const secret=randomUUID(),verify=randomUUID();
- const config={POS_META_APP_SECRET:secret,POS_META_VERIFY_TOKEN:verify,POS_META_WABA_ID:'1153607770460877',POS_META_PHONE_ID:'1538899789298059',POS_PUBLIC_MENU_ENABLED:'1'};
+ const secret=randomUUID(),verify=randomUUID(),relayKey=randomUUID().replaceAll('-','').repeat(2);
+ const config={POS_META_APP_SECRET:secret,POS_META_VERIFY_TOKEN:verify,POS_WHATSAPP_RELAY_KEY_HEX:relayKey,POS_META_WABA_ID:'1153607770460877',POS_META_PHONE_ID:'1538899789298059',POS_PUBLIC_MENU_ENABLED:'1'};
  mountPublicIntegrations(app,posPool,express,config);
  let gateTime=Date.parse(commercialOpeningAt)-1;
  let session=access;
  mountCashier(app,{authorize:async()=>session,pool:posPool},express,()=>gateTime);
+ // Public integrations must be registered before the broad hosted-preview POST deny.
+ mountOwnerPreview(app,express);
  const result=await build({stdin:{contents:"import React from 'react';import {createRoot} from 'react-dom/client';import {OpeningRegister} from './src/plugins/express-cashier/OpeningRegister';import {OwnerHome} from './src/plugins/finance/OwnerHome';createRoot(document.getElementById('app')).render(location.search==='?owner'?<OwnerHome expressEnabled token={async()=> 'fixture'} logout={()=>{}}/>:<OpeningRegister token={async()=> 'fixture'} logout={()=>{}}/>);",loader:'tsx',resolveDir:process.cwd()},bundle:true,write:false,outfile:'test.js',loader:{'.jpg':'dataurl'},define:{'import.meta.env':'{}','process.env.NODE_ENV':'"production"'}});
  app.get('/',(req,res)=>res.send('<div id="app"></div><link rel="stylesheet" href="/test.css"><script src="/test.js"></script>'));
  for(const f of result.outputFiles){const ext=f.path.split('.').pop();app.get('/test.'+ext,(_,res)=>res.type(ext).send(f.text));}
@@ -468,6 +471,14 @@ const lot={id:'lot',branchId,ingredientId:'i',supplierId:'synthetic-supplier',ba
  assert.equal(events.rowCount,1);
  assert.equal(events.rows[0].body.saleId,'receiptTest');
  assert.doesNotMatch(JSON.stringify(events.rows),/private-fixture/);
+ const at=String(Math.floor(Date.now()/1000));
+ const relayBody=JSON.stringify({id:'wamid.synthetic',status:'read',timestamp:at,phoneId:config.POS_META_PHONE_ID,wabaId:config.POS_META_WABA_ID});
+ const relaySig=createHmac('sha256',Buffer.from(relayKey,'hex')).update('pos-status-v1.'+at+'.').update(relayBody).digest('hex');
+ const relay=(signature)=>fetch(base+'/api/pos/whatsapp/status',{method:'POST',headers:{'content-type':'application/json','x-pos-timestamp':at,'x-pos-signature':signature},body:relayBody});
+ assert.equal((await relay('invalid')).status,401);
+ for(let i=0;i<2;i++)assert.equal((await relay(relaySig)).status,204);
+ assert.equal((await delivery()).rowCount,2);
+ assert.equal((await fetch(base+'/api/pos/whatsapp/status-extra',{method:'POST'})).status,409);
  console.log('Website menu and signed delivery tracking confirmed');
  await checkTrial({seed,q,root,branchId,access,manager,command:(a,c)=>cashierCommand(posPool,a,c)});
  const guard=await posPool.connect();

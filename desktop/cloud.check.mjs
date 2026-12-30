@@ -95,7 +95,7 @@ try{
   await c.query("update pos.checkout_candidate_documents set body=jsonb_set(body,'{createdAt}',to_jsonb('2026-12-17T00:00:00Z'::text)) where collection_path=$1",[root+'/sales']);
   let calls=0;
   const result=await dispatchNextReceipt({connect:async()=>({query:c.query.bind(c),release(){}})},
-   {POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'},
+   {POS_WEB_COMMERCIAL_APPROVED:'1',POS_META_APP_SECRET:'fixture-secret',POS_META_VERIFY_TOKEN:'fixture-verify',POS_META_RECEIPTS_ENABLED:'1',POS_META_ACCESS_TOKEN:'fixture',POS_META_GRAPH_VERSION:'v22.0',POS_META_PHONE_ID:'1538899789298059',POS_META_WABA_ID:'1153607770460877'},
    async()=>{calls++;throw Error('Unexpected delivery')});
   assert.equal(result,'EMPTY');assert.equal(calls,0);
  }finally{await c.query('rollback')}

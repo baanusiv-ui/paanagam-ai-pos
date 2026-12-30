@@ -51,6 +51,13 @@ if(googleOnly){
  });
  app.use('/api/candidate/finance',express.json({limit:'4kb'}),(req,res,next)=>req.method==='POST'&&req.body?.op==='list'?next():res.status(403).json({ok:false}));
 }
+// Signed receipt status routes are transport ingress, not owner administration.
+// Mount them before the hosted preview's broad POST denial; signatures, exact sender,
+// minimized status-only records and POS correlation remain mandatory.
+if(process.env.POS_EXPRESS_CANDIDATE==='1'){
+ const {mountPublicIntegrations}=await import('./public-integrations.mjs');
+ mountPublicIntegrations(app,runtime.pool,express);
+}
 if(ownerPreview)mountOwnerPreview(app,express,runtime.cashRelease===true);
 app.get('/api/candidate/config',(_req,res)=>res.json({
  ownerPreview,
@@ -98,9 +105,7 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
  const {mountCashier}=await import('./cashier.mjs');
  mountCashier(app,runtime,express,Date.now,true);
  if(!googleOnly&&process.env.POS_DESKTOP_ISOLATED_ACCEPTANCE!=='1')mountDesktop(app,runtime,express);
- const {mountPublicIntegrations}=await import('./public-integrations.mjs');
- mountPublicIntegrations(app,runtime.pool,express);
- if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(!process.env.POS_META_APP_SECRET||!process.env.POS_META_VERIFY_TOKEN))throw Error('POS delivery verification required');
+ if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&!(process.env.POS_META_APP_SECRET?.trim()&&process.env.POS_META_VERIFY_TOKEN?.trim())&&!/^[a-f0-9]{64}$/i.test(process.env.POS_WHATSAPP_RELAY_KEY_HEX??''))throw Error('POS delivery verification required');
  if(process.env.POS_META_RECEIPTS_ENABLED==='1'&&(process.env.POS_WEB_COMMERCIAL_APPROVED==='1'||(process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1'))){
   const {dispatchNextReceipt}=await import('../src/services/expressReceipts.ts');
   const poll=async()=>{

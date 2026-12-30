@@ -100,7 +100,9 @@ async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
 // Claim commits before the external POST. Never replay a claim after a crash or uncertain response.
 export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,request=fetch){
  const token=(env.POS_META_ACCESS_TOKEN||env.WHATSAPP_ACCESS_TOKEN)?.trim(),version=(env.POS_META_GRAPH_VERSION||env.META_GRAPH_API_VERSION)?.trim();
- if(env.POS_META_RECEIPTS_ENABLED!=='1'||!version||!/^v[1-9][0-9]\.0$/.test(version)
+ const commercial=env.POS_WEB_COMMERCIAL_APPROVED==='1'||(env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&env.POS_DESKTOP_SINGLE_WRITER==='1');
+ const statusIngress=!!env.POS_META_APP_SECRET?.trim()&&!!env.POS_META_VERIFY_TOKEN?.trim()||/^[a-f0-9]{64}$/i.test(env.POS_WHATSAPP_RELAY_KEY_HEX??'');
+ if(env.POS_META_RECEIPTS_ENABLED!=='1'||!commercial||!statusIngress||!version||!/^v[1-9][0-9]\.0$/.test(version)
   ||env.POS_META_PHONE_ID!==phone||env.POS_META_WABA_ID!==account)return 'DISABLED';
  const fallback=env.POS_RECEIPT_COMPOSIO_FALLBACK_ENABLED==='1'?fallbackCall(env,version,request):null;
  const direct=token?.trim()?directCall(token,version,request):null;
@@ -143,7 +145,8 @@ export async function dispatchNextReceipt(pool:Pool,env:NodeJS.ProcessEnv,reques
   if(transport==='META_CLOUD_API'&&result.authRejected&&fallback&&await preflight(fallback)==='READY'){
    transport='COMPOSIO';result=await sendReceipt(fallback,payload);
   }
-  await record('receiptResults',id,result.state,result.providerId,transport);
+  try{await record('receiptResults',id,result.state,result.providerId,transport);}
+  catch{return result.state+'_RECORDING_PENDING';} // Immutable claim remains; never replay the provider POST.
   return result.state;
  }finally{db.release();}
 }
