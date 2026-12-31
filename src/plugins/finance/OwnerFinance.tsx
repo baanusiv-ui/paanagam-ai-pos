@@ -57,6 +57,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
   const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
   const [commercial,setCommercial]=useState<CommercialFinance|null>();
+  const [wa,setWa]=useState<{key:string;day:string;amount:string;method:PaymentMethod;description:string}[]|null>(null);
   const [ledgerLoaded,setLedgerLoaded]=useState(false);
   const [audit, setAudit] = useState<AuditRow[] | null>(null);
   const [message, setMessage] = useState('');
@@ -84,7 +85,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
   }, [token, logout,admin]);
 
   const reload = useCallback(async () => {
-    try { setRows((await api('list')).rows); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
+    try { const ledger=await api('list'); setRows(ledger.rows); setWa(ledger.waDrafts??null); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setWa(null); setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
   }, [api]);
   const reloadPurchases=useCallback(async()=>{
     try{const result=await api('stock',undefined,'/api/candidate/cashier');setPurchases(Array.isArray(result.purchaseFinance)?result.purchaseFinance:null);setCommercial(result.commercialFinance??null);}
@@ -174,6 +175,20 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
     <p role="status" className="fin-msg">{message}</p>
     {rows === null && <p>Loading ledger…</p>}
 
+    {!readOnly && ledgerLoaded && tab==='overview' && <section aria-label="WhatsApp expenses">
+      <h3>WhatsApp expenses · •••• 7171</h3>
+      <p>Send “Expense 90 cash housekeeping” to the café. Review the category, payment and date before saving.</p>
+      <button type="button" disabled={busy} onClick={()=>void reload()}>Refresh expenses</button>
+      {wa===null?<p>Expense inbox unavailable</p>:!wa.length?<p>No pending drafts in the last 30 days.</p>:wa.map(d=>
+        <div key={d.key}><p>{d.day} · ₹{d.amount} · {d.method} · {d.description}</p>
+         <button type="button" disabled={busy} onClick={()=>{
+          if((form.amount||form.description||form.payee||file)&&!window.confirm('Replace the unsaved entry with this draft?'))return;
+          setKey(d.key as ReturnType<typeof crypto.randomUUID>);setFile(null);link('');setDupAsk(false);
+          setForm({...blank(),category:/housekeeping/i.test(d.description)?'HOUSEKEEPING':'OTHER',amount:d.amount,paymentMethod:d.method,occurredOn:d.day,description:d.description});
+          setTab('add');setMessage('WhatsApp draft. Verify category, payee, date and cash source before saving.');
+         }}>Review expense</button>
+        </div>)}
+    </section>}
     {rows !== null && tab === 'overview' && <section>
       <UnifiedCashFlowPanel manual={ledgerLoaded?rows:null} purchases={purchases} commercial={commercial}/>
       <h2>Manual owner-capital ledger</h2>
