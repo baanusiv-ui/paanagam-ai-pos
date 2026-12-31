@@ -28,7 +28,7 @@ export function mountCashierPhone(app,express,runtime){
   const nonce=random();pending.set(nonce,{until:Date.now()+30000,phase:1});
   res.json({nonce});
  });
- app.post(path+'/prove',json,(req,res)=>{
+ app.post(path+'/prove',json,async(req,res)=>{
   try{
    const b=req.body,n=b.nonce;
    if(get(n)?.phase!==1)return fail(res);
