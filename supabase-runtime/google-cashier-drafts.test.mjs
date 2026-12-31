@@ -1,4 +1,4 @@
-import test from 'node:test';
+import {test} from 'vitest';
 import assert from 'node:assert/strict';
 import {createGoogleOwnerStore} from './google-owner-store.mjs';
 test('cashier drafts only, never staff activation or caller-supplied scope',async()=>{
