@@ -42,6 +42,10 @@ app.use('/api/candidate',(req,res,next)=>{
  });
 });
 if(googleOnly){
+ if(process.env.POS_ANDROID_ENTRY==='1'){
+  const {mountMobile}=await import('./mobile-entry.mjs');
+  mountMobile(app,express,runtime);
+ }
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  const {mountOwnerAdmin}=await import('./owner-admin.mjs');
  mountOwnerAdmin(app,runtime,express);
