@@ -22,7 +22,7 @@ import {summarizePurchases} from '../../services/purchaseFinanceModel';
 export type Overview={
  trialApproved?:boolean;version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
  active?:{id:string;opened:string;name:string;own:boolean;drawerExpensePaise?:number;cashier:boolean};
- history:{closed:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
+ history:{closed:string;resolution?:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
 };
 const when=(iso:string)=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
 const amount=(v:number)=>Number.isSafeInteger(v)?money(v):'Unavailable';
@@ -301,7 +301,8 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  {data.issue&&<p role="alert">{data.issue}</p>}
  {active?<><p>{active.name} · {when(active.opened)} · {data.bills} bills · Drawer expenses {amount(active.drawerExpensePaise??0)}</p>
  {active.own?!cashEnabled?<p role="alert">Shift close requires an authorized cash register session. Refresh and sign in again as the owner.</p>:!data.issue&&<Review key={data.version+epoch} data={data} command={command} refresh={refresh}/>:<p>Close this shift on the cashier device.</p>}</>:<p>No open shift</p>}
- {data.history.slice(0,5).map(h=><p key={h.closed}>{when(h.closed)} · Cash variance {amount(h.variance)} · Petty variance {amount(h.petty)}</p>)}</section>}
+ <h4>Shift reconciliation · latest 30</h4>{data.history.map(h=><p key={h.closed}>{when(h.closed)} · Cash variance {amount(h.variance)} · Petty variance {amount(h.petty)}
+ {h.resolution?<><br/><strong>{h.resolution} · Unexplained ₹0</strong></>:h.variance||h.petty?<strong> · Review required</strong>:null}</p>)}</section>}
  {['Cashier','Shifts'].includes(tab)&&(cashEnabled?<button onClick={register}>Open cash register</button>:<p>Cash register unavailable. Check release approval, GST, approved recipes and usable purchase lots.</p>)}
  {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
    <h3>Latest 50 stock movements</h3>
@@ -345,7 +346,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  {tab==='Reports'&&<TrialReview owner={owner} command={command} refresh={refresh}/>}
  {['Shifts','Reports'].includes(tab)&&<section><h3>Last 30 closures · cash and petty cash variances</h3>
  {!data.history.length&&<p>No closed shifts.</p>}
- {data.history.map((s,i)=><p key={i}>{when(s.closed)} · {s.reviewed?'Manager review':'Register close'} · {s.counted?'Blind count recorded':'Check count record'} · {amount(s.variance)} / {amount(s.petty)}</p>)}</section>}
+ {data.history.map((s,i)=><p key={i}>{when(s.closed)} · {s.reviewed?'Manager review':'Register close'} · {s.counted?'Blind count recorded':'Check count record'} · {amount(s.variance)} / {amount(s.petty)}{s.resolution&&<strong> · {s.resolution} · Unexplained ₹0</strong>}</p>)}</section>}
  {tab==='Catalogue'&&<OpeningCatalogue command={command} close={back} openInventory={()=>go('Inventory')} openExpenses={finance}/>}
  {tab==='Staff'&&(ownerTools&&owner?<OutletStaff admin drafts command={(op,input)=>adminRequest(token,op,input)}/>:<OutletStaff command={command}/>)}
  {tab==='Finance'&&<><p>Record owner capital, spending and reversals. Review audit history in the ledger. Bill refunds require an active authorized register.</p><button onClick={finance}>Investments &amp; Expenses</button></>}
