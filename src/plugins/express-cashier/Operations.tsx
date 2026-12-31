@@ -288,6 +288,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
     <p>Cost including energy {p.purchaseCost===null?'pending':amount(p.purchaseCost)} · Margin {p.purchaseMargin===null?'pending':p.purchaseMargin+'%'}</p>
     {!!p.missingPurchases.length&&<p>Missing purchases · {p.missingPurchases.join(', ')}</p>}</>}
   </section>))}
+ {tab==='Staff'&&ownerTools&&owner&&<OutletStaff admin drafts command={(op,input)=>adminRequest(token,op,input)}/>}
  {tab==='Staff'&&<section><h3>Outlet register records</h3>
   <p>Google owner accounts are separate. Register access remains on hold.</p>
   {!staff?<p>{staff===null?'Staff review unavailable':'Loading records…'}</p>:staff.length?
@@ -337,7 +338,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  {!data.history.length&&<p>No closed shifts.</p>}
  {data.history.map((s,i)=><p key={i}>{when(s.closed)} · {s.reviewed?'Manager review':'Register close'} · {s.counted?'Blind count recorded':'Check count record'} · {amount(s.variance)} / {amount(s.petty)}</p>)}</section>}
  {tab==='Catalogue'&&<OpeningCatalogue command={command} close={back} openInventory={()=>go('Inventory')} openExpenses={finance}/>}
- {tab==='Staff'&&<OutletStaff command={command}/>}
+ {tab==='Staff'&&(ownerTools&&owner?<OutletStaff admin drafts command={(op,input)=>adminRequest(token,op,input)}/>:<OutletStaff command={command}/>)}
  {tab==='Finance'&&<><p>Record owner capital, spending and reversals. Review audit history in the ledger. Bill refunds require an active authorized register.</p><button onClick={finance}>Investments &amp; Expenses</button></>}
  {tab==='Inventory'&&<>
  <nav className="stock-tabs" aria-label="Inventory tasks">
