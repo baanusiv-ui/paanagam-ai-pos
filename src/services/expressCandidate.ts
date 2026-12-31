@@ -1,4 +1,5 @@
 import {matchReconciliation} from './shiftReconciliation';
+import {gpayOwnerReadiness} from './gpayReconciliationConfig';
 import {adminMirror,isAdminGrant,adminOperations} from '../../supabase-runtime/admin-grant.mjs';
 import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
 import {cashProduct} from './cashPreflight';
@@ -325,7 +326,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
       trialApproved:!!approval,history:closedHistory,issue,version,
       active:activeSummary,
       receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',
-      exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'}};
+      exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',
+      ...(actor.role==='OWNER'?{gpayReconciliation:gpayOwnerReadiness(access)}:{})}};
     return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId,pettyCashFloatPaise:branch.pettyCashFloatPaise??0}],revision:'',printer,
      overview:{...total,trialApproved:!!approval,version,issue,receiptWorker:process.env.POS_META_RECEIPTS_ENABLED==='1',exchangeWorker:process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1',held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,refunds:current.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0),totalRefunds,
       active:activeSummary,
