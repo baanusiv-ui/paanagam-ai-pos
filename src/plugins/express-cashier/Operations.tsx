@@ -50,14 +50,16 @@ function Review({data,command,refresh}:{data:Overview;command:Manage;refresh:()=
   }catch{block(true);say('Closure not confirmed. Refresh and check shift history before another count.');}
   finally{lock(false);}
  }
- return <details><summary>{data.active?.own?'Close my shift':'Manager review and blind close'}</summary>
- <p>Prefer closing on the cashier device. Stop billing and sync that device before counting. This action closes the original shift permanently.</p>
- <form onSubmit={close}><fieldset disabled={busy||failed}><legend>Physical count</legend>
+ const countForm=<>
+ <p>Stop billing and sync all devices. Record drawer expenses before counting. Enter 0 for empty groups. Confirming closes this shift permanently.</p>
+ <form onSubmit={close} onInvalid={()=>say('Fill in every count and tick the physical verification box before closing.')}><fieldset disabled={busy||failed}><legend>Physical count</legend>
  <div className="ops-grid">{units.map((k,i)=><label key={k}>{i<6?'₹'+k+' notes':i===6?'Coins (₹)':'Petty cash (₹)'}<input name={k} required inputMode={i<6?'numeric':'decimal'}/></label>)}</div>
  {!data.active?.own&&<label>Review reason<input required name="reason" minLength={5} maxLength={500}/></label>}
  <label><input type="checkbox" name="confirmed" required/> Billing stopped, all devices synced, amounts physically verified</label>
  <button type="submit">{busy?'Submitting count…':'Confirm count and close shift'}</button></fieldset></form>
- <p role="status">{notice}</p></details>
+ <p role="status">{notice}</p></>;
+ return data.active?.own?<div aria-label="Close my shift">{countForm}</div>:
+  <details><summary>Manager review and blind close</summary>{countForm}</details>;
 }
 type CountItem={ingredientId:string;name:string;systemQty:number;unit:string};
 type ReviewEvent={key:string;by:string;at:string;status:string;reviewer?:string;reviewedAt?:string;note?:string;canReview:boolean;stale:boolean;
@@ -293,11 +295,12 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   <p>Google owner accounts are separate. Register access remains on hold.</p>
   {!staff?<p>{staff===null?'Staff review unavailable':'Loading records…'}</p>:staff.length?
    staff.filter(s=>matches(s.name)).map((s,i)=><p key={i}>{s.name} · {s.role} · {s.active?'Active':'Inactive'}</p>):<p>No staff records.</p>}</section>}
- {tab==='Shifts'&&owner&&<section><h3>Shift close</h3>
- <button onClick={()=>void refresh()}>Refresh shift</button>
+ {owner&&active?.own&&(tab==='Dashboard'||tab==='Cashier')&&<button type="button" onClick={()=>go('Shifts')}>Close my shift</button>}
+ {tab==='Shifts'&&owner&&<section><h3>{active?.own?'Close my shift':'Shift close'}</h3>
+ <button type="button" onClick={async()=>{if(await refresh())bump(n=>n+1)}}>Refresh shift</button>
  {data.issue&&<p role="alert">{data.issue}</p>}
  {active?<><p>{active.name} · {when(active.opened)} · {data.bills} bills · Drawer expenses {amount(active.drawerExpensePaise??0)}</p>
- {active.own?cashEnabled&&!data.issue&&<Review key={data.version} data={data} command={command} refresh={refresh}/>:<p>Close this shift on the cashier device.</p>}</>:<p>No open shift</p>}
+ {active.own?!cashEnabled?<p role="alert">Shift close requires an authorized cash register session. Refresh and sign in again as the owner.</p>:!data.issue&&<Review key={data.version+epoch} data={data} command={command} refresh={refresh}/>:<p>Close this shift on the cashier device.</p>}</>:<p>No open shift</p>}
  {data.history.slice(0,5).map(h=><p key={h.closed}>{when(h.closed)} · Cash variance {amount(h.variance)} · Petty variance {amount(h.petty)}</p>)}</section>}
  {['Cashier','Shifts'].includes(tab)&&(cashEnabled?<button onClick={register}>Open cash register</button>:<p>Cash register unavailable. Check release approval, GST, approved recipes and usable purchase lots.</p>)}
  {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
