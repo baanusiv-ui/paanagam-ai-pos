@@ -18,6 +18,8 @@ try{
  const verifier='f'.repeat(64),challenge=createHash('sha256').update(verifier).digest('hex');
  const headers={origin:'https://pos.96degree.co.in',authorization:'Bearer test.only.fake','sec-fetch-site':'same-origin'};
  assert.equal((await post('mobile/approve',{challenge},{})).status,403);
+ assert.equal((await post('mobile/approve',{challenge},{...headers,origin:'https://example.com'})).status,403);
+ assert.equal((await post('mobile/approve',{challenge},{...headers,origin:'https://paanagam-pos-supabase-candidate.onrender.com'})).status,200);
  const {code}=await(await post('mobile/approve',{challenge},headers)).json();
  assert.match(code,/^\d{8}$/);
  const {secret}=await(await post('mobile/redeem',{verifier,code})).json();
