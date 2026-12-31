@@ -1,3 +1,4 @@
+import {matchReconciliation} from './shiftReconciliation';
 import {adminMirror,isAdminGrant,adminOperations} from '../../supabase-runtime/admin-grant.mjs';
 import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
 import {cashProduct} from './cashPreflight';
@@ -312,8 +313,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     const original=active?(await tx.get(db.collection('users').doc(active.cashierUid))).data():null;
     const commercialBills=commercial.filter(s=>s.paymentStatus!=='REFUNDED').length;
     const totalRefunds=commercial.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0);
+    const notes=actor.role==='OWNER'?await all(nested('shiftReconciliations')):[];
     const closedHistory=shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
-     .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
+     .map(s=>({...matchReconciliation(s,notes.find(n=>n.id===s.id),counts.some(c=>c.id===s.id)),closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
     const activeSummary=active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER',
      openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise,...(actor.role==='OWNER'?{...(active.drawerExpensePaise?{drawerExpensePaise:active.drawerExpensePaise}:{}),drawerCapitalPaise:active.drawerCapitalPaise??0,
      drawerCapitalEnabled:process.env.POS_DRAWER_CAPITAL_ENABLED==='1'}:{})};
