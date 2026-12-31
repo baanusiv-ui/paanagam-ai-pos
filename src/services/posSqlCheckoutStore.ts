@@ -29,6 +29,13 @@ export function allowsRegisterSession(role:string,aal:string){
  if(role==='CASHIER'||role==='INVENTORY_MANAGER')return aal==='aal1'||aal==='aal2';
  return (role==='OWNER'||role==='BRANCH_MANAGER')&&aal==='aal2';
 }
+export function phoneRegisterStore(pool:Pool,scope:CheckoutScope & {aal:string;authenticationMethod?:string}){
+ return scopedStore(pool,scope,()=>{
+  if(scope.authenticationMethod!=='approved_phone'||scope.aal!=='phone'||scope.role!=='CASHIER'||!/^phone_[a-f0-9-]{36}$/.test(scope.userId)||
+   scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty'||process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||
+   process.env.POS_EXPRESS_CANDIDATE!=='1'||process.env.POS_WEB_COMMERCIAL_APPROVED!=='1')throw Error('Phone register unavailable');
+ },true,false,undefined,undefined,true);
+}
 export function createOpeningStore(pool:Pool,scope:CheckoutScope & {aal:string}){
  function check(){
   if(process.env.PAANAGAM_SUPABASE_CANDIDATE!=='1'||process.env.POS_EXPRESS_CANDIDATE!=='1'||
