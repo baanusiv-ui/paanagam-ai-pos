@@ -1,3 +1,4 @@
+import {ownerOrigins} from './google-owner-http.mjs';
 import {randomBytes,randomInt,createHash} from 'node:crypto';
 import {googleSession} from './google-owner-authorization.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -23,7 +24,7 @@ export function mountMobile(app,express,runtime){
  app.get(prefix+'ready',(_req,res)=>res.json({ok:true,androidEntry:1}));
  app.post(prefix+'approve',json,async(req,res)=>{
   const challenge=req.body?.challenge;
-  if(req.get('origin')!=='https://pos.96degree.co.in'||req.get('sec-fetch-site')!=='same-origin'||typeof challenge!=='string'||!hex.test(challenge))return fail(res);
+  if(!ownerOrigins.includes(req.get('origin'))||req.get('sec-fetch-site')!=='same-origin'||typeof challenge!=='string'||!hex.test(challenge))return fail(res);
   try{
    const authorization=req.get('authorization');
    const a=await runtime.authorize({...runtime.scope,authorization});
