@@ -3,7 +3,7 @@ import type {Manage} from './OpeningCatalogue';
 
 const roles={CASHIER:'Cashier',BRANCH_MANAGER:'Manager',INVENTORY_MANAGER:'Inventory'};
 type Staff={id:string;email:string;name:string;role:keyof typeof roles;state:string;claimed:boolean;expires?:string};
-export function OutletStaff({command,admin=false}:{admin?:boolean;command:Manage}){
+export function OutletStaff({command,admin=false,drafts=false}:{drafts?:boolean;admin?:boolean;command:Manage}){
  const [rows,set]=useState<Staff[]>([]);
  const [busy,lock]=useState(false);
  const [note,report]=useState('');
@@ -16,10 +16,12 @@ export function OutletStaff({command,admin=false}:{admin?:boolean;command:Manage
   try{
    if(op!=='list'){
     const result=await command('staff',{op,id:staff?.id,...details});
+    if(result.duplicate){report("This email already exists. Refresh the roster.");return;}
     if(result.code&&staff)show({email:staff.email,code:result.code});
     report(op==='add'&&admin?'Draft saved. Activation remains disabled.':op==='add'?'Staff saved. Choose Invite Staff to issue a code.':'Staff record updated.');
    }
-   set(await command('staff',{op:'list'}));
+   try{set(await command('staff',{op:'list'}));}
+   catch{report(op==='add'?'Saved. Refresh the roster to view the entry.':'Roster unavailable. Sign in again with your owner Google account.');}
   }catch{report('Could not confirm staff changes. Refresh the roster and check for a duplicate email or expired session.');}
   finally{lock(false);}
  }
@@ -34,10 +36,10 @@ export function OutletStaff({command,admin=false}:{admin?:boolean;command:Manage
   }}>
    <label>Full name <input name="name" maxLength={100} required/></label>
    <label>Work email <input name="email" type="email" maxLength={254} required/></label>
-   <label>Role <select name="role">{Object.entries(roles).map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label>
-   <button disabled={busy}>Add Staff</button>
+   <label>Role <select name="role">{Object.entries(roles).filter(([id])=>!drafts||id==="CASHIER").map(([id,title])=><option key={id} value={id}>{title}</option>)}</select></label>
+   <button disabled={busy}>{drafts?'Save cashier draft':'Add Staff'}</button>
   </form>
-  <p>Cashiers handle billing and shifts. Managers can also refund and receive stock. Inventory staff can view stock and receive approved orders.</p>
+  {drafts?<p>Saving a cashier draft does not enable sign-in or billing.</p>:<p>Cashiers handle billing and shifts. Managers can also refund and receive stock. Inventory staff can view stock and receive approved orders.</p>}
   <button disabled={busy} onClick={()=>run('list')}>Refresh roster</button>
   <p role="status">{note}</p>
   {invite&&<section>
@@ -50,13 +52,13 @@ export function OutletStaff({command,admin=false}:{admin?:boolean;command:Manage
    <h4>{s.name} · {roles[s.role]}</h4><p>{s.email} · {s.state==='reserved'?
     (!s.expires?'Draft':Date.parse(s.expires)<Date.now()?'Expired':s.claimed?(s.role==='BRANCH_MANAGER'?'Setting up MFA':'Claimed, signing in'):'Invitation issued'):
     s.state==='invited'?'Awaiting owner activation':s.state==='activated'?'Active':'Inactive'}</p>
-   <div className="xc-actions">
+   {!drafts&&<div className="xc-actions">
    {s.state==='reserved'&&<>{!admin&&<button disabled={busy} onClick={()=>run('invite',s)}>Invite Staff</button>}
    {s.expires&&<button disabled={busy} onClick={()=>run('cancel',s)}>Cancel invitation</button>}</>}
    {!admin&&['invited','revoked'].includes(s.state)&&<button disabled={busy} onClick={()=>run('activate',s)}>Activate</button>}
    {s.state==='activated'&&<><button disabled={busy} onClick={()=>run('deactivate',s)}>Deactivate</button>
    <button disabled={busy} onClick={()=>run('revoke',s)}>Revoke POS sessions</button></>}
-   </div>
+   </div>}
   </section>)}
  </section>;
 }

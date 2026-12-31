@@ -102,6 +102,7 @@ export async function createCandidateRuntime(env=process.env){
     createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});
    const authorize=createGoogleOwnerAuthorization({mode,requiredOwner:owner,verifyClaims,lookup:store.lookup});
    return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId,adminReady,
+    cashierDraft:store.cashierDraft,
     authorizeAdmin:request=>authorizeAdmin({owner,verifyClaims,query,key},request),
     adminStaff:staffAuthorization({owner,verifyClaims,query,key})};
   }

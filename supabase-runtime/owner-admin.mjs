@@ -11,7 +11,7 @@ import {ingredientRegistration,validIngredientRequest} from './ingredient-regist
 import {productCreate,validProductRequest} from './product-create.mjs';
 import {pullSheet,validSheetModule} from './sheet-entry.mjs';
 import {googleSession} from './google-owner-authorization.mjs';
-// Verify each request independently. No staff administration or opening imports via Google.
+// Verify each request independently. No staff activation or opening imports via Google.
 import {adminOperations,isAdminGrant} from './admin-grant.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {validPurchaseAmendmentRequest, reviewPurchaseHistoryAmendment, validPurchaseAmendmentSave, savePurchaseHistoryAmendment} from '../src/services/purchaseAmendmentReview.ts';
@@ -134,6 +134,14 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
    if(op==='finance')return {status:200,result:await financeCommand(runtime.query,owner,input.op,input.input,true)};
    if(op==='purchase')return {status:200,result:await purchase(runtime.query,owner,input)};
    return {status:200,result:await cashierCommand(runtime.pool,owner,{op,input})};
+  }
+ }
+ if(body.op==='staff'&&runtime.cashierDraft&&runtime.authorize&&['list','add'].includes(body.input?.op)){
+  const owner=await runtime.authorize(request);
+  const sid=googleSession(owner);
+  if(sid){
+   if(owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+   return {status:200,result:await runtime.cashierDraft(owner.userId,sid,body.input)};
   }
  }
  if(!runtime.authorizeAdmin)return {status:403};
