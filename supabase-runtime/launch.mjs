@@ -46,6 +46,8 @@ if(googleOnly){
   const {mountMobile}=await import('./mobile-entry.mjs');
   mountMobile(app,express,runtime);
  }
+ const {mountCashierPhone}=await import('./cashier-phone.mjs');
+ mountCashierPhone(app,express,runtime);
  mountGoogleOwnerHttp(app,express,runtime.googleHttp);
  const {mountOwnerAdmin}=await import('./owner-admin.mjs');
  mountOwnerAdmin(app,runtime,express);

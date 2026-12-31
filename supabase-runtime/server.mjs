@@ -102,6 +102,17 @@ export async function createCandidateRuntime(env=process.env){
     createChallenge:createGoogleChallenge,publicChallenge:publicGoogleChallenge});
    const authorize=createGoogleOwnerAuthorization({mode,requiredOwner:owner,verifyClaims,lookup:store.lookup});
    return {pool,query,verifyClaims,authorize,publishable,scope,googleHttp,clientId,adminReady,
+    cashierDraft:store.cashierDraft,
+    async phoneActor(device){
+     const deadline=Math.floor(Date.now()/1000)+20;
+     const proof=createHmac('sha256',Buffer.from(key,'hex')).update('phone-cashier-v1:'+deadline+':'+device).digest();
+     return (await query('select pos_google.phone_cashier_v1($1,$2,$3) as uid',[device,deadline,proof])).rows[0]?.uid;
+    },
+    async requestPhone(input){
+     const payload=JSON.stringify(input),deadline=Math.floor(Date.now()/1000)+20;
+     const proof=createHmac('sha256',Buffer.from(key,'hex')).update('cashier-phone-v1:'+deadline+':'+payload).digest();
+     return (await query('select pos_google.request_cashier_phone($1,$2,$3) as ok',[payload,deadline,proof])).rows[0]?.ok===true;
+    },
     authorizeAdmin:request=>authorizeAdmin({owner,verifyClaims,query,key},request),
     adminStaff:staffAuthorization({owner,verifyClaims,query,key})};
   }

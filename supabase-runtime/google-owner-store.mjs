@@ -47,6 +47,19 @@ export function createGoogleOwnerStore({query,verifyClaims,key,now=time}={}){
  async abort({app,id,reservation}){
   match(app);await query('update pos_google.google_owner_challenges_v1 set consumed=true where id=$1 and reservation=$2 and not consumed',[id,reservation]);
  },
+ async cashierDraft(uid,sid,input){
+  if(!uuid.test(uid)||!uuid.test(sid))throw Error('Owner required');
+  let payload;
+  if(input?.op==='list')payload='{"op":"list"}';
+  else if(input?.op==='add'&&input.role==='CASHIER'&&typeof input.email==='string'&&typeof input.name==='string'){
+   payload=JSON.stringify({op:'add',role:'CASHIER',name:input.name.trim(),email:input.email.trim().toLowerCase()});
+  }else throw Error('Invalid cashier operation');
+  const deadline=now()+20;
+  const result=await row('select pos_google.cashier_drafts_v1($1,$2,$3,$4,$5,$6) as value',
+   [uid,sid,deadline,proof(['google-lookup-v1',APP,uid,sid,deadline]),payload,proof(['cashier-draft-v1',APP,uid,sid,deadline,payload])]);
+  if(result?.value==null)throw Error('Staff unavailable');
+  return result.value;
+ },
  async lookup(uid,sid,exp){
   if(!uuid.test(uid??'')||!uuid.test(sid??'')||!Number.isSafeInteger(exp)||exp<=now())return null;
   uid=uid.toLowerCase();sid=sid.toLowerCase();const deadline=Math.min(exp,now()+20);

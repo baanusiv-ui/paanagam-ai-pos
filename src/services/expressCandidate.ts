@@ -13,7 +13,7 @@ import {inventoryImport,ImportError} from './inventoryImport';
 import {receiveStock} from './expressReceiving';
 import {changeMenuDisplay,readMenuDisplay} from './menuDisplay';
 import { createHash, randomUUID } from 'node:crypto';
-import { createOpeningStore,googleDashboardStore,separateCashierRecord } from './posSqlCheckoutStore';
+import { phoneRegisterStore,createOpeningStore,googleDashboardStore,separateCashierRecord } from './posSqlCheckoutStore';
 import { PosSqlCheckoutRehearsal } from './posSqlCheckoutRehearsal';
 import { closeShiftBlind, toCashierShiftView } from '../engines/shiftEngine';
 import {registerGst,ownerMfaZeroOpening,ownerMfaFreshOpening,assertFreshOpeningEvidence,type FreshScope} from './zeroOpening';
@@ -41,7 +41,9 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const google=access.authenticationMethod==='google_session';
  const sid=googleSession(access);
  const direct=google&&command?.op==='inventoryImport'&&isDirectPurchaseConfirmation(command.input);
- const cash=google&&cashRelease&&process.env.POS_WEB_COMMERCIAL_APPROVED==='1'&&cashOperation(command?.op);
+ const phone=access.authenticationMethod==='approved_phone';
+ if(phone&&(terminal||!cashRelease||!['state','open','close','checkout'].includes(command?.op)))throw Error('Operation not permitted');
+ const cash=(google||phone)&&cashRelease&&process.env.POS_WEB_COMMERCIAL_APPROVED==='1'&&cashOperation(command?.op);
  if(cash&&command.op==='checkout')validateCashTender(command.input);
  const ownerSettings=google&&['catalogue','editCatalogue','saveMenuDisplay'].includes(command?.op);
  if(google){
@@ -54,7 +56,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
       !draft.purchases.length||draft.purchases.length>500)throw Error('Only direct purchases are permitted');
   }
  }
- const db=google?googleDashboardStore(pool,access,direct,ownerSettings?command.op:undefined,cash):createOpeningStore(pool,access);
+ const db=phone?phoneRegisterStore(pool,access):google?googleDashboardStore(pool,access,direct,ownerSettings?command.op:undefined,cash):createOpeningStore(pool,access);
  if(!permitsCommand(access.role,command?.op))throw Error('Operation not permitted');
  const actor={uid:access.userId,role:access.role as 'OWNER'|'CASHIER'|'BRANCH_MANAGER'|'INVENTORY_MANAGER',branchId,name:access.name||access.role};
  const commercialAuthorized=terminal?process.env.POS_DESKTOP_COMMERCIAL_APPROVED==='1'&&process.env.POS_DESKTOP_SINGLE_WRITER==='1':process.env.POS_WEB_COMMERCIAL_APPROVED==='1';
