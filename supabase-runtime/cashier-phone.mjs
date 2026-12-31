@@ -13,7 +13,9 @@ export function verifyPhone(b,nonce){
  if(nums.length!==3||!nums.every(Number.isFinite))return false;
  const [lat,lon,accuracy]=nums;
  const metres=Math.hypot((lat-11.1246168)*111320,(lon-78.2321723)*109300);
- return accuracy>0&&accuracy<=20&&metres+accuracy<=50&&verify('sha256',Buffer.from('cashier-phone-v1:'+nonce+':'+raw),pub,Buffer.from(b.signature,'base64url'));
+ if(b.action!==undefined&&(typeof b.action!=='string'||!b.action.length||b.action.length>5500))return false;
+ const message=b.action===undefined?'cashier-phone-v1:'+nonce+':'+raw:'cashier-bill-v1:'+nonce+':'+raw+':'+b.action;
+ return accuracy>0&&accuracy<=20&&metres+accuracy<=50&&verify('sha256',Buffer.from(message),pub,Buffer.from(b.signature,'base64url'));
 }
 export function mountCashierPhone(app,express,runtime){
  const pending=new Map(),google=new OAuth2Client(runtime.clientId);
@@ -32,6 +34,10 @@ export function mountCashierPhone(app,express,runtime){
    if(get(n)?.phase!==1)return fail(res);
    pending.delete(n);
    if(!verifyPhone(b,n))return fail(res);
+   if(b.action!==undefined){
+    const {mobileBilling}=await import('./mobile-billing.mjs');
+    return res.json(await mobileBilling(runtime,b.key,b.action));
+   }
    const ticket=random();
    pending.set(ticket,{phase:2,key:b.key,until:Date.now()+120000});
    res.json({ticket});
