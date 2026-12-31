@@ -3,7 +3,9 @@ import {createHash,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mountMobile} from './mobile-entry.mjs';
 import {createGoogleOwnerAuthorization} from './google-owner-authorization.mjs';
-Object.assign(process.env,{RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',PAANAGAM_SUPABASE_CANDIDATE:'1',POS_EXPRESS_CANDIDATE:'1'});
+import {it,vi} from 'vitest';
+it('pairs a verified owner and revokes the scoped device session',async()=>{
+for(const [k,v] of Object.entries({RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',PAANAGAM_SUPABASE_CANDIDATE:'1',POS_EXPRESS_CANDIDATE:'1'}))vi.stubEnv(k,v);
 const app=express();
 const scope={organizationId:'paanagam',outletId:'branch_valayapatty'};
 const authorize=createGoogleOwnerAuthorization({mode:'google_only',requiredOwner:()=>null,lookup:async()=>'OWNER',verifyClaims:async()=>({data:{claims:{iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',aud:'authenticated',role:'authenticated',is_anonymous:false,aal:'aal1',sub:randomUUID(),session_id:randomUUID(),exp:Math.floor(Date.now()/1000)+900}}})});
@@ -28,4 +30,5 @@ try{
  assert.equal((await post('mobile/logout',{},h)).status,200);
  assert.equal((await post('cashier',{op:'inventoryImport'},h)).status,403);
  console.log('Pairing, replay prevention, scope, data filtering and logout passed');
-}finally{server.close()}
+}finally{server.close();vi.unstubAllEnvs()}
+});
