@@ -67,7 +67,15 @@ export async function financeCommand(query: Query, a: Access, op: unknown, input
     const { rows } = await query("select pos.finance_command_v1($1,$2,$3,decode($4,'hex')) as result", [a.userId, String(deadline), payload, proof]);
     const result = rows[0]?.result;
     if (op === 'list' && result && Array.isArray(result.rows)) {
-      return { ...result, rows: enrichFinanceRows(result.rows), summary: summarize(result.rows) };
+      let waDrafts: unknown = null;
+      if (a.role === 'OWNER' && a.organizationId === 'paanagam' && a.outletId === branchId && !deviceGrant(a)) {
+        const sig=createHmac('sha256', Buffer.from(key,'hex')).update(['wa-expenses-v1','pos','paanagam',branchId,a.userId,deadline].join(':')).digest('hex');
+        try {
+          const drafts=await query("select pos.wa_expense_drafts_v1($1,$2,decode($3,'hex')) as result",[a.userId,String(deadline),sig]);
+          if(Array.isArray(drafts.rows[0]?.result)) waDrafts=drafts.rows[0].result;
+        } catch { /* Keep ordinary ledger access independent of the optional inbox. */ }
+      }
+      return { ...result, waDrafts, rows: enrichFinanceRows(result.rows), summary: summarize(result.rows) };
     }
     return result;
   } catch (e: any) {
