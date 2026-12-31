@@ -54,7 +54,10 @@ export function closeShiftBlind(params: {
   const drawerCapitalPaise = shift.drawerCapitalPaise ?? 0;
   if (!Number.isSafeInteger(drawerCapitalPaise) || drawerCapitalPaise < 0 || drawerCapitalPaise > 100_000_000)
     throw new Error('Invalid linked drawer capital');
-  const expectedSalesCashPaise = shift.openingCashPaise + cashSalesPaise + drawerCapitalPaise;
+  const expense = shift.drawerExpensePaise ?? 0;
+  if (!Number.isSafeInteger(expense) || expense < 0 || expense > 100_000_000)
+    throw new Error('Invalid drawer expense');
+  const expectedSalesCashPaise = shift.openingCashPaise + cashSalesPaise + drawerCapitalPaise - expense;
   const cashVariancePaise = countedSalesCashPaise - expectedSalesCashPaise;
 
   // Fixed petty cash imprest math:
@@ -118,8 +121,8 @@ export function closeShiftBlind(params: {
  */
 export function toCashierShiftView(shift: Shift): Omit<
   Shift,
-  'expectedSalesCashPaise' | 'expectedPettyCashPaise' | 'drawerCapitalPaise'
+  'expectedSalesCashPaise' | 'expectedPettyCashPaise' | 'drawerCapitalPaise' | 'drawerExpensePaise'
 > {
-  const { expectedSalesCashPaise: _e1, expectedPettyCashPaise: _e2, drawerCapitalPaise: _capital, ...safe } = shift;
+  const { expectedSalesCashPaise: _e1, expectedPettyCashPaise: _e2, drawerCapitalPaise: _capital, drawerExpensePaise: _expense, ...safe } = shift;
   return safe;
 }

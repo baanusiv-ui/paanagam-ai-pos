@@ -8,7 +8,7 @@ import { FinanceInputError, enrichFinanceRows, isUuid, parseEntryInput, summariz
 const branchId = 'branch_valayapatty';
 type Access = { ok: boolean; role: string; userId: string; aal: string; organizationId: string; outletId: string };
 type Query = (sql: string, args: string[]) => Promise<{ rows: { result: any }[] }>;
-export const FINANCE_OPS = ['list', 'audit', 'attachment', 'create', 'reverse', 'createDrawerCapital'] as const;
+export const FINANCE_OPS = ['list', 'audit', 'attachment', 'create', 'reverse', 'createDrawerCapital', 'createDrawerExpense'] as const;
 type Op = (typeof FINANCE_OPS)[number];
 const SAFE_CODES = ['DUPLICATE_ENTRY', 'DUPLICATE_INVOICE', 'ALREADY_REVERSED', 'ENTRY_NOT_FOUND', 'LEDGER_TOO_LARGE', 'ATTACHMENT_NOT_FOUND', 'INVALID_DRAWER_CAPITAL', 'DRAWER_SHIFT_NOT_OPEN', 'DRAWER_LEDGER_MISMATCH', 'IDEMPOTENCY_CONFLICT'];
 
@@ -32,6 +32,11 @@ export function buildPayload(op: Op, input: any): string {
     return JSON.stringify({ op, entryId: input.entryId.toLowerCase(), idempotencyKey: input.idempotencyKey.toLowerCase(), reason });
   }
   const entry = parseEntryInput(input);
+  if (op === 'createDrawerExpense') {
+    if (!isUuid(input?.drawerShiftId) || entry.entryType !== 'DAILY' || entry.paymentMethod !== 'CASH')
+      throw new FinanceInputError('INVALID_DRAWER_EXPENSE');
+    return JSON.stringify({ op, entry: { ...entry, drawerShiftId: input.drawerShiftId.toLowerCase() } });
+  }
   if (op === 'createDrawerCapital') {
     if (!isUuid(input?.drawerShiftId) || !['OWNER_CAPITAL','ADDITIONAL_CAPITAL'].includes(entry.entryType) ||
       entry.paymentMethod !== 'CASH' || !entry.invoiceRef || !entry.description || entry.confirmDuplicate)

@@ -587,6 +587,7 @@ export interface Shift {
   openingPettyCashPaise: number;
   /** Signed cash capital explicitly linked to this shift; not sales or original opening drawer. */
   drawerCapitalPaise?: number;
+  drawerExpensePaise?: number;
   countedSalesCashPaise?: number;
   countedPettyCashPaise?: number;
   denominations?: DenominationCount;

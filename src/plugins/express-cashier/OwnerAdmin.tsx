@@ -31,7 +31,7 @@ export async function adminRequest(token:Token,op:string,input?:unknown){
  return v.result;
 }
 
-export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()=>void;module?:string;navigate?:(tab:string)=>void}){
+export function OwnerAdmin({token,logout,module,navigate,drawerShiftId}:{drawerShiftId?:string;token:Token;logout:()=>void;module?:string;navigate?:(tab:string)=>void}){
  const [current,setCurrent]=useState('Catalogue');
  const tab=module??current,select=navigate??setCurrent;
  const [menu,setMenu]=useState<{products:Product[];display:MenuDisplay}>();
@@ -53,7 +53,7 @@ export function OwnerAdmin({token,logout,module,navigate}:{token:Token;logout:()
   return ()=>{active=false};
  },[tab,command]);
  const back=()=>select(module?'Dashboard':'Catalogue');
- if(tab==='Finance')return <OwnerFinance admin={finance} token={token} logout={logout} openRegister={back}/>;
+ if(tab==='Finance')return <OwnerFinance drawerShiftId={drawerShiftId} admin={finance} token={token} logout={logout} openRegister={back}/>;
  return <div className={module?"owner-editor":"xc-root ops"}>{!module&&<>
   <header><strong>Owner administration · Valayapatty</strong><button onClick={logout}>Sign out</button></header>
   <nav style={{display:'flex',flexWrap:'wrap',gap:8,overflow:'visible'}}>{['Catalogue','Recipe drafts','Inventory','Suppliers','Staff','Finance','Settings'].map(t=>

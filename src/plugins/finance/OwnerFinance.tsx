@@ -52,7 +52,7 @@ async function toAttachment(file: File) {
   return { name: file.name.replace(/\.[^.]+$/, '') + (mime === 'image/jpeg' ? '.jpg' : mime === 'image/png' ? '.png' : mime === 'image/webp' ? '.webp' : '.pdf'), mime, base64: btoa(bin) };
 }
 
-export function OwnerFinance({ token, logout, openRegister, readOnly=false, admin }: { admin?:(op:string,input?:unknown)=>Promise<any>; readOnly?:boolean; token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
+export function OwnerFinance({ token, logout, openRegister, readOnly=false, admin, drawerShiftId }: { drawerShiftId?:string; admin?:(op:string,input?:unknown)=>Promise<any>; readOnly?:boolean; token: () => Promise<string | null>; logout: () => void; openRegister?: () => void }) {
   const [tab, setTab] = useState<'overview' | 'add' | 'history' | 'report'>('overview');
   const [rows, setRows] = useState<FinanceRow[] | null>(null);
   const [purchases,setPurchases]=useState<PurchaseFinanceRow[]|null>();
@@ -61,6 +61,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
   const [audit, setAudit] = useState<AuditRow[] | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [linked, link] = useState('');
   const [form, setForm] = useState<Form>(blank);
   const [file, setFile] = useState<File | null>(null);
   const [key, setKey] = useState(() => crypto.randomUUID());
@@ -116,7 +117,8 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
     inFlight.current = true; setBusy(true); setMessage('');
     try {
       const attachment = file ? await toAttachment(file) : undefined;
-      await api('create', { ...form, amountPaise, idempotencyKey: key, confirmDuplicate, ...(attachment ? { attachment } : {}) });
+      await api(linked ? 'createDrawerExpense' : 'create', { ...form, ...(linked ? {drawerShiftId:linked} : {}), amountPaise, idempotencyKey: key, confirmDuplicate, ...(attachment ? { attachment } : {}) });
+      link('');
       setForm(f => ({ ...blank(), entryType: f.entryType, category: f.category, paymentMethod: f.paymentMethod, occurredOn: f.occurredOn }));
       setFile(null); setKey(crypto.randomUUID()); setDupAsk(false); setAudit(null);
       await reload(); setTab('history'); setMessage('Saved. Entry added to the ledger.');
@@ -133,6 +135,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
       await api('reverse', { entryId: reversing.id, idempotencyKey: crypto.randomUUID(), reason: reason.trim() });
       setReversing(null); setReason(''); setAudit(null); await reload();
       if (reversing.correct) {
+        link('');
         setForm({ entryType: target.entryType, category: target.category, amount: rupees(target.amountPaise), occurredOn: target.occurredOn, paymentMethod: target.paymentMethod, payee: target.payee, supplierPhone: target.supplierPhone, supplierGstin: target.supplierGstin, invoiceRef: target.invoiceRef, description: target.description });
         setKey(crypto.randomUUID()); setFile(null); setTab('add'); setMessage('Original reversed. Enter the corrected entry and re-attach the bill if needed.');
       } else setMessage('Entry reversed. The original stays visible in history.');
@@ -193,11 +196,14 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
 
     {rows !== null && !readOnly && tab === 'add' && <form onSubmit={e => { e.preventDefault(); void save(false); }}>
       <p>Inventory purchases flow into finance automatically. Do not record them again here.</p>
-      <label>Entry type<select value={form.entryType} onChange={e => set('entryType', e.target.value as EntryType)}>{ENTRY_TYPES.map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}</select></label>
+      <label>Entry type<select value={form.entryType} onChange={e => {link('');set('entryType', e.target.value as EntryType)}}>{ENTRY_TYPES.map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}</select></label>
       {needsCategory && <label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c} value={c}>{label(c)}</option>)}</select></label>}
       <label>Amount (₹)<input required inputMode="decimal" placeholder="0.00" value={form.amount} onChange={e => set('amount', e.target.value)} /></label>
       <label>Date<input required type="date" min="2020-01-01" max={istToday()} value={form.occurredOn} onChange={e => set('occurredOn', e.target.value)} /></label>
-      <label>Paid {isIn ? 'into' : 'by'}<select value={form.paymentMethod} onChange={e => set('paymentMethod', e.target.value as PaymentMethod)} disabled={form.entryType === 'PETTY_CASH'}>{PAYMENT_METHODS.map(m => <option key={m} value={m}>{m === 'UPI' ? 'UPI' : label(m)}</option>)}</select></label>
+      <label>Paid {isIn ? 'into' : 'by'}<select value={form.paymentMethod} onChange={e => {link('');set('paymentMethod', e.target.value as PaymentMethod)}} disabled={form.entryType === 'PETTY_CASH'}>{PAYMENT_METHODS.map(m => <option key={m} value={m}>{m === 'UPI' ? 'UPI' : label(m)}</option>)}</select></label>
+      {form.entryType==='DAILY' && form.paymentMethod==='CASH' && admin && (drawerShiftId ?
+        <label><input type="checkbox" checked={!!linked} onChange={e=>link(e.target.checked?drawerShiftId:'')}/> Paid from current shift drawer · deduct at close</label>
+        : <p>No open shift under this login. This expense will leave the drawer unchanged.</p>)}
       <label>{isIn ? 'Investor name' : 'Supplier / payee'}<input required maxLength={120} value={form.payee} onChange={e => set('payee', e.target.value)} /></label>
       {!isIn && <>
         <label>Description<input required maxLength={300} value={form.description} onChange={e => set('description', e.target.value)} /></label>
@@ -224,6 +230,11 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
         <button type="button" onClick={() => setFilter({ status: 'ALL' })}>Clear filters</button>
       </div>
       {!shown.length && <p>No matching transactions.</p>}
+      {shown.some(r=>r.entryType==='DAILY'&&r.kind==='ENTRY'&&!reversed.has(r.id)) &&
+        <details open><summary>Daily expenses · active entries</summary>
+        <div style={{overflowX:'auto'}}><table style={{width:'100%'}}><thead><tr><th>Date</th><th>Expense</th><th>Paid from</th><th>Amount (₹)</th></tr></thead>
+        <tbody>{shown.filter(r=>r.entryType==='DAILY'&&r.kind==='ENTRY'&&!reversed.has(r.id)).map(r=>
+          <tr key={r.id}><td>{r.occurredOn}</td><td>{label(r.category)} · {r.description}</td><td>{r.drawerShiftId?'Shift drawer':r.paymentMethod}</td><td>{formatINR(r.amountPaise)}</td></tr>)}</tbody></table></div></details>}
       <ul className="fin-tx">{shown.map(r => {
         const isRev = r.kind === 'REVERSAL', gone = isRev || reversed.has(r.id);
         return <li key={r.id} className={gone ? 'gone' : ''}>
