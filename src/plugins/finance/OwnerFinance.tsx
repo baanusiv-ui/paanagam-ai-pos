@@ -177,14 +177,14 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
 
     {!readOnly && ledgerLoaded && tab==='overview' && <section aria-label="WhatsApp expenses">
       <h3>WhatsApp expenses · •••• 7171</h3>
-      <p>Send “Expense 90 cash housekeeping” to the café. Review the category, payment and date before saving.</p>
+      <p>Send “Expenses” for headings or “Expenses 90 cash housekeeping” to the café. Review the category, payment and date before saving.</p>
       <button type="button" disabled={busy} onClick={()=>void reload()}>Refresh expenses</button>
       {wa===null?<p>Expense inbox unavailable</p>:!wa.length?<p>No pending drafts in the last 30 days.</p>:wa.map(d=>
         <div key={d.key}><p>{d.day} · ₹{d.amount} · {d.method} · {d.description}</p>
          <button type="button" disabled={busy} onClick={()=>{
           if((form.amount||form.description||form.payee||file)&&!window.confirm('Replace the unsaved entry with this draft?'))return;
           setKey(d.key as ReturnType<typeof crypto.randomUUID>);setFile(null);link('');setDupAsk(false);
-          setForm({...blank(),category:/housekeeping/i.test(d.description)?'HOUSEKEEPING':'OTHER',amount:d.amount,paymentMethod:d.method,occurredOn:d.day,description:d.description});
+          setForm({...blank(),category:EXPENSE_CATEGORIES.find(h=>{const label=h.toLowerCase().replaceAll('_',' ');const note=d.description.toLowerCase();return note===label||note.startsWith(label+' ');})??'OTHER',amount:d.amount,paymentMethod:d.method,occurredOn:d.day,description:d.description});
           setTab('add');setMessage('WhatsApp draft. Verify category, payee, date and cash source before saving.');
          }}>Review expense</button>
         </div>)}
