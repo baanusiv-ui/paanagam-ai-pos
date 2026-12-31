@@ -274,7 +274,8 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   const live=shifts.filter(s=>s.status==='OPEN'||s.status==='REOPENED');
   const active:Shift|undefined=live.find(s=>s.status==='OPEN');
   const review=op==='reviewClose';
-  if(op==='workspace'||review){
+  const adminClose=google&&op==='close'&&input?.version!==undefined;
+  if(op==='workspace'||review||adminClose){
    if((!google&&access.aal!=='aal2')||!['OWNER','BRANCH_MANAGER'].includes(actor.role))throw Error('Operation not permitted');
    const sales:Sale[]=await all(nested('sales'));
    const unresolved=(await all(nested('heldBills'))).filter(h=>!h.resolvedAt);
@@ -286,7 +287,10 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     :active&&unresolved.length?'Resolve held orders on the original register first.'
     :current.some(s=>s.offlinePendingSync||s.branchId!==branchId||s.cashierUid!==active?.cashierUid)?'Resolve unmatched bills before closing.':'';
    const version=createHash('sha256').update(JSON.stringify([actor.uid,live,current,unresolved,counts.map(c=>c.id)])).digest('hex');
-   if(review){
+   if(adminClose){
+    if(actor.role!=='OWNER'||!active||active.cashierUid!==actor.uid||issue||active.id!==input.id||version!==input.version||input.confirmed!==true)
+      throw Error('Shift requires review');
+   }else if(review){
     if(!active||issue||!money(active.openingCashPaise)||!money(active.openingPettyCashPaise)||active.cashierUid===actor.uid||active.id!==input?.id||version!==input.version||
        input.confirmed!==true||typeof input.remarks!=='string'||input.remarks.trim().length<5||input.remarks.length>500)
       throw Error('Shift requires review');
@@ -311,7 +315,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
     const closedHistory=shifts.filter(s=>s.status==='CLOSED').sort((a,b)=>String(b.closedAt).localeCompare(String(a.closedAt))).slice(0,30)
      .map(s=>({closed:s.closedAt,variance:s.cashVariancePaise,petty:s.pettyCashVariancePaise,counted:counts.some(c=>c.id===s.id),reviewed:Boolean(s.reviewedByUid)}));
     const activeSummary=active&&{id:active.id,opened:active.openedAt,name:original?.name||active.cashierName,own:active.cashierUid===actor.uid,cashier:original?.role==='CASHIER',
-     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise,...(actor.role==='OWNER'?{drawerCapitalPaise:active.drawerCapitalPaise??0,
+     openingCashPaise:active.openingCashPaise,openingPettyCashPaise:active.openingPettyCashPaise,...(actor.role==='OWNER'?{...(active.drawerExpensePaise?{drawerExpensePaise:active.drawerExpensePaise}:{}),drawerCapitalPaise:active.drawerCapitalPaise??0,
      drawerCapitalEnabled:process.env.POS_DRAWER_CAPITAL_ENABLED==='1'}:{})};
     if(google)return {sessionUser:actor,products:[],sales:[],heldBills:[],branches:[{id:branchId}],revision:'',
      overview:{...total,held:unresolved.length,bills:current.length,commercialBills,totalBills:sales.length,

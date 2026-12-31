@@ -126,7 +126,7 @@ export function OpeningRegister({cashOnly=false,ownerTools,googleDashboard=false
   if(!t)throw new RegisterFailure('Session expired. Sign in again.');
   const r=await fetch('/api/candidate/cashier',{signal,method:'POST',cache:'no-store',credentials:'omit',
    headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},
-   body:JSON.stringify({op,input,shiftId:state?.activeShift?.id})});
+   body:JSON.stringify({op,input,shiftId:googleDashboard&&op==='close'?(input as {id?:string})?.id:state?.activeShift?.id})});
   if(r.status===403){if(state?.sessionUser.role&&state.sessionUser.role!=='OWNER')logout();set(undefined);notify('Session expired. Sign in again.');}
   if(op==='open'&&r.status>=500)throw Error('Unknown shift outcome');
   if(!r.ok&&op==='workspace'){
