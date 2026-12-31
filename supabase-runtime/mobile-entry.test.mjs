@@ -1,0 +1,31 @@
+import express from 'express';
+import {createHash,randomUUID} from 'node:crypto';
+import assert from 'node:assert/strict';
+import {mountMobile} from './mobile-entry.mjs';
+import {createGoogleOwnerAuthorization} from './google-owner-authorization.mjs';
+Object.assign(process.env,{RENDER:'true',POS_OWNER_AUTH_POLICY:'google_only',PAANAGAM_SUPABASE_CANDIDATE:'1',POS_EXPRESS_CANDIDATE:'1'});
+const app=express();
+const scope={organizationId:'paanagam',outletId:'branch_valayapatty'};
+const authorize=createGoogleOwnerAuthorization({mode:'google_only',requiredOwner:()=>null,lookup:async()=>'OWNER',verifyClaims:async()=>({data:{claims:{iss:'https://dmazzhiyljwxwthkzsuv.supabase.co/auth/v1',aud:'authenticated',role:'authenticated',is_anonymous:false,aal:'aal1',sub:randomUUID(),session_id:randomUUID(),exp:Math.floor(Date.now()/1000)+900}}})});
+mountMobile(app,express,{scope,authorize});
+app.post('/api/candidate/cashier',(req,res)=>res.json({ok:req.get('authorization')==='Bearer test.only.fake',result:{master:[{id:'tea',name:'Tea'}],draftKey:'must not return'}}));
+const server=app.listen(0,'127.0.0.1');
+await new Promise(resolve=>server.once('listening',resolve));
+try{
+ const post=(p,b,h={})=>fetch('http://127.0.0.1:'+server.address().port+'/api/candidate/'+p,{method:'POST',headers:{'Content-Type':'application/json',...h},body:JSON.stringify(b)});
+ const verifier='f'.repeat(64),challenge=createHash('sha256').update(verifier).digest('hex');
+ const headers={origin:'https://pos.96degree.co.in',authorization:'Bearer test.only.fake','sec-fetch-site':'same-origin'};
+ assert.equal((await post('mobile/approve',{challenge},{})).status,403);
+ const {code}=await(await post('mobile/approve',{challenge},headers)).json();
+ assert.match(code,/^\d{8}$/);
+ const {secret}=await(await post('mobile/redeem',{verifier,code})).json();
+ assert.match(secret,/^[a-f0-9]{64}$/);
+ assert.equal((await post('mobile/redeem',{verifier,code})).status,403);
+ const h={authorization:'Mobile '+secret};
+ assert.equal((await post('cashier',{op:'checkout'},h)).status,403);
+ const data=await(await post('cashier',{op:'inventoryImport'},h)).json();
+ assert.deepEqual(data,{ok:true,result:{master:[{id:'tea',name:'Tea'}]}});
+ assert.equal((await post('mobile/logout',{},h)).status,200);
+ assert.equal((await post('cashier',{op:'inventoryImport'},h)).status,403);
+ console.log('Pairing, replay prevention, scope, data filtering and logout passed');
+}finally{server.close()}
