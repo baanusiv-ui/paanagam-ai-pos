@@ -1,3 +1,4 @@
+import {deviceGrant} from '../../supabase-runtime/device-entry.mjs';
 import {isAdminGrant} from '../../supabase-runtime/admin-grant.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // The test factory and the explicitly enabled owner candidate share transaction semantics.
@@ -53,7 +54,13 @@ export function separateCashierRecord(db:{googleOwner:boolean},actor:{uid:string
  return db.googleOwner&&actor.role==='OWNER'&&(user===undefined||(
   user?.uid===actor.uid&&user.branchId===actor.branchId&&user.role==='CASHIER'&&user.active===false));
 }
-function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string,settings?:string,cash=false){
+export function devicePurchaseStore(pool:Pool,scope:CheckoutScope,direct:boolean){
+ const device=deviceGrant(scope);
+ return scopedStore(pool,scope,()=>{
+  if(!device||deviceGrant(scope)!==device||scope.role!=='OWNER'||scope.organizationId!=='paanagam'||scope.outletId!=='branch_valayapatty')throw Error('Authorized phone required');
+ },true,!direct,device,undefined,false,true);
+}
+function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:boolean,readOnly=false,googleSid?:string,settings?:string,cash=false,androidDevice=false){
  assertLocal();
  if(scope?.ok!==true||!safe(scope.organizationId)||!safe(scope.outletId)||scope.outletId==='ALL'||!safe(scope.userId))throw Error('Invalid verified checkout scope.');
  const scopeArgs=[scope.organizationId,scope.outletId];
@@ -113,14 +120,14 @@ function scopedStore(pool:Pool,scope:CheckoutScope,assertLocal:()=>void,opening:
     if(cash||settings||!opening||scope.role!=='OWNER'||uid!==scope.userId)throw Error('Owner required');
     if(googleSid){
      if(pending.length)throw Error('Single purchase import required');
-     pending.push({sql:"select pos_google.confirm_purchase_v1($1,$2,$3,$4,decode($5,'hex'))",args:[uid,googleSid,deadline,payload,proof]});
+     pending.push({sql:androidDevice?"select pos_google.entry_purchase_v1($1,$2,$3,$4,decode($5,'hex'))":"select pos_google.confirm_purchase_v1($1,$2,$3,$4,decode($5,'hex'))",args:[uid,googleSid,deadline,payload,proof]});
      return;
     }
     pending.push({sql:"select pos.inventory_import_v1($1,$2,$3,decode($4,'hex'))",args:[uid,deadline,payload,proof]});
    },openingScope,hasOpeningActivity,get:get as Tx['get'],getAll:async(...refs)=>Promise.all(refs.map(async r=>await get(r) as DocSnap)),set:(r,d)=>stage(r,d,true),create:(r,d)=>stage(r,d,false)};
    const value=await fn(tx);if(readOnly&&pending.length)throw Error("Read only");if(googleSid&&pending.length){
     assertLocal();
-    if(!cash&&!settings&&!pending[0].sql.startsWith('select pos_google.confirm_purchase_v1'))throw Error('Signed confirmation required');
+    if(!cash&&!settings&&!pending[0].sql.startsWith(androidDevice?'select pos_google.entry_purchase_v1':'select pos_google.confirm_purchase_v1'))throw Error('Signed confirmation required');
    }
    for(const p of pending)await c.query(p.sql,p.args);
    await c.query('COMMIT');return value;

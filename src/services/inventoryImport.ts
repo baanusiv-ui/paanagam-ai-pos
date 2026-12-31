@@ -308,6 +308,7 @@ export async function inventoryImport(
   actor: { uid: string; role: string; branchId: string },
   input: any,
   googleSid?: string,
+  androidDevice = false,
 ) {
   db.assertActor(actor);
   const { branchId, uid } = actor;
@@ -382,7 +383,7 @@ export async function inventoryImport(
     const sign = (s: string) => createHmac('sha256', Buffer.from(secret, 'hex')).update(s).digest('hex');
     const revision = procurement?.revision ?? 0;
     const token = sign(
-      (googleSid?'google-purchase-v1:paanagam:'+googleSid+':':'inventory-preview:') + hash([uid, branchId, revision, manifest.digest, input.draft, preview]),
+      (googleSid?(androidDevice?'entry-purchase-v1:paanagam:':'google-purchase-v1:paanagam:')+googleSid+':':'inventory-preview:') + hash([uid, branchId, revision, manifest.digest, input.draft, preview]),
     );
     if (!input.confirm) return { ...preview, token };
     check(input.confirm === token && history.length < 1000, 'Preview expired. Refresh inventory.');
@@ -394,7 +395,7 @@ export async function inventoryImport(
       before: manifest.digest,
       after: next.digest,
       ...preview,
-      ...(googleSid?{method:'google_session',previewDigest:hash(token)}:{}),
+      ...(googleSid?{method:androidDevice?'android_device':'google_session',previewDigest:hash(token)}:{}),
     };
     const records = googleSid ? {
       lots: receipts.flatMap((r) => r.batches),
@@ -409,7 +410,7 @@ export async function inventoryImport(
       uid,
       deadline,
       payload,
-      sign((googleSid?['google-purchase-v1','pos','paanagam',branchId,uid,googleSid,deadline,payload]:
+      sign((googleSid?[androidDevice?'entry-purchase-v1':'google-purchase-v1','pos','paanagam',branchId,uid,googleSid,deadline,payload]:
         ['inventory-v1',branchId,uid,deadline,payload]).join(':')),
     );
     if (!googleSid) {

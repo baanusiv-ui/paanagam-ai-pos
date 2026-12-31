@@ -201,21 +201,24 @@ type GoogleId={
 const identity=()=> (window as Window & {google?:{accounts:{id:GoogleId}}}).google?.accounts.id;
 function PairPhone({challenge,token}:{challenge:string;token:()=>Promise<string|null>}){
  const [message,set]=useState('');
+ const biometric=new URLSearchParams(location.search).get('biometric')==='1';
+ const revoke=challenge==='revoke';
  async function approve(){
   set('Verifying…');
   try{
    const access=await token();
    if(!access)throw Error();
-   const r=await fetch('/api/candidate/mobile/approve',{method:'POST',credentials:'omit',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify({challenge})});
+   const r=await fetch('/api/candidate/mobile/'+(revoke?'revoke':'approve'),{method:'POST',credentials:'omit',headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify({challenge,biometric})});
    const data=await r.json();
    if(!r.ok||!data.ok)throw Error();
+   if(revoke){set('Phone access revoked.');return;}
    set('Return to the app and enter '+data.code+' within 90 seconds. Never share this code.');
   }catch{set('Pairing unavailable. Check the Android service and sign in again.')}
  }
  return <main className="auth"><h1>Connect Paanagam Android</h1>
- <p>Only approve your own phone. This permits inventory reads and posting purchases, daily expenses and capital for up to one hour.</p>
- <p>Match this device code in the app: <strong>{challenge.slice(0,8)}</strong></p>
- <button disabled={!!message} onClick={approve}>Approve this phone</button><p role="status">{message}</p></main>;
+ {revoke?<p>Remove the enrolled Android phone from your owner account.</p>:<p>Only approve your own phone. This permits ingredient lookup and posting purchases, daily expenses and capital. {biometric?'This phone replaces your previous phone and can sign in with biometrics until revoked.':'Access expires within one hour.'}</p>}
+ {!revoke&&<p>Match this device code in the app: <strong>{challenge.slice(0,8)}</strong></p>}
+ <button disabled={!!message} onClick={approve}>{revoke?'Revoke phone':biometric?'Enroll this phone':'Approve this phone'}</button><p role="status">{message}</p></main>;
 }
 function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
  const [reason,setReason]=useState("SESSION_CHECK");
@@ -322,7 +325,7 @@ function GoogleOwner({client,clientId}:{client:Client;clientId:string}){
   return ()=>{active=false;window.clearTimeout(timeout);gis.remove();};
  },[state,client,clientId,verify]);
  const mobile=new URLSearchParams(location.search).get('android');
- if(state==='dashboard'&&mobile&&/^[a-f0-9]{64}$/.test(mobile))return <PairPhone challenge={mobile} token={token}/>;
+ if(state==='dashboard'&&mobile&&(mobile==='revoke'||/^[a-f0-9]{64}$/.test(mobile)))return <PairPhone challenge={mobile} token={token}/>;
  if(state==='admin')return <OwnerAdmin token={token} logout={logout}/>;
  if(state==='dashboard'&&cashEnabled&&cashier)return <OpeningRegister key="cash" cashOnly token={token} logout={logout} back={()=>showCashier(false)}/>;
  if(state==='dashboard')return <OpeningRegister key="dashboard" register={cashEnabled?()=>showCashier(true):undefined} googleDashboard workspace token={token} logout={logout} ownerTools={ownerTools}/>;

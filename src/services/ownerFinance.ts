@@ -1,3 +1,4 @@
+import {deviceGrant} from '../../supabase-runtime/device-entry.mjs';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 // Server-side owner finance commands for the isolated Supabase runtime. AAL2 or the explicit broker-verified Google owner route.
 // The runtime role has no table access: every call is an HMAC-signed, short-lived invocation of
@@ -47,7 +48,8 @@ function allowed(a:Access,op:unknown){
 }
 
 export async function financeCommand(query: Query, a: Access, op: unknown, input?: unknown,ownerRoute=false) {
-  const verified=ownerRoute&&!!googleSession(a);
+  const phone=!!deviceGrant(a)&&op==='create'&&['DAILY','OWNER_CAPITAL','ADDITIONAL_CAPITAL'].includes((input as any)?.entryType)&&(input as any)?.confirmDuplicate===false;
+  const verified=phone||(ownerRoute&&!!googleSession(a));
   if ((!verified&&!allowed(a,op)) || typeof op !== 'string' || !(FINANCE_OPS as readonly string[]).includes(op)) throw new FinanceError('FORBIDDEN', 403);
   if (op === 'createDrawerCapital' && process.env.POS_DRAWER_CAPITAL_ENABLED !== '1') throw new FinanceError('DRAWER_CAPITAL_DISABLED', 503);
   const payload = buildPayload(op as Op, input);

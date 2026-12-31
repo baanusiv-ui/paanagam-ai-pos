@@ -1,3 +1,4 @@
+import {mountDevice} from './device-entry.mjs';
 import {ownerOrigins} from './google-owner-http.mjs';
 import {randomBytes,randomInt,createHash} from 'node:crypto';
 import {googleSession} from './google-owner-authorization.mjs';
@@ -13,6 +14,7 @@ export function permitted(path,b){
  ['DAILY','OWNER_CAPITAL','ADDITIONAL_CAPITAL'].includes(f.input?.entryType)&&f.input.confirmDuplicate===false;
 }
 export function mountMobile(app,express,runtime){
+ const enroll=mountDevice(app,express,runtime,permitted);
  const waiting=new Map(),active=new Map();
  const prefix='/api/candidate/mobile/';
  const json=express.json({limit:'64kb',inflate:false});
@@ -32,16 +34,22 @@ export function mountMobile(app,express,runtime){
    clean();
    if(waiting.size>=50||active.size>=100)return fail(res);
    const code=String(randomInt(10000000,100000000));
-   waiting.set(challenge,{code,authorization,until:Date.now()+90000});
+   waiting.set(challenge,{code,authorization,biometric:req.body.biometric===true,until:Date.now()+90000});
    res.json({ok:true,code});
   }catch{return fail(res)}
  });
- app.post(prefix+'redeem',json,(req,res)=>{
+ app.post(prefix+'redeem',json,async(req,res)=>{
   const {verifier,code}=req.body||{};
   if(req.get('origin')||typeof verifier!=='string'||!hex.test(verifier))return fail(res);
-  const k=hash(verifier),pending=waiting.get(k);
+  const pub=req.body.publicKey;
+  if(pub!==undefined&&(typeof pub!=='string'||pub.length!==124))return fail(res);
+  const k=hash(pub?verifier+':'+pub:verifier),pending=waiting.get(k);
   waiting.delete(k);
   if(!pending||pending.until<=Date.now()||pending.code!==code)return fail(res);
+  if(!!pub!==pending.biometric)return fail(res);
+  if(pub){
+   try{return res.json({ok:true,device:await enroll(pending.authorization,pub)})}catch{return fail(res)}
+  }
   const secret=randomBytes(32).toString('hex');
   active.set(hash(secret),{authorization:pending.authorization,until:Date.now()+3600000});
   res.json({ok:true,secret});
