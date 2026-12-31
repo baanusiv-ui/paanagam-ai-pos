@@ -20,3 +20,11 @@ describe('purchase finance projection',()=>{
   expect(projectPurchaseFinance(bad,'Supplier').unclassifiedPaise).toBe(13000);
  });
 });
+
+it('splits a refundable deposit without reducing the actual cash outflow',()=>{
+ const r={...receipt('water','1010','CASH'),totalPaise:50000,refundableDepositPaise:47500};
+ r.journal.lines=[{accountCode:'1200',debitPaise:2500,creditPaise:0},{accountCode:'1300',debitPaise:47500,creditPaise:0},{accountCode:'1010',creditPaise:50000,debitPaise:0}];
+ const row=projectPurchaseFinance(r,'Water');
+ expect(summarizePurchases([row,row])).toMatchObject({count:1,paidPaise:2500,totalPaise:2500,depositPaise:47500,cashPaise:50000,unclassifiedPaise:0});
+ expect(projectPurchaseFinance({...r,refundableDepositPaise:25},'Water').unclassifiedPaise).toBe(50000);
+});

@@ -12,11 +12,12 @@ export function PurchaseFinancePanel({rows,from='',to=''}:{rows:PurchaseFinanceR
   {rows===undefined?<p>Loading purchase accounting…</p>:rows===null||!totals?<p role="alert">Purchase accounting unavailable. Refresh to retry.</p>:<>
    <div className="fin-cards">
     <div><small>Purchase total</small><strong>{formatINR(totals.totalPaise)}</strong><small>{totals.count} posted receipts</small></div>
-    <div><small>Paid at purchase</small><strong>{formatINR(totals.paidPaise)}</strong><small>Cash {formatINR(totals.cashPaise)} · Bank/UPI {formatINR(totals.bankPaise)}</small></div>
+    <div><small>Paid for inventory</small><strong>{formatINR(totals.paidPaise)}</strong><small>Including deposits · Cash {formatINR(totals.cashPaise)} · Bank/UPI {formatINR(totals.bankPaise)}</small></div>
+    {!!totals.depositPaise&&<div><small>Refundable deposits</small><strong>{formatINR(totals.depositPaise)}</strong></div>}
     <div><small>Credit at purchase</small><strong>{formatINR(totals.payablePaise)}</strong></div>
    </div>
    {totals.unclassifiedPaise>0&&<p role="alert">Review payment classification: {formatINR(totals.unclassifiedPaise)}</p>}
-   {!selected?.length?<p>No posted purchases for this period.</p>:<ul className="fin-list">{selected.map(r=><li key={r.id}><span>{r.date} · {r.supplier} · {r.reference} · {r.method}</span><strong>{formatINR(r.totalPaise)}</strong></li>)}</ul>}
+   {!selected?.length?<p>No posted purchases for this period.</p>:<ul className="fin-list">{selected.map(r=><li key={r.id}><span>{r.date} · {r.supplier} · {r.reference} · {r.method}{!!r.depositPaise&&<> · plus {formatINR(r.depositPaise)} refundable deposit</>}</span><strong>{formatINR(r.totalPaise)}</strong></li>)}</ul>}
   </>}
  </section>;
 }

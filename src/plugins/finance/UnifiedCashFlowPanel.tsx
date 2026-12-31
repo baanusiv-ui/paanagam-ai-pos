@@ -13,6 +13,7 @@ export function UnifiedCashFlowPanel({manual,purchases,commercial,from='',to=''}
   <div className="fin-cards">
    <div><small>Capital received</small><strong>{formatINR(totals.capitalPaise)}</strong></div>
    <div><small>Other recorded payments</small><strong>{formatINR(totals.manualOutPaise)}</strong></div>
+   {!!totals.depositPaidPaise&&<div><small>Refundable deposits paid</small><strong>{formatINR(totals.depositPaidPaise)}</strong></div>}
    <div><small>Inventory purchases paid</small><strong>{formatINR(totals.purchasePaidPaise)}</strong></div>
    <div><small>Commercial sales collections</small><strong>{formatINR(totals.salesPaise)}</strong></div>
    <div><small>Recorded refunds</small><strong>{formatINR(totals.refundPaise)}</strong></div>
