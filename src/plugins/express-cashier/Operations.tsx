@@ -21,7 +21,7 @@ import {summarizePurchases} from '../../services/purchaseFinanceModel';
 
 export type Overview={
  trialApproved?:boolean;version:string;issue:string;receiptWorker:boolean;exchangeWorker:boolean;held:number;bills:number;refunds:number;revenue:number;cost:number;
- active?:{id:string;opened:string;name:string;own:boolean;cashier:boolean};
+ active?:{id:string;opened:string;name:string;own:boolean;drawerExpensePaise?:number;cashier:boolean};
  history:{closed:string;variance:number;petty:number;counted:boolean;reviewed:boolean}[];
 };
 const when=(iso:string)=>new Date(iso).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
@@ -37,24 +37,24 @@ function Review({data,command,refresh}:{data:Overview;command:Manage;refresh:()=
   const fields=new FormData(e.currentTarget);
   const values=units.map(k=>String(fields.get(k)??'').trim());
   if(values.some((v,i)=>!(i<6?/^\d{1,6}$/:/^\d{1,6}(\.\d{1,2})?$/).test(v)))return say('Count each denomination. Enter 0 only for empty groups.');
-  const remarks=String(fields.get('reason')).trim();
-  if(remarks.length<5)return say('Explain why the cashier cannot close this shift.');
+  const remarks=String(fields.get('reason')??'').trim();
+  if(!data.active.own&&remarks.length<5)return say('Explain why the cashier cannot close this shift.');
   const denominations=Object.fromEntries(units.slice(0,6).map((k,i)=>[k,Number(values[i])]));
   denominations.coinsPaise=Math.round(Number(values[6])*100);
   lock(true);
   try{
-   await command('reviewClose',{id:data.active.id,version:data.version,billCount:data.bills,refundCount:data.refunds,
+   await command(data.active.own?'close':'reviewClose',{id:data.active.id,version:data.version,billCount:data.bills,refundCount:data.refunds,
     remarks,denominations,countedPettyCashPaise:Math.round(Number(values[7])*100),confirmed:fields.has('confirmed')});
    block(true);say('Closure confirmed. Refresh for the reconciliation.');
    await refresh();
   }catch{block(true);say('Closure not confirmed. Refresh and check shift history before another count.');}
   finally{lock(false);}
  }
- return <details><summary>Manager review and blind close</summary>
+ return <details><summary>{data.active?.own?'Close my shift':'Manager review and blind close'}</summary>
  <p>Prefer closing on the cashier device. Stop billing and sync that device before counting. This action closes the original shift permanently.</p>
  <form onSubmit={close}><fieldset disabled={busy||failed}><legend>Physical count</legend>
  <div className="ops-grid">{units.map((k,i)=><label key={k}>{i<6?'₹'+k+' notes':i===6?'Coins (₹)':'Petty cash (₹)'}<input name={k} required inputMode={i<6?'numeric':'decimal'}/></label>)}</div>
- <label>Review reason<input required name="reason" minLength={5} maxLength={500}/></label>
+ {!data.active?.own&&<label>Review reason<input required name="reason" minLength={5} maxLength={500}/></label>}
  <label><input type="checkbox" name="confirmed" required/> Billing stopped, all devices synced, amounts physically verified</label>
  <button type="submit">{busy?'Submitting count…':'Confirm count and close shift'}</button></fieldset></form>
  <p role="status">{notice}</p></details>
@@ -212,7 +212,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  const salesFlow=stock?.commercialFinance;
  const net=salesFlow&&!salesFlow.reviewRequired?salesFlow.flows.reduce((sum,row)=>sum+row.cashPaise+row.clearingPaise,0):null;
  if(readOnly&&owner&&['Finance','Investments & Expenses'].includes(tab))return ownerTools?
-  <OwnerAdmin module="Finance" token={token} logout={os.logout} navigate={go}/>:<OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
+  <OwnerAdmin module="Finance" drawerShiftId={active?.own?active.id:undefined} token={token} logout={os.logout} navigate={t=>{go(t);void refresh()}}/>:<OwnerFinance readOnly token={token} logout={os.logout} openRegister={back}/>;
  if(readOnly)return <div className={`xc-root ops owner-workspace${mobileNavOpen?' nav-open':''}`}>
   <header>
    <button type="button" className="nav-toggle" aria-expanded={mobileNavOpen} aria-controls="owner-sidebar-nav" onClick={()=>setMobileNavOpen(v=>!v)}>Menu</button>
@@ -293,6 +293,12 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   <p>Google owner accounts are separate. Register access remains on hold.</p>
   {!staff?<p>{staff===null?'Staff review unavailable':'Loading records…'}</p>:staff.length?
    staff.filter(s=>matches(s.name)).map((s,i)=><p key={i}>{s.name} · {s.role} · {s.active?'Active':'Inactive'}</p>):<p>No staff records.</p>}</section>}
+ {tab==='Shifts'&&owner&&<section><h3>Shift close</h3>
+ <button onClick={()=>void refresh()}>Refresh shift</button>
+ {data.issue&&<p role="alert">{data.issue}</p>}
+ {active?<><p>{active.name} · {when(active.opened)} · {data.bills} bills · Drawer expenses {amount(active.drawerExpensePaise??0)}</p>
+ {active.own?cashEnabled&&!data.issue&&<Review key={data.version} data={data} command={command} refresh={refresh}/>:<p>Close this shift on the cashier device.</p>}</>:<p>No open shift</p>}
+ {data.history.slice(0,5).map(h=><p key={h.closed}>{when(h.closed)} · Cash variance {amount(h.variance)} · Petty variance {amount(h.petty)}</p>)}</section>}
  {['Cashier','Shifts'].includes(tab)&&(cashEnabled?<button onClick={register}>Open cash register</button>:<p>Cash register unavailable. Check release approval, GST, approved recipes and usable purchase lots.</p>)}
  {tab==='Inventory'&&stock&&<><StockBalances stock={stock.stock} ta={os.language==='ta'}/>
    <h3>Latest 50 stock movements</h3>
