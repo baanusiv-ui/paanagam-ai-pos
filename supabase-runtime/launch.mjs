@@ -121,6 +121,19 @@ if(process.env.POS_EXPRESS_CANDIDATE==='1'){
   };
   void poll();
  }
+ // Independent operational alerts; never alter the cashier release or receipt switches.
+ if(googleOnly&&process.env.POS_INVENTORY_ALERTS_ENABLED==='1'){
+  const {dispatchInventoryAlert}=await import('../src/services/posInventoryAlerts.ts');
+  let previous='';
+  const poll=async()=>{
+   try{
+    const state=await dispatchInventoryAlert(runtime.pool,process.env);
+    if(state!==previous){console.info('POS inventory alerts',state);previous=state;}
+   }catch{if(previous!=='UNAVAILABLE')console.warn('POS inventory alerts unavailable');previous='UNAVAILABLE';}
+   finally{setTimeout(poll,300000).unref();}
+  };
+  void poll();
+ }
  if(process.env.POS_PBOS_EXCHANGE_REHEARSAL==='1'){
   const {createPosExchangeTick}=await import('../src/services/pos-exchange-tick.ts');
   const tick=createPosExchangeTick({pool:runtime.pool});
