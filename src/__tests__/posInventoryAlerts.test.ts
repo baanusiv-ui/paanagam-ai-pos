@@ -44,3 +44,14 @@ describe('POS native inventory alerts',()=>{
   expect(inventoryAlertSettings({...env,POS_INVENTORY_ALERT_OPT_IN:'1'})).not.toBeNull();
  });
 });
+
+it('does not label base-unit stock with a purchase unit or count unverified perishables as usable',()=>{
+ const item={...ingredient,unit:'l',storageUnit:'ml',perishable:true};
+ const missing={...lot,expiryDate:undefined};
+ const result=stockAlerts([item],[missing],new Set(['milk']),new Map(),now,()=> 'episode');
+ expect(result.alerts.find(a=>a.fields[1].startsWith('Expiry unverified'))?.fields[2]).toBe('400 ml');
+ expect(result.alerts.find(a=>a.fields[1]==='No usable stock')?.fields[2]).toBe('0 ml');
+ const malformed=stockAlerts([item],[{...lot,expiryDate:'2027-02-30'}],new Set(['milk']),new Map(),now);
+ expect(malformed.alerts.some(a=>a.fields[1].startsWith('Expiry unverified'))).toBe(true);
+ expect(malformed.alerts.some(a=>a.fields[1].startsWith('Expired stock'))).toBe(false);
+});
