@@ -1,4 +1,4 @@
-import {createHmac} from 'node:crypto';
+import {createHmac,createHash} from 'node:crypto';
 import {googleSession} from '../../supabase-runtime/google-owner-authorization.mjs';
 
 // Inbound staff text is evidence for a draft, never authority to consume stock.
@@ -28,7 +28,7 @@ export function parseWaBatchDraft(message:unknown,receivedAt:string,key:string){
  const planned=amount(fields[2]),actual=amount(fields[3]),preparedAt=istTime(fields[4]),expiresAt=istTime(fields[5]),received=Date.parse(receivedAt);
  if(!planned||!actual||planned.unit!==actual.unit||actual.value>planned.value||!preparedAt||!expiresAt||typeof receivedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(receivedAt)||!Number.isFinite(received))return null;
  if(Date.parse(preparedAt)>received+300000||Date.parse(preparedAt)<received-30*86400000||Date.parse(expiresAt)<=Date.parse(preparedAt))return null;
- return {key,recipeLabel:fields[1],plannedQty:planned.value,actualQty:actual.value,unit:planned.unit,preparedAt,expiresAt,receivedAt:new Date(received).toISOString(),status:'PENDING_OWNER_REVIEW' as const,expiredOnReceipt:Date.parse(expiresAt)<=received};
+ return {key,recipeLabel:fields[1],plannedQty:planned.value,actualQty:actual.value,unit:planned.unit,preparedAt,expiresAt,receivedAt:new Date(received).toISOString(),sourceEvidenceHash:createHash('sha256').update(message).digest('hex'),status:'PENDING_OWNER_REVIEW' as const,expiredOnReceipt:Date.parse(expiresAt)<=received};
 }
 // Never choose one of two different messages sharing a source key.
 export function reviewWaBatchRows(data:unknown[]){

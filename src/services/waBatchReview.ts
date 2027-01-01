@@ -12,12 +12,12 @@ import type {parseWaBatchDraft} from './waBatchDrafts';
 export type BatchDraft=NonNullable<ReturnType<typeof parseWaBatchDraft>>;
 type Snapshot={ingredients:Ingredient[];lots:PurchaseBatch[];recipes:Recipe[];products:Product[];finished:ValuedFinishedLot[];movements:StockMovement[];manifest:InventoryBaselineManifest|undefined};
 const exact=(s:string)=>s.normalize('NFC').trim().toLowerCase();
-export function reviewWaBatch(draft:BatchDraft,actor:CheckoutActor,s:Snapshot,checkedAt:string){
+export function buildWaBatchPlan(draft:BatchDraft,actor:CheckoutActor,s:Snapshot,checkedAt:string){
  const checked=Date.parse(checkedAt),prepared=Date.parse(draft.preparedAt),received=Date.parse(draft.receivedAt);
  if(actor.role!=='OWNER'||actor.branchId!=='branch_valayapatty'||!/^wa-batch-[a-f0-9]{32}$/.test(draft.key))throw Error('Owner batch scope required');
  // No backdated automatic postings: the first slice is a recent same-business-day review.
  if(![checked,prepared,received].every(Number.isFinite)||prepared>received||received>checked||checked-prepared>15*60000||getReferenceDateDay(checkedAt)!==getReferenceDateDay(draft.preparedAt))throw Error('Historical batch needs manual stock chronology review');
- if(draft.status!=='PENDING_OWNER_REVIEW'||draft.unit!=='ml'||Date.parse(draft.expiresAt)<=checked||decoctionExpiry(draft.preparedAt)!==draft.expiresAt)throw Error('Exact measured ml and 48-hour expiry required');
+ if(!/^[a-f0-9]{64}$/.test(draft.sourceEvidenceHash)||draft.status!=='PENDING_OWNER_REVIEW'||draft.unit!=='ml'||Date.parse(draft.expiresAt)<=checked||decoctionExpiry(draft.preparedAt)!==draft.expiresAt)throw Error('Exact measured ml and 48-hour expiry required');
  if(s.ingredients.length>500||s.lots.length>1000||s.recipes.length>500||s.products.length>500||s.finished.length>500||s.movements.length>1000)throw Error('Batch snapshot exceeds safe review limits');
  assertInventoryBaseline(s.manifest,actor.branchId,s.ingredients,s.lots);
  assertFinishedInventoryDigest(s.manifest,s.finished);
@@ -25,6 +25,7 @@ export function reviewWaBatch(draft:BatchDraft,actor:CheckoutActor,s:Snapshot,ch
  if(matches.length!==1)throw Error('Exactly one approved semi-finished recipe required');
  const recipe=matches[0],output=s.ingredients.find(i=>i.id===recipe.semiFinishedIngredientId);
  // Missing revision chronology is deliberately NOT inferred from a current approval flag.
+ if(recipe.ingredients.some(l=>l.substitutes?.length))throw Error('Substituted raw material requires manual production review');
  if(!recipe.updatedAt||!Number.isFinite(Date.parse(recipe.updatedAt))||Date.parse(recipe.updatedAt)>prepared)throw Error('Recipe revision at preparation is unverified');
  if(!output||!isCoffeeDecoction(output.name)||normalizeUnit(output.storageUnit||output.unit)!==draft.unit)throw Error('Only verified timed decoction is supported in this pilot');
  // No posting after intervening stock activity for any input/output, including movements on lots no longer present.
@@ -39,8 +40,11 @@ export function reviewWaBatch(draft:BatchDraft,actor:CheckoutActor,s:Snapshot,ch
  const consumed=plan.movements.filter(m=>m.movementType==='PRODUCTION_CONSUME').map(m=>({lotId:m.batchId,ingredientId:m.ingredientId,quantity:-m.qtyDeltaBase,costPaise:m.totalCostPaise}));
  // Snapshot hash binds source, recipe contents (not just version), FIFO, journal and all balances to one future confirmation.
  const snapshotHash=createHash('sha256').update(JSON.stringify({draft,actor,recipe,output,manifest:s.manifest,ingredients:s.ingredients,lots:s.lots,finished:s.finished,products:s.products,recipes:s.recipes,movements:s.movements,plan,after})).digest('hex');
- return {status:'review_only' as const,postingEnabled:false,key:draft.key,recipeId:recipe.id,recipeVersion:recipe.version,recipeName:recipe.name,preparedAt:draft.preparedAt,expiresAt:draft.expiresAt,plannedQty:draft.plannedQty,actualQty:draft.actualQty,unit:draft.unit,consumed,rawCostPaise:plan.record.rawMaterialCostPaise,wasteCostPaise:plan.record.wastageCostPaise,outputValuePaise:outputLot.remainingInvoiceValuePaise!,journalDebitPaise:plan.journal.totalDebitPaise,journalCreditPaise:plan.journal.totalCreditPaise,snapshotHash};
+ const review={status:'review_only' as const,postingEnabled:false,key:draft.key,recipeId:recipe.id,recipeVersion:recipe.version,recipeName:recipe.name,preparedAt:draft.preparedAt,expiresAt:draft.expiresAt,plannedQty:draft.plannedQty,actualQty:draft.actualQty,unit:draft.unit,consumed,rawCostPaise:plan.record.rawMaterialCostPaise,wasteCostPaise:plan.record.wastageCostPaise,outputValuePaise:outputLot.remainingInvoiceValuePaise!,journalDebitPaise:plan.journal.totalDebitPaise,journalCreditPaise:plan.journal.totalCreditPaise,snapshotHash};
+ const changes=plan.batches.filter(l=>l.id!==outputLot.id&&s.lots.some(before=>before.id===l.id&&(before.remainingQty!==l.remainingQty||before.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise)));
+ return {review,command:{draft,snapshot:s,afterManifest:{...s.manifest,...after},changes,outputLot,movements:plan.movements,record:plan.record,journal:plan.journal,snapshotHash}};
 }
+export function reviewWaBatch(draft:BatchDraft,actor:CheckoutActor,s:Snapshot,checkedAt:string){return buildWaBatchPlan(draft,actor,s,checkedAt).review;}
 type Review=ReturnType<typeof reviewWaBatch>;
 const proof=(secret:string,uid:string,sid:string,deadline:number,review:Review)=>createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['wa-batch-review-v1','paanagam','branch_valayapatty',uid,sid,deadline,review])).digest('hex');
 // Only trusted backend code may sign; token does not authorize SQL and cannot be redeemed while posting is held.

@@ -12,12 +12,16 @@ BEGIN
    SELECT received_at,body->>'providerMessageId' mid,body#>'{payload,entry,0,changes,0,value}' v FROM pbos.whatsapp_inbox
    WHERE organization_id='paanagam' AND outlet_id='branch_valayapatty' AND received_at>=now()-interval '30 days' AND body->>'ownership'='pbos_customer_v1' AND body->>'kind'='message' AND body#>>'{binding,phoneNumberId}'=phone_number_id AND body#>>'{binding,wabaId}'=waba_id
  ), messages AS (
-   SELECT DISTINCT ON (mid) received_at,'wa-batch-'||left(encode(sha256(convert_to('wa-batch:'||mid,'UTF8')),'hex'),32) key,btrim(m#>>'{text,body}') message
+   SELECT received_at,mid,btrim(m#>>'{text,body}') message
    FROM incoming CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(v->'messages')='array' THEN v->'messages' ELSE '[]'::jsonb END) m
    WHERE m->>'from'~'^[1-9][0-9]{6,14}$' AND encode(sha256(convert_to('+'||(m->>'from'),'UTF8')),'hex')=staff_hash AND m->>'type'='text' AND m->>'id'=mid AND length(mid) BETWEEN 1 AND 250 AND v#>>'{metadata,phone_number_id}'=phone_number_id
-     AND btrim(m#>>'{text,body}')~*'^(batch|production|உற்பத்தி)[ ]*/' AND length(m#>>'{text,body}')<=350 AND m#>>'{text,body}'!~'[[:cntrl:]]' ORDER BY mid,received_at
+     AND m#>>'{text,body}' IS NOT NULL
+ ), grouped AS (
+   SELECT min(received_at) received_at,'wa-batch-'||left(encode(sha256(convert_to('wa-batch:'||mid,'UTF8')),'hex'),32) key,
+     CASE WHEN count(DISTINCT message)=1 AND length(min(message))<=350 AND min(message)!~'[[:cntrl:]]' THEN min(message) ELSE null END message
+   FROM messages GROUP BY mid HAVING bool_or(message~*'^(batch|production|உற்பத்தி)[ ]*/')
  ), pending AS (
-   SELECT m.* FROM messages m WHERE NOT EXISTS(SELECT 1 FROM pos.checkout_candidate_documents d WHERE d.organization_id='paanagam' AND d.outlet_id='branch_valayapatty' AND d.collection_path='posInventory/branch_valayapatty/productionCommands' AND d.document_id=m.key) ORDER BY m.received_at DESC LIMIT 50
+   SELECT m.* FROM grouped m WHERE NOT EXISTS(SELECT 1 FROM pos.checkout_candidate_documents d WHERE d.organization_id='paanagam' AND d.outlet_id='branch_valayapatty' AND d.collection_path='posInventory/branch_valayapatty/productionCommands' AND d.document_id=m.key) ORDER BY m.received_at DESC LIMIT 50
  ) SELECT coalesce(jsonb_agg(jsonb_build_object('key',key,'message',message,'receivedAt',received_at)),'[]'::jsonb) FROM pending);
 END $function$;
 REVOKE ALL ON FUNCTION pos.wa_batch_drafts_v1(uuid,bigint,text,text,text,bytea) FROM PUBLIC, anon, authenticated, service_role;
