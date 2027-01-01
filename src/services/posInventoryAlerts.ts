@@ -30,7 +30,7 @@ export function expiryCutoff(lot:Doc):number|null{
   return Date.parse(day+'T00:00:00+05:30')+86400000;
  }catch{return null}
 }
-export function stockAlerts(ingredients:Doc[],lots:Doc[],required:Set<string>,prior:Map<string,State>,now:number,newEpisode=()=>randomUUID()){
+export function stockAlerts(ingredients:Doc[],lots:Doc[],required:Set<string>,prior:Map<string,State>,now:number,newEpisode:()=>string=()=>randomUUID()){
  const asOf=new Date(now).toISOString(), alerts:Alert[]=[], states=new Map<string,State>();
  let missingThresholds=0;
  for(const i of ingredients){
