@@ -1,3 +1,4 @@
+import {waBatchDrafts} from '../src/services/waBatchDrafts.ts';
 import {receiptDeliverySummary} from '../src/services/wacrmReceiptDelivery.ts';
 import {filterCoffeeRelease,validFilterCoffeeReleaseRequest} from './filter-coffee-release.mjs';
 import {expiredWaste,validWasteRequest} from './expired-waste.mjs';
@@ -32,6 +33,7 @@ export function adminAllowed({op,input}={}){
  if(op==='premixFifoPreview')return validPremixPreview(input);
  if(op==='premixProductionAcceptance')return validPremixAcceptance(input);
  if(op==='sheetPull')return validSheetModule(input);
+ if(op==='waBatchDrafts')return input==null;
  if(op==='recipeDraftSnapshot')return input==null;
  if(op==='recipeCosting')return validRecipeCostingRequest(input);
  if(op==='receiptReadiness'||op==='receiptDeliverySummary')return input==null;
@@ -115,6 +117,11 @@ export async function handleAdmin(runtime,authorization,body,recipeDraftSync){
   if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
   if(body.op==='receiptReadiness')return {status:200,result:await receiptReadiness(process.env)};
   return {status:200,result:await sendAuthorizedDemoReceipt(runtime.pool,process.env,body.input)};
+ }
+ if(body.op==='waBatchDrafts'){
+  const owner=runtime.authorize?await runtime.authorize(request):null;
+  if(!owner||!googleSession(owner)||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')return {status:403};
+  return {status:200,result:await waBatchDrafts(runtime,owner)};
  }
  if(body.op==='recipeCosting'){
   const owner=runtime.authorize?await runtime.authorize(request):null;

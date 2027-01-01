@@ -1,0 +1,26 @@
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
+import {afterAll,beforeAll,describe,it,expect} from 'vitest';
+const url=process.env.POS_WA_BATCH_PG_URL??'';
+const enabled=/^postgres(ql)?:\/\/[^@]*@(127\.0\.0\.1|localhost)[:/]/.test(url);
+const req=createRequire(import.meta.url);
+const fixtureKey=Buffer.alloc(32,8),actor=randomUUID(),staff='919999999999',pn='100000000000001',waba='100000000000002';
+const hash=createHash('sha256').update('+'+staff).digest('hex');
+const dbName='batch_inbox_ci_'+randomUUID().replace(/-/g,'').slice(0,12);
+describe.skipIf(!enabled)('WhatsApp production inbox broker',()=>{
+ let admin:any,db:any;
+ const body=(mid:string,from=staff,phone=pn)=>({providerMessageId:mid,ownership:'pbos_customer_v1',kind:'message',binding:{phoneNumberId:phone,wabaId:waba},payload:{entry:[{changes:[{value:{metadata:{phone_number_id:phone},messages:[{id:mid,from,type:'text',text:{body:'batch/fixture/200ml/180ml/01.01.27 10:00/02.01.27 10:00'}}]}}]}]}});
+ const call=async (uid=actor,valid=true)=>{const deadline=Math.floor(Date.now()/1000)+20;const proof=createHmac('sha256',fixtureKey).update(['wa-batch-v1','pos','paanagam','branch_valayapatty',uid,deadline,pn,waba,hash].join(':')).digest();return (await db.query('select pos.wa_batch_drafts_v1($1,$2,$3,$4,$5,$6) result',[uid,deadline,pn,waba,hash,valid?proof:Buffer.alloc(32)])).rows[0].result;};
+ beforeAll(async()=>{const {Client}=req('../../supabase-runtime/node_modules/pg');admin=new Client({connectionString:url});await admin.connect();await admin.query(`create database ${dbName}`);const u=new URL(url);u.pathname='/'+dbName;db=new Client({connectionString:u.href});await db.connect();
+ for(const role of ['anon','authenticated','service_role','paanagam_pos_runtime'])await admin.query(`do $$ begin if not exists(select from pg_roles where rolname='${role}') then create role ${role} nologin; end if; end $$`);
+ await db.query(`create schema pos;create schema pbos;create schema extensions;create extension pgcrypto with schema extensions;create table pos.owner_broker_key(singleton boolean,material bytea);create table pos.auth_memberships(user_id uuid,organization_id text,outlet_id text,role text,status text);create table pos.checkout_candidate_documents(organization_id text,outlet_id text,collection_path text,document_id text);create table pbos.whatsapp_inbox(organization_id text,outlet_id text,received_at timestamptz,body jsonb);grant usage on schema pos to paanagam_pos_runtime`);await db.query('insert into pos.owner_broker_key values(true,$1)',[fixtureKey]);await db.query("insert into pos.auth_memberships values($1,'paanagam','branch_valayapatty','OWNER','active')",[actor]);
+ await db.query(readFileSync('docs/sql/pos-wa-batch-drafts-candidate.sql','utf8'));
+ for(const row of [body('fixture-1'),body('fixture-1'),body('other-sender','918888888888'),body('wrong-binding',staff,'100000000000003')])await db.query("insert into pbos.whatsapp_inbox values('paanagam','branch_valayapatty',now(),$1)",[row]);
+ await db.query("insert into pbos.whatsapp_inbox values('other','branch_valayapatty',now(),$1)",[body('foreign-tenant')]);
+ },30000);
+ afterAll(async()=>{await db?.end();if(admin){await admin.query(`drop database if exists ${dbName}`);await admin.end();}});
+ it('authorizes runtime only, not anonymous or ordinary authenticated users',async()=>{const f='pos.wa_batch_drafts_v1(uuid,bigint,text,text,text,bytea)';for(const role of ['anon','authenticated','service_role','paanagam_pos_runtime'])expect((await db.query("select has_function_privilege($1,$2,'execute') ok",[role,f])).rows[0].ok).toBe(role==='paanagam_pos_runtime');});
+ it('rejects invalid proof and nonowner membership',async()=>{await expect(call(actor,false)).rejects.toThrow('Denied');await expect(call(randomUUID())).rejects.toThrow('Denied');});
+ it('reads one scoped staff command and hides already-posted reference',async()=>{await db.query('set role paanagam_pos_runtime');const records=await call();expect(records).toHaveLength(1);expect(records[0].key).toMatch(/^wa-batch-[a-f0-9]{32}$/);await db.query('reset role');await db.query("insert into pos.checkout_candidate_documents values('paanagam','branch_valayapatty','posInventory/branch_valayapatty/productionCommands',$1)",[records[0].key]);expect(await call()).toEqual([]);});
+});

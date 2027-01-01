@@ -1,0 +1,11 @@
+# WhatsApp batch production draft inbox (candidate)
+
+The existing signed PBOS WhatsApp ingress is the only source; messages from the configured staff identity become **proposals**, never stock movements. Example (illustrative only):
+
+`batch/Coffee Decoction/500ml/450ml/01.01.27 10:00/03.01.27 10:00`
+
+Format: `batch / exact POS recipe name / planned yield with unit / actual yield with unit / preparation time IST / expiry time IST`. `production` and `உற்பத்தி` are also accepted. Use kg/g, l/ml, or nos/pcs. No sale, purchase or expense is inferred.
+
+Deployment prerequisites: apply the read-only broker candidate after disposable PostgreSQL verification; use the existing verified POS owner broker key and exact approved provider binding and staff hash in server-only configuration (`POS_WA_BATCH_PHONE_NUMBER_ID`, `POS_WA_BATCH_WABA_ID`, `POS_WA_BATCH_STAFF_SHA256` is SHA-256 of E.164). Feature `POS_WA_BATCH_DRAFTS_ENABLED=1` is OFF by default. Preserve the existing campaign and all messaging holds. Never publish actual identifiers or broker credentials. Only the authenticated Google owner may see sanitized pending drafts. A source message maps to a deterministic command reference. The function checks active owner membership and short-lived HMAC and suppresses an already-posted command reference. It performs no database writes.
+
+The owner legacy Recipe drafts screen shows pending messages and actual measured values; the current standalone frontend needs its corresponding owner review UI. Production posting remains held: the general `produce` route is not authorized for ordinary Google-owner sessions; do not weaken that guard. Before releasing any post/confirm command, resolve the actual approved recipe and output mapping, compare recipe revision, validate measured yield and physical inputs against FIFO, verify actual preparation/expiry and chronology (especially 48h decoction shelf life), require explicit owner review, and use the existing atomic production/ledger planner with an audited single-use idempotency reference. Reject ambiguous/unknown recipes, unavailable stock, duplicate or stale reviews. Never record a sale for a batch or duplicate purchase/FIFO movement. No production deployment or data change is part of this draft.
