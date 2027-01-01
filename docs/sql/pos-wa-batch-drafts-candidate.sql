@@ -17,7 +17,7 @@ BEGIN
    WHERE m->>'from'~'^[1-9][0-9]{6,14}$' AND encode(sha256(convert_to('+'||(m->>'from'),'UTF8')),'hex')=staff_hash AND m->>'type'='text' AND m->>'id'=mid AND length(mid) BETWEEN 1 AND 250 AND v#>>'{metadata,phone_number_id}'=phone_number_id
      AND m#>>'{text,body}' IS NOT NULL
  ), grouped AS (
-   SELECT min(received_at) received_at,'wa-batch-'||left(encode(sha256(convert_to('wa-batch:'||mid,'UTF8')),'hex'),32) key,
+   SELECT date_trunc('milliseconds',min(received_at)) received_at,'wa-batch-'||left(encode(sha256(convert_to('wa-batch:'||mid,'UTF8')),'hex'),32) key,
      CASE WHEN count(DISTINCT message)=1 AND length(min(message))<=350 AND min(message)!~'[[:cntrl:]]' THEN min(message) ELSE null END message
    FROM messages GROUP BY mid HAVING bool_or(message~*'^(batch|production|உற்பத்தி)[ ]*/')
  ), pending AS (

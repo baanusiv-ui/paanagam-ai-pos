@@ -52,9 +52,11 @@ describe.skipIf(!enabled)('WhatsApp production inbox broker',()=>{
    const ist=(date:Date)=>{const p=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(date);const v=(k:string)=>p.find(x=>x.type===k)!.value;return v('day')+'.'+v('month')+'.'+v('year')+' '+v('hour')+':'+v('minute');};
    const row=body('confirm-fixture'),message='batch/Coffee Decoction/500ml/450ml/'+ist(prep)+'/'+ist(expires);
    row.payload.entry[0].changes[0].value.messages[0].text.body=message;
-   await db.query("insert into pbos.whatsapp_inbox values('paanagam','branch_valayapatty',clock_timestamp(),$1)",[row]);
+   await db.query("insert into pbos.whatsapp_inbox values('paanagam','branch_valayapatty',date_trunc('milliseconds',clock_timestamp())-interval '0.123 milliseconds',$1)",[row]);
    const source=(await call()).find((r:any)=>r.message===message);expect(source).toBeTruthy();
    const draft=parseWaBatchDraft(source.message,source.receivedAt,source.key)!;
+   expect((await db.query("select received_at=date_trunc('milliseconds',received_at) exact from pbos.whatsapp_inbox where body->>'providerMessageId'='confirm-fixture'")).rows[0].exact).toBe(false);
+   expect((await db.query("select $1::timestamptz=date_trunc('milliseconds',$1::timestamptz) exact",[source.receivedAt])).rows[0].exact).toBe(true);
    const earlier=new Date(prep.getTime()-86400000).toISOString();
    const raw=(id:string,name:string,unit:string)=>({id,name,tamilName:'',unit,storageUnit:unit,category:'raw',perishable:false,reorderLevel:0,safetyStock:0,active:true});
    const ingredients=[{...raw('out','Coffee Decoction','ml'),perishable:true,shelfLifeDays:2,defaultClassification:'SEMI_FINISHED',semiFinishedRecipeId:'recipe'},raw('powder','Powder','g'),raw('water','Water','ml')];

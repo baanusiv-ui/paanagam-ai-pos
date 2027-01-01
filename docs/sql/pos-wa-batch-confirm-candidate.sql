@@ -39,7 +39,7 @@ begin
  select extensions.hmac(convert_to('wa-batch-v1:pos:paanagam:branch_valayapatty:'||uid||':'||deadline||':'||(binding->>'phoneNumberId')||':'||(binding->>'wabaId')||':'||(binding->>'staffHash'),'UTF8'),material,'sha256')
  into lookup_proof from pos.owner_broker_key where singleton;
  source_rows:=pos.wa_batch_drafts_v1(uid,deadline,binding->>'phoneNumberId',binding->>'wabaId',binding->>'staffHash',lookup_proof);
- if (select count(*) from jsonb_array_elements(source_rows) x where x->>'key'=ref and encode(sha256(convert_to(x->>'message','UTF8')),'hex')=d->>'sourceEvidenceHash' and (x->>'receivedAt')::timestamptz=(d->>'receivedAt')::timestamptz)<>1 then raise exception 'Batch source changed or already recorded';end if;
+ if (select count(*) from jsonb_array_elements(source_rows) x where x->>'key'=ref and encode(sha256(convert_to(x->>'message','UTF8')),'hex')=d->>'sourceEvidenceHash' and date_trunc('milliseconds',(x->>'receivedAt')::timestamptz)=(d->>'receivedAt')::timestamptz)<>1 then raise exception 'Batch source changed or already recorded';end if;
  select body into strict manifest from pos.checkout_candidate_documents where organization_id=org and outlet_id=outlet and collection_path='posInventory' and document_id=outlet for update;
  if manifest is distinct from snap->'manifest' or manifest->>'state' is distinct from 'RECONCILED_READ_ONLY' or manifest->>'legacyWritesFrozen' is distinct from 'true' then raise exception 'Inventory changed';end if;
  -- Same collection snapshots as the planner. SERIALIZABLE reads detect concurrent
