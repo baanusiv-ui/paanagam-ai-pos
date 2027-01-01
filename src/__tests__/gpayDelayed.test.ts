@@ -47,3 +47,10 @@ it('keeps delayed UPI in its original shift and rejects incorrect sale and tende
   expect(()=>validateUpi({payments:[tender],receiptContact:'synthetic'})).toThrow();
  }finally{vi.unstubAllEnvs()}
 });
+
+it('never recommends a reused reference even if the amounts and times match',()=>{
+ const exact={...b,reference:h.reference};
+ expect(suggest(h,[exact,{...exact,bill:'different'}]).reason).toBe('AMBIGUOUS_REFERENCE');
+ expect(suggest(h,[exact,{...exact,bill:'different',amount:2000}]).reason).toBe('AMBIGUOUS_REFERENCE');
+ expect(suggest(h,[exact,{...exact,bill:'different',merchant:'other'}]).bill).toBe(exact.bill);
+});
