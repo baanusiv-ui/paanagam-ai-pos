@@ -1,3 +1,4 @@
+import {validateUpi} from '../../supabase-runtime/gpay-delayed.mjs';
 import {matchReconciliation} from './shiftReconciliation';
 import {adminMirror,isAdminGrant,adminOperations} from '../../supabase-runtime/admin-grant.mjs';
 import {isBatchEligibleForConsumption,sortBatchesForConsumption,getBatchRemainingValuePaise} from '../engines/fifoEngine';
@@ -45,7 +46,11 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
  const phone=access.authenticationMethod==='approved_phone';
  if(phone&&(terminal||!cashRelease||!['state','open','close','checkout'].includes(command?.op)))throw Error('Operation not permitted');
  const cash=(google||phone)&&cashRelease&&process.env.POS_WEB_COMMERCIAL_APPROVED==='1'&&cashOperation(command?.op);
- if(cash&&command.op==='checkout')validateCashTender(command.input);
+ const phoneUpi=phone&&command.op==='checkout'&&command.input?.payments?.[0]?.method==='UPI';
+ if(phoneUpi){
+  if(!cash)throw Error('Operation not permitted');
+  validateUpi(command.input);
+ }else if(cash&&command.op==='checkout')validateCashTender(command.input);
  const ownerSettings=google&&['catalogue','editCatalogue','saveMenuDisplay'].includes(command?.op);
  if(google){
   if(ownerSettings&&command.op==='editCatalogue'&&(!command.input||Object.keys(command.input).some(k=>!['expectedVersion','id','tracking','pricePaise','action','hash'].includes(k))))throw Error('Operation not permitted');
@@ -84,7 +89,7 @@ export async function cashierCommand(pool:StoreArgs[0], access:StoreArgs[1]&{nam
   if(!input||input.discountPercent!==0||input.adjustmentApprovalId||!input.expectedQuoteFingerprint||
     !['DINE_IN','TAKEAWAY'].includes(input.orderType)||!Array.isArray(input.lines)||input.lines.length>50||
     !Array.isArray(input.payments)||input.payments.length>3)throw Error('Invalid tender');
-  const result=await pos.checkout(actor,input);
+  const result=await pos.checkout(actor,input,phoneUpi);
   return db.runTransaction(async tx=>{
    const sale=(await tx.get(nested('sales').doc(result.saleId))).data();
    if(!sale||sale.cashierUid!==actor.uid)throw Error('Missing receipt');

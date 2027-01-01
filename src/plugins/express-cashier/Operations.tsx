@@ -270,6 +270,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  })}<p>Save the reviewed price in Products. Missing items require a verified product record.</p></section>}
  {tab==='Ingredients'&&owner&&os.inventoryImport&&<><p>Ingredient review and draft preview only. Use verified administration for master changes.</p><button type="button" className="xc-primary" onClick={()=>go('Record purchases')}>Record purchases</button><p>Open the purchase workspace to save purchases and update stock.</p><InventoryImport previewOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/></>}
  {!ownerTools&&tab==='Suppliers'&&(stock?.suppliers?<>{stock.suppliers.map(s=><p key={s.id}>{s.name}</p>)}{!stock.suppliers.length&&<p>No suppliers returned.</p>}</>:<p>Supplier data unavailable.</p>)}
+ {owner&&tab==='Reports'&&<GpayReview token={token}/>}
  {tab==='Reports'&&<section><p>Net commercial sales {net===null?'Unavailable':amount(net)} · Excluded bills {salesFlow?.excludedBills??'Unavailable'}</p><p>Available funds {totals&&!totals.reviewRequired?amount(totals.availablePaise):'Review required'}</p><p>Manual ledger spending {funds?amount(funds.spentPaise):'Unavailable'}</p><p>Inventory purchases {stock?.purchaseFinance?amount(summarizePurchases(stock.purchaseFinance).totalPaise):'Unavailable'}</p><p>Trial figures are not commercial acceptance.</p></section>}
  {tab==='Settings'&&<section><p>Google owner session</p><p>WhatsApp receipts: {data.receiptWorker?'Enabled':'Off'}</p><p>PBOS exchange: {data.exchangeWorker?'Enabled':'Off'}</p><p>Printing is disabled.</p>{ownerTools&&owner&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginTop:8}}>
    <button type="button" onClick={()=>{void adminRequest(token,'receiptReadiness').then(r=>setWaStatus(JSON.stringify(r,null,2))).catch(()=>setWaStatus('Receipt readiness check unavailable.'))}}>Check Meta readiness</button>
@@ -375,4 +376,36 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  <p>Printer · {os.printer?os.printer.model+' / '+os.printer.width+' mm / '+os.printer.mode:'Unavailable'}. Use Test Print to confirm the connection.</p>
  {os.printer&&os.savePrinter?<><button onClick={()=>printer(true)}>Printer Settings</button>{showPrinter&&<PrinterSettings current={os.printer} save={os.savePrinter} close={()=>printer(false)}/>}</>:<p>Printer configuration unavailable.</p>}</>}
  </main></div>
+}
+
+function GpayReview({token}:{token:()=>Promise<string|null>}){
+ const [data,set]=useState<any>(),[busy,lock]=useState(false),[msg,note]=useState('');
+ async function run(input?:unknown){
+  if(busy)return;
+  lock(true);note('');
+  try{
+   if(input)await adminRequest(token,'gpayReview',input);
+   set(await adminRequest(token,'gpayReview'));
+   if(input)note('Merchant history verification recorded.');
+  }catch{note('Could not confirm. Refresh and check the reference, amount, payment time and previous matches.')}
+  finally{lock(false)}
+ }
+ return <section><h3>GPay Business · UPI reconciliation</h3>
+ <p>Alerts suggest matches. Check the successful credit in merchant history before verifying.</p>
+ <button disabled={busy} onClick={()=>void run()}>{data?'Refresh payments':'Review payments'}</button>
+ <p role="status">{busy?'Checking…':msg}</p>
+ {data&&<><p>{data.checkout?'Cashier UPI enabled':'Cashier UPI on hold'} · {data.enabled?'Review enabled':'Verification on hold'}</p>
+ {data.hints.map((h:any)=><p key={h.reference}>UTR {h.reference} · {amount(h.amount)} · {h.reason} · Received {when(new Date(h.receivedAt).toISOString())}</p>)}
+ {data.bills.map((b:any)=><article key={b.bill}><b>{b.number} · {amount(b.amount)}</b>
+ <p>{when(new Date(b.at).toISOString())} · {b.status}</p>
+ <p>{b.link?'Verified reference':b.reference?'Recorded reference':'Suggested reference'} {b.link?.reference||b.reference||b.suggested||'—'}</p>
+ {!b.link&&!b.review&&data.enabled&&<details><summary>Verify against merchant history</summary>
+ <form onSubmit={e=>{e.preventDefault();const v=new FormData(e.currentTarget);
+ void run({bill:b.bill,amount:Math.round(Number(v.get('amount'))*100),reference:String(v.get('utr')).trim(),paymentAt:Date.parse(v.get('at')+'+05:30'),confirmed:v.has('confirmed')})}}>
+ <label>UTR from merchant history<input name="utr" required pattern="[0-9]{12}" inputMode="numeric"/></label>
+ <label>Received ₹<input type="number" name="amount" step="0.01" min="0.01" required/></label>
+ <label>Payment time in India<input type="datetime-local" step="1" name="at" required/></label>
+ <label><input type="checkbox" name="confirmed" required/> I checked this merchant, successful credit, order, amount, time and UTR.</label>
+ <button disabled={busy}>Record verification</button></form></details>}</article>)}</>}
+ </section>
 }

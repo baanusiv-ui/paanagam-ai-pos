@@ -1,3 +1,4 @@
+import {checkoutEnabled,ingest,enabled} from './gpay-delayed.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
 import {cashReleaseRequested} from './inventory-release.mjs';
@@ -14,7 +15,9 @@ export function phoneOrder(a,state){
   return {productId:l.id,qty:l.qty,modifierIds:[]};
  });
  if(!amount(total)||total!==a.total)throw Error('Order changed');
- const input={txId:a.tx,shiftId:a.shift,orderType:'TAKEAWAY',lines,discountPercent:0,payments:[{method:'CASH',amountPaise:total}]};
+ const upi=a.op==='upi';
+ if(upi&&(!checkoutEnabled()||a.confirmed!==true||(a.reference!=null&&!/^\d{12}$/.test(a.reference))))throw Error('UPI unavailable');
+ const input={txId:a.tx,shiftId:a.shift,orderType:'TAKEAWAY',lines,discountPercent:0,payments:[{method:upi?'UPI':'CASH',amountPaise:total,...(upi&&a.reference?{reference:a.reference}:{})}]};
  return {...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
 }
 export async function mobileBilling(runtime,key,raw){
@@ -24,11 +27,15 @@ export async function mobileBilling(runtime,key,raw){
  const actor={ok:true,role:'CASHIER',userId:uid,name:'Mobile cashier',organizationId:'paanagam',outletId:'branch_valayapatty',authenticationMethod:'approved_phone',aal:'phone'};
  const run=cmd=>cashierCommand(runtime.pool,actor,cmd,undefined,true);
  const a=JSON.parse(raw);
- if(!['menu','open','close','cash','check'].includes(a.op))return {error:'Action unavailable.'};
- if(['cash','check'].includes(a.op)){
+ if(a.op==='gpayHint')return ingest(runtime,uid,a);
+ if(!['menu','open','close','cash','upi','check'].includes(a.op))return {error:'Action unavailable.'};
+ if(['cash','upi','check'].includes(a.op)){
   if(!id(a.tx))return {error:'Invalid bill ID.'};
-  const row=(await runtime.query("select body->>'billNumber' as bill,body->>'totalPaise' as total from pos.checkout_candidate_documents where organization_id='paanagam' and outlet_id='branch_valayapatty' and collection_path='posInventory/branch_valayapatty/sales' and document_id=$1 and body->>'cashierUid'=$2 and body->>'shiftId'=$3",[a.tx,uid,a.shift])).rows[0];
-  if(row)return {bill:row.bill,total:Number(row.total)};
+  const row=(await runtime.query("select body->>'billNumber' as bill,body->>'totalPaise' as total,body->>'paymentMethod' as tender from pos.checkout_candidate_documents where organization_id='paanagam' and outlet_id='branch_valayapatty' and collection_path='posInventory/branch_valayapatty/sales' and document_id=$1 and body->>'cashierUid'=$2 and body->>'shiftId'=$3",[a.tx,uid,a.shift])).rows[0];
+  if(row){
+   if(a.op!=='check'&&(row.tender!==(a.op==='upi'?'UPI':'CASH')||Number(row.total)!==a.total))return {error:'Original bill differs. Ask owner to check.'};
+   return {bill:row.bill,total:Number(row.total),...(row.tender==='UPI'?{upi:true}:{})};
+  }
   if(a.op==='check')return {missing:true};
  }
  try{
@@ -43,15 +50,15 @@ export async function mobileBilling(runtime,key,raw){
    await run({op:'close',shiftId:a.shift,input:{denominations:Object.fromEntries(keys.map(k=>[k,a.count[k]])),countedPettyCashPaise:a.petty,billCount:state.sales.length,refundCount:state.sales.reduce((n,s)=>n+(s.sharedRefundSummary?.count??0),0)}});
    return {closed:true};
   }
-  if(a.op==='cash'){
+  if(a.op==='cash'||a.op==='upi'){
    const input=phoneOrder(a,state);
    const {sale}=await run({op:'checkout',input});
-   return {bill:sale.billNumber,total:sale.totalPaise};
+   return {bill:sale.billNumber,total:sale.totalPaise,...(a.op==='upi'?{upi:true}:{})};
   }
-  return {shift:state.activeShift?.id||'',items:state.products.filter(p=>p.available&&amount(p.pricePaise)&&p.pricePaise).map(p=>({id:p.id,name:p.name,price:p.pricePaise}))};
+  return {...(checkoutEnabled()?{upiReady:true}:{}),...(enabled()?{hintReady:true}:{}),shift:state.activeShift?.id||'',items:state.products.filter(p=>p.available&&amount(p.pricePaise)&&p.pricePaise).map(p=>({id:p.id,name:p.name,price:p.pricePaise}))};
  }catch(e){
   if(e.message==='Foreign shift')return {error:'Another cashier has an open shift. Ask them to close it after counting cash.'};
-  if(a.op==='cash')return {error:'Bill unconfirmed. Check the original before any new sale.'};
+  if(a.op==='cash'||a.op==='upi')return {error:'Bill unconfirmed. Check the original before any new sale.'};
   return {error:'Register unavailable. Check shift, stock and POS approval.'};
  }
 }
