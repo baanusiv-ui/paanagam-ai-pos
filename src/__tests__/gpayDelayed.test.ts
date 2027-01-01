@@ -54,3 +54,15 @@ it('never recommends a reused reference even if the amounts and times match',()=
  expect(suggest(h,[exact,{...exact,bill:'different',amount:2000}]).reason).toBe('AMBIGUOUS_REFERENCE');
  expect(suggest(h,[exact,{...exact,bill:'different',merchant:'other'}]).bill).toBe(exact.bill);
 });
+
+import {matchesOriginalTender} from '../../supabase-runtime/mobile-billing.mjs';
+
+it('only returns an original UPI receipt for the same cart, amount and reference',()=>{
+ const a={op:'upi',confirmed:true,tx:'bill',shift:'s',reference:h.reference,total:1500,lines:[{id:'tea',qty:1,price:1500}]};
+ const s={id:'bill',shiftId:'s',orderType:'TAKEAWAY',discountPaise:0,taxPaise:0,totalPaise:1500,paymentSplits:[{method:'UPI',amountPaise:1500,reference:h.reference}],items:[{productId:'tea',qty:1,unitPricePaise:1500,lineTotalPaise:1500,modifierTotalPaise:0}]};
+ expect(matchesOriginalTender(a,s)).toBe(true);
+ for(const patch of [{op:'cash'},{confirmed:false},{reference:'999999999999'},{lines:[{id:'other',qty:1,price:1500}]},{total:2000}])expect(matchesOriginalTender({...a,...patch},s)).toBe(false);
+ const cash={...s,paymentSplits:[{method:'CASH',amountPaise:1500}]};
+ expect(matchesOriginalTender({...a,op:'cash'},cash)).toBe(true);
+ expect(matchesOriginalTender(a,cash)).toBe(false);
+});
