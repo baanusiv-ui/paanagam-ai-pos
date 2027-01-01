@@ -1,17 +1,53 @@
 import { dailySharedReport, type LedgerRefund } from '../engines/sharedLedgerReport';
+import { istDateKey } from '../utils/navigation';
 import type { JournalEntry, Sale } from '../types/domain';
 import { validateCandidateFinancials, type CandidateFinancials } from './pos-candidate-financials-contract';
 
+/** Sums verified operating expense journals (6xxx excluding 6600 depreciation) for one IST day.
+ * Nets debit - credit so valid expense reversals are included accurately.
+ * Explicitly excludes:
+ *   - 10xx cash/bank transfers, 12xx inventory purchases, 13xx/15xx deposits & fixed assets
+ *   - 2xxx liabilities/tax, 3xxx capital contributions/equity, 4xxx revenue
+ *   - 5000 COGS & 5100 Inventory Wastage (reported separately)
+ *   - 6600 Depreciation Expense (matches accountingEngine.ts)
+ * Returns null if no operating expense journal exists or if net reversals produce a negative total.
+ */
+export function summarizeOperatingExpensesFromJournals(
+  branchId: string,
+  day: string,
+  journals: JournalEntry[]
+): number | null {
+  let matchedLines = 0;
+  let totalPaise = 0;
+  for (const j of journals) {
+    if (j.branchId !== branchId || istDateKey(j.date) !== day) continue;
+    for (const line of j.lines) {
+      if (!line.accountCode.startsWith('6') || line.accountCode === '6600') continue;
+      if (!Number.isSafeInteger(line.debitPaise) || line.debitPaise < 0) {
+        throw new Error(`Invalid expense debit on journal ${j.id}`);
+      }
+      if (!Number.isSafeInteger(line.creditPaise) || line.creditPaise < 0) {
+        throw new Error(`Invalid expense credit on journal ${j.id}`);
+      }
+      matchedLines += 1;
+      totalPaise += line.debitPaise - line.creditPaise;
+      if (!Number.isSafeInteger(totalPaise)) {
+        throw new Error('Unsafe operating expense aggregate');
+      }
+    }
+  }
+  if (matchedLines === 0 || totalPaise < 0) return null;
+  return totalPaise;
+}
+
 /** Explicit non-double-counted financial projection for one IST business day.
  *
- * Wastage accounting rule:
- *   - `netCogsPaise` = `saleCogsPaise - discardedCostPaise` (FIFO COGS net of return reclassification).
- *   - `wastageCostPaise` = `discardedCostPaise` (returned items discarded, reported separately).
- *   - Operating profit in PBOS must NOT deduct `wastageCostPaise` twice if already included in expenses.
- *
- * Excluded from `operatingExpensesPaise`:
- *   - Raw inventory purchases, capital contributions, cash transfers, COGS (5000) and return wastage (5100).
- *   - When verified operating expense records are absent, `operatingExpensesPaise` stays `null` (never zero).
+ * Wastage accounting rule (verified against accountingEngine.ts:348-354 & sharedLedgerReport.ts:31,51-52):
+ *   - On sale: DR 5000 (COGS) / CR 1200 (Inventory) = saleCogsPaise.
+ *   - On discarded return: DR 5100 (Wastage) / CR 5000 (COGS) = discardedCostPaise.
+ *   - Therefore `netCogsPaise = saleCogsPaise - discardedCostPaise` and `wastageCostPaise = discardedCostPaise`.
+ *   - Operating profit = `netRevenuePaise - netCogsPaise - wastageCostPaise - operatingExpensesPaise`
+ *     (wastage is deducted EXACTLY ONCE — never omitted, never double-counted).
  */
 export function projectCandidateFinancials(params: {
   branchId: string;
@@ -30,9 +66,13 @@ export function projectCandidateFinancials(params: {
     params.refunds,
     params.journals
   );
+  const opex =
+    params.operatingExpensesPaise !== undefined
+      ? params.operatingExpensesPaise
+      : summarizeOperatingExpensesFromJournals(params.branchId, params.day, params.journals);
   const candidate = {
     netCogsPaise: report.netCogsPaise,
-    operatingExpensesPaise: params.operatingExpensesPaise ?? null,
+    operatingExpensesPaise: opex,
     wastageCostPaise: report.discardedCostPaise,
     reportingComplete: params.reportingComplete === true,
     sourceFresh: params.sourceFresh === true,

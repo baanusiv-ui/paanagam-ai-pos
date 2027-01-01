@@ -61,7 +61,7 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
      verifiedPurchaseIds(branchId,rawLots,await list<Parameters<typeof verifiedPurchaseIds>[2][number]>(root+'/purchaseReceipts',1000)))}
    : null;
   const financials=process.env.POS_PBOS_FINANCIALS_REHEARSAL==='1'
-   ? projectCandidateFinancials({branchId,day,sales,refunds,journals,operatingExpensesPaise:null,reportingComplete:false,sourceFresh:true})
+   ? projectCandidateFinancials({branchId,day,sales,refunds,journals,reportingComplete:false,sourceFresh:true})
    : null;
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics,financials);
   if(process.env.POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL==='1'){

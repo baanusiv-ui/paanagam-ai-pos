@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { publishPosCandidateSnapshot } from './pos-pbos-exchange';
 import { validateCandidateFinancials } from './pos-candidate-financials-contract';
+import { summarizeOperatingExpensesFromJournals } from './pos-financials-projection';
+import type { JournalEntry } from '../types/domain';
 import { posRehearsalFixture as fixture } from './__fixtures__/pbos-pos-rehearsal-snapshot';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -73,5 +75,35 @@ describe('POS → PBOS candidate financials extension', () => {
     expect(res.state).toBe('already_published');
     expect(q.mock.calls[0][0]).toContain('hourly_sales,economics,financials)');
     expect(q.mock.calls[1][0]).toContain('and economics is not distinct from $18::jsonb and financials is not distinct from $19::jsonb');
+  });
+
+  it('nets valid operating expense reversals and excludes purchases, capital, transfers, COGS 5000, wastage 5100 and depreciation 6600', () => {
+    const mk = (id: string, accountCode: string, debitPaise: number, creditPaise = 0, date = '2027-01-02T05:00:00Z'): JournalEntry => ({
+      id,
+      branchId: 'branch_valayapatty',
+      date,
+      referenceId: id,
+      narration: id,
+      lines: [{ accountCode, accountName: accountCode, debitPaise, creditPaise }],
+      totalDebitPaise: debitPaise,
+      totalCreditPaise: creditPaise,
+    });
+    const journals: JournalEntry[] = [
+      mk('exp_elec', '6300', 5000, 0),
+      mk('exp_elec_rev', '6300', 0, 1000), // reversal nets to 4000
+      mk('exp_rent', '6200', 10000, 0),
+      mk('excl_dep', '6600', 3000, 0), // depreciation excluded
+      mk('excl_cogs', '5000', 8000, 0), // COGS excluded
+      mk('excl_waste', '5100', 2000, 0), // wastage excluded (reported separately)
+      mk('excl_inv', '1200', 15000, 0), // purchase excluded
+      mk('excl_cap', '3000', 0, 50000), // capital excluded
+      mk('excl_cash', '1030', 20000, 0), // bank transfer excluded
+      mk('other_day', '6100', 9999, 0, '2027-01-01T05:00:00Z'), // wrong IST day
+    ];
+    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', journals)).toBe(14000);
+    // Missing expense records stay null (never zero)
+    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('only_cap', '3000', 0, 50000)])).toBeNull();
+    // Net credit-only reversal fails closed (null)
+    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('credit_only', '6300', 0, 1000)])).toBeNull();
   });
 });
