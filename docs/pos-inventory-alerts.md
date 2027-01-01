@@ -1,0 +1,12 @@
+# POS-native inventory WhatsApp alerts
+
+The existing POS runtime polls every five minutes during 05:00–20:00 IST while the service is running. No separate ChatGPT schedule or paid worker is required. Render sleep can delay alerts; confirm uptime before relying on expiry warnings. The worker uses FIFO-eligible stock and the existing direct Meta Cloud API transport, independently of receipt and cash billing release.
+
+- Date-only expiry: 24 hours before end of the recorded IST expiry day; prepared/timestamped lots: two hours before cutoff. Expired positive balances are reported, never auto-consumed or written off.
+- Low stock: positive configured reorder or safety threshold, using the larger value; zero usable stock for ingredients required by a current approved sellable recipe or with a configured threshold. Missing thresholds are not invented. No purchase, waste, finance, inventory or sale modifications.
+- Durable scoped inventoryAlertState, inventoryAlertClaims and inventoryAlertResults records in the existing checkout document store. Same lot/expiry/stage or low-stock episode is claimed once per recipient; replenish above threshold to start another episode. External acceptance is not delivery. An uncertain or rejected claim needs review; no automated resend. One outbound message per five-minute poll, expired stock prioritized. These collections are separate from receipt records.
+- Deployment must first verify RLS and runtime role access, CI and an isolated synthetic dispatch; no test against production stock or real recipients without explicit authorization.
+- Existing Meta phone/WABA/version/token configuration is reused. Template paanagam_pos_inventory_alert_v1, en_US, ID 1892154785432013 must be approved with the exact expected body and utility category. The worker fails closed if it is not approved.
+- Private Render configuration: POS_INVENTORY_ALERT_RECIPIENT (owner-authorized digits with country code), POS_INVENTORY_ALERT_OPT_IN=1 (document confirmed recipient opt-in), POS_INVENTORY_ALERTS_ENABLED=1 only after approval and acceptance. Leave disabled otherwise. Do not change existing receipt flags.
+- Confirm provider acceptance and separately inspect Meta delivery events; the receipt webhook is not an inventory delivery tracker. Log only state codes.
+- No expiry cutoff or minimum stock is silently changed. Owner must set reorder thresholds in POS before positive low-stock alerts are reliable.
