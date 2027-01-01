@@ -203,6 +203,7 @@ export function InventoryImport({
                         <input
                           style={{ width: '100%' }}
                           type={field.endsWith('date') ? 'date' : 'text'}
+                          readOnly={purchase && j===0 && /^WA-[A-F0-9]{20}$/.test(row[0])}
                           value={row[j]}
                           onChange={(e) => write(e.target.value)}
                           list={
