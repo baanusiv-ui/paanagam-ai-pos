@@ -17,7 +17,7 @@ function amount(text:string){
  const m=quantity.exec(text); if(!m)return null;
  const v=Number(m[1]),u=m[2].toLowerCase();if(!Number.isFinite(v)||v<=0)return null;
  const unit=u==='kg'?'g':u==='l'?'ml':['pc','pcs'].includes(u)?'nos':u;
- const n=v*(u==='kg'||u==='l'?1000:1);
+ const n=Number((v*(u==='kg'||u==='l'?1000:1)).toFixed(3));
  if(n>1000000||unit==='nos'&&!Number.isInteger(n))return null;
  return {value:n,unit};
 }
@@ -26,9 +26,26 @@ export function parseWaBatchDraft(message:unknown,receivedAt:string,key:string){
  const fields=message.normalize('NFC').split('/').map(x=>x.trim());
  if(fields.length!==6||! /^(batch|production|உற்பத்தி)$/iu.test(fields[0])||fields[1].length<2||fields[1].length>80)return null;
  const planned=amount(fields[2]),actual=amount(fields[3]),preparedAt=istTime(fields[4]),expiresAt=istTime(fields[5]),received=Date.parse(receivedAt);
- if(!planned||!actual||planned.unit!==actual.unit||actual.value>planned.value||!preparedAt||!expiresAt||!Number.isFinite(received))return null;
+ if(!planned||!actual||planned.unit!==actual.unit||actual.value>planned.value||!preparedAt||!expiresAt||typeof receivedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(receivedAt)||!Number.isFinite(received))return null;
  if(Date.parse(preparedAt)>received+300000||Date.parse(preparedAt)<received-30*86400000||Date.parse(expiresAt)<=Date.parse(preparedAt))return null;
- return {key,recipeLabel:fields[1],plannedQty:planned.value,actualQty:actual.value,unit:planned.unit,preparedAt,expiresAt,receivedAt:new Date(received).toISOString(),status:'PENDING_OWNER_REVIEW' as const};
+ return {key,recipeLabel:fields[1],plannedQty:planned.value,actualQty:actual.value,unit:planned.unit,preparedAt,expiresAt,receivedAt:new Date(received).toISOString(),status:'PENDING_OWNER_REVIEW' as const,expiredOnReceipt:Date.parse(expiresAt)<=received};
+}
+// Never choose one of two different messages sharing a source key.
+export function reviewWaBatchRows(data:unknown[]){
+ const drafts=new Map<string,NonNullable<ReturnType<typeof parseWaBatchDraft>>>(),conflicts=new Set<string>();
+ let rejected=0;
+ for(const row of data){
+  if(!row||typeof row!=='object'){rejected++;continue;}
+  const r=row as Record<string,unknown>;
+  const key=typeof r.key==='string'?r.key:'';
+  const parsed=typeof r.receivedAt==='string'?parseWaBatchDraft(r.message,r.receivedAt,key):null;
+  if(!parsed){rejected++;if(keyPattern.test(key)){conflicts.add(key);drafts.delete(key);}continue;}
+  if(conflicts.has(key))continue;
+  const existing=drafts.get(key);
+  if(existing&&JSON.stringify(existing)!==JSON.stringify(parsed)){conflicts.add(key);drafts.delete(key);continue;}
+  drafts.set(key,parsed);
+ }
+ return {drafts:[...drafts.values()],rejectedCount:rejected,conflictCount:conflicts.size};
 }
 export async function waBatchDrafts(runtime:{query:(sql:string,args:string[])=>Promise<{rows:{result:unknown}[]}>},owner:any,env=process.env){
  if(!googleSession(owner)||!owner.ok||owner.role!=='OWNER'||owner.organizationId!=='paanagam'||owner.outletId!=='branch_valayapatty')throw Error('FORBIDDEN');
@@ -39,7 +56,7 @@ export async function waBatchDrafts(runtime:{query:(sql:string,args:string[])=>P
  const sig=createHmac('sha256',Buffer.from(secret,'hex')).update(['wa-batch-v1','pos','paanagam','branch_valayapatty',owner.userId,deadline,pn,waba,staff].join(':')).digest('hex');
  try{const {rows}=await runtime.query('select pos.wa_batch_drafts_v1($1,$2,$3,$4,$5,decode($6,\'hex\')) as result',[owner.userId,deadline,pn,waba,staff,sig]);
  const data=rows[0]?.result;if(!Array.isArray(data)||data.length>50)return {status:'unavailable',drafts:[]};
- const drafts=data.map(x=>parseWaBatchDraft(x.message,x.receivedAt,x.key)).filter(Boolean);
- return {status:'ready',drafts,postingEnabled:false};
+ const review=reviewWaBatchRows(data);
+ return {status:'ready',...review,postingEnabled:false};
  }catch{return {status:'unavailable',drafts:[]};}
 }
