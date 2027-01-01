@@ -35,18 +35,21 @@ export function stockAlerts(ingredients:Doc[],lots:Doc[],required:Set<string>,pr
  let missingThresholds=0;
  for(const i of ingredients){
   if(i.active===false||typeof i.name!=='string'||!i.name||typeof i.unit!=='string')continue;
+  const unit=typeof i.storageUnit==='string'&&i.storageUnit.trim()?i.storageUnit:i.unit;
   const own=lots.filter(l=>l.branchId===branch&&l.ingredientId===i.id&&positive(l.remainingQty));
   let usable=0;
   for(const l of own){
    const eligible=isBatchEligibleForConsumption(l as any,branch,asOf);
-   if(eligible)usable+=l.remainingQty;
    if(l.status&&l.status!=='ACTIVE'&&l.status!=='EXPIRED')continue;
-   const cutoff=expiryCutoff(l),expired=isBatchExpired(l as any,asOf);
+   const cutoff=expiryCutoff(l);
+   const unknownExpiry=cutoff===null&&(i.perishable===true||l.expiresAt!==undefined||!!l.expiryDate||l.sourceType==='PRODUCTION');
+   const expired=l.status==='EXPIRED'||!unknownExpiry&&isBatchExpired(l as any,asOf);
+   if(eligible&&!unknownExpiry)usable+=l.remainingQty;
    const lead=(l.expiresAt!==undefined||l.sourceType==='PRODUCTION'||i.semiFinishedRecipeId)?7200000:86400000;
-   const stage=expired?'EXPIRED':eligible&&cutoff!==null&&cutoff-now<=lead?'EXPIRING':null;
+   const stage=expired?'EXPIRED':unknownExpiry?'EXPIRY_REVIEW':eligible&&cutoff!==null&&cutoff-now<=lead?'EXPIRING':null;
    if(!stage)continue;
    alerts.push({id:hash('expiry:'+l.id+':'+stage+':'+String(l.expiresAt??l.expiryDate??'invalid')),ingredientId:i.id,
-    fields:[i.name,stage==='EXPIRED'?'Expired stock – do not use':'Expiring soon',quantity(l.remainingQty,i.unit),cutoff===null?'Review invalid or missing expiry':formatExpiry(cutoff)]});
+    fields:[i.name,stage==='EXPIRED'?'Expired stock – do not use':stage==='EXPIRY_REVIEW'?'Expiry unverified – review before use':'Expiring soon',quantity(l.remainingQty,unit),cutoff===null?'Review invalid or missing expiry':formatExpiry(cutoff)]});
   }
   const threshold=Math.max(positive(i.reorderLevel)?i.reorderLevel:0,positive(i.safetyStock)?i.safetyStock:0);
   if(required.has(i.id)&&!threshold)missingThresholds++;
@@ -56,10 +59,10 @@ export function stockAlerts(ingredients:Doc[],lots:Doc[],required:Set<string>,pr
   const episode=old?.status===status?old.episode:newEpisode();
   states.set(i.id,{status,episode});
   if(status!=='OK')alerts.push({id:hash('stock:'+i.id+':'+episode),ingredientId:i.id,
-   fields:[i.name,status==='OUT_OF_STOCK'?'No usable stock':'Low stock',quantity(usable,i.unit),threshold?quantity(threshold,i.unit):'Reorder level not configured']});
+   fields:[i.name,status==='OUT_OF_STOCK'?'No usable stock':'Low stock',quantity(usable,unit),threshold?quantity(threshold,unit):'Reorder level not configured']});
  }
  // Expired stock first, then zero stock, upcoming expiry and low stock.
- const rank=(a:Alert)=>a.fields[1].startsWith('Expired')?0:a.fields[1]==='No usable stock'?1:a.fields[1]==='Expiring soon'?2:3;
+ const rank=(a:Alert)=>(a.fields[1].startsWith('Expired')||a.fields[1].startsWith('Expiry unverified'))?0:a.fields[1]==='No usable stock'?1:a.fields[1]==='Expiring soon'?2:3;
  alerts.sort((a,b)=>rank(a)-rank(b)||a.id.localeCompare(b.id));
  return {alerts,states,missingThresholds};
 }
@@ -97,6 +100,7 @@ export async function dispatchInventoryAlert(pool:Pool,env:NodeJS.ProcessEnv,req
   const recipes=list('bomRecipes'),products=openingProducts(list('products') as any,list(root+'settings').find(x=>x.id==='opening_catalog') as any,recipes as any);
   const required=new Set<string>();
   for(const p of products)if(cashProduct(p,recipes as any)){
+   if(p.productType==='RESALE'&&typeof p.resaleIngredientId==='string')required.add(p.resaleIngredientId);
    const recipe=recipes.find(r=>r.id===p.recipeId);
    for(const line of recipe?.ingredients??[])if(!line.isOptional&&typeof line.ingredientId==='string')required.add(line.ingredientId);
   }
