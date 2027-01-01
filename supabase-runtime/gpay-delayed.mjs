@@ -61,7 +61,9 @@ const near=(b,t)=>Number.isFinite(t)&&Math.abs(b.at-t)<=120000;
 export function suggest(h,bills){
  if(h.conflict)return {reason:'REFERENCE_CONFLICT'};
  const scoped=bills.filter(b=>b.merchant===h.merchant);
- const exact=scoped.find(b=>b.reference===h.reference);
+ const exactMatches=scoped.filter(b=>b.reference===h.reference);
+ if(exactMatches.length>1)return {reason:'AMBIGUOUS_REFERENCE'};
+ const exact=exactMatches[0];
  if(exact){
   if(exact.amount!==h.amount||exact.review||exact.link||h.paymentAt!=null&&!near(exact,h.paymentAt))return {reason:'REFERENCE_MISMATCH'};
   return {bill:exact.bill,reason:'EXACT_REFERENCE'};
@@ -84,6 +86,8 @@ export async function review(runtime,owner,input){
    const {bill,reference,amount,paymentAt}=input,id=keyFor(reference);
    const b=await one(c,'upiPending',bill),s=await one(c,'sales',bill),h=await one(c,'upiHints',id);
    const use=await one(c,'upiRefs',id),prior=await one(c,'upiLinks',bill);
+   const collisions=await c.query('select document_id from '+table+' where '+scope+' and collection_path=$1 and document_id<>$2 and body->>\'merchant\'=$3 and body->>\'reference\'=$4 limit 1',[path+'upiPending',bill,merchant(),reference]);
+   if(collisions.rows.length)throw Error('Duplicate payment reference requires review');
    if(!b||b.merchant!==merchant()||!validSale(b,s)||amount!==b.amount||!near(b,paymentAt)||
     (b.reference&&b.reference!==reference)||(use&&use.bill!==bill)||h?.conflict||
     (h&&(h.amount!==amount||h.paymentAt!=null&&h.paymentAt!==paymentAt)))throw Error('Evidence mismatch');
@@ -107,7 +111,7 @@ export async function review(runtime,owner,input){
   for(const b of bills){
    const hits=pending.filter(h=>h.bill===b.bill);
    b.status=b.review?'REVIEW_REQUIRED':b.link?'RECONCILED':hits.length>1?'AMBIGUOUS':hits.length?'SUGGESTED_MATCH':
-    pending.some(h=>h.reason==='AMBIGUOUS'&&h.amount===b.amount&&near(b,h.paymentAt))?'AMBIGUOUS':Date.now()-b.at>86400000?'MISSING_ALERT':'PENDING_RECONCILIATION';
+    pending.some(h=>h.reason==='AMBIGUOUS_REFERENCE'&&h.reference===b.reference||h.reason==='AMBIGUOUS'&&h.amount===b.amount&&near(b,h.paymentAt))?'AMBIGUOUS':Date.now()-b.at>86400000?'MISSING_ALERT':'PENDING_RECONCILIATION';
    if(hits.length===1)b.suggested=hits[0].reference;
   }
   return {enabled:enabled(),checkout:checkoutEnabled(),bills:bills.sort((a,b)=>b.at-a.at),hints:pending};
