@@ -19,3 +19,6 @@ Record commit, environment, device version, input/reference IDs, before/after co
 
 ## Evidence limitations
 Passing CI is necessary, not a production certification. GPay notification integration, seven days of actual physical counts, approved device behavior, owner closing cash counts and full restore must be independently evidenced. Keep current commercial cash release policy, approved prices, existing integrations and single-writer controls unchanged. Do not automatically enable UPI or expand the deployment scope.
+
+## Combined candidate
+Integrates PRs #159, #160 and #161 into #162. Use one shared cart/tender recovery comparator and preserve both owner-admin route guards. All GPay, alert and WhatsApp draft/review/confirm release flags stay off until separate verified acceptance. SQL files under docs are not live migrations. Individual CI passed; combined CI and live acceptance are separate gates. No changes to existing prices, cash release or live records.

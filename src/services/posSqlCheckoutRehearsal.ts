@@ -1,3 +1,4 @@
+import {pendingUpi} from '../../supabase-runtime/gpay-delayed.mjs';
 import {cashProduct} from './cashPreflight';
 import {separateCashierRecord} from './posSqlCheckoutStore';
 import {openingProducts} from './openingBook';
@@ -52,7 +53,7 @@ export class PosSqlCheckoutRehearsal{
    return {status:'ACKNOWLEDGED' as const,saleId:input.txId,billNumber};
   });
  }
- async checkout(a:CheckoutActor,input:CheckoutInput){
+ async checkout(a:CheckoutActor,input:CheckoutInput,phoneUpi=false){
   this.db.assertActor(a);
   if(!id(input.txId)||!id(input.shiftId))throw Error('Invalid transaction ID.');
   const hash=digest(input),now=this.terminalTime??new Date().toISOString(),day=istDateKey(now);
@@ -94,9 +95,11 @@ export class PosSqlCheckoutRehearsal{
    if(this.db.cash&&input.lines.some(line=>!catalogue.some(p=>p.id===line.productId&&cashProduct(p,approvedRecipes))))
     throw Error('Insufficient verified resale stock.');
    const plan=planSharedCheckout({openingPolicy:this.db.opening,actor:a,input,shift:{...shift.data(),id:shift.id} as Shift,ingredients,batches,products:catalogue,recipes:approvedRecipes,finishedStockPresent:!finished.empty,finishedLots,production:sourceDocs.filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as ProductionBatch)),productionJournals:[...journalDocs,...packingJournals].filter(d=>d.exists).map(d=>({...d.data(),id:d.id} as JournalEntry)),suppliers,adjustmentReview,gstPolicy,billNumber,day,now});
+   const pending=phoneUpi?pendingUpi(plan.sale):null;
+   if(pending&&(!this.commercialAuthorized||!this.db.cash||a.role!=='CASHIER'||Date.parse(now)<Date.parse(operationalOpeningAt)))throw Error('Commercial UPI unavailable');
    const changes=plan.batches.filter(l=>{const old=batches.find(b=>b.id===l.id);return !old||old.remainingQty!==l.remainingQty||old.remainingInvoiceValuePaise!==l.remainingInvoiceValuePaise;});
    const finishedChanges=plan.finishedLots.filter(l=>finishedLots.find(x=>x.id===l.id)?.qtyAvailable!==l.qtyAvailable);
-   if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4>450)throw Error('Transaction exceeds safe write limit.');
+   if(finishedChanges.length+changes.length+plan.movements.length+plan.journals.length+4+(pending?2:0)>450)throw Error('Transaction exceeds safe write limit.');
    const next=reconcileInventoryBaseline(a.branchId,ingredients,plan.batches);
    // All reads above. All writes below commit together or none do.
    for(const l of changes)tx.set(root.collection('lots').doc(l.id),l);
@@ -104,6 +107,10 @@ export class PosSqlCheckoutRehearsal{
    for(const m of plan.movements)tx.create(root.collection('movements').doc(m.id),m);
    for(const j of plan.journals)tx.create(root.collection('journals').doc(j.id),j);
    tx.create(root.collection('sales').doc(plan.sale.id),plan.sale);
+   if(pending){
+    tx.create(root.collection('upiPending').doc(plan.sale.id),pending);
+    if(pending.reference)tx.create(root.collection('upiRefs').doc(pending.merchant+'_'+pending.reference),{bill:plan.sale.id});
+   }
    if(adjustmentRef&&adjustmentReview)tx.set(adjustmentRef,{...adjustmentReview,status:'CONSUMED',consumedAt:now});
    tx.set(root,{...m,...next,finishedDigest:finishedInventoryDigest(plan.finishedLots)});
    if(this.db.opening && plan.sale.taxPaise!==0)throw Error('GST unavailable at opening');

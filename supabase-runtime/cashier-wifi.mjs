@@ -14,9 +14,19 @@ export function verifyCafe(b,nonce){
  try{
   if(b.location!==undefined||b.wifiKey===b.key||typeof b.router!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(b.router)||
     typeof b.action!=='string'||!b.action.length||b.action.length>5500||
-    !['menu','cash','open','close','check'].includes(JSON.parse(b.action).op))return false;
+    !['menu','cash','upi','open','close','check'].includes(JSON.parse(b.action).op))return false;
   const binding='Paanagam Cafe:'+b.router+':'+b.wifiKey;
   return valid(b.key,'cashier-wifi-enroll-v1:'+binding,b.grant)&&
     valid(b.wifiKey,'cashier-wifi-bill-v1:'+nonce+':'+binding+':'+b.action,b.signature);
+ }catch{return false}
+}
+
+export function verifyHint(b,nonce){
+ try{
+  if(typeof b.action!=='string'||b.action.length>512||JSON.parse(b.action)?.op!=='gpayHint'||b.wifiKey===b.key||
+   typeof b.router!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(b.router))return false;
+  const binding='Paanagam Cafe:'+b.router+':'+b.wifiKey;
+  return valid(b.key,'cashier-wifi-enroll-v1:'+binding,b.grant)&&
+   valid(b.wifiKey,'cashier-gpay-hint-v1:'+nonce+':'+binding+':'+b.action,b.signature);
  }catch{return false}
 }

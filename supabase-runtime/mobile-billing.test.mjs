@@ -1,5 +1,5 @@
 import {expect,test} from 'vitest';
-import {phoneOrder,matchesOriginalCash} from './mobile-billing.mjs';
+import {phoneOrder,matchesOriginalTender} from './mobile-billing.mjs';
 import {verifyPhone} from './cashier-phone.mjs';
 import {generateKeyPairSync,sign} from 'node:crypto';
 test('signed command cannot be replaced, reused as pairing, or relocated',()=>{
@@ -20,12 +20,12 @@ test('only an identical cash cart can recover an original receipt even after cat
  const sale={id:a.tx,shiftId:a.shift,orderType:'TAKEAWAY',totalPaise:3700,discountPaise:0,taxPaise:0,
   paymentSplits:[{method:'CASH',amountPaise:3700}],
   items:a.lines.map(l=>({productId:l.id,qty:l.qty,unitPricePaise:l.price,lineTotalPaise:l.qty*l.price,modifierTotalPaise:0,sizeVariant:'REGULAR'}))};
- expect(matchesOriginalCash(a,sale)).toBe(true);
- expect(matchesOriginalCash({...a,lines:[...a.lines].reverse()},sale)).toBe(true);
+ expect(matchesOriginalTender(a,sale)).toBe(true);
+ expect(matchesOriginalTender({...a,lines:[...a.lines].reverse()},sale)).toBe(true);
  for(const patch of [{shift:'other'},{total:1},{lines:[{id:'other',qty:1,price:3700}]},
   {lines:[{id:'g',qty:1,price:2000},{id:'c',qty:1,price:1700}]},{lines:[a.lines[0],a.lines[0]]},{lines:[null,a.lines[1]]}])
-  expect(matchesOriginalCash({...a,...patch},sale)).toBe(false);
+  expect(matchesOriginalTender({...a,...patch},sale)).toBe(false);
  for(const patch of [{paymentSplits:[{method:'UPI',amountPaise:3700}]},{taxPaise:1},{discountPaise:1},{items:[sale.items[0]]},
   {items:[{...sale.items[0],modifierTotalPaise:50},sale.items[1]]}])
-  expect(matchesOriginalCash(a,{...sale,...patch})).toBe(false);
+  expect(matchesOriginalTender(a,{...sale,...patch})).toBe(false);
 });
