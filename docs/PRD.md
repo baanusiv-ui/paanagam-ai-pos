@@ -14,3 +14,6 @@ Success: critical journeys complete with correct authorization, accurate results
 
 ## Non-goals
 Exactly three product repositories: `baanusiv-ui/paanagam-ai-pos`, `baanusiv-ui/Paanagam-website-v2`, `baanusiv-ui/Localboostanalysis`. No new standalone Intelligence application. Preserve existing data, integrations and behavior outside the approved scope. No new stack, production migration or destructive cleanup without explicit scope. Document unresolved requirements instead of inventing them.
+
+## WhatsApp purchase review
+Owner-only drafts for matched ingredients appear in Record purchases. Refresh WhatsApp purchases and review one at a time. The existing purchase save validates quantities and expiry, and drives stock and purchase reporting. The message reference is the invoice reference. Unmatched expenses require a heading and Finance review. Never save both for the same purchase.
