@@ -395,7 +395,7 @@ function GpayReview({token}:{token:()=>Promise<string|null>}){
  <button disabled={busy} onClick={()=>void run()}>{data?'Refresh payments':'Review payments'}</button>
  <p role="status">{busy?'Checking…':msg}</p>
  {data&&<><p>{data.checkout?'Cashier UPI enabled':'Cashier UPI on hold'} · {data.enabled?'Review enabled':'Verification on hold'}</p>
- {data.hints.map((h:any)=><p key={h.reference}>UTR {h.reference} · {amount(h.amount)} · {h.reason} · Received {when(new Date(h.receivedAt).toISOString())}</p>)}
+ {data.hints.map((h:any)=><p key={h.noticeId||h.reference}>{h.reference?'UTR '+h.reference:'No UTR · displayed time '+h.displayTime+' · date unknown'} · {amount(h.amount)} · {h.reason} · Received {when(new Date(h.receivedAt).toISOString())}</p>)}
  {data.bills.map((b:any)=><article key={b.bill}><b>{b.number} · {amount(b.amount)}</b>
  <p>{when(new Date(b.at).toISOString())} · {b.status}</p>
  <p>{b.link?'Verified reference':b.reference?'Recorded reference':'Suggested reference'} {b.link?.reference||b.reference||b.suggested||'—'}</p>
