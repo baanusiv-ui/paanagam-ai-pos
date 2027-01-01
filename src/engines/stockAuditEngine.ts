@@ -11,11 +11,13 @@ export interface StockAuditSession { id: string; branchId: string; countedBy: st
 const eligible = (batches: PurchaseBatch[], branchId: string, ingredientId: string, day: string) => batches.filter(b => b.ingredientId === ingredientId && isBatchEligibleForConsumption(b, branchId, day));
 const fingerprint = (rows: PurchaseBatch[]) => JSON.stringify(rows.slice().sort((a,b) => a.id.localeCompare(b.id)).map(b => [b.id,b.remainingQty,b.unitCostPaise,b.remainingInvoiceValuePaise ?? null,b.expiryDate ?? '',b.status ?? 'ACTIVE']));
 const round = (n: number) => Number(n.toFixed(6));
+const validQty = (n: number) => Number.isFinite(n) && n >= 0 && round(n) === n;
+const lotTotal = (lots: PurchaseBatch[]) => round(lots.reduce((s,b) => s+b.remainingQty,0));
 export function snapshotStock(ingredients: Ingredient[], batches: PurchaseBatch[], branchId: string, day: string): AuditSnapshotRow[] {
   if (!branchId || branchId === 'ALL') throw Error('Select a specific branch.');
   return ingredients.filter(i => i.active !== false).map(i => {
     const lots = eligible(batches, branchId, i.id, day);
-    return { ingredientId: i.id, name: i.name, unit: normalizeUnit(i.storageUnit || i.unit), systemQty: round(lots.reduce((s,b) => s+b.remainingQty,0)), fingerprint: fingerprint(lots) };
+    return { ingredientId: i.id, name: i.name, unit: normalizeUnit(i.storageUnit || i.unit), systemQty: lotTotal(lots), fingerprint: fingerprint(lots) };
   });
 }
 export function submitStockAudit(params: { id: string; branchId: string; countedBy: string; day: string; createdAt: string; notes: string; snapshot: AuditSnapshotRow[]; counts: AuditCountInput[]; batches: PurchaseBatch[] }): StockAuditSession {
@@ -24,9 +26,9 @@ export function submitStockAudit(params: { id: string; branchId: string; counted
   if (new Set(counts.map(c=>c.ingredientId)).size !== counts.length) throw Error('Duplicate ingredient.');
   const rows = counts.map(c => {
     const row = snapshot.find(r=>r.ingredientId===c.ingredientId);
-    if (!row || !Number.isFinite(c.countedQty) || c.countedQty < 0 || round(c.countedQty) !== c.countedQty) throw Error('Invalid physical count.');
+    if (!row || !validQty(c.countedQty)) throw Error('Invalid physical count.');
     const lots = eligible(batches,branchId,c.ingredientId,day);
-    if (fingerprint(lots) !== row.fingerprint) throw Error('Stock changed during count. Start a fresh count.');
+    if (fingerprint(lots) !== row.fingerprint || !validQty(row.systemQty) || row.systemQty !== lotTotal(lots)) throw Error('Stock changed during count. Start a fresh count.');
     const variance = round(c.countedQty-row.systemQty);
     if (variance !== 0 && !c.reason.trim()) throw Error('Every variance requires a reason.');
     const known = lots.every(b=>Number.isFinite(b.unitCostPaise) && b.unitCostPaise>0);
@@ -39,11 +41,13 @@ export function submitStockAudit(params: { id: string; branchId: string; counted
 
 export function planStockAuditApproval(session: StockAuditSession, batches: PurchaseBatch[], reviewer: string, day: string, now: string): { session: StockAuditSession; batches: PurchaseBatch[]; counts: PhysicalStockCount[]; movements: StockMovement[]; journals: JournalEntry[] } {
   if (session.status !== 'SUBMITTED' || !reviewer || reviewer === session.countedBy) throw Error('Independent approval of a submitted session required.');
+  if (!session.rows.length || new Set(session.rows.map(r=>r.ingredientId)).size !== session.rows.length) throw Error('Invalid audit rows. Recount.');
   let next = batches.slice();
   const counts: PhysicalStockCount[] = [], movements: StockMovement[] = [], journals: JournalEntry[] = [];
   for (const row of session.rows) {
     const lots = eligible(next,session.branchId,row.ingredientId,day);
-    if (fingerprint(lots) !== row.fingerprint) throw Error('Stock changed after submission. Reject and recount.');
+    if (fingerprint(lots) !== row.fingerprint || !validQty(row.systemQty) || row.systemQty !== lotTotal(lots)) throw Error('Stock changed after submission. Reject and recount.');
+    if (!validQty(row.countedQty) || row.variance !== round(row.countedQty-row.systemQty) || (row.variance !== 0 && (typeof row.reason !== 'string' || !row.reason.trim())) || (row.variance === 0 && row.lossPaise !== 0)) throw Error('Invalid recorded variance. Reject and recount.');
     if (row.variance > 0) throw Error('Surplus needs verified source and valuation before posting. Reject and reconcile.');
     if (row.lossPaise === null) throw Error('Unverified cost: reconcile valuation before approval.');
     const id = session.id + ':' + row.ingredientId;
