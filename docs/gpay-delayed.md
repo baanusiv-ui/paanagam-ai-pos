@@ -1,0 +1,7 @@
+# Delayed GPay Business reconciliation
+
+Keep POS_GPAY_RECONCILIATION_ENABLED and POS_GPAY_PHONE_UPI off pending owner acceptance. Verify the merchant against the private POS_GPAY_MERCHANT_ID, approved phone and real redacted notification format. For an isolated acceptance tenant set POS_GPAY_RECONCILIATION_ENABLED=1 and POS_GPAY_PHONE_UPI=cashier-confirmed-v2 in addition to existing cash release. No automatic settlement or new provider credentials.
+
+Phone UPI posts a cashier-confirmed sale to digital clearing with an atomic upiPending record and optional upiRefs reservation. Check the original transaction ID after any interruption. Do not collect again. Reports → Review payments shows pending, missing after 24h, conflicts, ambiguous and suggested records. Match by reference and amount or by unique amount within two minutes of the actual payment. Never use notification arrival as payment time. Owner checks successful merchant credit manually. Links are unique per bill and merchant reference and leave sales, stock, shifts and journals unchanged. Refunds need review. Do not rotate merchant scope while unresolved payments exist.
+
+Android notification access is opt-in on the enrolled phone. Use only after checking the exact GPay Business format and source account. Android notification text alone cannot establish settlement or merchant identity. Disable access in Android Settings to stop collection. No PIN, OTP or customer details are needed.

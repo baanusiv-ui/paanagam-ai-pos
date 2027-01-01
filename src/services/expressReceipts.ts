@@ -14,7 +14,7 @@ type GraphCall=(path:string,body?:object)=>Promise<GraphResult>;
 type Preflight='READY'|'UNAPPROVED'|'WRONG_SENDER'|'UNAVAILABLE';
 type SendResult={state:'ACCEPTED'|'REJECTED'|'REVIEW';providerId?:string;authRejected?:boolean};
 
-function directCall(token:string,version:string,request:typeof fetch):GraphCall{
+export function directCall(token:string,version:string,request:typeof fetch):GraphCall{
  return async(path,body)=>{
   const response=await request('https://graph.facebook.com/'+version+'/'+path,{
    method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
@@ -86,7 +86,7 @@ export async function receiptReadiness(env:NodeJS.ProcessEnv,request:typeof fetc
  return {...settings,direct,fallback};
 }
 
-async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
+export async function sendReceipt(call:GraphCall,payload:object):Promise<SendResult>{
  try{
   const r=await call(phone+'/messages',payload),mid=r.data?.messages?.[0]?.id;
   // A returned WAMID is an acceptance, including messages held for quality.

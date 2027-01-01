@@ -1,4 +1,4 @@
-import {verifyCafe} from './cashier-wifi.mjs';
+import {verifyCafe,verifyHint} from './cashier-wifi.mjs';
 import {randomBytes,createPublicKey,verify,createHash} from 'node:crypto';
 import {OAuth2Client} from 'google-auth-library';
 const origin='https://pos.96degree.co.in';
@@ -34,7 +34,8 @@ export function mountCashierPhone(app,express,runtime){
    const b=req.body,n=b.nonce;
    if(get(n)?.phase!==1)return fail(res);
    pending.delete(n);
-   if(!(b.wifiKey===undefined?verifyPhone(b,n):verifyCafe(b,n)))return fail(res);
+   const hint=b.action!==undefined&&JSON.parse(b.action)?.op==='gpayHint';
+   if(!(hint?verifyHint(b,n):b.wifiKey===undefined?verifyPhone(b,n):verifyCafe(b,n)))return fail(res);
    if(b.action!==undefined){
     const {mobileBilling}=await import('./mobile-billing.mjs');
     return res.json(await mobileBilling(runtime,b.key,b.action));

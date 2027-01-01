@@ -1,3 +1,4 @@
+import {WaBatchDraftReview} from './WaBatchDraftReview';
 import {FilterCoffeeRelease} from './FilterCoffeeRelease';
 import {PremixFifoReview} from './PremixFifoReview';
 import {BomVersionReview} from './BomVersionReview';
@@ -62,7 +63,7 @@ export function OwnerAdmin({token,logout,module,navigate,drawerShiftId}:{drawerS
   <div><h2>{tab}</h2>
    <p role="status">{note}</p>
    {tab==='Catalogue'&&<OpeningCatalogue admin command={command} close={back} openInventory={()=>select('Inventory')} openExpenses={()=>select('Finance')}/>}
-   {tab==='Recipe drafts'&&<><FilterCoffeeRelease command={command}/><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/><PremixFifoReview command={command}/></>}
+   {tab==='Recipe drafts'&&<><WaBatchDraftReview command={command}/><FilterCoffeeRelease command={command}/><RecipeDraftReview load={loadDrafts}/><BomVersionReview command={command}/><PremixFifoReview command={command}/></>}
    {tab==='Inventory'&&<><InventoryImport run={v=>command('inventoryImport',v)} refresh={()=>tell('Inventory updated.')}/><PurchaseAmendmentReview command={command}/></>}
    {tab==='Staff'&&<OutletStaff admin command={command}/>}
    {tab==='Suppliers'&&stock&&<><form onSubmit={async e=>{

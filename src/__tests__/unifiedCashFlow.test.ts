@@ -26,11 +26,23 @@ describe('unified cash flow',()=>{
  });
  it('deducts a recorded refund once on its own date',()=>{
   const r={id:'r1',saleId:'s1',createdAt:'2026-12-24T04:00:00.000Z',totalPaise:10000,settlements:[{method:'CASH',amountPaise:10000}]};
-  const flows=projectCommercialFinance([{...sale,sharedRefundSummary:{count:1,tenders:{CASH:10000}}}],[ack],[r],[journal]);
+  const refundJournal={id:'je_partial_refund_r1',referenceId:'bill1',totalDebitPaise:10000,totalCreditPaise:10000,lines:[{accountCode:'4000',debitPaise:10000,creditPaise:0},{accountCode:'1010',debitPaise:0,creditPaise:10000}]};
+  const refunded={...sale,sharedRefundSummary:{count:1,tenders:{CASH:10000}}};
+  const flows=projectCommercialFinance([refunded],[ack],[r],[journal,refundJournal]);
+  expect(projectCommercialFinance([refunded],[ack],[r],[journal])).toMatchObject({reviewRequired:true,flows:[]});
+  expect(projectCommercialFinance([refunded],[ack],[r],[journal,{...refundJournal,lines:[{accountCode:'4000',debitPaise:10000,creditPaise:0},{accountCode:'1040',debitPaise:0,creditPaise:10000}]}])).toMatchObject({reviewRequired:true,flows:[]});
   expect(consolidateCashFlow([],[],flows)).toMatchObject({salesPaise:50000,refundPaise:10000,cashPaise:20000});
   expect(consolidateCashFlow([],[],flows,'2026-12-24','2026-12-24')).toMatchObject({salesPaise:0,refundPaise:10000,cashPaise:-10000});
  });
  it('requires review for a potentially duplicated manual stock expense',()=>{
   expect(consolidateCashFlow([manual('b',13000,'OUT','RAW_MATERIALS','Kirana')],[purchase('p','1010')],projectCommercialFinance([],[],[],[]))).toMatchObject({duplicateCandidates:1,reviewRequired:true});
  });
+});
+
+it('excludes duplicate identities rather than inflating reported cash and refuses inconsistent journal totals',()=>{
+ for(const [sales,acks,journals] of [[[sale,sale],[ack],[journal]],[[sale],[ack,ack],[journal]],[[sale],[ack],[journal,journal]]]){
+  expect(projectCommercialFinance(sales,acks,[],journals)).toMatchObject({reviewRequired:true,flows:[]});
+ }
+ expect(projectCommercialFinance([sale],[ack],[],[{...journal,lines:journal.lines.slice(0,2)}])).toMatchObject({reviewRequired:true,flows:[]});
+ expect(projectCommercialFinance([{...sale,paymentStatus:'CREDIT'}],[ack],[],[journal])).toMatchObject({reviewRequired:true,flows:[]});
 });
