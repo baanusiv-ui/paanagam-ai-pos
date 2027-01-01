@@ -24,7 +24,7 @@ function tenderFlow(id:string,at:string,kind:'SALE'|'REFUND',splits:Doc[],total:
 export function projectCommercialFinance(sales:Doc[],acks:Doc[],refunds:Doc[],journals:Doc[]):CommercialFinance{
  const result:CommercialFinance={flows:[],excludedBills:0,unverifiedBills:0,firstSaleAt:null,reviewRequired:false};
  // Ambiguous identity is never counted twice, even in an explicitly flagged report.
- if(duplicate(sales,s=>s.id)||duplicate(sales,s=>s.billNumber)||duplicate(acks,a=>a.saleId)||duplicate(refunds,r=>r.id)||duplicate(journals,j=>j.id)){
+ if(duplicate(sales,s=>s.id)||duplicate(sales.filter(s=>typeof s.billNumber==='string'&&s.billNumber.trim()),s=>s.billNumber)||duplicate(acks,a=>a.saleId)||duplicate(refunds,r=>r.id)||duplicate(journals,j=>j.id)){
   return {...result,reviewRequired:true,unverifiedBills:sales.length};
  }
  if(refunds.some(r=>!sales.some(s=>s.id===r.saleId)))result.reviewRequired=true;
@@ -35,7 +35,7 @@ export function projectCommercialFinance(sales:Doc[],acks:Doc[],refunds:Doc[],jo
   try{
    const flow=tenderFlow(s.id,s.createdAt,'SALE',s.paymentSplits,s.totalPaise);
    const j=journals.find(j=>j.id==='je_sale_'+s.id&&j.referenceId===s.billNumber);
-   if(s.offlinePendingSync!==false||!['PAID','REFUNDED'].includes(s.paymentStatus)||!verifiedJournal(j,s.totalPaise)||!j||net(j,'1010')!==flow.cashPaise||net(j,'1040')!==flow.clearingPaise)throw Error('Sale journal mismatch');
+   if(typeof s.billNumber!=='string'||!s.billNumber.trim()||s.offlinePendingSync!==false||!['PAID','REFUNDED'].includes(s.paymentStatus)||!verifiedJournal(j,s.totalPaise)||!j||net(j,'1010')!==flow.cashPaise||net(j,'1040')!==flow.clearingPaise)throw Error('Sale journal mismatch');
    const rs=refunds.filter(r=>r.saleId===s.id);
    const back=rs.map(r=>{
     const f=tenderFlow(r.id,r.createdAt,'REFUND',r.settlements,r.totalPaise);
