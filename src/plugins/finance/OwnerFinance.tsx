@@ -85,7 +85,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
   }, [token, logout,admin]);
 
   const reload = useCallback(async () => {
-    try { const ledger=await api('list'); setRows(ledger.rows); setWa(ledger.waDrafts??null); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setWa(null); setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
+    try { const ledger=await api('list'); setRows(ledger.rows); setWa(ledger.waDrafts?.filter((d:{purchase?:unknown})=>!d.purchase)??null); setLedgerLoaded(true); setMessage(''); } catch (e: any) { setWa(null); setLedgerLoaded(false); setMessage(say(e.code)); setRows(current => current ?? []); }
   }, [api]);
   const reloadPurchases=useCallback(async()=>{
     try{const result=await api('stock',undefined,'/api/candidate/cashier');setPurchases(Array.isArray(result.purchaseFinance)?result.purchaseFinance:null);setCommercial(result.commercialFinance??null);}
@@ -177,7 +177,7 @@ export function OwnerFinance({ token, logout, openRegister, readOnly=false, admi
 
     {!readOnly && ledgerLoaded && tab==='overview' && <section aria-label="WhatsApp expenses">
       <h3>WhatsApp expenses · •••• 7171</h3>
-      <p>Send “Expenses” for headings or “Expenses 90 cash housekeeping” to the café. Review the category, payment and date before saving.</p>
+      <p>For ingredients, open Record purchases → Refresh WhatsApp purchases. Send “Expenses” for headings or “Expenses 90 cash housekeeping” to the café. Review the category, payment and date before saving.</p>
       <button type="button" disabled={busy} onClick={()=>void reload()}>Refresh expenses</button>
       {wa===null?<p>Expense inbox unavailable</p>:!wa.length?<p>No pending drafts in the last 30 days.</p>:wa.map(d=>
         <div key={d.key}><p>{d.day} · ₹{d.amount} · {d.method} · {d.heading && d.heading+' · '}{d.payee && d.payee+' · '}{d.description}</p>

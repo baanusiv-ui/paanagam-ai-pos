@@ -24,9 +24,11 @@ export function InventoryImport({
   refresh,
   previewOnly = false,
   purchaseOnly = false,
+  inbox,
 }: {
   previewOnly?: boolean;
   purchaseOnly?: boolean;
+  inbox?: () => Promise<any>;
   run: (v?: unknown) => Promise<any>;
   refresh: () => unknown;
 }) {
@@ -38,6 +40,7 @@ export function InventoryImport({
     [busy, lock] = useState(false),
     [message, tell] = useState('');
   const store = useRef<Awaited<ReturnType<typeof inventoryDraftStore>> | undefined>(undefined);
+  const [pending,setPending] = useState<string[][]>();
   const [filter,setFilter]=useState('');
   const [purchaseSearch,setPurchaseSearch]=useState('');
   const [recovery, report] = useState('');
@@ -110,6 +113,7 @@ export function InventoryImport({
         return;
       }
       if (result.posted) {
+        setPending(undefined);
         change(inventoryStep(draft, other));
         tell('Saved successfully · ' + result.posted.slice(0, 12));
         if (master && !previewOnly) pick(purchaseTab);
@@ -199,6 +203,7 @@ export function InventoryImport({
                         <input
                           style={{ width: '100%' }}
                           type={field.endsWith('date') ? 'date' : 'text'}
+                          readOnly={purchase && j===0 && /^WA-[A-F0-9]{20}$/.test(row[0])}
                           value={row[j]}
                           onChange={(e) => write(e.target.value)}
                           list={
@@ -364,6 +369,26 @@ export function InventoryImport({
                   {[...totals].map(([label,value])=><p key={label}>{label} · {currency(value)}</p>)}
                   {draft.purchases.some(r=>!r[10])&&<p>Select payment for each purchase before posting.</p>}
                   {draft.purchases.map((r,i)=>!r[11]&&data.master.some((m:any)=>m.id===r[4]&&m.perishable)?<p key={i}>{r[5]} · expiry required</p>:null)}
+                </section>}
+                {!master && inbox && <section>
+                  <button type="button" disabled={busy} onClick={async()=>{
+                    lock(true); warn(''); setPending(undefined);
+                    try {
+                      const {waDrafts}=await inbox();
+                      if(!Array.isArray(waDrafts)) throw Error();
+                      setPending(waDrafts.map(d=>d.purchase).filter(r=>Array.isArray(r)&&r.length===12&&r.every((x:unknown)=>typeof x==='string')));
+                    } catch { warn('WhatsApp purchases unavailable. Refresh and try again.'); }
+                    finally { lock(false); }
+                  }}>Refresh WhatsApp purchases</button>
+                  {pending?.length===0 && <p>No pending WhatsApp purchases.</p>}
+                  {pending?.map(row=><div key={row[0]}>
+                    <p>{row[1]} · {row[2]} · {row[5]} · {row[6]} {row[7]} · ₹{row[9]} · {row[10]} · Expiry {row[11]}</p>
+                    <button type="button" disabled={busy || !!draft.purchases.length || !!preview} onClick={()=>{
+                      if (!data.master.some((m:any)=>m.active!==false && m.id===row[4])) {warn('Ingredient unavailable. Check the master.');return;}
+                      change({...draft,purchases:[[...row]]});
+                      tell('Review the purchase, supplier and expiry before saving. Keep the WhatsApp reference to prevent duplicates.');
+                    }}>Review purchase</button>
+                  </div>)}
                 </section>}
                 {!master && editor('purchases')}
                 {master && draft.ingredients.length > 0 && !preview && (
