@@ -40,3 +40,16 @@ describe('Consolidated physical stock approval plan',()=>{
     expect(()=>planStockAuditApproval(s,zeroCost,'manager',day,now)).toThrow();
   });
 });
+
+it('rejects inconsistent snapshot quantities and corrupted stored count records',()=>{
+ const fake=[{...snapshot[0],systemQty:90}];
+ expect(()=>submitStockAudit({id:'bad',branchId:'b1',countedBy:'counter',day,createdAt:now,notes:'',snapshot:fake,counts:[{ingredientId:'bread',countedQty:70,reason:'Missing'}],batches})).toThrow();
+ const s=submit(70),row=s.rows[0];
+ for(const patch of [{countedQty:71},{variance:-17},{systemQty:90},{reason:''},{countedQty:-1},{countedQty:NaN},{lossPaise:0}]){
+  expect(()=>planStockAuditApproval({...s,rows:[{...row,...patch}]},batches,'manager',day,now)).toThrow();
+ }
+ expect(()=>planStockAuditApproval({...s,rows:[row,row]},batches,'manager',day,now)).toThrow();
+ expect(()=>planStockAuditApproval({...s,rows:[]},batches,'manager',day,now)).toThrow();
+ const balanced=submit(88);
+ expect(()=>planStockAuditApproval({...balanced,rows:[{...balanced.rows[0],lossPaise:100}]},batches,'manager',day,now)).toThrow();
+});
