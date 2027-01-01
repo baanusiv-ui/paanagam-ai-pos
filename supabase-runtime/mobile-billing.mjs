@@ -20,6 +20,30 @@ export function phoneOrder(a,state){
  const input={txId:a.tx,shiftId:a.shift,orderType:'TAKEAWAY',lines,discountPercent:0,payments:[{method:upi?'UPI':'CASH',amountPaise:total,...(upi&&a.reference?{reference:a.reference}:{})}]};
  return {...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
 }
+// Compare against the immutable receipt, not today's catalogue or an amount-only match.
+export function matchesOriginalTender(a,sale){
+ const method=a.op==='upi'?'UPI':'CASH';
+ if(method==='UPI'&&(a.confirmed!==true||(a.reference!=null&&!/^\d{12}$/.test(a.reference))))return false;
+ if(!sale||sale.id!==a.tx||sale.shiftId!==a.shift||sale.orderType!=='TAKEAWAY'||
+    !amount(a.total)||a.total===0||sale.totalPaise!==a.total||sale.discountPaise!==0||sale.taxPaise!==0||
+    !Array.isArray(sale.paymentSplits)||sale.paymentSplits.length!==1||
+    sale.paymentSplits[0]?.method!==method||sale.paymentSplits[0]?.amountPaise!==a.total||
+    (sale.paymentSplits[0]?.reference??null)!==(method==='UPI'?(a.reference??null):null)||
+    !Array.isArray(a.lines)||!a.lines.length||a.lines.length>24||
+    !Array.isArray(sale.items)||sale.items.length!==a.lines.length)return false;
+ const seen=new Set();
+ let total=0;
+ for(const l of a.lines){
+  if(!l||typeof l.id!=='string'||seen.has(l.id)||!Number.isInteger(l.qty)||l.qty<1||l.qty>99||!amount(l.price)||!l.price)return false;
+  seen.add(l.id);
+  const item=sale.items.find(x=>x?.productId===l.id);
+  if(!item||item.qty!==l.qty||item.unitPricePaise!==l.price||item.modifierTotalPaise!==0||
+     (item.sizeVariant!==undefined&&item.sizeVariant!=='REGULAR')||
+     (item.modifierIds?.length??0)!==0||item.lineTotalPaise!==l.qty*l.price)return false;
+  total+=l.qty*l.price;
+ }
+ return total===a.total;
+}
 export async function mobileBilling(runtime,key,raw){
  if(!runtime.cashRelease||!cashReleaseRequested(process.env))return {error:'Cash release is on hold.'};
  const uid=await runtime.phoneActor(key);
@@ -31,10 +55,12 @@ export async function mobileBilling(runtime,key,raw){
  if(!['menu','open','close','cash','upi','check'].includes(a.op))return {error:'Action unavailable.'};
  if(['cash','upi','check'].includes(a.op)){
   if(!id(a.tx))return {error:'Invalid bill ID.'};
-  const row=(await runtime.query("select body->>'billNumber' as bill,body->>'totalPaise' as total,body->>'paymentMethod' as tender from pos.checkout_candidate_documents where organization_id='paanagam' and outlet_id='branch_valayapatty' and collection_path='posInventory/branch_valayapatty/sales' and document_id=$1 and body->>'cashierUid'=$2 and body->>'shiftId'=$3",[a.tx,uid,a.shift])).rows[0];
+  const row=(await runtime.query("select body as sale from pos.checkout_candidate_documents where organization_id='paanagam' and outlet_id='branch_valayapatty' and collection_path='posInventory/branch_valayapatty/sales' and document_id=$1 and body->>'cashierUid'=$2 and body->>'shiftId'=$3",[a.tx,uid,a.shift])).rows[0];
   if(row){
-   if(a.op!=='check'&&(row.tender!==(a.op==='upi'?'UPI':'CASH')||Number(row.total)!==a.total))return {error:'Original bill differs. Ask owner to check.'};
-   return {bill:row.bill,total:Number(row.total),...(row.tender==='UPI'?{upi:true}:{})};
+   const sale=row.sale;
+   if(!sale||typeof sale.billNumber!=='string'||!sale.billNumber||!amount(sale.totalPaise)||sale.totalPaise===0||
+      (a.op!=='check'&&!matchesOriginalTender(a,sale)))return {error:'Bill ID conflict. Check the original bill before any new sale.'};
+   return {bill:sale.billNumber,total:sale.totalPaise,...(sale.paymentMethod==='UPI'?{upi:true}:{})};
   }
   if(a.op==='check')return {missing:true};
  }
