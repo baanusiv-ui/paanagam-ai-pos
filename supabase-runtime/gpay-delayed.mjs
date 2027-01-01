@@ -41,13 +41,19 @@ async function add(c,kind,id,body){
 }
 const keyFor=r=>merchant()+'_'+r;
 export async function ingest(runtime,device,event){
+ const partial=event?.reference===undefined && event?.paymentAt===undefined && typeof event?.displayTime==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(event.displayTime);
  if(!enabled()||!/^phone_[0-9a-f-]{36}$/.test(device)||event?.op!=='gpayHint'||event.scope!==merchant()||
- event.source!=='com.google.android.apps.nbu.paisa.merchant'||!ref(event.reference)||!money(event.amount)||
+ event.source!=='com.google.android.apps.nbu.paisa.merchant'||!(partial||(ref(event.reference)&&event.displayTime===undefined))||!money(event.amount)||
  !stamp(event.receivedAt)||(event.paymentAt!=null&&(!stamp(event.paymentAt)||event.paymentAt>event.receivedAt))||
- Object.keys(event).some(k=>!['op','scope','source','reference','amount','paymentAt','receivedAt'].includes(k)))throw Error('Invalid payment hint');
- const {reference,amount,receivedAt,paymentAt=null}=event,id=keyFor(reference);
+ Object.keys(event).some(k=>!['op','scope','source','reference','amount','displayTime','paymentAt','receivedAt'].includes(k)))throw Error('Invalid payment hint');
+ const {reference=null,amount,receivedAt,paymentAt=null}=event;
+ const id=partial?keyFor('notice_'+hash(JSON.stringify([device,receivedAt,amount,event.displayTime]))):keyFor(reference);
  return transaction(runtime,async c=>{
   const old=await one(c,'upiHints',id);
+  if(partial){
+   if(!old)await add(c,'upiHints',id,{merchant:merchant(),device,reference:null,amount,receivedAt,paymentAt:null,displayTime:event.displayTime,noticeId:id,recordedAt:Date.now()});
+   return {accepted:true,review:true};
+  }
   if(!old)await add(c,'upiHints',id,{merchant:merchant(),device,reference,amount,receivedAt,paymentAt,recordedAt:Date.now()});
   else if(old.amount!==amount||old.paymentAt!==paymentAt){
    await c.query("update "+table+" set body=body||$3::jsonb,updated_at=now() where "+scope+" and collection_path=$1 and document_id=$2",
@@ -59,6 +65,7 @@ export async function ingest(runtime,device,event){
 }
 const near=(b,t)=>Number.isFinite(t)&&Math.abs(b.at-t)<=120000;
 export function suggest(h,bills){
+ if(!ref(h.reference))return {reason:'CHECK_MERCHANT_HISTORY'};
  if(h.conflict)return {reason:'REFERENCE_CONFLICT'};
  const scoped=bills.filter(b=>b.merchant===h.merchant);
  const exactMatches=scoped.filter(b=>b.reference===h.reference);
@@ -107,7 +114,7 @@ export async function review(runtime,owner,input){
    b.review=!validSale(b,sales.get(b.bill));b.link=links.find(l=>l.bill===b.bill);
    if(b.link&&hints.some(h=>h.reference===b.link.reference&&(h.conflict||h.amount!==b.amount||h.paymentAt!=null&&h.paymentAt!==b.link.paymentAt)))b.review=true;
   }
-  const pending=hints.filter(h=>!links.some(l=>l.reference===h.reference)||h.conflict).map(h=>({reference:h.reference,amount:h.amount,receivedAt:h.receivedAt,paymentAt:h.paymentAt,...suggest(h,bills)}));
+  const pending=hints.filter(h=>!links.some(l=>l.reference===h.reference)||h.conflict).map(h=>({noticeId:h.noticeId,displayTime:h.displayTime,reference:h.reference,amount:h.amount,receivedAt:h.receivedAt,paymentAt:h.paymentAt,...suggest(h,bills)}));
   for(const b of bills){
    const hits=pending.filter(h=>h.bill===b.bill);
    b.status=b.review?'REVIEW_REQUIRED':b.link?'RECONCILED':hits.length>1?'AMBIGUOUS':hits.length?'SUGGESTED_MATCH':

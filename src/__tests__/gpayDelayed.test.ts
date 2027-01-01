@@ -66,3 +66,7 @@ it('only returns an original UPI receipt for the same cart, amount and reference
  expect(matchesOriginalTender({...a,op:'cash'},cash)).toBe(true);
  expect(matchesOriginalTender(a,cash)).toBe(false);
 });
+
+it('never assigns a clock-only alert even with one same-amount bill',()=>{
+ expect(suggest({...h,reference:null,displayTime:'13:37',paymentAt:null},[b])).toEqual({reason:'CHECK_MERCHANT_HISTORY'});
+});
