@@ -1,4 +1,4 @@
-import {checkoutEnabled,ingest,enabled} from './gpay-delayed.mjs';
+import {checkoutEnabled,ingest,enabled,merchant} from './gpay-delayed.mjs';
 import {cashierCommand} from '../src/services/expressCandidate.ts';
 import {checkoutQuoteFingerprint} from '../src/engines/checkoutQuote.ts';
 import {cashReleaseRequested} from './inventory-release.mjs';
@@ -16,7 +16,7 @@ export function phoneOrder(a,state){
  });
  if(!amount(total)||total!==a.total)throw Error('Order changed');
  const upi=a.op==='upi';
- if(upi&&(!checkoutEnabled()||a.confirmed!==true||(a.reference!=null&&!/^\d{12}$/.test(a.reference))))throw Error('UPI unavailable');
+ if(upi&&(a.scope!==merchant()||!checkoutEnabled()||a.confirmed!==true||(a.reference!=null&&!/^\d{12}$/.test(a.reference))))throw Error('UPI unavailable');
  const input={txId:a.tx,shiftId:a.shift,orderType:'TAKEAWAY',lines,discountPercent:0,payments:[{method:upi?'UPI':'CASH',amountPaise:total,...(upi&&a.reference?{reference:a.reference}:{})}]};
  return {...input,expectedQuoteFingerprint:checkoutQuoteFingerprint(input,state.products,state.revision)};
 }
@@ -55,7 +55,7 @@ export async function mobileBilling(runtime,key,raw){
    const {sale}=await run({op:'checkout',input});
    return {bill:sale.billNumber,total:sale.totalPaise,...(a.op==='upi'?{upi:true}:{})};
   }
-  return {...(checkoutEnabled()?{upiReady:true}:{}),...(enabled()?{hintReady:true}:{}),shift:state.activeShift?.id||'',items:state.products.filter(p=>p.available&&amount(p.pricePaise)&&p.pricePaise).map(p=>({id:p.id,name:p.name,price:p.pricePaise}))};
+  return {...(checkoutEnabled()?{upiReady:true}:{}),...(enabled()?{hintReady:true,gpayScope:merchant()}:{}),shift:state.activeShift?.id||'',items:state.products.filter(p=>p.available&&amount(p.pricePaise)&&p.pricePaise).map(p=>({id:p.id,name:p.name,price:p.pricePaise}))};
  }catch(e){
   if(e.message==='Foreign shift')return {error:'Another cashier has an open shift. Ask them to close it after counting cash.'};
   if(a.op==='cash'||a.op==='upi')return {error:'Bill unconfirmed. Check the original before any new sale.'};

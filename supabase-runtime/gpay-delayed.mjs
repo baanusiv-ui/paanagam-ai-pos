@@ -12,7 +12,7 @@ export const enabled=(env=process.env)=>!!merchant(env)&&env.POS_GPAY_RECONCILIA
 export const checkoutEnabled=(env=process.env)=>enabled(env)&&env.POS_GPAY_PHONE_UPI==='cashier-confirmed-v2';
 export function validateUpi(input){
  const p=input?.payments?.[0];
- if(!checkoutEnabled()||input.receiptContact!=null||!Array.isArray(input.payments)||input.payments.length!==1||
+ if(!checkoutEnabled()||input?.receiptContact!=null||!Array.isArray(input.payments)||input.payments.length!==1||
  p?.method!=='UPI'||!money(p.amountPaise)||(p.reference!==undefined&&!ref(p.reference)))throw Error('Invalid UPI tender');
 }
 export function pendingUpi(sale){
@@ -41,10 +41,10 @@ async function add(c,kind,id,body){
 }
 const keyFor=r=>merchant()+'_'+r;
 export async function ingest(runtime,device,event){
- if(!enabled()||!/^phone_[0-9a-f-]{36}$/.test(device)||event?.op!=='gpayHint'||
+ if(!enabled()||!/^phone_[0-9a-f-]{36}$/.test(device)||event?.op!=='gpayHint'||event.scope!==merchant()||
  event.source!=='com.google.android.apps.nbu.paisa.merchant'||!ref(event.reference)||!money(event.amount)||
  !stamp(event.receivedAt)||(event.paymentAt!=null&&(!stamp(event.paymentAt)||event.paymentAt>event.receivedAt))||
- Object.keys(event).some(k=>!['op','source','reference','amount','paymentAt','receivedAt'].includes(k)))throw Error('Invalid payment hint');
+ Object.keys(event).some(k=>!['op','scope','source','reference','amount','paymentAt','receivedAt'].includes(k)))throw Error('Invalid payment hint');
  const {reference,amount,receivedAt,paymentAt=null}=event,id=keyFor(reference);
  return transaction(runtime,async c=>{
   const old=await one(c,'upiHints',id);
