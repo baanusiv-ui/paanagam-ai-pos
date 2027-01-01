@@ -312,7 +312,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
   {['Inventory','Purchase history'].includes(tab)&&!stock&&<p>Stock unavailable. Refresh to retry.</p>}
   {tab==='Record purchases'&&owner&&os.inventoryImport&&<>
    <p>Enter or upload purchases, then Save purchase. Stock and accounting update together. Use a valid Google owner session.</p>
-   <InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>{bump(n=>n+1);return os.stock?.().then(setStock)}}/></>}
+   <InventoryImport purchaseOnly inbox={()=>adminRequest(token,'finance',{op:'list'})} run={os.inventoryImport} refresh={()=>{bump(n=>n+1);return os.stock?.().then(setStock)}}/></>}
   {tab==='Dashboard'&&<section><h3>Commercial sales</h3>
   <p>{net===null?'Unavailable':amount(net)} · Trial bills excluded</p>
   {stock&&<><label>Ingredients with available stock <meter min={0} max={stock.stock.length||1} value={stock.stock.filter(s=>s.quantity>0).length}/></label>
@@ -363,7 +363,7 @@ export function Operations({cashEnabled=false,ownerTools,readOnly=false,data,com
  {inventoryView==='Purchase orders'&&<Receiving ordersOnly close={()=>{viewInventory('Stock on hand');void os.stock?.().then(setStock).catch(()=>setStock(undefined))}}/>}
  </>}
  {tab==='Purchases'&&<Receiving ordersOnly close={back}/>}
- {tab==='Record purchases'&&owner&&os.inventoryImport&&<InventoryImport purchaseOnly run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>}
+ {tab==='Record purchases'&&owner&&os.inventoryImport&&<InventoryImport purchaseOnly inbox={()=>adminRequest(token,'finance',{op:'list'})} run={os.inventoryImport} refresh={()=>os.stock?.().then(setStock)}/>}
  {owner&&tab==='Settings'&&<><h3>Admin · POS Settings</h3>
  <button disabled={loadingMenu||!os.saveMenuDisplay} onClick={async()=>{
   loadMenu(true);menuFailed(false);
