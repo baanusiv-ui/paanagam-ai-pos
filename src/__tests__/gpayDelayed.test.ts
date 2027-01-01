@@ -1,5 +1,5 @@
-import {it,expect} from 'vitest';
-import {suggest,validateUpi,checkoutEnabled} from '../../supabase-runtime/gpay-delayed.mjs';
+import {it,expect,vi} from 'vitest';
+import {suggest,validateUpi,checkoutEnabled,pendingUpi,merchant} from '../../supabase-runtime/gpay-delayed.mjs';
 const b={bill:'a',merchant:'m',amount:1500,at:1000000,reference:null};
 const h={reference:'123456789012',merchant:'m',amount:1500,receivedAt:900000000,paymentAt:1000000};
 it('uses payment time even for an alert days later and holds amount-only matches',()=>{
@@ -19,4 +19,31 @@ it('prefers exact reference without accepting wrong value or refunded sales',()=
 it('fails closed without independent phone release',()=>{
  expect(checkoutEnabled({} as NodeJS.ProcessEnv)).toBe(false);
  expect(()=>validateUpi({payments:[{method:'CASH',amountPaise:1500}]})).toThrow();
+});
+
+it('keeps the independent release gates closed unless every explicit flag is present',()=>{
+ const merchantId='SYNTHETIC_TEST_MERCHANT';
+ const base={POS_GPAY_MERCHANT_ID:merchantId,POS_GPAY_RECONCILIATION_ENABLED:'1',POS_GPAY_PHONE_UPI:'cashier-confirmed-v2'};
+ expect(checkoutEnabled(base)).toBe(true);
+ for(const key of Object.keys(base))expect(checkoutEnabled({...base,[key]:''})).toBe(false);
+ expect(checkoutEnabled({...base,POS_GPAY_PHONE_UPI:'1'})).toBe(false);
+ expect(checkoutEnabled({...base,POS_GPAY_MERCHANT_ID:'invalid merchant'})).toBe(false);
+});
+
+it('keeps delayed UPI in its original shift and rejects incorrect sale and tender evidence',()=>{
+ vi.stubEnv('POS_GPAY_MERCHANT_ID','SYNTHETIC_TEST_MERCHANT');
+ vi.stubEnv('POS_GPAY_RECONCILIATION_ENABLED','1');
+ vi.stubEnv('POS_GPAY_PHONE_UPI','cashier-confirmed-v2');
+ try{
+  const tender={method:'UPI',amountPaise:1500,reference:'123456789012'};
+  const sale={id:'test-bill',shiftId:'original-shift',billNumber:'TEST-1',branchId:'branch_valayapatty',paymentMethod:'UPI',totalPaise:1500,paymentSplits:[tender],createdAt:'2026-12-31T18:29:00.000Z'};
+  expect(pendingUpi(sale)).toEqual({merchant:merchant(),bill:sale.id,shift:sale.shiftId,number:sale.billNumber,amount:1500,at:Date.parse(sale.createdAt),reference:tender.reference,status:'PENDING_RECONCILIATION'});
+  expect(pendingUpi({...sale,paymentSplits:[{method:'UPI',amountPaise:1500}]}).reference).toBeNull();
+  for(const delta of [{totalPaise:1600},{branchId:'wrong-outlet'},{paymentMethod:'CASH'}])expect(()=>pendingUpi({...sale,...delta})).toThrow();
+  expect(()=>validateUpi({payments:[tender,tender]})).toThrow();
+  expect(()=>validateUpi({payments:[{...tender,reference:'123'}]})).toThrow();
+  expect(()=>validateUpi({payments:[{...tender,amountPaise:0}]})).toThrow();
+  expect(()=>validateUpi({payments:[{...tender,amountPaise:15.5}]})).toThrow();
+  expect(()=>validateUpi({payments:[tender],receiptContact:'synthetic'})).toThrow();
+ }finally{vi.unstubAllEnvs()}
 });
