@@ -4,6 +4,7 @@ import type { JournalEntry, Sale, Shift } from '../types/domain';
 import { validateCandidateFinancials, type CandidateFinancials } from './pos-candidate-financials-contract';
 
 /** Authoritative persisted day-close check from POS shift records for one IST day.
+ * Handles overnight shifts (opened on `day` OR closed on `day`).
  * Returns true ONLY when at least one shift belongs to this branch & IST day AND
  * every such shift is CLOSED with a valid closedAt timestamp.
  */
@@ -12,9 +13,14 @@ export function isDayClosedFromShifts(
   day: string,
   shifts: readonly Pick<Shift, 'branchId' | 'status' | 'openedAt' | 'closedAt'>[]
 ): boolean {
-  const dayShifts = shifts.filter(
-    (s) => s.branchId === branchId && istDateKey(s.openedAt) === day
-  );
+  const dayShifts = shifts.filter((s) => {
+    if (s.branchId !== branchId) return false;
+    const openedDay = istDateKey(s.openedAt);
+    const closedDay = typeof s.closedAt === 'string' && Number.isFinite(Date.parse(s.closedAt))
+      ? istDateKey(s.closedAt)
+      : null;
+    return openedDay === day || closedDay === day;
+  });
   if (dayShifts.length === 0) return false;
   return dayShifts.every(
     (s) =>

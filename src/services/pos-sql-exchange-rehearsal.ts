@@ -60,12 +60,13 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
    ? {items:projectGrossItemEconomics(sales,day),bomReadiness:projectBomReadiness(await list<Parameters<typeof projectBomReadiness>[0][number]>('bomRecipes',1000),ingredients,
      verifiedPurchaseIds(branchId,rawLots,await list<Parameters<typeof verifiedPurchaseIds>[2][number]>(root+'/purchaseReceipts',1000)))}
    : null;
-  const shifts=await list<Shift>(root+'/shifts',500);
-  const persistedDayClosed=isDayClosedFromShifts(branchId,day,shifts);
-  const hasVerifiedExpenseLedger=process.env.POS_PBOS_EXPENSE_LEDGER_VERIFIED==='1';
-  const financials=process.env.POS_PBOS_FINANCIALS_REHEARSAL==='1'
-   ? projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed:persistedDayClosed,sourceFresh:true})
-   : null;
+  let financials=null;
+  if(process.env.POS_PBOS_FINANCIALS_REHEARSAL==='1'){
+   const shifts=await list<Shift>(root+'/shifts',500);
+   const persistedDayClosed=isDayClosedFromShifts(branchId,day,shifts);
+   const hasVerifiedExpenseLedger=process.env.POS_PBOS_EXPENSE_LEDGER_VERIFIED==='1';
+   financials=projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed:persistedDayClosed,sourceFresh:true});
+  }
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics,financials);
   if(process.env.POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL==='1'){
    const acks=await list<Record<string,unknown>>(root+'/checkoutCommands',1000);
