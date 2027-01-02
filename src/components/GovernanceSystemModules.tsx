@@ -1,3 +1,4 @@
+import { effectiveBranch } from '../utils/navigation';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -58,15 +59,17 @@ export const ComplianceBranchesFranchiseModule: React.FC<{
 }> = ({ mode }) => {
   const {
     sessionUser,
-    licences,
+    licences: allLicences,
     branches,
     sales,
-    addComplianceLicence,
+    addOutlet, setSelectedBranchId, selectedBranchId, addComplianceLicence,
     renewComplianceLicence,
     removeComplianceLicence,
   } = useBusinessOS();
 
-  const canManage = sessionUser ? canManageCompliance(sessionUser.role) : false;
+  const outlet=sessionUser && effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+  const licences=allLicences.filter(row=>outlet==='ALL'||row.branchId===outlet);
+  const canManage = !!sessionUser && outlet!=='ALL' && canManageCompliance(sessionUser.role);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState(LICENCE_PRESETS[0].name);
   const [newNumber, setNewNumber] = useState('');
@@ -335,9 +338,27 @@ export const ComplianceBranchesFranchiseModule: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold">
-          {mode === 'franchise_management'
+        <form className="flex flex-wrap gap-3 text-sm [&_input]:border [&_input]:p-2" onSubmit={event=>{
+          event.preventDefault();
+          const data=new FormData(event.currentTarget);
+          const value=(key:string)=>String(data.get(key)||'').trim();
+          const name=value('name');
+          if(addOutlet({code:value('code').toUpperCase(),name,tamilName:value('tamil')||name,city:value('city'),address:value('address'),
+            lat:Number(value('lat')),lng:Number(value('lng')),geofenceRadiusMeters:50,pettyCashFloatPaise:0,
+            isFranchise:mode==='franchise_management',franchiseOwner:value('owner'),royaltyPercent:Number(value('royalty')),active:true}))
+            event.currentTarget.reset();
+          else alert('Enter a unique outlet code and name.');
+        }}>
+          <p className="w-full">Register-local outlet records. Server access must be provisioned separately.</p>
+          {['code','name','tamil','city','address'].map(key=><input key={key} name={key} placeholder={key} required={key!=='tamil'} />)}
+          <input required name="lat" placeholder="Latitude" type="number" step="any" min="-90" max="90"/>
+          <input required name="lng" placeholder="Longitude" type="number" step="any" min="-180" max="180"/>
+          {mode==='franchise_management' && <><input required name="owner" placeholder="Franchise owner"/><input required type="number" step=".01" min="0" max="100" name="royalty" placeholder="Royalty %"/></>}
+          <button className="border rounded-lg px-4">Add outlet</button>
+        </form>
+        <div>
+          <h1 className="text-xl font-bold">
+            {mode === 'franchise_management'
             ? 'Franchise Governance & Royalty Engine'
             : 'Branch Network & Geofencing (Valayapatty)'}
         </h1>
@@ -353,7 +374,7 @@ export const ComplianceBranchesFranchiseModule: React.FC<{
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {visibleBranches.map((b) => {
             const bSales = sales
-              .filter((s) => s.branchId === b.id)
+              .filter((s) => s.branchId === b.id && s.paymentStatus !== 'REFUNDED')
               .reduce((sum, s) => sum + s.totalPaise, 0);
             const royaltyDue = b.isFranchise ? Math.round((bSales * b.royaltyPercent) / 100) : 0;
             return (
@@ -368,6 +389,9 @@ export const ComplianceBranchesFranchiseModule: React.FC<{
                 <h3 className="font-bold text-base">{b.name}</h3>
                 <p className="text-xs text-[#6B5D57]">{b.address}</p>
                 <div className="pt-2 border-t border-[#E6DDD0]/60 dark:border-[#2E2422] text-xs space-y-1 font-mono-tabular">
+                  <button className="border rounded p-2" disabled={selectedBranchId===b.id} onClick={()=>setSelectedBranchId(b.id)}>
+                    {selectedBranchId===b.id?'Selected outlet':'Select outlet'}
+                  </button>
                   <p>GPS: {b.lat}, {b.lng} ({b.geofenceRadiusMeters}m)</p>
                   <p>Petty Float: {formatINR(b.pettyCashFloatPaise)}</p>
                   <p>Cumulative Outlet Sales: {formatINR(bSales)}</p>

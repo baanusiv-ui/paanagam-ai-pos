@@ -15,6 +15,9 @@ export const NAV_GROUPS: NavGroup[] = [
   { id: 'purchases', en: 'Purchases', ta: 'கொள்முதல்', items: ['procurement', 'suppliers'] },
   { id: 'finance', en: 'Finance', ta: 'நிதி', items: ['daily_expenses', 'petty_cash', 'finance_accounting', 'investment_assets', 'bank_reconciliation'] },
   { id: 'reports', en: 'Reports', ta: 'அறிக்கைகள்', items: ['reports'] },
+  { id: 'growth', en: 'Growth & AI', ta: 'வளர்ச்சி', items: ['marketing_intelligence', 'google_analytics', 'ai_advisor'] },
+  { id: 'facilities', en: 'Facilities', ta: 'வசதிகள்', items: ['housekeeping', 'cctv_vision', 'workforce_intelligence', 'energy_management', 'equipment_maintenance'] },
+  { id: 'network', en: 'Outlets & compliance', ta: 'கிளைகள்', items: ['compliance_licences', 'branch_management', 'franchise_management'] },
   { id: 'administration', en: 'Administration', ta: 'நிர்வாகம்', items: ['customers_loyalty', 'employees_attendance', 'integration_control', 'backup_recovery', 'self_healing', 'system_admin'] },
 ];
 

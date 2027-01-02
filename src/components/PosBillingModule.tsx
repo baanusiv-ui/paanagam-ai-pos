@@ -1,3 +1,5 @@
+import { OrderTools } from './OrderTools';
+import { redeemablePaise } from '../engines/osRewards';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -63,7 +65,7 @@ export const PosBillingModule: React.FC = () => {
     whatsappConfig,
     completePosSale,
     sendWhatsAppReceipt,
-    customers,
+    customers, brandLoyaltyConfig,
     heldBills,
     holdPosCart,
     resumeHeldBill,
@@ -105,6 +107,7 @@ export const PosBillingModule: React.FC = () => {
   const [discountPercent, setDiscountPercent] = useState(0);
   const [paymentMode, setPaymentMode] = useState<'CASH' | 'UPI' | 'CARD' | 'SPLIT'>('UPI');
   const [cashSplitRupees, setCashSplitRupees] = useState('');
+  const [cardSplit,setCardSplit]=useState('');
   const [upiSplitRupees, setUpiSplitRupees] = useState('');
   const [modifierProduct, setModifierProduct] = useState<Product | null>(null);
   const [selectedMods, setSelectedMods] = useState<ProductModifier[]>([]);
@@ -296,9 +299,18 @@ export const PosBillingModule: React.FC = () => {
     });
   }, [products, selectedCategory, search, catalogMode, favoriteIds, recentProductIds]);
 
+  const [memberPhone,setMemberPhone]=useState('');
+  const [redeem,setRedeem]=useState(false);
+  const member=memberPhone.length===10 ? customers.find(c=>!c.optedOut && c.phone.replace(/\D/g,'').endsWith(memberPhone)) : undefined;
+  const reward=redeemablePaise(calculatePosTotals(lines,discountPercent,0).subtotalPaise,member,brandLoyaltyConfig.loyaltyRule);
+  const loyaltyRedeemPaise=redeem?reward:0;
+  function resetBill(){
+    setLines([]); setDiscountPercent(0); setCashSplitRupees(''); setUpiSplitRupees(''); setCardSplit('');
+    setMemberPhone(''); setRedeem(false);
+  }
   const totals = useMemo(
-    () => calculatePosTotals(lines, discountPercent, 0),
-    [lines, discountPercent]
+    () => calculatePosTotals(lines, discountPercent, loyaltyRedeemPaise),
+    [lines, discountPercent, loyaltyRedeemPaise]
   );
 
   const dineInQty = useMemo(
@@ -329,7 +341,8 @@ export const PosBillingModule: React.FC = () => {
     mods: ProductModifier[] = [],
     sizeVariant: ProductSizeVariant = 'REGULAR',
     substitutionOverrides: Record<string, string> = {},
-    lineOrderType: 'DINE_IN' | 'TAKEAWAY' = orderType
+    lineOrderType: 'DINE_IN' | 'TAKEAWAY' = orderType,
+    quantity = 1
   ) => {
     setError('');
     setLines((prev) => {
@@ -350,13 +363,13 @@ export const PosBillingModule: React.FC = () => {
             .join(',') === subsKey
       );
       if (idx >= 0) {
-        return prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l));
+        return prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + quantity } : l));
       }
       return [
         ...prev,
         {
           product,
-          qty: 1,
+          qty: quantity,
           selectedModifiers: mods,
           sizeVariant,
           substitutionOverrides,
@@ -441,8 +454,7 @@ export const PosBillingModule: React.FC = () => {
       lines,
     });
     if(!held){setError('Select an authorized outlet before holding this cart.');return;}
-    setLines([]);
-    setDiscountPercent(0);
+    resetBill();
   };
 
   const handleResumeCart = (held: HeldBill) => {
@@ -497,15 +509,17 @@ export const PosBillingModule: React.FC = () => {
     if (isQuickCash) {
       splits = [{ method: 'CASH', amountPaise: totals.totalPaise }];
     } else if (paymentMode === 'SPLIT') {
-      let cashP: number, upiP: number;
+      let cashP: number, upiP: number, cardP: number;
       try {
         cashP = parseTenderRupees(cashSplitRupees);
+        cardP = parseTenderRupees(cardSplit);
         upiP = parseTenderRupees(upiSplitRupees);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Invalid split payment.');
         return;
       }
       if (cashP > 0) splits.push({ method: 'CASH', amountPaise: cashP });
+      if (cardP > 0) splits.push({ method:'CARD', amountPaise:cardP });
       if (upiP > 0) splits.push({ method: 'UPI', amountPaise: upiP });
     } else {
       splits = [{ method: paymentMode, amountPaise: totals.totalPaise }];
@@ -527,6 +541,7 @@ export const PosBillingModule: React.FC = () => {
       tableNumber: dineInQty > 0 ? tableNumber : undefined,
       discountPercent,
       splits,
+      loyaltyRedeemPaise, customerPhone: member?.phone,
       txId,
     });
     if (!res.ok || !res.sale) {
@@ -538,8 +553,7 @@ export const PosBillingModule: React.FC = () => {
     setWaResult(null);
     setCustomerPhoneInput('');
     setConsentChecked(false);
-    setLines([]);
-    setDiscountPercent(0);
+    resetBill();
     if (opts?.autoPrint || receiptPrinterConfig.autoPrintOnSale) {
       handlePrintReceipt(res.sale);
     }
@@ -652,6 +666,15 @@ export const PosBillingModule: React.FC = () => {
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pb-20 lg:pb-0">
+      <OrderTools key={branchId} branch={branchId} products={products} ta={language==='ta'} busy={submitting}
+        hold={handleHoldCart} clear={resetBill} apply={(items,channel,table,payment)=>{
+          if(table && dineInQty && table!==tableNumber){alert('Hold the existing table before adding another.');return false;}
+          if(channel)setOrderType(channel);
+          if(table)setTableNumber(table);
+          if(payment)setPaymentMode(payment);
+          for(const item of items)addToCart(item.product,[],'REGULAR',{},channel||orderType,item.quantity);
+          return true;
+        }}/>
       {/* Cashier Shift Status Banner & Gate */}
       <div className="lg:col-span-12">
         {!isShiftOpen || !activeShift ? (
@@ -1117,6 +1140,16 @@ export const PosBillingModule: React.FC = () => {
 
         <div className="space-y-3 border-t border-[#E6DDD0] dark:border-[#2E2422] pt-3">
           <div className="flex items-center justify-between text-xs">
+            <span>Member phone</span>
+            <input className="w-36 border p-2" type="tel" placeholder="Optional · 10 digits" value={memberPhone} onChange={e=>{setMemberPhone(e.target.value.replace(/\D/g,'').slice(0,10));setRedeem(false)}}/>
+          </div>
+          {member && <label className="block text-xs"><input type="checkbox" checked={redeem && reward>0} disabled={!reward}
+            onChange={e=>setRedeem(e.target.checked)}/> {member.name} · Redeem {formatINR(reward)} (up to 20%)</label>}
+          <div className="flex items-center justify-between text-xs">
+            <label>Discount ₹ <input className="w-20 border p-1" type="number" min="0" step=".01"
+              max={totals.subtotalPaise/200} disabled={!totals.subtotalPaise}
+              value={Math.round(totals.subtotalPaise*discountPercent/100)/100}
+              onChange={e=>setDiscountPercent(Math.max(0,Math.min(50,Number(e.target.value)*10000/totals.subtotalPaise)))}/></label>
             <span>Discount (%)</span>
             <input
               type="number"
@@ -1181,6 +1214,10 @@ export const PosBillingModule: React.FC = () => {
                 type="text"
                 inputMode="decimal"
                 autoComplete="off"
+                aria-label="Card ₹" placeholder="Card ₹" value={cardSplit} onChange={e=>setCardSplit(e.target.value)}
+                className="rounded-lg border px-2.5 py-2"
+              />
+              <input type="text" inputMode="decimal" autoComplete="off"
                 aria-label="UPI ₹"
                 placeholder="UPI ₹"
                 value={upiSplitRupees}
@@ -1220,7 +1257,7 @@ export const PosBillingModule: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => {setLines([]);setDiscountPercent(0);}}
+                onClick={resetBill}
                 disabled={lines.length === 0}
                 aria-label="Clear bill"
                 className="min-h-[44px] px-3 py-2.5 rounded-xl border border-[#E6DDD0] dark:border-[#2E2422] text-xs font-semibold disabled:opacity-40"

@@ -179,7 +179,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
                   </span>
                 </div>
                 <p className="font-semibold">
-                  {ord.customerName} ({ord.customerPhone}) · {ord.orderType}
+                  {ord.customerName} {ord.customerPhone} · {ord.orderType}
                 </p>
                 <ul className="space-y-1 text-[#6B5D57] dark:text-[#B6A9A2]">
                   {ord.items.map((it, idx) => (
@@ -208,6 +208,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
                       <button
                         type="button"
                         onClick={async () => {
+                          if(ord.channel==='STOREFRONT' && !confirm('Confirm online payment of '+formatINR(ord.totalPaise)+' has been received before billing.'))return;
                           const res = await acceptOnlineOrderRequest(ord.id);
                           setOnlineMsg(
                             res.ok
@@ -361,7 +362,7 @@ export const ShiftCashModule: React.FC = () => {
     shifts,
     branches,
     submitBlindShiftClose,
-    openNewShift,
+    openNewShift, reopenForReview,
   } = useBusinessOS();
 
   const [denom, setDenom] = useState<DenominationCount>({
@@ -415,7 +416,10 @@ export const ShiftCashModule: React.FC = () => {
             Blind physical denomination counting · Fixed imprest reconciliation · Audited shift lock
           </p>
         </div>
-        {(!activeShift || activeShift.status === 'CLOSED') && (
+        {activeShift?.status==='CLOSED' && ['OWNER','SUPER_ADMIN'].includes(sessionUser?.role || '') &&
+          <button onClick={()=>reopenForReview(prompt('Reason for opening this shift for audit review') || '')}>Reopen for review</button>}
+        {activeShift?.status==='REOPENED' && <p>Reopened for review. Postings remain locked.</p>}
+        {(!activeShift || activeShift.status !== 'OPEN') && (
           <button
             onClick={() => openNewShift(500000, activeBranch.pettyCashFloatPaise)}
             className="px-4 py-2 rounded-lg bg-[#1E4D3B] text-white text-xs font-semibold"

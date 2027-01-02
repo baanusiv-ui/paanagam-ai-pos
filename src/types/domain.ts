@@ -521,6 +521,8 @@ export interface PaymentSplit {
 }
 
 export interface Sale {
+  pointsUsed?: number;
+  pointsAwarded?: number;
   id: string;
   txId: string;
   billNumber: string;
@@ -1324,8 +1326,8 @@ export interface OnlineOrderRequest {
   id: string;
   externalOrderId: string;
   websiteOrderId?: string;
-  sourceProjectId: 'paanagam-intelligence';
-  channel: 'WEBSITE' | 'WHATSAPP';
+  sourceProjectId: 'paanagam-intelligence' | 'pos-storefront';
+  channel: 'WEBSITE' | 'WHATSAPP' | 'STOREFRONT';
   branchId: string;
   customerName: string;
   customerPhone: string;

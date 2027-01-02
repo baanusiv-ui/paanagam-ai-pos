@@ -13,8 +13,9 @@ export const CustomersMarketingGAModule: React.FC<{
     customerFeedback,
     replyToFeedback,
   } = useBusinessOS();
-  const [ga4MeasurementId, setGa4MeasurementId] = useState('');
-  const [ga4PropertyId, setGa4PropertyId] = useState('');
+  const [ga4MeasurementId, setGa4MeasurementId] = useState(()=>localStorage.getItem('pos.ga.measurement') || '');
+  const [tagId,setTagId]=useState(()=>localStorage.getItem('pos.ga.tag') || '');
+  const [ga4PropertyId, setGa4PropertyId] = useState(()=>localStorage.getItem('pos.ga.property') || '');
   const [loyaltyView, setLoyaltyView] = useState<'ENGINE' | 'ROSTER'>('ENGINE');
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
 
@@ -119,13 +120,20 @@ export const CustomersMarketingGAModule: React.FC<{
             <input
               value={ga4PropertyId}
               onChange={(e) => setGa4PropertyId(e.target.value)}
-              placeholder="Numeric GA4 Property ID"
+              placeholder="Numeric GA4 Property ID (optional)"
               className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-3 py-2 text-xs font-mono-tabular"
             />
           </div>
         </div>
         <div className="p-5 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422] text-xs space-y-2">
-          <p className="font-semibold">Configured PII-Safe Events</p>
+          <label>Google Tag Manager <input className="border p-2" value={tagId} placeholder="GTM-XXXX" onChange={e=>setTagId(e.target.value)}/></label>
+          <p className="font-semibold"><button className="border p-2 rounded" onClick={()=>{
+            if(!/^G-[A-Z0-9]+$/.test(ga4MeasurementId)||!/^\d*$/.test(ga4PropertyId)||(tagId && !/^GTM-[A-Z0-9]+$/.test(tagId)))return alert('Check the measurement and property IDs.');
+            localStorage.setItem('pos.ga.measurement',ga4MeasurementId);
+            localStorage.setItem('pos.ga.tag',tagId);
+            localStorage.setItem('pos.ga.property',ga4PropertyId);
+            alert('Saved on this register.');
+          }}>Save IDs locally</button> · Event plan only. No events sent.</p>
           <p className="font-mono-tabular text-[#6B5D57]">
             view_item_list · view_item · add_to_cart · begin_checkout · purchase · refund · qr_menu_scan · loyalty_redeem · branch_selected · whatsapp_click
           </p>

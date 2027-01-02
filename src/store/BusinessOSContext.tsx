@@ -1,3 +1,6 @@
+import { canManageCompliance } from '../utils/rbac';
+import { redeemablePaise } from '../engines/osRewards';
+import { useLocalList } from '../utils/useLocalList';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
@@ -278,6 +281,10 @@ interface BusinessOSContextValue {
 
   // Domain datasets
   branches: Branch[];
+  addOutlet: (branch: Omit<Branch,'id'>) => boolean;
+  addCleaning: (zone: string, title: string, minutes: number) => void;
+  addDevice: (name: string, daily: number, baseline: number, interval: number) => void;
+  reopenForReview: (reason: string) => void;
   products: Product[];
   ingredients: Ingredient[];
   costSnapshots: IngredientCostSnapshot[];
@@ -737,7 +744,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Datasets
   const PROD_INV_STORAGE_KEY = 'paanagam_prod_inventory_state_v1';
-  const [branches] = useState<Branch[]>(SEED_BRANCHES);
+  const [extraBranches,setExtraBranches] = useLocalList<Branch>('outlets');
+  const branches = useMemo(()=>[...SEED_BRANCHES,...extraBranches], [extraBranches]);
   const [products, setProducts] = useState<Product[]>(authoritativeCatalogueRequired ? [] : SEED_PRODUCTS);
   const [syncedSopRecipes, setSyncedSopRecipes] = useState<RemoteSopRecipe[]>(() => getCachedSopRecipes());
   const [initialSyncedBootstrap] = useState(() => {
@@ -1153,9 +1161,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     return SEED_EMPLOYEES;
   });
-  const [energyDevices] = useState<EnergyDevice[]>([]);
+  const [energyDevices,setEnergyDevices] = useLocalList<EnergyDevice>('devices');
   const [housekeepingTasks, setHousekeepingTasks] =
-    useState<HousekeepingTask[]>([]);
+    useLocalList<HousekeepingTask>('cleaning');
   const [licences, setLicences] = useState<ComplianceLicence[]>(() => {
     try {
       const saved = localStorage.getItem('paanagam_compliance_licences_v1');
@@ -1302,7 +1310,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const [customerFeedback, setCustomerFeedback] = useState<CustomerFeedbackItem[]>([]);
 
-  const [equipmentMaintenance, setEquipmentMaintenance] = useState<EquipmentMaintenanceRecord[]>([]);
+  const [equipmentMaintenance, setEquipmentMaintenance] = useLocalList<EquipmentMaintenanceRecord>('service');
 
   const [payrollRuns, setPayrollRuns] = useState<PayrollRun[]>([]);
   const [dailyChecklists, setDailyChecklists] = useState<DailyOperationalChecklist[]>([]);
@@ -2824,6 +2832,12 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       catch { setProducts([]); return {ok:false,error:'Authoritative product catalogue unavailable; sale not completed.'}; }
     }
     try{params={...params,lines:validateCanonicalCart(params.lines,canonicalProducts)};}catch(e){return {ok:false,error:e instanceof Error?e.message:String(e)};}
+    const rule=brandLoyaltyConfig.loyaltyRule;
+    const member=params.customerPhone ? customers.find(c=>c.phone===params.customerPhone && !c.optedOut) : undefined;
+    const redemption=params.loyaltyRedeemPaise || 0;
+    if(redemption && (redemption!==redeemablePaise(calculatePosTotals(params.lines,params.discountPercent,0).subtotalPaise,member,rule)))
+      return {ok:false,error:'Loyalty balance or amount changed. Review this bill.'};
+    const used=redemption ? redemption/rule.redemptionRatePaisePerPoint : 0;
     const calc = calculatePosTotals(
       params.lines,
       params.discountPercent ?? 0,
@@ -2956,7 +2970,9 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     const netSaleRevenue = calc.totalPaise - calc.taxPaise;
     const now = new Date().toISOString();
 
+    const earned = calculatePointsEarned(calc.totalPaise, rule, true);
     const newSale: Sale = {
+      customerId: member?.id, pointsUsed: used, pointsAwarded: member && rule.enabled ? earned.totalEarned : undefined,
       id: `sale_${Date.now()}`,
       txId: params.txId,
       billNumber,
@@ -3014,12 +3030,11 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     setSales((prev) => [newSale, ...prev]);
     setJournalEntries((prev) => [...entries, ...prev]);
 
-    if (params.customerPhone) {
-      const earned = calculatePointsEarned(newSale.totalPaise, brandLoyaltyConfig.loyaltyRule, true);
+    if (member && rule.enabled) {
       setCustomers((prev) => {
         const next = prev.map((c) => {
-          if (c.phone === params.customerPhone) {
-            const newBal = c.loyaltyPoints + earned.totalEarned;
+          if (c.id === member.id) {
+            const newBal = c.loyaltyPoints - used + earned.totalEarned;
             const newTier = resolveCustomerTier(newBal, brandLoyaltyConfig.loyaltyRule);
             const act: LoyaltyLedgerActivity = {
               id: `act_${Date.now()}`,
@@ -3036,7 +3051,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
               totalSpentPaise: c.totalSpentPaise + newSale.totalPaise,
               visits: c.visits + 1,
               lastVisitAt: newSale.createdAt,
-              loyaltyHistory: [act, ...(c.loyaltyHistory || [])],
+              loyaltyHistory: [act, ...(used ? [{id:'redeem_'+newSale.id,date:now,type:'REDEEM' as const,points:-used,balanceAfter:c.loyaltyPoints-used,note:billNumber}] : []), ...(c.loyaltyHistory || [])],
             };
           }
           return c;
@@ -3157,6 +3172,19 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
 
     setJournalEntries((prev) => [...jes, ...prev]);
 
+    if(sale.customerId && sale.pointsAwarded!==undefined){
+      setCustomers(prev=>{
+        const next=prev.map(c=>{
+          if(c.id!==sale.customerId)return c;
+          const balance=Math.max(0,c.loyaltyPoints+(sale.pointsUsed||0)-(sale.pointsAwarded||0));
+          return {...c,loyaltyPoints:balance,tier:resolveCustomerTier(balance,brandLoyaltyConfig.loyaltyRule),
+            visits:Math.max(0,c.visits-1),totalSpentPaise:Math.max(0,c.totalSpentPaise-sale.totalPaise),
+            loyaltyHistory:[{id:'reverse_'+sale.id,date:now,type:'MANUAL_ADJUST' as const,points:balance-c.loyaltyPoints,balanceAfter:balance,note:'Refund '+sale.billNumber},...(c.loyaltyHistory||[])]};
+        });
+        try{localStorage.setItem('paanagam_loyalty_ledger',JSON.stringify(next));}catch{console.warn('Ledger storage unavailable');}
+        return next;
+      });
+    }
     if (!isOnline) {
       await queueOfflineEvent('POS_CANCELLATION', `CANCEL:${sale.id}`, { saleId, reason, unpreparedConfirmed: unpreparedConfirmed === true });
     }
@@ -3884,6 +3912,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const addComplianceLicence: BusinessOSContextValue['addComplianceLicence'] = (params) => {
+    if(!sessionUser || !canManageCompliance(sessionUser.role) || !outlet || outlet==='ALL') return {ok:false,error:'Select an authorized outlet.'};
     const name = params.name.trim();
     const licenceNumber = params.licenceNumber.trim();
     const authority = params.authority.trim();
@@ -3892,7 +3921,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     }
     const base: ComplianceLicence = {
       id: `lic_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      branchId: selectedBranchId === 'ALL' ? 'branch_valayapatty' : selectedBranchId,
+      branchId: outlet,
       name,
       licenceNumber,
       authority: authority || 'Government of Tamil Nadu',
@@ -3925,7 +3954,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     if (!cleanDate) {
       return { ok: false, error: 'New expiry date is required.' };
     }
-    const existing = licences.find((l) => l.id === licenceId);
+    if(!sessionUser || !canManageCompliance(sessionUser.role)) return {ok:false,error:'Licence management permission required.'};
+    const existing = licences.find((l) => l.id === licenceId && l.branchId===outlet);
     if (!existing) {
       return { ok: false, error: 'Compliance licence not found.' };
     }
@@ -3954,7 +3984,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const removeComplianceLicence: BusinessOSContextValue['removeComplianceLicence'] = (licenceId) => {
-    const existing = licences.find((l) => l.id === licenceId);
+    if(!sessionUser || !canManageCompliance(sessionUser.role)) return {ok:false,error:'Licence management permission required.'};
+    const existing = licences.find((l) => l.id === licenceId && l.branchId===outlet);
     if (!existing) {
       return { ok: false, error: 'Compliance licence not found.' };
     }
@@ -4010,6 +4041,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const matchBankTransaction = (txId: string, ledgerRef: string) => {
+    if(!sessionUser || sessionUser.role==='AUDITOR' || !canAccessModule(sessionUser.role,'bank_reconciliation') || !ledgerRef.trim())return;
     setBankTransactions((prev) =>
       prev.map((t) =>
         t.id === txId ? { ...t, status: 'MATCHED', matchedLedgerRef: ledgerRef } : t
@@ -4018,10 +4050,45 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     recordAudit('BANK_TX_RECONCILED', `Matched ${txId} -> ${ledgerRef}`);
   };
 
+  const owner = sessionUser?.role === 'OWNER' || sessionUser?.role === 'SUPER_ADMIN';
+  const outlet = sessionUser && effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+  const addOutlet: BusinessOSContextValue['addOutlet'] = branch => {
+    if (!owner || !branch.code || !branch.name || branches.some(b=>b.code.toUpperCase()===branch.code)) return false;
+    setExtraBranches(prev=>[...prev,{...branch,id:'branch_'+crypto.randomUUID()}]);
+    recordAudit('CREATE_BRANCH',branch.code);
+    return true;
+  };
+  const reopenForReview = (reason:string) => {
+    if(!owner || !reason.trim() || !activeShift || activeShift.status!=='CLOSED' || activeShift.branchId!==outlet) return;
+    setShifts(prev=>prev.map(s=>s.id===activeShift.id && s.status==='CLOSED'? {...s,status:'REOPENED'} : s));
+    recordAudit('ADMIN_REOPEN_SHIFT',activeShift.id+' · '+reason.trim());
+  };
+  const addDevice = (name:string, daily:number, baseline:number, interval:number) => {
+    if (!owner || !outlet || outlet==='ALL' || !name || daily<0 || baseline<=0 || interval<1) return;
+    const id=crypto.randomUUID();
+    setEnergyDevices(prev=>[...prev,{id,branchId:outlet,name,equipmentType:'Manual reading',
+      dailyKwh:daily,baselineKwh:baseline,watts:0,voltage:0,powerFactor:0,
+      hardwareConnected:false,isProtectedFromCutoff:true,status:daily>baseline?'ANOMALY':'NOMINAL'}]);
+    setEquipmentMaintenance(prev=>[...prev,{id:crypto.randomUUID(),assetId:id,branchId:outlet,
+      equipmentName:name,frequencyDays:interval,technician:'Unassigned',taskType:'SAFETY_INSPECTION',
+      status:'SCHEDULED',lastCompletedAt:'',nextDueAt:new Date(Date.now()+interval*86400000).toISOString().slice(0,10),
+      isProtectedEquipment:true}]);
+    recordAudit('ADD_EQUIPMENT',outlet+' · '+name);
+  };
+  const addCleaning = (zone:string,title:string,minutes:number) => {
+    if(!sessionUser || !canAccessModule(sessionUser.role,'housekeeping') || !outlet || outlet==='ALL' || !zone || !title)return;
+    setHousekeepingTasks(prev=>[{id:crypto.randomUUID(),branchId:outlet,zone,title,priority:minutes<=3?'IMMEDIATE':'NORMAL',
+      slaMinutes:minutes,assignedTo:'Housekeeping',status:'PENDING',createdAt:new Date().toISOString()},...prev]);
+    recordAudit('HOUSEKEEPING_TASK',outlet+' · '+zone+' · '+title);
+  };
+
   const updateHousekeepingStatus = (
     taskId: string,
     status: HousekeepingTask['status']
   ) => {
+    if(!sessionUser || !canAccessModule(sessionUser.role,'housekeeping') ||
+      !housekeepingTasks.some(t=>t.id===taskId && t.branchId===outlet))return;
+    recordAudit('HOUSEKEEPING_STATUS',taskId+' · '+status);
     setHousekeepingTasks((prev) =>
       prev.map((t) => (t.id === taskId ? { ...t, status } : t))
     );
@@ -5659,6 +5726,8 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       cartLines.push({ product: prod, qty: item.qty, selectedModifiers: [] });
     }
     const calc = calculatePosTotals(cartLines, 0, 0);
+    if(reqOrder.channel==='STOREFRONT' && calc.totalPaise!==reqOrder.totalPaise)
+      return {ok:false,error:'Menu total changed. Reject this request and review the revised order.'};
     const saleRes = await completePosSale({
       lines: cartLines,
       orderType: reqOrder.orderType,
@@ -5675,7 +5744,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         o.id === orderId ? { ...o, status: 'ACCEPTED', linkedSaleId: saleRes.sale?.id } : o
       )
     );
-    await enqueueIntelligenceAction({
+    if(reqOrder.channel!=='STOREFRONT') await enqueueIntelligenceAction({
       actionType: 'ORDER_STATUS_PUSH',
       dataset: 'ONLINE_ORDERS',
       payloadSummary: `Accepted ${reqOrder.channel} order ${reqOrder.externalOrderId} -> Bill ${saleRes.sale?.billNumber || ''}`,
@@ -5702,7 +5771,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         o.id === orderId ? { ...o, status: 'REJECTED', rejectionReason: reason } : o
       )
     );
-    void enqueueIntelligenceAction({
+    if(reqOrder.channel!=='STOREFRONT') void enqueueIntelligenceAction({
       actionType: 'ORDER_STATUS_PUSH',
       dataset: 'ONLINE_ORDERS',
       payloadSummary: `Rejected ${reqOrder.channel} order ${reqOrder.externalOrderId}`,
@@ -5915,6 +5984,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const completeMaintenanceTask = (id: string, notes?: string) => {
+    if(!owner || !equipmentMaintenance.some(m=>m.id===id && (outlet==='ALL'||outlet===m.branchId)))return;
     const now = new Date().toISOString().slice(0, 10);
     setEquipmentMaintenance((prev) =>
       prev.map((m) =>
@@ -6286,6 +6356,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         removeComplianceLicence,
         analyzeMasterSopSheet,
         applyMasterSopSheetImport,
+        addOutlet, addCleaning, addDevice, reopenForReview,
         updateHousekeepingStatus,
         syncOfflineOutboxNow,
         runSelfHealingCheck,

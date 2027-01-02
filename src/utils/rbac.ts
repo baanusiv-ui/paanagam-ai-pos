@@ -26,9 +26,15 @@ const ALL_MODULES: ModuleId[] = [
   'system_admin',
 ];
 
+const OWNER_MODULES: ModuleId[] = [
+  ...ALL_MODULES, 'marketing_intelligence', 'google_analytics', 'ai_advisor',
+  'cctv_vision', 'workforce_intelligence', 'energy_management', 'equipment_maintenance',
+  'branch_management', 'franchise_management',
+];
+
 const ROLE_MODULES: Record<UserRole, ModuleId[]> = {
-  SUPER_ADMIN: ALL_MODULES,
-  OWNER: ALL_MODULES,
+  SUPER_ADMIN: OWNER_MODULES,
+  OWNER: OWNER_MODULES,
   ADMIN: ALL_MODULES,
   FRANCHISE_OWNER: [
     'executive_dashboard',
