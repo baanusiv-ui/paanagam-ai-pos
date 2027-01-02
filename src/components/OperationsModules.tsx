@@ -1,3 +1,4 @@
+import { KitchenBoard } from './KitchenBoard';
 import React, { useState } from 'react';
 import { Check, CheckCircle2, Lock, Plus, Thermometer, XCircle } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
@@ -5,7 +6,7 @@ import { sumDenominationsPaise, toCashierShiftView } from '../engines/shiftEngin
 import { DailyExpense, DenominationCount, FoodSafetyChecklistItem } from '../types/domain';
 import { formatINR, formatISTDate, formatISTTime } from '../utils/formatters';
 import { visibleSales, branchRecords, effectiveBranch, canReviewIncomingOrders, canViewBillRecords, canRecordFoodSafety } from '../utils/navigation';
-import { canViewFinancialSecrets } from '../utils/rbac';
+import { canAccessModule, canViewFinancialSecrets } from '../utils/rbac';
 import { DocumentScannerButton } from './DocumentScannerModal';
 
 export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?: boolean }> = ({ initialBillId, openOnline }) => {
@@ -22,13 +23,14 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
     submitFoodSafetyChecklist,
   } = useBusinessOS();
 
+  const canKitchen = !!sessionUser && canAccessModule(sessionUser.role, 'pos_billing') && canAccessModule(sessionUser.role, 'orders_kitchen');
   const canBills = !!sessionUser && canViewBillRecords(sessionUser.role);
   const canOnline = !!sessionUser && canReviewIncomingOrders(sessionUser.role);
   const canSafety = !!sessionUser && canRecordFoodSafety(sessionUser.role);
   const branchId = sessionUser ? effectiveBranch(sessionUser.role, sessionUser.branchId, selectedBranchId) : '';
   const onlineOrderRequests = sessionUser && canOnline ? branchRecords(allOnlineOrders, sessionUser.role, sessionUser.branchId, selectedBranchId) : [];
   const foodSafetyChecklists = sessionUser && canSafety ? branchRecords(allSafety, sessionUser.role, sessionUser.branchId, selectedBranchId) : [];
-  const [subTab, setSubTab] = useState<'bills' | 'online' | 'refunds' | 'safety'>(openOnline && canOnline ? 'online' : canBills ? 'bills' : 'safety');
+  const [subTab, setSubTab] = useState<'kitchen' | 'bills' | 'online' | 'refunds' | 'safety'>(openOnline && canOnline ? 'online' : canBills ? 'bills' : 'safety');
   const [onlineMsg, setOnlineMsg] = useState('');
   const [billQuery, setBillQuery] = useState('');
   const [selectedBillId, setSelectedBillId] = useState(initialBillId || '');
@@ -101,11 +103,12 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
           {(
             [
               { id: 'bills', label: 'Bill History' },
+              { id: 'kitchen', label: 'Kitchen' },
               { id: 'online', label: `Online Orders (${pendingOnlineCount})` },
               { id: 'refunds', label: `Refunds Ledger (${returnRefunds.length})` },
               { id: 'safety', label: `Food Safety (${foodSafetyChecklists.length})` },
             ] as const
-          ).filter(t => t.id === 'online' ? canOnline : t.id === 'safety' ? canSafety : canBills).map((t) => (
+          ).filter(t => t.id === 'kitchen' ? canKitchen : t.id === 'online' ? canOnline : t.id === 'safety' ? canSafety : canBills).map((t) => (
             <button
               key={t.id}
               onClick={() => setSubTab(t.id)}
@@ -121,6 +124,7 @@ export const SalesRecordsModule: React.FC<{ initialBillId?: string; openOnline?:
         </div>
       </div>
 
+      {subTab === 'kitchen' && canKitchen && <KitchenBoard records={records} />}
       {subTab === 'bills' && canBills && (
         <div className="space-y-3">
           <input type="search" aria-label="Search bill number" placeholder="Search bill number" value={billQuery} onChange={e => setBillQuery(e.target.value)} className="w-full rounded-lg border border-[#E6DDD0] dark:border-[#2E2422] p-2 bg-transparent" />

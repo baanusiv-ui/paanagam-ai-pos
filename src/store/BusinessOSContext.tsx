@@ -1,3 +1,4 @@
+import { advanceTicket, nextStage, type Stage } from '../utils/kitchen';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
@@ -434,6 +435,7 @@ interface BusinessOSContextValue {
     splits: PaymentSplit[];
     txId: string;
   }) => Promise<{ ok: boolean; sale?: Sale; error?: string }>;
+  advanceKitchen: (id: string, expected: Stage) => void;
   cancelOrRefundSale: (params: {
     saleId: string;
     reason: string;
@@ -3101,6 +3103,17 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
     return { ok: true, sale: newSale };
   });
 
+  const advanceKitchen = (id: string, expected: Stage) => {
+    if (!sessionUser || !canAccessModule(sessionUser.role, 'orders_kitchen') ||
+        !canAccessModule(sessionUser.role, 'pos_billing')) return;
+    const ticket = visibleSales(sales, sessionUser.role, sessionUser.branchId, selectedBranchId, sessionUser.uid)
+      .find(s => s.id === id);
+    if (!ticket || advanceTicket(ticket, expected) === ticket) return;
+    setSales(prev => prev.map(s => s.id === id && s.branchId === ticket.branchId
+      ? advanceTicket(s, expected) : s));
+    recordAudit('KITCHEN_STATUS', ticket.billNumber + ' ' + expected + ' -> ' + nextStage[expected]);
+  };
+
   const cancelOrRefundSale: BusinessOSContextValue['cancelOrRefundSale'] = async ({
     saleId,
     reason,
@@ -3113,6 +3126,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: 'Bill is already cancelled/refunded.' };
     }
 
+    if (unpreparedConfirmed && sale.kdsStatus !== 'NEW') return { ok: false, error: 'Preparation has started. Refund without restoring stock.' };
     const movementsForSale = stockMovements.filter(
       (m) => m.branchId === sale.branchId && m.referenceId === sale.billNumber && m.movementType === 'POS_CONSUME'
     );
@@ -6267,6 +6281,7 @@ export const BusinessOSProvider: React.FC<{ children: React.ReactNode }> = ({
         runBomAiAnalysis,
         resolveBomAiRecommendation,
         completePosSale,
+        advanceKitchen,
         cancelOrRefundSale,
           submitBlindShiftClose,
         openNewShift,
