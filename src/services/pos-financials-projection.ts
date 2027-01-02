@@ -9,13 +9,17 @@ import { validateCandidateFinancials, type CandidateFinancials } from './pos-can
  *   - 10xx cash/bank transfers, 12xx inventory purchases, 13xx/15xx deposits & fixed assets
  *   - 2xxx liabilities/tax, 3xxx capital contributions/equity, 4xxx revenue
  *   - 5000 COGS & 5100 Inventory Wastage (reported separately)
- *   - 6600 Depreciation Expense (matches accountingEngine.ts)
- * Returns null if no operating expense journal exists or if net reversals produce a negative total.
+ *   - 6600 Depreciation Expense (matches accountingEngine.ts; excluded from operating profit)
+ * Distinguishes verified zero expenses from missing expense records:
+ *   - If no 6xxx expense line exists and `hasVerifiedExpenseLedger` is true -> returns `0` (verified zero).
+ *   - If no 6xxx expense line exists and `hasVerifiedExpenseLedger` is false/omitted -> returns `null` (missing).
+ *   - If net reversals produce a negative total -> returns `null` (fail closed).
  */
 export function summarizeOperatingExpensesFromJournals(
   branchId: string,
   day: string,
-  journals: JournalEntry[]
+  journals: JournalEntry[],
+  hasVerifiedExpenseLedger = false
 ): number | null {
   let matchedLines = 0;
   let totalPaise = 0;
@@ -36,7 +40,8 @@ export function summarizeOperatingExpensesFromJournals(
       }
     }
   }
-  if (matchedLines === 0 || totalPaise < 0) return null;
+  if (matchedLines === 0) return hasVerifiedExpenseLedger ? 0 : null;
+  if (totalPaise < 0) return null;
   return totalPaise;
 }
 
@@ -46,8 +51,13 @@ export function summarizeOperatingExpensesFromJournals(
  *   - On sale: DR 5000 (COGS) / CR 1200 (Inventory) = saleCogsPaise.
  *   - On discarded return: DR 5100 (Wastage) / CR 5000 (COGS) = discardedCostPaise.
  *   - Therefore `netCogsPaise = saleCogsPaise - discardedCostPaise` and `wastageCostPaise = discardedCostPaise`.
- *   - Operating profit = `netRevenuePaise - netCogsPaise - wastageCostPaise - operatingExpensesPaise`
+ *   - Operating profit (before depreciation, excl. 6600) =
+ *       `netRevenuePaise - netCogsPaise - wastageCostPaise - operatingExpensesPaise`
  *     (wastage is deducted EXACTLY ONCE — never omitted, never double-counted).
+ *
+ * Reporting completeness rule (fail-closed):
+ *   - Uses explicit caller `reportingComplete` if provided; otherwise true ONLY when
+ *     `dayClosed === true && hasVerifiedExpenseLedger === true && opex !== null`.
  */
 export function projectCandidateFinancials(params: {
   branchId: string;
@@ -56,6 +66,8 @@ export function projectCandidateFinancials(params: {
   refunds: LedgerRefund[];
   journals: JournalEntry[];
   operatingExpensesPaise?: number | null;
+  hasVerifiedExpenseLedger?: boolean;
+  dayClosed?: boolean;
   reportingComplete?: boolean;
   sourceFresh?: boolean;
 }): CandidateFinancials {
@@ -69,12 +81,24 @@ export function projectCandidateFinancials(params: {
   const opex =
     params.operatingExpensesPaise !== undefined
       ? params.operatingExpensesPaise
-      : summarizeOperatingExpensesFromJournals(params.branchId, params.day, params.journals);
+      : summarizeOperatingExpensesFromJournals(
+          params.branchId,
+          params.day,
+          params.journals,
+          params.hasVerifiedExpenseLedger === true
+        );
+  const computedComplete =
+    params.dayClosed === true &&
+    params.hasVerifiedExpenseLedger === true &&
+    opex !== null;
   const candidate = {
     netCogsPaise: report.netCogsPaise,
     operatingExpensesPaise: opex,
     wastageCostPaise: report.discardedCostPaise,
-    reportingComplete: params.reportingComplete === true,
+    reportingComplete:
+      params.reportingComplete !== undefined
+        ? params.reportingComplete === true && opex !== null
+        : computedComplete,
     sourceFresh: params.sourceFresh === true,
     basis: 'post_refund_ledger_only' as const,
   };

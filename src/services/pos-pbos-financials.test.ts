@@ -103,7 +103,9 @@ describe('POS → PBOS candidate financials extension', () => {
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', journals)).toBe(14000);
     // Missing expense records stay null (never zero)
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('only_cap', '3000', 0, 50000)])).toBeNull();
+    // Verified zero expenses returns 0 when expense ledger completeness is explicitly certified
+    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('only_cap', '3000', 0, 50000)], true)).toBe(0);
     // Net credit-only reversal fails closed (null)
-    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('credit_only', '6300', 0, 1000)])).toBeNull();
+    expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('credit_only', '6300', 0, 1000)], true)).toBeNull();
   });
 });
