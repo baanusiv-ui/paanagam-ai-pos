@@ -115,7 +115,7 @@ describe('Owner-approved 3x food cost pricing rule', () => {
 });
 
 describe('POS / PBOS module boundary and protected prices', () => {
-  it('excludes PBOS-owned intelligence and multi-outlet SaaS items from operational POS navigation', () => {
+  it('includes OS management screens in role-filtered navigation', () => {
     for (const excluded of [
       'ai_advisor',
       'marketing_intelligence',
@@ -123,7 +123,7 @@ describe('POS / PBOS module boundary and protected prices', () => {
       'branch_management',
       'franchise_management',
     ] as const) {
-      expect(NAVIGABLE_MODULES.has(excluded)).toBe(false);
+      expect(NAVIGABLE_MODULES.has(excluded)).toBe(true);
     }
     for (const retained of [
       'pos_billing',
@@ -178,7 +178,7 @@ describe('POS / PBOS module boundary and protected prices', () => {
     expect(priced?.recipes[0]?.pricePaise).toBe(1700);
   });
 
-  it('excludes PBOS-owned and multi-outlet SaaS modules from RBAC across all roles', () => {
+  it('limits imported management modules to owners and super admins', () => {
     const excluded = [
       'ai_advisor',
       'marketing_intelligence',
@@ -210,8 +210,10 @@ describe('POS / PBOS module boundary and protected prices', () => {
     for (const role of roles) {
       const allowed = getAllowedModules(role);
       for (const mod of excluded) {
-        expect(canAccessModule(role, mod)).toBe(false);
-        expect(allowed).not.toContain(mod);
+        const owner = role === 'OWNER' || role === 'SUPER_ADMIN';
+        expect(NAVIGABLE_MODULES.has(mod)).toBe(true);
+        expect(canAccessModule(role, mod)).toBe(owner);
+        expect(allowed.includes(mod)).toBe(owner);
       }
     }
     // Operational staff, food safety, and transactional loyalty remain accessible.

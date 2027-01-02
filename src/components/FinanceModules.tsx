@@ -1,3 +1,4 @@
+import { suggestBankReconciliationMatches } from '../engines/osBank';
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { useBusinessOS } from '../store/BusinessOSContext';
@@ -1302,11 +1303,20 @@ export const BankReconciliationModule: React.FC = () => {
     sessionUser,
     bankAccounts,
     bankTransactions,
-    matchBankTransaction,
+    matchBankTransaction, journalEntries,
     addBankAccount,
     addBankTransaction,
   } = useBusinessOS();
   const canEdit = sessionUser?.role !== 'AUDITOR';
+  const references = useMemo(()=>bankTransactions.map(tx=>{
+    const outlet=bankAccounts.find(a=>a.id===tx.bankAccountId)?.branchId;
+    if(!outlet || tx.status==='MATCHED')return [];
+    return suggestBankReconciliationMatches(tx,journalEntries.filter(j=>j.branchId===outlet && j.referenceId)
+      .flatMap(j=>j.lines.filter(line=>line.accountCode==='1030').map(line=>({
+        id:j.referenceId,reference:j.referenceId,date:j.date.slice(0,10),
+        amountPaise:tx.direction==='CREDIT'?line.debitPaise:line.creditPaise
+      })).filter(row=>row.amountPaise>0))).slice(0,3);
+  }),[bankTransactions,bankAccounts,journalEntries]);
   const [refInputs, setRefInputs] = useState<Record<string, string>>({});
 
   // Add Bank Account Form
@@ -1528,7 +1538,7 @@ export const BankReconciliationModule: React.FC = () => {
                 </td>
               </tr>
             ) : (
-              bankTransactions.map((tx) => (
+              bankTransactions.map((tx,index) => (
                 <tr key={tx.id}>
                   <td className="py-2.5 text-xs font-mono-tabular">
                     {tx.date} · {tx.utr}
@@ -1545,6 +1555,8 @@ export const BankReconciliationModule: React.FC = () => {
                     ) : (
                       <div className="flex gap-1.5">
                         <input
+                          disabled={!canEdit}
+                          list={'matches-'+index}
                           placeholder="Ledger Ref"
                           value={refInputs[tx.id] ?? ''}
                           onChange={(e) =>
@@ -1552,7 +1564,10 @@ export const BankReconciliationModule: React.FC = () => {
                           }
                           className="rounded border border-[#E6DDD0] dark:border-[#2E2422] bg-[#FAF6F0] dark:bg-[#261E1D] px-2 py-1 text-xs font-mono-tabular w-32"
                         />
-                        <button
+                        <datalist id={'matches-'+index}>
+                          {references[index].map(match=><option key={match.recordId} value={match.recordId}>{match.reason}</option>)}
+                        </datalist>
+                        <button disabled={!canEdit || !refInputs[tx.id]?.trim()}
                           onClick={() =>
                             matchBankTransaction(tx.id, refInputs[tx.id] || '')
                           }

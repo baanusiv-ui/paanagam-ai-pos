@@ -1,3 +1,5 @@
+import { calculateElectricityBillPaise } from '../engines/osTariff';
+import { effectiveBranch } from '../utils/navigation';
 import React, { useState } from 'react';
 import {
   Camera,
@@ -594,7 +596,7 @@ export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_in
               <span>
                 {s.billNumber} · {s.paymentMethod} · {formatINR(s.totalPaise)}
               </span>
-              <span className="text-[#6B5D57]">Bookmark timestamp synced to NVR</span>
+              <span className="text-[#6B5D57]">{new Date(s.createdAt).toLocaleString()} · Match manually in NVR</span>
             </div>
           ))}
         </div>
@@ -618,15 +620,15 @@ export const CctvWorkforceModule: React.FC<{ mode: 'cctv_vision' | 'workforce_in
           <p className="text-2xl font-bold font-mono-tabular mt-1">{activeOrdersCount}</p>
         </div>
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57]">Avg Kitchen Prep Time</p>
+          <p className="text-xs text-[#6B5D57]">Cashiers with sales</p>
           <p className="text-2xl font-bold font-mono-tabular mt-1">
-            {activeOrdersCount > 0 ? 'Live KDS Active' : '—'}
+            {new Set(sales.filter(s => s.paymentStatus !== 'REFUNDED').map(s=>s.cashierUid)).size}
           </p>
         </div>
         <div className="p-4 rounded-xl bg-white dark:bg-[#1D1716] border border-[#E6DDD0] dark:border-[#2E2422]">
-          <p className="text-xs text-[#6B5D57]">Workstation Staffing Status</p>
+          <p className="text-xs text-[#6B5D57]">Items sold</p>
           <p className="text-sm font-semibold mt-1">
-            {activeOrdersCount > 0 ? 'Monitoring live order flow' : 'Awaiting shift & order data'}
+            {sales.filter(s=>s.paymentStatus !== 'REFUNDED').reduce((n,s)=>n+s.items.reduce((q,i)=>q+i.qty,0),0)}
           </p>
         </div>
       </div>
@@ -638,10 +640,12 @@ export const EnergyEquipmentModule: React.FC<{
   mode: 'energy_management' | 'equipment_maintenance';
 }> = ({ mode }) => {
   const {
-    energyDevices,
-    equipmentMaintenance,
+    energyDevices: devices, selectedBranchId, addDevice,
+    equipmentMaintenance: tasks,
     completeMaintenanceTask,
   } = useBusinessOS();
+  const energyDevices = devices.filter(d=>selectedBranchId==='ALL'||d.branchId===selectedBranchId);
+  const equipmentMaintenance = tasks.filter(t=>selectedBranchId==='ALL'||t.branchId===selectedBranchId);
 
   return (
     <div className="space-y-6">
@@ -658,6 +662,23 @@ export const EnergyEquipmentModule: React.FC<{
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {selectedBranchId==='ALL' ? <p>Select one outlet to add equipment.</p> :
+          <form className="col-span-full flex flex-wrap gap-3 text-sm [&_input]:border [&_input]:p-2" onSubmit={e=>{
+            e.preventDefault();
+            const data=new FormData(e.currentTarget);
+            addDevice(String(data.get('device')).trim(),Number(data.get('usage')),Number(data.get('base')),Number(data.get('days')));
+            e.currentTarget.reset();
+          }}>
+            <input required name="device" placeholder="Equipment name"/>
+            <input required name="usage" placeholder="Daily kWh" type="number" min="0" step=".01"/>
+            <input required name="base" placeholder="Baseline kWh" type="number" min=".01" step=".01"/>
+            <label>Inspection interval (days) <input required name="days" type="number" min="1" max="3650" defaultValue="30"/></label>
+            <button className="border rounded-lg px-3">Register equipment</button>
+          </form>}
+        {selectedBranchId!=='ALL' && energyDevices.length>0 && <p className="col-span-full">
+          30-day energy estimate · {formatINR(calculateElectricityBillPaise(30*energyDevices.reduce((sum,d)=>sum+d.dailyKwh,0)))}
+          {' '}using sample OS tariffs, excluding fixed charges.
+        </p>}
         {energyDevices.map((dev) => (
           <div
             key={dev.id}
@@ -667,7 +688,7 @@ export const EnergyEquipmentModule: React.FC<{
               <div>
                 <h3 className="font-semibold text-sm">{dev.name}</h3>
                 <p className="text-xs text-[#6B5D57]">
-                  {dev.equipmentType} · {dev.voltage}V · PF {dev.powerFactor}
+                  {dev.equipmentType} · {dev.branchId}
                 </p>
               </div>
               <span
@@ -683,7 +704,7 @@ export const EnergyEquipmentModule: React.FC<{
 
             <div className="grid grid-cols-3 gap-2 text-xs font-mono-tabular">
               <div className="p-2 rounded bg-[#FAF6F0] dark:bg-[#261E1D]">
-                Load: {dev.watts}W
+                Load: {dev.watts ? dev.watts+'W' : '—'}
               </div>
               <div className="p-2 rounded bg-[#FAF6F0] dark:bg-[#261E1D]">
                 Today: {dev.dailyKwh} kWh
@@ -753,8 +774,11 @@ export const EnergyEquipmentModule: React.FC<{
 };
 
 export const HousekeepingModule: React.FC = () => {
-  const { housekeepingTasks, updateHousekeepingStatus, dailyChecklists, toggleChecklistItem } =
-    useBusinessOS();
+  const { housekeepingTasks: tasks, updateHousekeepingStatus, dailyChecklists: lists, toggleChecklistItem,
+    addCleaning, selectedBranchId, sessionUser } = useBusinessOS();
+  const outlet = sessionUser && effectiveBranch(sessionUser.role,sessionUser.branchId,selectedBranchId);
+  const housekeepingTasks = tasks.filter(t=>t.branchId===outlet);
+  const dailyChecklists = lists.filter(t=>t.branchId===outlet);
   return (
     <div className="space-y-6">
       <div>
@@ -764,6 +788,18 @@ export const HousekeepingModule: React.FC = () => {
         </p>
       </div>
       <div className="space-y-3">
+        {outlet==='ALL' ? <p>Select one outlet to manage tasks.</p> :
+          <form className="flex flex-wrap gap-3 text-sm [&_input]:border [&_input]:p-2" onSubmit={e=>{
+            e.preventDefault();
+            const data=new FormData(e.currentTarget);
+            addCleaning(String(data.get('zone')).trim(),String(data.get('task')).trim(),Number(data.get('minutes')));
+            e.currentTarget.reset();
+          }}>
+            <input required name="zone" placeholder="Area"/>
+            <input required name="task" placeholder="Cleaning task"/>
+            <label>SLA (minutes) <input type="number" name="minutes" required min="1" max="1440" defaultValue="3"/></label>
+            <button className="border rounded-lg px-3">Add task</button>
+          </form>}
         {housekeepingTasks.map((t) => (
           <div
             key={t.id}

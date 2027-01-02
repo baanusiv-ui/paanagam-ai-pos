@@ -82,7 +82,7 @@ import {
   RecipesProductionModule,
 } from './components/SupplyMenuModules';
 import {
-  EmployeesAttendanceModule,
+  EmployeesAttendanceModule, CctvWorkforceModule, EnergyEquipmentModule, HousekeepingModule,
 } from './components/WorkforceFacilitiesModules';
 import { labelModule, NAV_GROUPS, UI_COPY } from './i18n/translations';
 import { useBusinessOS } from './store/BusinessOSContext';
@@ -189,6 +189,23 @@ function renderActiveModule(activeModule: ModuleId, role?: UserRole, salesFocus?
       return <BankReconciliationModule />;
     case 'customers_loyalty':
       return <CustomersMarketingGAModule mode="customers_loyalty" />;
+    case 'marketing_intelligence':
+    case 'google_analytics':
+      return <CustomersMarketingGAModule key={activeModule} mode={activeModule} />;
+    case 'ai_advisor':
+      return <AIAdvisorModule />;
+    case 'cctv_vision':
+    case 'workforce_intelligence':
+      return <CctvWorkforceModule mode={activeModule} />;
+    case 'energy_management':
+    case 'equipment_maintenance':
+      return <EnergyEquipmentModule mode={activeModule} />;
+    case 'housekeeping':
+      return <HousekeepingModule />;
+    case 'branch_management':
+    case 'franchise_management':
+    case 'compliance_licences':
+      return <ComplianceBranchesFranchiseModule key={activeModule} mode={activeModule} />;
     case 'employees_attendance':
       return <EmployeesAttendanceModule />;
     case 'reports':
