@@ -59,3 +59,82 @@ export function projectBomReadiness(recipes:RecipeInput[],ingredients:Ingredient
  }
  return [...byProduct.values()].sort((a,b)=>a.productId.localeCompare(b.productId));
 }
+
+export type ApprovedBomCostProjection = {
+  productId: string;
+  approvedRecipeCount: number;
+  yieldPortions: number | null;
+  verifiedLineCount: number;
+  totalLineCount: number;
+  estimatedBatchCostPaise: number | null;
+  estimatedCostPerServingPaise: number | null;
+  suggestedPricePaise: number | null;
+};
+
+/** Privacy-safe read-only BOM estimated cost projection per finished product.
+ * Exposes NO supplier IDs, lot IDs, ingredient names, or contact data.
+ * Never fabricates missing purchase rates or yields; preserves food-cost x3 rule.
+ */
+export function projectApprovedBomCostProjection(
+  recipes: RecipeInput[],
+  ingredients: IngredientInput[],
+  verifiedUnitRatePaise: ReadonlyMap<string, number>
+): ApprovedBomCostProjection[] {
+  const activeIds = new Set<string>();
+  for (const ing of ingredients) {
+    if (safeId(ing.id) && ing.active === true) activeIds.add(ing.id);
+  }
+  const byProduct = new Map<string, ApprovedBomCostProjection>();
+  for (const recipe of recipes) {
+    if (recipe.approved !== true || recipe.targetType !== 'FINISHED_PRODUCT') continue;
+    if (!safeId(recipe.productId) || !Array.isArray(recipe.ingredients) || recipe.ingredients.length < 1) continue;
+    const prev = byProduct.get(recipe.productId);
+    const approvedRecipeCount = (prev?.approvedRecipeCount ?? 0) + 1;
+    const totalLineCount = recipe.ingredients.length;
+    let verifiedLineCount = 0;
+    let batchCost = 0;
+    let complete = true;
+    for (const line of recipe.ingredients) {
+      if (!line || typeof line !== 'object') { complete = false; continue; }
+      const l = line as Record<string, unknown>;
+      const id = safeId(l.ingredientId) ? l.ingredientId : null;
+      const qty = typeof l.qty === 'number' && Number.isFinite(l.qty) && l.qty > 0 ? l.qty : null;
+      const rate = id && activeIds.has(id) ? verifiedUnitRatePaise.get(id) ?? null : null;
+      if (id && qty !== null && rate !== null && Number.isSafeInteger(rate) && rate >= 0) {
+        verifiedLineCount += 1;
+        const lineCost = Math.ceil(qty * rate);
+        if (!Number.isSafeInteger(batchCost + lineCost)) { complete = false; continue; }
+        batchCost += lineCost;
+      } else {
+        complete = false;
+      }
+    }
+    const yieldPortions =
+      approvedRecipeCount === 1 &&
+      typeof recipe.yieldPortions === 'number' &&
+      Number.isSafeInteger(recipe.yieldPortions) &&
+      recipe.yieldPortions > 0
+        ? recipe.yieldPortions
+        : null;
+    const estimatedBatchCostPaise = approvedRecipeCount === 1 && complete ? batchCost : null;
+    const estimatedCostPerServingPaise =
+      estimatedBatchCostPaise !== null && yieldPortions !== null
+        ? Math.ceil(estimatedBatchCostPaise / yieldPortions)
+        : null;
+    const suggestedPricePaise =
+      estimatedCostPerServingPaise !== null && estimatedCostPerServingPaise > 0
+        ? estimatedCostPerServingPaise * 3
+        : null;
+    byProduct.set(recipe.productId, {
+      productId: recipe.productId,
+      approvedRecipeCount,
+      yieldPortions,
+      verifiedLineCount: approvedRecipeCount === 1 ? verifiedLineCount : 0,
+      totalLineCount: approvedRecipeCount === 1 ? totalLineCount : 0,
+      estimatedBatchCostPaise,
+      estimatedCostPerServingPaise,
+      suggestedPricePaise,
+    });
+  }
+  return [...byProduct.values()].sort((a, b) => a.productId.localeCompare(b.productId));
+}

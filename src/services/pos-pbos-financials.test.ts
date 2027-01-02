@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { publishPosCandidateSnapshot } from './pos-pbos-exchange';
 import { validateCandidateFinancials } from './pos-candidate-financials-contract';
 import { summarizeOperatingExpensesFromJournals, isDayClosedFromShifts, isExpenseLedgerCompleteForDay, isSourceFreshForDay } from './pos-financials-projection';
+import { projectApprovedBomCostProjection } from './pos-economics-projection';
 import type { JournalEntry } from '../types/domain';
 import { posRehearsalFixture as fixture } from './__fixtures__/pbos-pos-rehearsal-snapshot';
 
@@ -149,11 +150,54 @@ describe('POS → PBOS candidate financials extension', () => {
     // Automatic invalidation when a financial amendment is posted after verifiedAt
     expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T16:05:00Z')).toBe(false);
     expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T15:55:00Z')).toBe(true);
+    // Malformed amendment timestamp fails closed (invalidates close)
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, 'not-a-timestamp')).toBe(false);
 
     const now = Date.parse('2027-01-02T18:00:00Z');
     expect(isSourceFreshForDay([], now)).toBe(false);
     expect(isSourceFreshForDay(['bad-ts'], now)).toBe(false);
     expect(isSourceFreshForDay(['2026-12-30T00:00:00Z'], now, 36)).toBe(false);
     expect(isSourceFreshForDay(['2027-01-02T12:00:00Z'], now, 36)).toBe(true);
+  });
+
+  it('projects privacy-safe approved BOM estimated cost with 3x suggested price and fails closed on missing rate', () => {
+    const ingredients = [
+      { id: 'milk', active: true },
+      { id: 'coffee', active: true },
+    ];
+    const recipes = [
+      {
+        id: 'r1', productId: 'filter-coffee', approved: true, targetType: 'FINISHED_PRODUCT', yieldPortions: 10,
+        ingredients: [{ ingredientId: 'milk', qty: 1000 }, { ingredientId: 'coffee', qty: 100 }],
+      },
+      {
+        id: 'r2', productId: 'ginger-tea', approved: true, targetType: 'FINISHED_PRODUCT', yieldPortions: 10,
+        ingredients: [{ ingredientId: 'milk', qty: 500 }, { ingredientId: 'ginger', qty: 50 }],
+      },
+    ];
+    const rates = new Map<string, number>([['milk', 6], ['coffee', 2]]); // batch=6200p, /10=620p, x3=1860p
+    const projected = projectApprovedBomCostProjection(recipes, ingredients, rates);
+    expect(projected).toEqual([
+      {
+        productId: 'filter-coffee',
+        approvedRecipeCount: 1,
+        yieldPortions: 10,
+        verifiedLineCount: 2,
+        totalLineCount: 2,
+        estimatedBatchCostPaise: 6200,
+        estimatedCostPerServingPaise: 620,
+        suggestedPricePaise: 1860,
+      },
+      {
+        productId: 'ginger-tea',
+        approvedRecipeCount: 1,
+        yieldPortions: 10,
+        verifiedLineCount: 1,
+        totalLineCount: 2,
+        estimatedBatchCostPaise: null,
+        estimatedCostPerServingPaise: null,
+        suggestedPricePaise: null,
+      },
+    ]);
   });
 });
