@@ -65,7 +65,12 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
    const shifts=await list<Shift>(root+'/shifts',500);
    const persistedDayClosed=isDayClosedFromShifts(branchId,day,shifts);
    const expenseCloseDoc=await audit('expenseLedgerClose:'+day);
-   const hasVerifiedExpenseLedger=isExpenseLedgerCompleteForDay(branchId,day,expenseCloseDoc);
+   const dayExpenseTimestamps=journals
+    .filter(j=>j.branchId===branchId&&istDateKey(j.date)===day&&j.lines.some(l=>l.accountCode.startsWith('6')&&l.accountCode!=='6600'))
+    .map(j=>Date.parse(j.createdAt))
+    .filter(Number.isFinite);
+   const latestExpenseAmendmentAt=dayExpenseTimestamps.length?new Date(Math.max(...dayExpenseTimestamps)).toISOString():null;
+   const hasVerifiedExpenseLedger=isExpenseLedgerCompleteForDay(branchId,day,expenseCloseDoc,latestExpenseAmendmentAt);
    const dayTimestamps=[
     ...sales.map(x=>x.createdAt),
     ...refunds.map(x=>x.createdAt),

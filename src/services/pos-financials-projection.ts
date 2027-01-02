@@ -6,21 +6,31 @@ import { validateCandidateFinancials, type CandidateFinancials } from './pos-can
 /** Authoritative persisted expense-ledger completeness check for one IST business day.
  * Reads the persisted settings document `expenseLedgerClose:<YYYY-MM-DD>`.
  * Returns true ONLY when branchId and businessDay match, status === 'COMPLETE',
- * and verifiedAt is a valid ISO timestamp.
+ * verifiedAt is a valid ISO timestamp, AND no subsequent financial amendment
+ * (`latestAmendmentAt`) occurred after `verifiedAt` (automatic invalidation).
  */
 export function isExpenseLedgerCompleteForDay(
   branchId: string,
   day: string,
-  record: Record<string, unknown> | null | undefined
+  record: Record<string, unknown> | null | undefined,
+  latestAmendmentAt?: string | null
 ): boolean {
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
-  return (
-    record.branchId === branchId &&
-    record.businessDay === day &&
-    record.status === 'COMPLETE' &&
-    typeof record.verifiedAt === 'string' &&
-    Number.isFinite(Date.parse(record.verifiedAt))
-  );
+  if (
+    record.branchId !== branchId ||
+    record.businessDay !== day ||
+    record.status !== 'COMPLETE' ||
+    typeof record.verifiedAt !== 'string'
+  ) {
+    return false;
+  }
+  const verifiedMs = Date.parse(record.verifiedAt);
+  if (!Number.isFinite(verifiedMs)) return false;
+  if (typeof latestAmendmentAt === 'string') {
+    const amendMs = Date.parse(latestAmendmentAt);
+    if (!Number.isFinite(amendMs) || amendMs > verifiedMs) return false;
+  }
+  return true;
 }
 
 /** Derives source freshness from actual record timestamps relative to `nowMs`.

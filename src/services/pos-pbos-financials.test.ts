@@ -146,6 +146,9 @@ describe('POS → PBOS candidate financials extension', () => {
     expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'OPEN', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
     expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'other', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
     expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(true);
+    // Automatic invalidation when a financial amendment is posted after verifiedAt
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T16:05:00Z')).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T15:55:00Z')).toBe(true);
 
     const now = Date.parse('2027-01-02T18:00:00Z');
     expect(isSourceFreshForDay([], now)).toBe(false);
