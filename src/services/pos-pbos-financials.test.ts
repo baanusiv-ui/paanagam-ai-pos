@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { publishPosCandidateSnapshot } from './pos-pbos-exchange';
 import { validateCandidateFinancials } from './pos-candidate-financials-contract';
-import { summarizeOperatingExpensesFromJournals } from './pos-financials-projection';
+import { summarizeOperatingExpensesFromJournals, isDayClosedFromShifts, isExpenseLedgerCompleteForDay, isSourceFreshForDay } from './pos-financials-projection';
+import { projectApprovedBomCostProjection } from './pos-economics-projection';
 import type { JournalEntry } from '../types/domain';
 import { posRehearsalFixture as fixture } from './__fixtures__/pbos-pos-rehearsal-snapshot';
 
@@ -109,5 +110,94 @@ describe('POS → PBOS candidate financials extension', () => {
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('only_cap', '3000', 0, 50000)], true)).toBe(0);
     // Net credit-only reversal fails closed (null)
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('credit_only', '6300', 0, 1000)], true)).toBeNull();
+  });
+
+  it('derives dayClosed authoritatively from persisted shift records (fail closed on open/missing shifts)', () => {
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [])).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'OPEN', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z', closedAt: '2027-01-02T15:00:00Z' },
+        { branchId: 'other_branch', status: 'OPEN', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(true);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z', closedAt: '2027-01-02T15:00:00Z' },
+        { branchId: 'branch_valayapatty', status: 'OPEN', openedAt: '2027-01-02T10:00:00Z' },
+      ])
+    ).toBe(false);
+    // Overnight shift crossing midnight IST (23:30 IST Jan 1 -> 00:30 IST Jan 2) affects both days
+    const overnight = [{ branchId: 'branch_valayapatty', status: 'OPEN' as const, openedAt: '2027-01-01T18:00:00Z', closedAt: '2027-01-01T19:00:00Z' }];
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-01', overnight)).toBe(false);
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-02', overnight)).toBe(false);
+  });
+
+  it('derives expense-ledger completeness and source freshness from persisted records and timestamps', () => {
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', null)).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'OPEN', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'other', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(true);
+    // Automatic invalidation when a financial amendment is posted after verifiedAt
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T16:05:00Z')).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, '2027-01-02T15:55:00Z')).toBe(true);
+    // Malformed amendment timestamp fails closed (invalidates close)
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' }, 'not-a-timestamp')).toBe(false);
+
+    const now = Date.parse('2027-01-02T18:00:00Z');
+    expect(isSourceFreshForDay([], now)).toBe(false);
+    expect(isSourceFreshForDay(['bad-ts'], now)).toBe(false);
+    expect(isSourceFreshForDay(['2026-12-30T00:00:00Z'], now, 36)).toBe(false);
+    expect(isSourceFreshForDay(['2027-01-02T12:00:00Z'], now, 36)).toBe(true);
+  });
+
+  it('projects privacy-safe approved BOM estimated cost with 3x suggested price and fails closed on missing rate', () => {
+    const ingredients = [
+      { id: 'milk', active: true },
+      { id: 'coffee', active: true },
+    ];
+    const recipes = [
+      {
+        id: 'r1', productId: 'filter-coffee', approved: true, targetType: 'FINISHED_PRODUCT', yieldPortions: 10,
+        ingredients: [{ ingredientId: 'milk', qty: 1000 }, { ingredientId: 'coffee', qty: 100 }],
+      },
+      {
+        id: 'r2', productId: 'ginger-tea', approved: true, targetType: 'FINISHED_PRODUCT', yieldPortions: 10,
+        ingredients: [{ ingredientId: 'milk', qty: 500 }, { ingredientId: 'ginger', qty: 50 }],
+      },
+    ];
+    const rates = new Map<string, number>([['milk', 6], ['coffee', 2]]); // batch=6200p, /10=620p, x3=1860p
+    const projected = projectApprovedBomCostProjection(recipes, ingredients, rates);
+    expect(projected).toEqual([
+      {
+        productId: 'filter-coffee',
+        approvedRecipeCount: 1,
+        yieldPortions: 10,
+        verifiedLineCount: 2,
+        totalLineCount: 2,
+        estimatedBatchCostPaise: 6200,
+        estimatedCostPerServingPaise: 620,
+        suggestedPricePaise: 1860,
+      },
+      {
+        productId: 'ginger-tea',
+        approvedRecipeCount: 1,
+        yieldPortions: 10,
+        verifiedLineCount: 1,
+        totalLineCount: 2,
+        estimatedBatchCostPaise: null,
+        estimatedCostPerServingPaise: null,
+        suggestedPricePaise: null,
+      },
+    ]);
   });
 });
