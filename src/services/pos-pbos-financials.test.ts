@@ -87,6 +87,8 @@ describe('POS → PBOS candidate financials extension', () => {
       lines: [{ accountCode, accountName: accountCode, debitPaise, creditPaise }],
       totalDebitPaise: debitPaise,
       totalCreditPaise: creditPaise,
+      postedBy: 'test-owner',
+      createdAt: date,
     });
     const journals: JournalEntry[] = [
       mk('exp_elec', '6300', 5000, 0),
