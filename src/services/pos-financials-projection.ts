@@ -3,6 +3,48 @@ import { istDateKey } from '../utils/navigation';
 import type { JournalEntry, Sale, Shift } from '../types/domain';
 import { validateCandidateFinancials, type CandidateFinancials } from './pos-candidate-financials-contract';
 
+/** Authoritative persisted expense-ledger completeness check for one IST business day.
+ * Reads the persisted settings document `expenseLedgerClose:<YYYY-MM-DD>`.
+ * Returns true ONLY when branchId and businessDay match, status === 'COMPLETE',
+ * and verifiedAt is a valid ISO timestamp.
+ */
+export function isExpenseLedgerCompleteForDay(
+  branchId: string,
+  day: string,
+  record: Record<string, unknown> | null | undefined
+): boolean {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return false;
+  return (
+    record.branchId === branchId &&
+    record.businessDay === day &&
+    record.status === 'COMPLETE' &&
+    typeof record.verifiedAt === 'string' &&
+    Number.isFinite(Date.parse(record.verifiedAt))
+  );
+}
+
+/** Derives source freshness from actual record timestamps relative to `nowMs`.
+ * Returns false if there are no timestamps, any timestamp is invalid, or the newest
+ * timestamp is older than `maxAgeHours` (default 36h for IST closed-day cycle).
+ */
+export function isSourceFreshForDay(
+  timestamps: readonly (string | undefined | null)[],
+  nowMs: number,
+  maxAgeHours = 36
+): boolean {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(maxAgeHours) || maxAgeHours <= 0) return false;
+  const parsed: number[] = [];
+  for (const ts of timestamps) {
+    if (typeof ts !== 'string') return false;
+    const ms = Date.parse(ts);
+    if (!Number.isFinite(ms)) return false;
+    parsed.push(ms);
+  }
+  if (parsed.length === 0) return false;
+  const newest = Math.max(...parsed);
+  return nowMs - newest <= maxAgeHours * 3_600_000 && newest <= nowMs + 5 * 60_000;
+}
+
 /** Authoritative persisted day-close check from POS shift records for one IST day.
  * Handles overnight shifts (opened on `day` OR closed on `day`).
  * Returns true ONLY when at least one shift belongs to this branch & IST day AND

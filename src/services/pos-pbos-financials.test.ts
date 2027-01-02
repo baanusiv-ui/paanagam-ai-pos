@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { publishPosCandidateSnapshot } from './pos-pbos-exchange';
 import { validateCandidateFinancials } from './pos-candidate-financials-contract';
-import { summarizeOperatingExpensesFromJournals, isDayClosedFromShifts } from './pos-financials-projection';
+import { summarizeOperatingExpensesFromJournals, isDayClosedFromShifts, isExpenseLedgerCompleteForDay, isSourceFreshForDay } from './pos-financials-projection';
 import type { JournalEntry } from '../types/domain';
 import { posRehearsalFixture as fixture } from './__fixtures__/pbos-pos-rehearsal-snapshot';
 
@@ -135,5 +135,22 @@ describe('POS → PBOS candidate financials extension', () => {
         { branchId: 'branch_valayapatty', status: 'OPEN', openedAt: '2027-01-02T10:00:00Z' },
       ])
     ).toBe(false);
+    // Overnight shift crossing midnight IST (23:30 IST Jan 1 -> 00:30 IST Jan 2) affects both days
+    const overnight = [{ branchId: 'branch_valayapatty', status: 'OPEN' as const, openedAt: '2027-01-01T18:00:00Z', closedAt: '2027-01-01T19:00:00Z' }];
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-01', overnight)).toBe(false);
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-02', overnight)).toBe(false);
+  });
+
+  it('derives expense-ledger completeness and source freshness from persisted records and timestamps', () => {
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', null)).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'OPEN', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'other', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(false);
+    expect(isExpenseLedgerCompleteForDay('branch_valayapatty', '2027-01-02', { branchId: 'branch_valayapatty', businessDay: '2027-01-02', status: 'COMPLETE', verifiedAt: '2027-01-02T16:00:00Z' })).toBe(true);
+
+    const now = Date.parse('2027-01-02T18:00:00Z');
+    expect(isSourceFreshForDay([], now)).toBe(false);
+    expect(isSourceFreshForDay(['bad-ts'], now)).toBe(false);
+    expect(isSourceFreshForDay(['2026-12-30T00:00:00Z'], now, 36)).toBe(false);
+    expect(isSourceFreshForDay(['2027-01-02T12:00:00Z'], now, 36)).toBe(true);
   });
 });

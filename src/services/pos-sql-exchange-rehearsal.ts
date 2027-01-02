@@ -14,7 +14,7 @@ import {assessAllocationOrder} from './intelligenceExportAllocationOrder';
 import {publishNextPosCandidateSnapshot} from './pos-pbos-exchange';
 import {verifiedPurchaseIds} from './masterReview';
 import {projectGrossItemEconomics,projectBomReadiness} from './pos-economics-projection';
-import {projectCandidateFinancials,isDayClosedFromShifts} from './pos-financials-projection';
+import {projectCandidateFinancials,isDayClosedFromShifts,isExpenseLedgerCompleteForDay,isSourceFreshForDay} from './pos-financials-projection';
 import {projectCandidateHours} from './pos-candidate-hours';
 import {istDateKey} from '../utils/navigation';
 type Row=Record<string,unknown>;
@@ -64,8 +64,16 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
   if(process.env.POS_PBOS_FINANCIALS_REHEARSAL==='1'){
    const shifts=await list<Shift>(root+'/shifts',500);
    const persistedDayClosed=isDayClosedFromShifts(branchId,day,shifts);
-   const hasVerifiedExpenseLedger=process.env.POS_PBOS_EXPENSE_LEDGER_VERIFIED==='1';
-   financials=projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed:persistedDayClosed,sourceFresh:true});
+   const expenseCloseDoc=await audit('expenseLedgerClose:'+day);
+   const hasVerifiedExpenseLedger=isExpenseLedgerCompleteForDay(branchId,day,expenseCloseDoc);
+   const dayTimestamps=[
+    ...sales.map(x=>x.createdAt),
+    ...refunds.map(x=>x.createdAt),
+    ...journals.map(x=>x.createdAt),
+    ...shifts.map(x=>x.closedAt??x.openedAt),
+   ];
+   const sourceFresh=isSourceFreshForDay(dayTimestamps,Date.now());
+   financials=projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed:persistedDayClosed,sourceFresh});
   }
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics,financials);
   if(process.env.POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL==='1'){
