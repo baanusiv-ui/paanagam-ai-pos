@@ -1,0 +1,108 @@
+import { dailySharedReport, type LedgerRefund } from '../engines/sharedLedgerReport';
+import { istDateKey } from '../utils/navigation';
+import type { JournalEntry, Sale } from '../types/domain';
+import { validateCandidateFinancials, type CandidateFinancials } from './pos-candidate-financials-contract';
+
+/** Sums verified operating expense journals (6xxx excluding 6600 depreciation) for one IST day.
+ * Nets debit - credit so valid expense reversals are included accurately.
+ * Explicitly excludes:
+ *   - 10xx cash/bank transfers, 12xx inventory purchases, 13xx/15xx deposits & fixed assets
+ *   - 2xxx liabilities/tax, 3xxx capital contributions/equity, 4xxx revenue
+ *   - 5000 COGS & 5100 Inventory Wastage (reported separately)
+ *   - 6600 Depreciation Expense (matches accountingEngine.ts; excluded from operating profit)
+ * Distinguishes verified zero expenses from missing expense records:
+ *   - If no 6xxx expense line exists and `hasVerifiedExpenseLedger` is true -> returns `0` (verified zero).
+ *   - If no 6xxx expense line exists and `hasVerifiedExpenseLedger` is false/omitted -> returns `null` (missing).
+ *   - If net reversals produce a negative total -> returns `null` (fail closed).
+ */
+export function summarizeOperatingExpensesFromJournals(
+  branchId: string,
+  day: string,
+  journals: JournalEntry[],
+  hasVerifiedExpenseLedger = false
+): number | null {
+  let matchedLines = 0;
+  let totalPaise = 0;
+  for (const j of journals) {
+    if (j.branchId !== branchId || istDateKey(j.date) !== day) continue;
+    for (const line of j.lines) {
+      if (!line.accountCode.startsWith('6') || line.accountCode === '6600') continue;
+      if (!Number.isSafeInteger(line.debitPaise) || line.debitPaise < 0) {
+        throw new Error(`Invalid expense debit on journal ${j.id}`);
+      }
+      if (!Number.isSafeInteger(line.creditPaise) || line.creditPaise < 0) {
+        throw new Error(`Invalid expense credit on journal ${j.id}`);
+      }
+      matchedLines += 1;
+      totalPaise += line.debitPaise - line.creditPaise;
+      if (!Number.isSafeInteger(totalPaise)) {
+        throw new Error('Unsafe operating expense aggregate');
+      }
+    }
+  }
+  if (matchedLines === 0) return hasVerifiedExpenseLedger ? 0 : null;
+  if (totalPaise < 0) return null;
+  return totalPaise;
+}
+
+/** Explicit non-double-counted financial projection for one IST business day.
+ *
+ * Wastage accounting rule (verified against accountingEngine.ts:348-354 & sharedLedgerReport.ts:31,51-52):
+ *   - On sale: DR 5000 (COGS) / CR 1200 (Inventory) = saleCogsPaise.
+ *   - On discarded return: DR 5100 (Wastage) / CR 5000 (COGS) = discardedCostPaise.
+ *   - Therefore `netCogsPaise = saleCogsPaise - discardedCostPaise` and `wastageCostPaise = discardedCostPaise`.
+ *   - Operating profit (before depreciation, excl. 6600) =
+ *       `netRevenuePaise - netCogsPaise - wastageCostPaise - operatingExpensesPaise`
+ *     (wastage is deducted EXACTLY ONCE — never omitted, never double-counted).
+ *
+ * Reporting completeness rule (fail-closed):
+ *   - Uses explicit caller `reportingComplete` if provided; otherwise true ONLY when
+ *     `dayClosed === true && hasVerifiedExpenseLedger === true && opex !== null`.
+ */
+export function projectCandidateFinancials(params: {
+  branchId: string;
+  day: string;
+  sales: Sale[];
+  refunds: LedgerRefund[];
+  journals: JournalEntry[];
+  operatingExpensesPaise?: number | null;
+  hasVerifiedExpenseLedger?: boolean;
+  dayClosed?: boolean;
+  reportingComplete?: boolean;
+  sourceFresh?: boolean;
+}): CandidateFinancials {
+  const report = dailySharedReport(
+    params.branchId,
+    params.day,
+    params.sales,
+    params.refunds,
+    params.journals
+  );
+  const opex =
+    params.operatingExpensesPaise !== undefined
+      ? params.operatingExpensesPaise
+      : summarizeOperatingExpensesFromJournals(
+          params.branchId,
+          params.day,
+          params.journals,
+          params.hasVerifiedExpenseLedger === true
+        );
+  const computedComplete =
+    params.dayClosed === true &&
+    params.hasVerifiedExpenseLedger === true &&
+    opex !== null;
+  const candidate = {
+    netCogsPaise: report.netCogsPaise,
+    operatingExpensesPaise: opex,
+    wastageCostPaise: report.discardedCostPaise,
+    reportingComplete:
+      params.reportingComplete !== undefined
+        ? params.reportingComplete === true && opex !== null
+        : computedComplete,
+    sourceFresh: params.sourceFresh === true,
+    basis: 'post_refund_ledger_only' as const,
+  };
+  const validated = validateCandidateFinancials(candidate);
+  if (!validated) throw new Error('Expected validated candidate financials projection.');
+  return validated;
+}
