@@ -1,7 +1,28 @@
 import { dailySharedReport, type LedgerRefund } from '../engines/sharedLedgerReport';
 import { istDateKey } from '../utils/navigation';
-import type { JournalEntry, Sale } from '../types/domain';
+import type { JournalEntry, Sale, Shift } from '../types/domain';
 import { validateCandidateFinancials, type CandidateFinancials } from './pos-candidate-financials-contract';
+
+/** Authoritative persisted day-close check from POS shift records for one IST day.
+ * Returns true ONLY when at least one shift belongs to this branch & IST day AND
+ * every such shift is CLOSED with a valid closedAt timestamp.
+ */
+export function isDayClosedFromShifts(
+  branchId: string,
+  day: string,
+  shifts: readonly Pick<Shift, 'branchId' | 'status' | 'openedAt' | 'closedAt'>[]
+): boolean {
+  const dayShifts = shifts.filter(
+    (s) => s.branchId === branchId && istDateKey(s.openedAt) === day
+  );
+  if (dayShifts.length === 0) return false;
+  return dayShifts.every(
+    (s) =>
+      s.status === 'CLOSED' &&
+      typeof s.closedAt === 'string' &&
+      Number.isFinite(Date.parse(s.closedAt))
+  );
+}
 
 /** Sums verified operating expense journals (6xxx excluding 6600 depreciation) for one IST day.
  * Nets debit - credit so valid expense reversals are included accurately.

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { publishPosCandidateSnapshot } from './pos-pbos-exchange';
 import { validateCandidateFinancials } from './pos-candidate-financials-contract';
-import { summarizeOperatingExpensesFromJournals } from './pos-financials-projection';
+import { summarizeOperatingExpensesFromJournals, isDayClosedFromShifts } from './pos-financials-projection';
 import type { JournalEntry } from '../types/domain';
 import { posRehearsalFixture as fixture } from './__fixtures__/pbos-pos-rehearsal-snapshot';
 
@@ -109,5 +109,31 @@ describe('POS → PBOS candidate financials extension', () => {
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('only_cap', '3000', 0, 50000)], true)).toBe(0);
     // Net credit-only reversal fails closed (null)
     expect(summarizeOperatingExpensesFromJournals('branch_valayapatty', '2027-01-02', [mk('credit_only', '6300', 0, 1000)], true)).toBeNull();
+  });
+
+  it('derives dayClosed authoritatively from persisted shift records (fail closed on open/missing shifts)', () => {
+    expect(isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [])).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'OPEN', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(false);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z', closedAt: '2027-01-02T15:00:00Z' },
+        { branchId: 'other_branch', status: 'OPEN', openedAt: '2027-01-02T02:00:00Z' },
+      ])
+    ).toBe(true);
+    expect(
+      isDayClosedFromShifts('branch_valayapatty', '2027-01-02', [
+        { branchId: 'branch_valayapatty', status: 'CLOSED', openedAt: '2027-01-02T02:00:00Z', closedAt: '2027-01-02T15:00:00Z' },
+        { branchId: 'branch_valayapatty', status: 'OPEN', openedAt: '2027-01-02T10:00:00Z' },
+      ])
+    ).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import {projectCustomerReceiptCoverage,publishReceiptCoverage} from './pos-customer-receipt-coverage';
 import {assertTrialClearedForExchange,commercialRows,approvalDocumentId,reviewDocumentId} from './trialReview';
 // Isolated clean-start SQL publisher. No fake legacy comparison, no live writer grants.
-import type {Ingredient,JournalEntry,PurchaseBatch,Sale,StockMovement,ProductionBatch} from '../types/domain';
+import type {Ingredient,JournalEntry,PurchaseBatch,Sale,Shift,StockMovement,ProductionBatch} from '../types/domain';
 import type {LedgerRefund} from '../engines/sharedLedgerReport';
 import type {ValuedFinishedLot} from '../engines/sharedFinishedStock';
 import type {InventoryBaselineManifest} from './posInventoryBaseline';
@@ -14,7 +14,7 @@ import {assessAllocationOrder} from './intelligenceExportAllocationOrder';
 import {publishNextPosCandidateSnapshot} from './pos-pbos-exchange';
 import {verifiedPurchaseIds} from './masterReview';
 import {projectGrossItemEconomics,projectBomReadiness} from './pos-economics-projection';
-import {projectCandidateFinancials} from './pos-financials-projection';
+import {projectCandidateFinancials,isDayClosedFromShifts} from './pos-financials-projection';
 import {projectCandidateHours} from './pos-candidate-hours';
 import {istDateKey} from '../utils/navigation';
 type Row=Record<string,unknown>;
@@ -60,10 +60,11 @@ export async function runPosSqlExchangeRehearsal(pool:Pool,day:string){
    ? {items:projectGrossItemEconomics(sales,day),bomReadiness:projectBomReadiness(await list<Parameters<typeof projectBomReadiness>[0][number]>('bomRecipes',1000),ingredients,
      verifiedPurchaseIds(branchId,rawLots,await list<Parameters<typeof verifiedPurchaseIds>[2][number]>(root+'/purchaseReceipts',1000)))}
    : null;
-  const dayClosed=process.env.POS_PBOS_DAY_CLOSED==='1';
+  const shifts=await list<Shift>(root+'/shifts',500);
+  const persistedDayClosed=isDayClosedFromShifts(branchId,day,shifts);
   const hasVerifiedExpenseLedger=process.env.POS_PBOS_EXPENSE_LEDGER_VERIFIED==='1';
   const financials=process.env.POS_PBOS_FINANCIALS_REHEARSAL==='1'
-   ? projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed,sourceFresh:true})
+   ? projectCandidateFinancials({branchId,day,sales,refunds,journals,hasVerifiedExpenseLedger,dayClosed:persistedDayClosed,sourceFresh:true})
    : null;
   const result=await publishNextPosCandidateSnapshot((sql,args)=>c.query(sql,args),snapshot,day,projectCandidateHours(day,sales,refunds),economics,financials);
   if(process.env.POS_PBOS_CUSTOMER_COVERAGE_REHEARSAL==='1'){
